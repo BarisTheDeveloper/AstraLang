@@ -33,6 +33,7 @@ cg_errs:    dq 0
 cg_nstr:    dq 0
 cg_label:   dq 0
 cg_temp:    dq 0
+cg_argdepth: dq 0
 cg_loop:    dq 0
 cg_retlab:  dq 0
 cg_curret:  dq 0
@@ -300,9 +301,20 @@ temp_off:
 
 ; arg_off(ecx = argument index) -> eax = byte offset from rbp
 arg_off:
+        ; ecx = argument index -> eax = byte offset from rbp.
+        ; Every nesting level of a call gets its own 32-byte band, so an
+        ; argument expression that itself calls a function cannot clobber the
+        ; arguments already staged for the outer call.
         mov     eax, ecx
         shl     eax, 3
         add     eax, ARGBASE
+        mov     edx, [cg_argdepth]
+        test    edx, edx
+        jz      .done
+        dec     edx
+        shl     edx, 5
+        add     eax, edx
+.done:
         ret
 
 ; ---------------------------------------------------------------------------
@@ -956,6 +968,7 @@ cg_expr:
         ; user function
         xor     r13d, r13d                ; arg index
         mov     rbx, [r12+NA_B]
+        inc     qword [cg_argdepth]
 .argloop:
         test    rbx, rbx
         jz      .argdone
@@ -1057,6 +1070,7 @@ cg_expr:
         mov     rbx, [rbx+NA_NEXT]
         jmp     .regloop
 .regdone:
+        dec     qword [cg_argdepth]
         lea     rcx, [rel t_call_f]
         call    E
         mov     rax, [r12+NA_A]

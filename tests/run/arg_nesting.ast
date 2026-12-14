@@ -1,0 +1,24 @@
+#use std.io
+
+// Regression: two nested calls used as separate arguments of one call must not
+// share argument staging slots. Before the fix, f(g(1), g(2)) printed 212.
+
+process g(Int x) -> Int {
+    return x + 10;
+}
+
+process f(Int a, Int b) -> Int {
+    return a * 100 + b;
+}
+
+process h(Int a, Int b, Int c) -> Int {
+    return a * 10000 + b * 100 + c;
+}
+
+process main() -> Void {
+    io.println(f(g(1), g(2)));
+    io.println(f(g(g(0)), g(1)));
+    io.println(h(g(0), g(1), g(2)));
+    io.println(f(g(1), 7));
+    io.println(f(7, g(1)));
+}

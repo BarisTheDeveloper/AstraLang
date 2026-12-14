@@ -116,8 +116,10 @@ cycle). The cost is stack, not correctness.
 Temporary slots are allocated by incrementing a depth counter before
 evaluating a binary operator's operands and decrementing afterwards, so nested
 expressions cannot clobber each other. Argument slots live in their own region
-for the same reason: a nested call inside an expression must not overwrite the
-temporaries of the expression that contains it.
+for the same reason, and each nesting level of a call gets its own 32-byte
+band (`cg_argdepth`), so an argument expression that calls a function cannot
+overwrite the arguments already staged for the enclosing call — this is what
+makes `f(g(1), g(2))` correct rather than `f(2, g(2))`.
 
 Value locations:
 
