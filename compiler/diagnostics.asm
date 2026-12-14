@@ -104,9 +104,25 @@ codetab:
         dq cs_unimpl,   ct_unimpl
         dd E_BREAK,     1
         dq cs_break,    ct_break
+        dd E_TYPE_NAME, 1
+        dq cs_type_name, ct_type_name
+        dd E_NOFIELD,   1
+        dq cs_nofield,  ct_nofield
+        dd E_NOTAGG,    1
+        dq cs_notagg,   ct_notagg
+        dd E_INDEX,     1
+        dq cs_index,    ct_index
+        dd E_PTRTYPE,   1
+        dq cs_ptrtype,  ct_ptrtype
+        dd E_NODEREF,   1
+        dq cs_noderef,  ct_noderef
+        dd E_REDEF_STRUCT, 1
+        dq cs_redef_st, ct_redef_st
+        dd E_FRAME,     1
+        dq cs_frame,    ct_frame
         dd E_UNUSED,    2
         dq cs_unused,   ct_unused
-%define CODE_COUNT 17
+%define CODE_COUNT 25
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -124,6 +140,14 @@ cs_args:      db "E0109", 0
 cs_toomany:   db "E0200", 0
 cs_unimpl:    db "E0300", 0
 cs_break:     db "E0110", 0
+cs_type_name: db "E0111", 0
+cs_nofield:   db "E0112", 0
+cs_notagg:    db "E0113", 0
+cs_index:     db "E0114", 0
+cs_ptrtype:   db "E0115", 0
+cs_noderef:   db "E0116", 0
+cs_redef_st:  db "E0117", 0
+cs_frame:     db "E0201", 0
 cs_unused:    db "W0001", 0
 
 ct_char:      db "unexpected character", 0
@@ -142,6 +166,14 @@ ct_args:      db "wrong number of arguments", 0
 ct_toomany:   db "unsupported: too many parameters", 0
 ct_unimpl:    db "not implemented in this build", 0
 ct_break:     db "break/continue outside of a loop", 0
+ct_type_name: db "unknown type name", 0
+ct_nofield:   db "this struct has no such field", 0
+ct_notagg:    db "field access needs a struct value", 0
+ct_index:     db "invalid index expression", 0
+ct_ptrtype:   db "pointer type mismatch", 0
+ct_noderef:   db "dereference of a non-pointer", 0
+ct_redef_st:  db "duplicate struct or field name", 0
+ct_frame:     db "too many local bytes in one function", 0
 ct_unused:    db "unused variable", 0
 
 section .text

@@ -532,6 +532,7 @@ sema_run:
         mov     rcx, r12
         mov     edx, E_REDECL
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .p1_next
 .p1_fn_new:
         mov     rax, [sm_nfunc]
@@ -574,6 +575,7 @@ sema_run:
         mov     rcx, r12
         mov     edx, E_TOOMANY
         call    err_node
+        mov     rdi, [rbp-40]
 .p1_counted:
         inc     qword [sm_nfunc]
         ; main?
@@ -775,6 +777,7 @@ sm_collect_structs:
         mov     rcx, r12
         mov     edx, E_REDEF_STRUCT
         call    err_node
+        mov     rdi, [rbp-40]
 .next:
         mov     r12, [r12+NA_NEXT]
         jmp     .loop
@@ -1053,6 +1056,7 @@ check_fn:
         mov     rcx, r12
         mov     edx, E_TYPE_NAME
         call    err_node
+        mov     rdi, [rbp-40]
 .type_ok:
         mov     eax, [r12+NA_TTYPE]
         mov     [rdi+L_TYPE], eax
@@ -1205,6 +1209,7 @@ check_stmt:
         mov     rcx, r12
         mov     edx, E_RETTYPE
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .done
 .ret_void:
         cmp     dword [rbp-32], TY_VOID
@@ -1214,6 +1219,7 @@ check_stmt:
         mov     rcx, [rbp-24]
         mov     edx, E_RETTYPE
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .done
 .ret_value_in_void:
         lea     rcx, [rel t_ret]
@@ -1221,6 +1227,7 @@ check_stmt:
         mov     rcx, r12
         mov     edx, E_RETTYPE
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .done
 .if:
         mov     rcx, [rbp-24]
@@ -1291,6 +1298,7 @@ check_stmt:
         mov     rcx, [rbp-24]
         mov     edx, E_BREAK
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .done
 .st_cont:
         cmp     dword [sm_loopdepth], 0
@@ -1300,6 +1308,7 @@ check_stmt:
         mov     rcx, [rbp-24]
         mov     edx, E_BREAK
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .done
 .done:
         mov     rbx, [rbp-8]
@@ -1326,6 +1335,7 @@ check_bool_expr:
         mov     rcx, [rbp-8]
         mov     edx, E_COND_TYPE
         call    err_node
+        mov     rdi, [rbp-40]
 .done:
         leave
         ret
@@ -1352,6 +1362,7 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, E_REDECL
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .done
 .notdup:
         mov     eax, [r12+NA_TTYPE]
@@ -1362,6 +1373,7 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, E_UNIMPL
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .done
 .no_any:
         mov     rcx, [r12+NA_C]
@@ -1380,6 +1392,7 @@ check_vardecl:
         mov     rcx, [r12+NA_C]           ; report at the initialiser, not the name
         mov     edx, E_TYPE
         call    err_node
+        mov     rdi, [rbp-40]
 .register:
         mov     rax, [sm_nlocal]
         cmp     rax, 500
@@ -1403,6 +1416,7 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, E_TYPE_NAME
         call    err_node
+        mov     rdi, [rbp-40]
 .type_ok:
         mov     eax, [r12+NA_TTYPE]
         mov     [rdi+L_TYPE], eax
@@ -1423,6 +1437,7 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, E_FRAME
         call    err_node
+        mov     rdi, [rbp-40]
 .frame_ok:
         inc     qword [sm_nlocal]
         call    sm_track_max
@@ -1578,6 +1593,7 @@ check_expr:
         mov     rcx, r12
         mov     edx, E_UNDEF_VAR
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
         jmp     .fin
 .member:
@@ -1708,6 +1724,7 @@ check_expr:
         mov     rcx, [rbp-32]
         mov     edx, E_TYPE
         call    err_node
+        mov     rdi, [rbp-40]
 .bin_err:
         mov     eax, TY_ERROR
         jmp     .fin
@@ -1746,6 +1763,7 @@ check_expr:
         mov     rcx, r12
         mov     edx, E_TYPE
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
         jmp     .fin
 .un_store:
@@ -1766,6 +1784,7 @@ check_expr:
         mov     rcx, [r12+NA_A]
         mov     edx, E_CONST
         call    err_node
+        mov     rdi, [rbp-40]
 .as_no_const:
         mov     rcx, [r12+NA_B]
         call    check_expr
@@ -1785,6 +1804,7 @@ check_expr:
         mov     rcx, [r12+NA_B]           ; underline the offending value
         mov     edx, E_TYPE
         call    err_node
+        mov     rdi, [rbp-40]
         jmp     .as_err
 .as_ok:
         mov     ecx, [rbp-40]
@@ -1813,6 +1833,7 @@ check_expr:
         mov     rcx, r12
         mov     edx, E_TYPE
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
         jmp     .fin
 .call:
@@ -1855,6 +1876,7 @@ check_expr:
         mov     rcx, rbx
         mov     edx, E_TYPE
         call    err_node
+        mov     rdi, [rbp-40]
 .argc_next:
         inc     r13d
         mov     rbx, [rbx+NA_NEXT]
@@ -1868,6 +1890,7 @@ check_expr:
         mov     rcx, r12
         mov     edx, E_ARGS
         call    err_node
+        mov     rdi, [rbp-40]
 .call_ok:
         mov     eax, [r12+NA_TTYPE]
         jmp     .fin
@@ -1877,6 +1900,7 @@ check_expr:
         mov     rcx, r12
         mov     edx, E_UNDEF_FN
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
         jmp     .fin
 .call_bad:
@@ -1964,6 +1988,7 @@ check_expr:
         mov     rcx, r12
         mov     edx, E_ARGS
         call    err_node
+        mov     rdi, [rbp-40]
 .bi_done:
         mov     dword [r12+NA_TTYPE], TY_VOID
         mov     eax, TY_VOID
@@ -1974,6 +1999,7 @@ check_expr:
         mov     rcx, r12
         mov     edx, E_UNDEF_FN
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
         jmp     .fin
 
@@ -2032,6 +2058,7 @@ sm_member:
         mov     rcx, [rbp-24]
         mov     edx, E_NOTAGG
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
         jmp     .out
 .no_field:
@@ -2040,6 +2067,7 @@ sm_member:
         mov     rcx, [rbp-24]
         mov     edx, E_NOFIELD
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
         jmp     .out
 .err:
@@ -2107,6 +2135,7 @@ check_lvalue:
         mov     rcx, [rbp-24]
         mov     edx, E_UNDEF_VAR
         call    err_node
+        mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
 .out:
         mov     rbx, [rbp-8]
