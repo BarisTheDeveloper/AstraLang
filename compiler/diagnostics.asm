@@ -16,6 +16,8 @@ default rel
 bits 64
 %include "astra.inc"
 
+extern ExitProcess
+
 extern GetStdHandle
 extern WriteFile
 
@@ -61,6 +63,7 @@ msg_compile2:   db "' due to ", 0
 msg_prev1:      db " previous error", 0
 msg_prev_many:  db "s", 0
 msg_ok:         db "compiled successfully", 10, 0
+msg_ice:        db "astra: internal compiler error: unknown diagnostic code ", 0
 msg_warn_sum:   db "warning: ", 0
 msg_warn_many:  db " warnings emitted", 10, 0
 msg_warn_one:   db " warning emitted", 10, 0
@@ -350,9 +353,32 @@ diag_header:
         leave
         ret
 .none:
-        xor     eax, eax
-        leave
-        ret
+        ; Unknown diagnostic code: this is a compiler bug, not a user error.
+        ; Never fall through silently -- an uncounted error lets codegen run on
+        ; a rejected AST.
+        mov     ecx, [rbp-8]
+        call    dg_ice
+
+; ---------------------------------------------------------------------------
+; dg_ice(ecx = unknown code) -- fatal internal compiler error, exit 3
+; ---------------------------------------------------------------------------
+dg_ice:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        call    sb_reset
+        lea     rcx, [rel msg_ice]
+        call    sb_cstr
+        mov     ecx, [rbp-8]
+        call    sb_i64
+        mov     ecx, 10
+        call    sb_putc
+        mov     rcx, [sb_ptr]
+        mov     rdx, [sb_len]
+        call    diag_write
+        mov     ecx, 3
+        call    ExitProcess
 
 ; ---------------------------------------------------------------------------
 ; diag_emit_block(ecx = line, edx = col, r8d = span)

@@ -116,6 +116,21 @@ diag_one() {
       fi
     fi
     pass=$((pass+1)); note "diag/$name"
+
+    # Codegen must never run after a semantic error: `build` has to fail and
+    # must not leave an executable behind. This is the regression test for the
+    # fail-open diagnostics hole.
+    local exe="build/$name.exe"
+    rm -f "$exe"
+    if timeout 60 "$ASTRA" build "$src" >/dev/null 2>&1; then
+      echo "FAIL diag/$name (build succeeded despite errors)"
+      fail=$((fail+1)); return
+    fi
+    if [ -f "$exe" ]; then
+      echo "FAIL diag/$name (executable produced despite errors)"
+      rm -f "$exe"
+      fail=$((fail+1)); return
+    fi
   else
     echo "FAIL diag/$name (exit $rc, expected '$want')"
     printf '%s\n' "$out" | head -6

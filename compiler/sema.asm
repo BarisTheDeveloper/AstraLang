@@ -65,6 +65,7 @@ sm_globals: dq 0
 sm_nglobal: dq 0
 sm_loopdepth: dd 0
 sm_maxlocal: dq 0
+sm_paramcount: dd 0
 sm_structs:  dq 0
 sm_nstruct:  dq 0
 sm_fields:   dq 0
@@ -549,10 +550,12 @@ sema_run:
         ; params
         mov     rcx, [r12+NA_B]
         xor     r13d, r13d
+        mov     dword [sm_paramcount], 0
 .p1_param:
         test    rcx, rcx
         jz      .p1_param_done
-        cmp     r13d, 4
+        inc     dword [sm_paramcount]
+        cmp     r13d, 8
         jae     .p1_param_skip
         mov     eax, [rcx+NA_TTYPE]
         mov     [rdx+F_PTYPES+r13*4], eax
@@ -562,8 +565,9 @@ sema_run:
         jmp     .p1_param
 .p1_param_done:
         mov     rdx, [rbp-56]
-        mov     [rdx+F_NPARAM], r13d
-        cmp     r13d, 4
+        mov     eax, [sm_paramcount]
+        mov     [rdx+F_NPARAM], eax
+        cmp     eax, 4
         jbe     .p1_counted
         lea     rcx, [rel t_toomany]
         call    tail_str

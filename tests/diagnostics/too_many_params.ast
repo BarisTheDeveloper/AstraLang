@@ -1,0 +1,7 @@
+process f(Int a, Int b, Int c, Int d, Int e) -> Int {
+    return a + b + c + d + e;
+}
+
+process main() -> Void {
+    io.println(f(1, 2, 3, 4, 5));
+}
