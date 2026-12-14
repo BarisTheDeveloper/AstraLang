@@ -1,0 +1,20 @@
+#use std.io
+
+// EXPECT: error[E0101]: type mismatch
+//
+// A scalar assigned to a whole struct variable. There is no conversion from
+// Int to a struct, so this must stay rejected once struct copy lands (copy is
+// only defined between two values of the same struct type).
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process main() -> Void {
+    Point p;
+    p.x = 1;
+    p.y = 2;
+    p = 5;
+    io.println(p.x);
+}

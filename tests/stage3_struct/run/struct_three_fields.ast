@@ -1,0 +1,28 @@
+#use std.io
+
+// Three fields at offsets 0, 8 and 16, written out of order and read back.
+// Packing the three fields into one number makes a swapped or overlapping
+// offset show up as a wrong digit instead of a plausible-looking value.
+
+struct Triple {
+    Int a;
+    Int b;
+    Int c;
+}
+
+process main() -> Void {
+    Triple t;
+    t.c = 7;
+    t.a = 1;
+    t.b = 2;
+    io.println(t.a * 100 + t.b * 10 + t.c);
+
+    t.b = 9;
+    io.println(t.a * 100 + t.b * 10 + t.c);
+
+    t.a = 4;
+    t.c = 0;
+    io.println(t.a * 100 + t.b * 10 + t.c);
+
+    io.println(t.a + t.b + t.c);
+}

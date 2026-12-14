@@ -1,0 +1,38 @@
+#use std.io
+
+// Struct instances declared inside nested blocks (if / while / for bodies).
+// Their storage lives in the same frame as the enclosing function's locals,
+// so an inner instance must not clobber an outer variable even when the inner
+// block reuses the same type.
+
+struct Slot {
+    Int v;
+}
+
+process main() -> Void {
+    Slot outer;
+    outer.v = 1000;
+
+    Int i = 0;
+    while (i < 2) {
+        Slot inner;
+        inner.v = i + 10;
+        io.println(inner.v);
+        i += 1;
+    }
+    io.println(outer.v);
+
+    if (outer.v == 1000) {
+        Slot branch;
+        branch.v = 20;
+        io.println(branch.v);
+    }
+    io.println(outer.v);
+
+    for (Int j = 0; j < 2; j += 1) {
+        Slot loop;
+        loop.v = j + 30;
+        io.println(loop.v);
+    }
+    io.println(outer.v);
+}

@@ -1,0 +1,57 @@
+// PENDING - blocker: struct value copy is not implemented on stage3-wip/fb01e03.
+//
+// `Top b = a;` is rejected today:
+//     error[E0101]: type mismatch
+//       ... expected unknown, found unknown
+// (sema's `types_assignable` only matches primitive type ids, so two TY_STRUCT
+//  ids never compare equal; see docs/STAGE3_CONTRACTS.md §3.4.)
+//
+// When it lands the copy must be a shallow byte copy of `size` bytes, so the
+// two instances are independent afterwards. The .expected values below are
+// HAND-DERIVED from that rule - they were not produced by a compiler run.
+// Re-run this fixture and diff before moving it to tests/stage3_struct/run/.
+
+// Depth 3: the copy must move the full flattened size, including the plain
+// fields that sit before and after each nested member.
+
+struct Leaf {
+    Int a;
+    Int b;
+}
+
+struct Mid {
+    Int head;
+    Leaf leaf;
+    Int tail;
+}
+
+struct Top {
+    Mid mid;
+    Int foot;
+}
+
+process main() -> Void {
+    Top a;
+    a.mid.head = 1;
+    a.mid.leaf.a = 2;
+    a.mid.leaf.b = 3;
+    a.mid.tail = 4;
+    a.foot = 5;
+
+    Top b = a;
+
+    b.mid.leaf.a = 20;
+    b.foot = 50;
+
+    io.println(a.mid.head);
+    io.println(a.mid.leaf.a);
+    io.println(a.mid.leaf.b);
+    io.println(a.mid.tail);
+    io.println(a.foot);
+
+    io.println(b.mid.head);
+    io.println(b.mid.leaf.a);
+    io.println(b.mid.leaf.b);
+    io.println(b.mid.tail);
+    io.println(b.foot);
+}

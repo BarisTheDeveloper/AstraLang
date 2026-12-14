@@ -535,8 +535,20 @@ ps_name_id:
         mov     rsi, [r12+rax]
         test    rsi, rsi
         jz      .next
-        cmp     rsi, [rbp-8]
+        ; intern by TEXT, not by token pointer: the lexer does not intern
+        ; identifiers, so every use of `P` has its own TK_PTR and pointer
+        ; identity would mint a fresh type id per use site.
+        mov     rax, rbx
+        shl     rax, 4
+        mov     rcx, [r12+rax+8]              ; stored length
+        cmp     rcx, [rbp-16]
         jne     .next
+        mov     rcx, [r12+rax]                ; stored text
+        mov     rdx, [rbp-8]
+        mov     r8, [rbp-16]
+        call    mem_eq
+        test    eax, eax
+        jz      .next
         mov     eax, ebx
         jmp     .out
 .next:

@@ -1,0 +1,20 @@
+#use std.io
+
+// EXPECT: error[E0117]: duplicate struct or field name
+//
+// Duplicate field name across *different types* (Float f; then Int f;). The
+// duplicate is a name clash, not a type clash, so it must report E0117 rather
+// than accepting the later declaration. EXPECTED TO FAIL today, same blocker
+// as dup_field.ast.
+
+struct Sample {
+    Float f;
+    Bool ok;
+    Int f;
+}
+
+process main() -> Void {
+    Sample s;
+    s.f = 1.5;
+    io.println(s.f);
+}

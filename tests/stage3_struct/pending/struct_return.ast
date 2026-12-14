@@ -1,0 +1,27 @@
+// PENDING - blocker: a struct cannot be returned from a process by value.
+//
+// `return p;` is rejected today with E0108 (return type mismatch) and the call
+// site adds E0101, because only rax/xmm0-class returns exist. The contract
+// rejects aggregate returns with E0202 (not yet registered) - see
+// docs/STAGE3_CONTRACTS.md §3.4 and §8.
+//
+// The .expected values below are HAND-DERIVED; no compiler run produced them.
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process make(Int x, Int y) -> Point {
+    Point p;
+    p.x = x;
+    p.y = y;
+    return p;
+}
+
+process main() -> Void {
+    Point q = make(3, 4);
+    io.println(q.x);
+    io.println(q.y);
+    io.println(q.x * q.y);
+}

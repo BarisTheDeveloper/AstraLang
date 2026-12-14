@@ -1,0 +1,31 @@
+#use std.io
+
+// Two fields: offset 0 and offset 8. Distinct values must survive
+// independently, which is the first real test that the second field does not
+// share storage with the first.
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process main() -> Void {
+    Point p;
+    p.x = 3;
+    p.y = 4;
+    io.println(p.x);
+    io.println(p.y);
+
+    // read them back in the opposite order
+    io.println(p.y);
+    io.println(p.x);
+
+    // overwrite one, the other must not move
+    p.x = 30;
+    io.println(p.x);
+    io.println(p.y);
+
+    io.println(p.x + p.y);
+    io.println(p.x - p.y);
+    io.println(p.x * p.y);
+}

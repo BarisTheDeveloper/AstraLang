@@ -1462,9 +1462,39 @@ types_assignable:
         cmp     edx, TY_ERROR
         je      .yes
         cmp     ecx, TY_FLOAT
-        jne     .no
+        jne     .maybe_agg
         cmp     edx, TY_INT
         jne     .no
+        jmp     .yes
+.maybe_agg:
+        ; two struct types are compatible when they describe the same struct,
+        ; even though each mention of the name has its own type index
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+        mov     [rbp-16], edx
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .no_f
+        mov     ecx, [rbp-16]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .no_f
+        mov     ecx, [rbp-8]
+        call    ty_sid
+        mov     [rbp-24], eax
+        mov     ecx, [rbp-16]
+        call    ty_sid
+        cmp     eax, [rbp-24]
+        jne     .no_f
+        mov     eax, 1
+        leave
+        ret
+.no_f:
+        xor     eax, eax
+        leave
+        ret
 .yes:
         mov     eax, 1
         ret

@@ -1,0 +1,42 @@
+// PENDING - blocker: struct value copy is not implemented on stage3-wip/fb01e03.
+//
+// `Point b = a;` is rejected today:
+//     error[E0101]: type mismatch
+//       ... expected unknown, found unknown
+// (sema's `types_assignable` only matches primitive type ids, so two TY_STRUCT
+//  ids never compare equal; see docs/STAGE3_CONTRACTS.md §3.4.)
+//
+// When it lands the copy must be a shallow byte copy of `size` bytes, so the
+// two instances are independent afterwards. The .expected values below are
+// HAND-DERIVED from that rule - they were not produced by a compiler run.
+// Re-run this fixture and diff before moving it to tests/stage3_struct/run/.
+
+// The independence check is the point of the test: after the copy, writing
+// either instance must not be visible through the other. This is what fails
+// loudly if copy is implemented by aliasing the storage instead of moving
+// bytes.
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process main() -> Void {
+    Point a;
+    a.x = 1;
+    a.y = 2;
+
+    Point b = a;
+
+    b.x = 10;
+    io.println(a.x);
+    io.println(a.y);
+    io.println(b.x);
+    io.println(b.y);
+
+    a.y = 20;
+    io.println(a.x);
+    io.println(a.y);
+    io.println(b.x);
+    io.println(b.y);
+}

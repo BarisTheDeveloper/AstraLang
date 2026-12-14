@@ -1,0 +1,23 @@
+#use std.io
+
+// EXPECT: error[E0111]: unknown type name
+//
+// Mutual recursion through two structs: `A` needs `B`, `B` needs `A`. Under
+// declare-before-use the `B b;` field of `A` is an unknown type name at that
+// point (E0111). EXPECTED TO FAIL on fb01e03 - accepted today.
+
+struct A {
+    B b;
+    Int x;
+}
+
+struct B {
+    A a;
+    Int y;
+}
+
+process main() -> Void {
+    A v;
+    v.x = 1;
+    io.println(v.x);
+}

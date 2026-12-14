@@ -1,0 +1,18 @@
+#use std.io
+
+// EXPECT: error[E0112]: this struct has no such field
+//
+// The base is a real struct; only the field name is wrong. Must be E0112 and
+// not E0113 (that one is for a non-struct base, see scalar_field_access.ast).
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process main() -> Void {
+    Point p;
+    p.x = 1;
+    p.z = 2;
+    io.println(p.z);
+}

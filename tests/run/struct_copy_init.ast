@@ -1,0 +1,15 @@
+struct P {
+    Int x;
+    Int y;
+}
+
+process main() -> Void {
+    P a;
+    a.x = 10;
+    a.y = 20;
+    P b = a;
+    b.x = 100;
+    io.println(a.x);
+    io.println(b.x);
+    io.println(a.y);
+}

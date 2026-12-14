@@ -1,0 +1,27 @@
+#use std.io
+
+// EXPECT: error[E0101]: type mismatch
+//
+// Copy between two *different* struct types, both at declaration and by plain
+// assignment. Struct copy is same-type only; a size-based memcpy here would
+// silently accept this, so both spellings are pinned.
+
+struct A {
+    Int x;
+}
+
+struct B {
+    Int y;
+}
+
+process main() -> Void {
+    A a;
+    a.x = 1;
+
+    B b = a;
+    B c;
+    c = a;
+
+    io.println(b.y);
+    io.println(c.y);
+}

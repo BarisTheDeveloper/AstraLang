@@ -1,0 +1,33 @@
+#use std.io
+
+// Arithmetic on fields: compound assignment, mixed operators, comparisons,
+// and fields used inside larger expressions. A field is an ordinary Int once
+// it has been loaded.
+
+struct Acc {
+    Int total;
+    Int count;
+}
+
+process main() -> Void {
+    Acc a;
+    a.total = 10;
+    a.count = 3;
+
+    a.total += 5;
+    io.println(a.total);
+
+    a.total = a.total * 2 - a.count;
+    io.println(a.total);
+
+    a.count /= 3;
+    io.println(a.count);
+
+    // `%=` is not a compound-assignment operator in this build; write it out.
+    a.total = a.total % 7;
+    io.println(a.total);
+
+    io.println(a.total > a.count);
+    io.println(a.total == a.count);
+    io.println((a.total + a.count) * 2);
+}

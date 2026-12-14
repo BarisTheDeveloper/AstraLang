@@ -1,0 +1,25 @@
+#use std.io
+
+// EXPECT: error[E0111]: unknown type name
+//
+// A struct that contains itself has no finite size, so layout cannot be
+// computed. The contract's rule is declare-before-use (docs/STAGE3_CONTRACTS.md
+// §3.1: "no self-reference, no mutual recursion"), which means `S` is not in
+// the type table yet while its own body is being parsed - so the natural
+// report is E0111 on the field's type. There is no dedicated recursion code
+// (the contracts leave E0118+ for arrays/pointers); if the implementation adds
+// one, update this first line.
+//
+// EXPECTED TO FAIL on fb01e03: the file is accepted and builds today, so
+// nothing bounds the recursion at layout time.
+
+struct Node {
+    Node next;
+    Int value;
+}
+
+process main() -> Void {
+    Node n;
+    n.value = 1;
+    io.println(n.value);
+}

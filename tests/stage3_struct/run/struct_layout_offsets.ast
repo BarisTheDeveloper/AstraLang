@@ -1,0 +1,42 @@
+#use std.io
+
+// Layout sanity. Every field is 8 bytes and fields sit at consecutive
+// 8-byte-aligned offsets in declaration order, so a 4-field mixed struct is
+// 32 bytes with no padding and no overlap.
+//
+// Each field is written a value that is distinctive in its own type, then all
+// four are read back, then a guard local declared *after* the struct is
+// checked: if any field write spilled past the struct, the guard would move.
+
+struct Mixed {
+    Char letter;
+    Int number;
+    Float ratio;
+    Bool flag;
+}
+
+process main() -> Void {
+    Mixed m;
+    Int guard = 777;
+
+    m.letter = 'Z';
+    m.number = 123456789;
+    m.ratio = 0.5;
+    m.flag = true;
+
+    io.println(m.letter);
+    io.println(m.number);
+    io.println(m.ratio);
+    io.println(m.flag);
+    io.println(guard);
+
+    Int second = 888;
+    m.number = -42;
+    m.letter = 'A';
+    io.println(m.letter);
+    io.println(m.number);
+    io.println(m.ratio);
+    io.println(m.flag);
+    io.println(guard);
+    io.println(second);
+}

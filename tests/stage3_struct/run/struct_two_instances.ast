@@ -1,0 +1,39 @@
+#use std.io
+
+// Two instances of the same struct type are two separate blocks of storage.
+// Writing one must never be visible through the other, in either direction,
+// and each instance keeps its own field values.
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process main() -> Void {
+    Point a;
+    Point b;
+
+    a.x = 1;
+    a.y = 2;
+    b.x = 100;
+    b.y = 200;
+
+    io.println(a.x);
+    io.println(a.y);
+    io.println(b.x);
+    io.println(b.y);
+
+    // mutate only a
+    a.x = 11;
+    a.y = 22;
+    io.println(a.x);
+    io.println(b.x);
+    io.println(b.y);
+
+    // mutate only b
+    b.y = 999;
+    io.println(a.x);
+    io.println(a.y);
+    io.println(b.x);
+    io.println(b.y);
+}

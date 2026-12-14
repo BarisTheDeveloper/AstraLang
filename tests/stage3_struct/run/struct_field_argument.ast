@@ -1,0 +1,30 @@
+#use std.io
+
+// A field is an ordinary value: it can be passed to a process, used as both
+// operands of a call, and combined with locals. Only the *struct* is not
+// passable (see pending/struct_param.ast), not its fields.
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process double_it(Int v) -> Int {
+    return v * 2;
+}
+
+process add(Int a, Int b) -> Int {
+    return a + b;
+}
+
+process main() -> Void {
+    Point p;
+    p.x = 21;
+    p.y = 4;
+
+    io.println(double_it(p.x));
+    io.println(double_it(p.y));
+    io.println(add(p.x, p.y));
+    io.println(add(double_it(p.x), p.y));
+    io.println(p.x > p.y);
+}

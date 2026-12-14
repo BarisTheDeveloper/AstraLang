@@ -1,0 +1,23 @@
+#use std.io
+
+// Smallest possible aggregate: one field at offset 0.
+// A one-field struct must still behave as a struct: the field has its own
+// storage, writing it does not alias the variable that holds it, and it can
+// be read back, overwritten and used in arithmetic.
+
+struct Counter {
+    Int n;
+}
+
+process main() -> Void {
+    Counter c;
+    c.n = 41;
+    io.println(c.n);
+
+    c.n = c.n + 1;
+    io.println(c.n);
+
+    c.n = 0;
+    io.println(c.n);
+    io.println(c.n + 5);
+}

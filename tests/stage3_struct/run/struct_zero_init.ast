@@ -1,0 +1,25 @@
+#use std.io
+
+// A struct declared without an initialiser has every field zeroed: Int 0,
+// Float 0.0 (printed as ".0" by this runtime's float formatter), Bool false.
+// Reading an uninitialised field must not expose another local's bytes.
+
+struct Blank {
+    Int a;
+    Float f;
+    Bool b;
+}
+
+process main() -> Void {
+    Int noise = 12345;
+    Blank z;
+    io.println(z.a);
+    io.println(z.f);
+    io.println(z.b);
+
+    Blank y;
+    y.a = 1;
+    io.println(y.a);
+    io.println(y.f);
+    io.println(noise);
+}

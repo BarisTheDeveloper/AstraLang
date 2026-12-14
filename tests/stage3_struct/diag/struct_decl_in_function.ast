@@ -1,0 +1,20 @@
+#use std.io
+
+// EXPECT: error[E0100]: syntax error
+//
+// `struct` is a *declaration* only at top level (and inside another struct
+// body). Inside a process body the contract asks for E0100 ("struct
+// declarations are not allowed inside a function"); today the parser cascades
+// E0100 syntax errors instead, which satisfies the code but not the message.
+// Green today on the code; tighten the message when the parser gets the
+// dedicated check (docs/STAGE3_CONTRACTS.md §3.1).
+
+process main() -> Void {
+    struct Local {
+        Int x;
+    }
+
+    Local l;
+    l.x = 1;
+    io.println(l.x);
+}

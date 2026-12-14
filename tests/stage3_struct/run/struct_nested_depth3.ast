@@ -1,0 +1,53 @@
+#use std.io
+
+// Nested struct, depth 3, with plain fields before and after the nested
+// member on two of the levels. The offsets of those outer fields depend on
+// the size of the nested struct, so an under-sized inner layout shows up as a
+// corrupted neighbour rather than a wrong leaf.
+
+struct Leaf {
+    Int a;
+    Int b;
+}
+
+struct Mid {
+    Int head;
+    Leaf leaf;
+    Int tail;
+}
+
+struct Top {
+    Mid mid;
+    Int foot;
+}
+
+process main() -> Void {
+    Top t1;
+    Top t2;
+
+    t1.mid.head = 1;
+    t1.mid.leaf.a = 2;
+    t1.mid.leaf.b = 3;
+    t1.mid.tail = 4;
+    t1.foot = 5;
+
+    t2.mid.head = 10;
+    t2.mid.leaf.a = 20;
+    t2.mid.leaf.b = 30;
+    t2.mid.tail = 40;
+    t2.foot = 50;
+
+    io.println(t1.mid.head);
+    io.println(t1.mid.leaf.a);
+    io.println(t1.mid.leaf.b);
+    io.println(t1.mid.tail);
+    io.println(t1.foot);
+
+    io.println(t2.mid.head);
+    io.println(t2.mid.leaf.a);
+    io.println(t2.mid.leaf.b);
+    io.println(t2.mid.tail);
+    io.println(t2.foot);
+
+    io.println(t1.mid.leaf.a + t2.mid.leaf.b);
+}

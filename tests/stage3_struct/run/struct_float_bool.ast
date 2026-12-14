@@ -1,0 +1,32 @@
+#use std.io
+
+// Float and Bool fields. Float fields hold a real binary64 (xmm0 class), Bool
+// fields hold 0/1, and an Int assigned to a Float field widens.
+// Field order mixes the classes so the offsets are not all Int-shaped.
+
+struct Sample {
+    Float ratio;
+    Bool flag;
+    Int count;
+}
+
+process main() -> Void {
+    Sample s;
+    s.ratio = 1.25;
+    s.flag = true;
+    s.count = 4;
+
+    io.println(s.ratio);
+    io.println(s.flag);
+    io.println(s.count);
+
+    s.ratio = s.ratio * 2.0;
+    io.println(s.ratio);
+
+    s.flag = s.count > 5;
+    io.println(s.flag);
+
+    // Int -> Float widening through a field
+    s.ratio = 3;
+    io.println(s.ratio);
+}

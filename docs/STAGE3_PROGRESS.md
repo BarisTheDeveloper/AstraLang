@@ -1,0 +1,60 @@
+# Stage 3 progress log
+
+Living record of the struct work: decisions, agent reports, commits.
+
+## Baseline
+
+| Item | State |
+|------|-------|
+| Branch | `stage3-wip` |
+| Commit | `fb01e03` |
+| Tests | 30/30 (`bash tests/run_tests.sh`) |
+
+Working: struct declarations, field read/write, non-zero field offsets,
+lexer error recovery, duplicate struct detection (E0117), parameter limits
+(E0200), fail-closed diagnostics.
+
+Not working: struct value semantics (`P b = a;` rejected), nested structs
+(unverified), duplicate field detection, recursive type detection, arrays,
+heap, pointers.
+
+## Architecture decisions (Orchestrator)
+
+1. **Shared files are serialised.** `compiler/astra.inc`, `parser.asm`,
+   `sema.asm`, `codegen.asm`, `diagnostics.asm`, `main.asm` and
+   `tests/run_tests.sh` are edited only by the Orchestrator, one change at a
+   time, with the full suite run between changes. Agents investigate and
+   specify; they never patch shared files.
+2. **Aggregate value convention stays.** For a struct or array, `cg_expr`
+   leaves the **address in `rax`**; scalars leave the value in `rax`, Float in
+   `xmm0`. Copy is an explicit byte move, never a pointer alias.
+3. **Layout.** Every primitive is 8 bytes; struct size is the sum of field
+   sizes (each rounded to 8), the whole rounded to 8. Field offsets follow
+   declaration order. No packing attributes.
+4. **Locals are byte offsets** from `rbp` (`sm_slot_bytes`), 8-aligned, with
+   `FRAME_LOCAL_MAX 3904` guarding the argument area at `ARGBASE 4096`.
+5. **Diagnostics must stay registered.** Every `E_*` in `astra.inc` needs an
+   entry in `codetab`, `cs_*`/`ct_*` strings, `CODE_COUNT` and the `codes:`
+   list in `main.asm`. Phase 4 wires an automated guard for this.
+
+## Agent assignments
+
+| Agent | Scope | Output |
+|-------|-------|--------|
+| 1 | Struct value semantics (compatibility, copy codegen, strategy) | `docs/STRUCT_SEMANTICS.md` |
+| 2 | Nested structs (layout, offsets, chains, recursion) | `docs/STRUCT_NESTED.md` |
+| 3 | Validation (duplicate fields, unknown/incompatible, spans, recursive types) | `docs/STRUCT_VALIDATION.md` |
+| 4 | Independent review of current struct codegen | `docs/REVIEW_STRUCT.md` |
+| 5 | Test corpus (today-working + pending + diagnostics) | `tests/stage3_struct/**`, `docs/STRUCT_TESTS.md` |
+
+Agent findings go in the "Agent reports" section below as they land, then are
+reconciled — conflicts between agents are resolved by the Orchestrator, not by
+averaging them.
+
+## Agent reports
+
+_(pending)_
+
+## Implementation log
+
+_(pending)_

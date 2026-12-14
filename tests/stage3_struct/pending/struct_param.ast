@@ -1,0 +1,31 @@
+// PENDING - blocker: a struct cannot be passed to a process by value.
+//
+// `io.println(sum(a));  // sum(Point p)` is rejected today with E0101 (expected unknown, found unknown).
+// The contract keeps the ABI as rax/xmm0 and rejects aggregate parameters with
+// E0202 ("unsupported: aggregate by value", tail "pass Ptr[Point] instead"),
+// which is not registered in compiler/astra.inc yet - see
+// docs/STAGE3_CONTRACTS.md §3.4 and §8.
+//
+// The .expected values below are HAND-DERIVED; no compiler run produced them.
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process sum(Point p) -> Int {
+    return p.x + p.y;
+}
+
+process scaled(Point p, Int k) -> Int {
+    return (p.x + p.y) * k;
+}
+
+process main() -> Void {
+    Point a;
+    a.x = 3;
+    a.y = 4;
+
+    io.println(sum(a));
+    io.println(scaled(a, 10));
+}

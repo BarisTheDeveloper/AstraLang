@@ -1,0 +1,13 @@
+#use std.io
+
+// EXPECT: error[E0113]: field access needs a struct value
+//
+// `.field` on a scalar local. Also pinned for the read side and for a field
+// of a field, because a permissive check here is how `p.x.y` would silently
+// reinterpret an Int as an address.
+
+process main() -> Void {
+    Int n = 5;
+    n.x = 1;
+    io.println(n.x);
+}

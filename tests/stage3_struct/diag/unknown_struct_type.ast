@@ -1,0 +1,17 @@
+#use std.io
+
+// EXPECT: error[E0111]: unknown type name
+//
+// `Q` is never declared anywhere in the file. The type annotation must be
+// reported as E0111 at the declaration, and the same name used as a type in a
+// second function must not become a different error.
+
+process other() -> Void {
+    Q r;
+    r.x = 1;
+}
+
+process main() -> Void {
+    Q q;
+    io.println(1);
+}

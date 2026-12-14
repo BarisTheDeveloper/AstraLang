@@ -1,0 +1,27 @@
+#use std.io
+
+// Nested struct, depth 2: a struct field whose type is another struct.
+// Verified working on fb01e03 (see docs/STRUCT_TESTS.md); kept in run/ rather
+// than pending/ because it passes today, not because the contract promises it.
+
+struct Inner {
+    Int v;
+}
+
+struct Outer {
+    Inner inner;
+    Int tag;
+}
+
+process main() -> Void {
+    Outer o;
+    o.inner.v = 5;
+    o.tag = 9;
+
+    io.println(o.inner.v);
+    io.println(o.tag);
+
+    o.inner.v = o.inner.v * 2;
+    io.println(o.inner.v);
+    io.println(o.inner.v + o.tag);
+}

@@ -1,0 +1,23 @@
+#use std.io
+
+// EXPECT: error[E0117]: duplicate struct or field name
+//
+// Two fields with the same name in one struct body. E0117 is already
+// registered for exactly this ("duplicate struct or field name"); only the
+// duplicate-*struct* branch has an emitter today, so this file is EXPECTED TO
+// FAIL on stage3-wip/fb01e03 (`astra check` exits 0 and accepts it). See
+// docs/FIX_STRUCT_NAMES.md and docs/STRUCT_TESTS.md - this fixture goes green
+// when field-name validation lands.
+
+struct Vec {
+    Int x;
+    Int y;
+    Int x;
+}
+
+process main() -> Void {
+    Vec v;
+    v.x = 1;
+    v.y = 2;
+    io.println(v.x + v.y);
+}

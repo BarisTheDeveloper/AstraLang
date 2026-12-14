@@ -392,6 +392,42 @@ cg_addr:
         ret
 
 ; ---------------------------------------------------------------------------
+; emit_agg_copy(rcx = destination node, rdx = source node)
+;   Copies the whole struct by value. Both sides must be addressable; the
+;   value convention for aggregates is "address in rax", never a pointer copy.
+; ---------------------------------------------------------------------------
+emit_agg_copy:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        mov     rcx, [rbp-8]
+        call    cg_addr                      ; rax = destination address
+        lea     rcx, [rel t_mov_rdi]
+        call    E
+        mov     rcx, [rbp-16]
+        call    cg_addr                      ; rax = source address
+        lea     rcx, [rel t_mov_rsi]
+        call    E
+        mov     rcx, [rbp-8]
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_size
+        test    eax, eax
+        jle     .done                        ; never rep movsb with size <= 0
+        mov     [rbp-24], eax                ; E clobbers rax; keep the size
+        lea     rcx, [rel t_mov_ecx]
+        call    E
+        mov     ecx, [rbp-24]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_rep]
+        call    E
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; store_to(rcx = node) -- store rax (or xmm0 for Float) into a variable node
 ; ---------------------------------------------------------------------------
 store_to:
@@ -1002,6 +1038,17 @@ cg_expr:
         call    E
         jmp     .as_store
 .as_plain:
+        ; struct-to-struct assignment copies the value
+        mov     rax, [r12+NA_A]
+        mov     ecx, [rax+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .as_scalar
+        mov     rcx, [r12+NA_A]
+        mov     rdx, [r12+NA_B]
+        call    emit_agg_copy
+        jmp     .done
+.as_scalar:
         mov     rcx, [r12+NA_B]
         call    cg_expr
         ; Int -> Float widening
@@ -1286,6 +1333,10 @@ t_ld_f_ptr:  db "    movsd xmm0, [rax]", 10, 0
 t_lea_local: db "    lea rax, [rbp-", 0
 t_lea_global: db "    lea rax, [rel astra_g_", 0
 t_add_rax:   db "    add rax, ", 0
+t_mov_rdi:   db "    mov rdi, rax", 10, 0
+t_mov_rsi:   db "    mov rsi, rax", 10, 0
+t_mov_ecx:   db "    mov ecx, ", 0
+t_rep:       db "    rep movsb", 10, 0
 t_mov_rcx_rax: db "    mov rcx, rax", 10, 0
 t_movq_rcx:  db "    movq rcx, xmm0", 10, 0
 t_st_rax_ptr: db "    mov [rax], rcx", 10, 0
@@ -1681,6 +1732,17 @@ cg_stmt:
         mov     rcx, [r12+NA_C]
         test    rcx, rcx
         jz      .vd_zero
+        ; a struct initialiser copies the value, it does not alias the address
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .vd_expr
+        mov     rcx, r12
+        mov     rdx, [r12+NA_C]
+        call    emit_agg_copy
+        jmp     .done
+.vd_expr:
+        mov     rcx, [r12+NA_C]
         call    cg_expr
         mov     r12, [rbp-32]
         mov     rax, [r12+NA_TTYPE]
