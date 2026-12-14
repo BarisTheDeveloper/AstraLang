@@ -556,7 +556,9 @@ sema_run:
         test    rcx, rcx
         jz      .p1_param_done
         inc     dword [sm_paramcount]
-        cmp     r13d, 8
+        ; F_PTYPES is four slots (32 bytes) followed by F_FLAGS at +48; record
+        ; only what fits. sm_paramcount carries the true count for E0200.
+        cmp     r13d, 4
         jae     .p1_param_skip
         mov     eax, [rcx+NA_TTYPE]
         mov     [rdx+F_PTYPES+r13*4], eax
@@ -1863,6 +1865,11 @@ check_expr:
         mov     [rbp-40], eax
         mov     rdx, [r12+NA_E]
         cmp     r13d, [rdx+F_NPARAM]
+        jae     .argc_next
+        ; F_PTYPES only holds the four parameters the backend supports; a
+        ; declaration with more was already rejected with E0200, so never read
+        ; past the recorded slots (that read used to land in the next record).
+        cmp     r13d, 4
         jae     .argc_next
         mov     ecx, [rdx+F_PTYPES+r13*4]
         mov     edx, [rbp-40]

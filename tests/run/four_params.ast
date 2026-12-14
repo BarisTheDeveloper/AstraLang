@@ -1,0 +1,11 @@
+#use std.io
+
+// Boundary: exactly four parameters is the maximum the backend supports.
+process four(Int a, Int b, Int c, Int d) -> Int {
+    return a * 1000 + b * 100 + c * 10 + d;
+}
+
+process main() -> Void {
+    io.println(four(1, 2, 3, 4));
+    io.println(four(4, 3, 2, 1));
+}
