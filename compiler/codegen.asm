@@ -383,8 +383,7 @@ cg_addr:
         mov     rax, [rbp-16]
         mov     ecx, [rax+NA_SLOT]
         call    EI
-        lea     rcx, [rel t_ld_end]
-        call    E
+        call    EN                          ; end of the "add rax, N" line
 .mem_done:
         mov     rax, [rbp-16]
 .done:

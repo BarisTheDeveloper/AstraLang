@@ -456,8 +456,10 @@ parse_type_at:
         jmp     .suffix
 .named:
         mov     rcx, [rbp-8]
-        mov     rdx, [rcx+TK_PTR]
-        mov     ecx, [rcx+TK_LEN]
+        mov     r8d, [rcx+TK_LEN]            ; name length
+        mov     rdx, [rcx+TK_PTR]            ; name text
+        mov     rcx, rdx
+        mov     edx, r8d
         call    ps_name_id                   ; eax = name id
         mov     ecx, eax
         call    ty_named

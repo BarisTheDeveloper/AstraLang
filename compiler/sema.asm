@@ -730,7 +730,7 @@ sm_collect_structs:
         mov     eax, [r12+NA_LEN]
         mov     [rbp-40], rax
         mov     rcx, [r12+NA_B]
-        mov     rdx, [r12+NA_LEN]
+        mov     edx, [r12+NA_LEN]
         call    sm_find_struct
         cmp     rax, -1
         jne     .dup
@@ -978,6 +978,7 @@ sm_field_lookup:
         sub     rsp, 64
         mov     [rbp-8], rbx
         mov     [rbp-16], r12
+        mov     [rbp-48], r13
         mov     [rbp-24], rdx
         mov     [rbp-32], r8
         mov     ecx, ecx
@@ -1012,6 +1013,7 @@ sm_field_lookup:
 .out:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
+        mov     r13, [rbp-48]
         leave
         ret
 

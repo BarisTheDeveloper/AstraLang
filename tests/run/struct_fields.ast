@@ -1,0 +1,29 @@
+#use std.io
+
+// Struct declaration, field write, field read, and layout: fields are laid out
+// in declaration order at 8-byte alignment.
+struct Point {
+    Int x;
+    Int y;
+}
+
+struct Triple {
+    Int a;
+    Int b;
+    Int c;
+}
+
+process main() -> Void {
+    Point p;
+    p.x = 3;
+    p.y = 4;
+    io.println(p.x);
+    io.println(p.y);
+    io.println(p.x + p.y);
+
+    Triple t;
+    t.a = 10;
+    t.b = 20;
+    t.c = 30;
+    io.println(t.a * 100 + t.b * 10 + t.c);
+}

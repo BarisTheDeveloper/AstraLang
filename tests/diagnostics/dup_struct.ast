@@ -1,0 +1,11 @@
+struct A {
+    Int x;
+}
+
+struct A {
+    Int y;
+}
+
+process main() -> Void {
+    io.println(1);
+}

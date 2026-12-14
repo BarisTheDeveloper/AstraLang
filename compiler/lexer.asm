@@ -547,6 +547,7 @@ lex_all:
         mov     r8d, [lx_tstart_col]
         mov     r9d, 1
         call    diag_error_at
+        inc     qword [lx_errs]
         jmp     .done
 
 ; ---- char ----------------------------------------------------------------
@@ -597,6 +598,7 @@ lex_all:
         mov     r8d, [lx_tstart_col]
         mov     r9d, 1
         call    diag_error_at
+        inc     qword [lx_errs]
         jmp     .done
 
 ; ---- '#' -----------------------------------------------------------------
@@ -881,6 +883,7 @@ lex_all:
         mov     r8d, [lx_tstart_col]
         mov     r9d, 1
         call    diag_error_at
+        inc     qword [lx_errs]
         inc     qword [lx_pos]
         inc     dword [lx_col]
         jmp     .main
@@ -983,6 +986,7 @@ lex_skip:
         mov     r8d, 1
         mov     r9d, 1
         call    diag_error_at
+        inc     qword [lx_errs]
 .done:
         leave
         ret
