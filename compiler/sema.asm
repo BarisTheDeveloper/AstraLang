@@ -212,8 +212,11 @@ sm_slot_bytes:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 32
+        ; SIGNED compare: an unresolved size is -1, and unsigned 'jae' would
+        ; treat it as 0xFFFFFFFF, round it to zero bytes and hand out a
+        ; [rbp-0] slot that overwrites the saved frame pointer.
         cmp     eax, 8
-        jae     .have
+        jge     .have
         mov     eax, 8
 .have:
         add     eax, 7
@@ -861,16 +864,16 @@ sm_resolve_structs:
         mov     ecx, [rbp-48]
         call    ty_sid
         cmp     eax, 64
-        jae     .defer
+        jae     .defer_field
         mov     rdx, [sm_n2s]
         mov     rax, [rdx+rax*8]
         cmp     rax, -1
-        je      .defer                     ; unknown type name
+        je      .defer_field                     ; unknown type name
         mov     [rbp-52], eax              ; struct id
         mov     ecx, eax
         call    sm_struct_at
         cmp     qword [rax+16], -1
-        je      .defer                     ; nested struct not sized yet
+        je      .defer_field                     ; nested struct not sized yet
         mov     rcx, [rax+16]
         jmp     .f_add
 .f_concrete:
@@ -902,6 +905,10 @@ sm_resolve_structs:
 .st_done:
         cmp     dword [rbp-36], 0
         jne     .round
+        jmp     .rounds_done                ; no progress: stop retrying
+.defer_field:
+        ; this struct needs another round; keep sizing the others
+        jmp     .st_next
 .defer:
 .rounds_done:
 

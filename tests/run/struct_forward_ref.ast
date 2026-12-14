@@ -1,0 +1,18 @@
+struct Outer {
+    Inner inner;
+    Int a;
+}
+
+struct Inner {
+    Int x;
+    Int y;
+}
+
+process main() -> Void {
+    Outer o;
+    o.a = 5;
+    o.inner.x = 7;
+    o.inner.y = 8;
+    io.println(o.a);
+    io.println(o.inner.x);
+}
