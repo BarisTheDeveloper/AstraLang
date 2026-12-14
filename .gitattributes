@@ -1,0 +1,9 @@
+* text=auto
+*.expected -text
+*.expected_stderr -text
+*.expected_err -text
+*.expected_warn -text
+*.exit -text
+*.ast -text
+*.asm text
+*.inc text
