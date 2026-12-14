@@ -228,6 +228,7 @@
 %define E_PTRTYPE       115  ; E0115 (pointer type mismatch)
 %define E_NODEREF       116  ; E0116 (dereference of a non-pointer)
 %define E_REDEF_STRUCT  117  ; E0117 (duplicate struct/field)
+%define E_RECURSIVE     118  ; E0118 (recursive struct type)
 %define E_UNUSED        901  ; W0001
 
 ; ------------------------------------------------------------ globals -----

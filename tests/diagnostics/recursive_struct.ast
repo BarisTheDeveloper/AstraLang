@@ -1,0 +1,8 @@
+struct N {
+    Int v;
+    N next;
+}
+
+process main() -> Void {
+    io.println(1);
+}

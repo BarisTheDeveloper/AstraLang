@@ -1,0 +1,15 @@
+struct P {
+    Int x;
+    Int y;
+}
+
+global P p;
+global Int counter = 5;
+
+process main() -> Void {
+    p.x = 7;
+    p.y = 9;
+    io.println(p.x);
+    io.println(p.y);
+    io.println(counter);
+}

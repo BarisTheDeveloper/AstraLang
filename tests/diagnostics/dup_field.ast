@@ -1,0 +1,9 @@
+struct P {
+    Int x;
+    Int y;
+    Int x;
+}
+
+process main() -> Void {
+    io.println(1);
+}

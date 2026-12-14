@@ -89,6 +89,8 @@ tn_unknown: db "unknown", 0
 
 tx_expected:    db " expected ", 0
 tx_found:       db ", found ", 0
+tx_unknown_pre: db "unknown type name '", 0
+tx_quote:       db "'", 0
 
 t_undef: db "not found in this scope", 0
 t_unused:       db "prefix the name with '_' if it is intentional", 0
@@ -104,6 +106,8 @@ t_nomain:       db "every program needs 'process main()'", 0
 t_break_out:    db "move it inside a while or for loop", 0
 t_frame:        db "this function needs more than 3904 bytes of locals", 0
 t_dup_struct:   db "a struct with this name already exists", 0
+t_dup_field:    db "a field with this name already exists", 0
+t_rec_struct:   db "this struct would contain itself", 0
 t_unknown_type: db "unknown type name", 0
 t_no_field:     db "this struct has no such field", 0
 t_not_struct:   db "field access needs a struct value", 0
@@ -511,6 +515,9 @@ sema_run:
         mov     rcx, [rcx+NA_A]
         call    sm_collect_structs
         call    sm_resolve_structs
+        mov     rcx, [rbp-32]
+        mov     rcx, [rcx+NA_A]
+        call    sm_check_structs
 
         mov     r12, [rbp-32]
         mov     r12, [r12+NA_A]
@@ -756,6 +763,22 @@ sm_collect_structs:
 .fld:
         test    rbx, rbx
         jz      .fld_done
+        ; --- duplicate field name? Look among the fields already accepted for
+        ; this struct (id = sm_nstruct, incremented only at .fld_done; +28 is
+        ; the count of stored fields, so the lookup sees exactly those).
+        mov     ecx, [sm_nstruct]
+        mov     rdx, [rbx+NA_B]
+        mov     r8d, [rbx+NA_LEN]
+        call    sm_field_lookup
+        test    rax, rax
+        jz      .fld_store
+        lea     rcx, [rel t_dup_field]
+        call    tail_str
+        mov     rcx, rbx                  ; caret on the duplicate field name
+        mov     edx, E_REDEF_STRUCT
+        call    err_node
+        jmp     .fld_next                 ; skip the store: keep count/offsets clean
+.fld_store:
         mov     eax, [sm_nfield]
         cmp     eax, MAX_FIELDS
         jae     .fld_done
@@ -771,6 +794,7 @@ sm_collect_structs:
         mov     qword [rax+24], 0
         inc     qword [sm_nfield]
         inc     dword [r13+28]
+.fld_next:
         mov     rbx, [rbx+NA_NEXT]
         jmp     .fld
 .fld_done:
@@ -782,7 +806,6 @@ sm_collect_structs:
         mov     rcx, r12
         mov     edx, E_REDEF_STRUCT
         call    err_node
-        mov     rdi, [rbp-40]
 .next:
         mov     r12, [r12+NA_NEXT]
         jmp     .loop
@@ -831,7 +854,7 @@ sm_resolve_structs:
         mov     dword [rbp-32], 0
 .round:
         inc     dword [rbp-32]
-        cmp     dword [rbp-32], 8
+        cmp     dword [rbp-32], MAX_STRUCT+1
         ja      .rounds_done
         mov     dword [rbp-36], 0          ; progress flag
         xor     ebx, ebx
@@ -1021,6 +1044,277 @@ sm_field_lookup:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         mov     r13, [rbp-48]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; err_struct_name(rcx = N_STRUCT node, edx = code)
+;   N_STRUCT's own NA_LINE/NA_COL snapshot the token after '}', but the name
+;   token is still in NA_A/TK_*: report on the struct name itself.
+; ---------------------------------------------------------------------------
+err_struct_name:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-16], edx
+        mov     rax, [rcx+NA_A]
+        test    rax, rax
+        jz      .fallback
+        mov     r10d, [rax+TK_LINE]
+        mov     r11d, [rax+TK_COL]
+        mov     eax, [rax+TK_SLEN]
+        test    eax, eax
+        jnz     .span
+        mov     eax, 1
+.span:
+        mov     [rbp-24], eax
+        mov     ecx, [rbp-16]
+        mov     edx, r10d
+        mov     r8d, r11d
+        mov     r9d, [rbp-24]
+        call    diag_error
+        inc     qword [sm_errs]
+        leave
+        ret
+.fallback:
+        mov     rcx, [rbp-8]
+        mov     edx, [rbp-16]
+        leave
+        jmp     err_node
+
+; ---------------------------------------------------------------------------
+; sm_check_structs(rcx = first declaration)
+;   Post-resolution struct validation, run right after sm_resolve_structs:
+;     - a field type that is still TY_NAMED after the rewrite names nothing
+;       known -> E0111 at the field node;
+;     - a struct that can reach itself through inline fields is recursive
+;       -> E0118 at the struct name.
+;   AST-based on purpose: the caret needs NA_LINE/NA_COL/NA_SPAN and the
+;   struct/field tables only store name/type/offset.
+; ---------------------------------------------------------------------------
+sm_check_structs:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     r12, rcx
+.loop:
+        test    r12, r12
+        jz      .done
+        cmp     dword [r12+NA_KIND], N_STRUCT
+        jne     .next
+        mov     rcx, [r12+NA_B]
+        mov     edx, [r12+NA_LEN]
+        call    sm_find_struct
+        cmp     rax, -1
+        je      .next
+        mov     [rbp-48], rax             ; struct id
+        ; --- unknown field types: walk the AST field nodes for their spans
+        mov     rbx, [r12+NA_C]
+.uf:
+        test    rbx, rbx
+        jz      .uf_done
+        mov     ecx, [rbx+NA_TTYPE]
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jz      .uf_next
+        mov     ecx, [rbx+NA_TTYPE]
+        call    tail_unknown_type
+        mov     rcx, rbx                  ; caret on the field name
+        mov     edx, E_TYPE_NAME
+        call    err_node
+.uf_next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .uf
+.uf_done:
+        ; --- recursion: walk the inline type graph for a path back to this
+        ; struct. Not gated on size == -1: an array of the enclosing type can
+        ; be sized from a stale element size, but it still contains itself.
+        mov     ecx, [rbp-48]
+        call    sm_struct_at
+        mov     r13, rax
+        mov     eax, [r13+24]
+        mov     [rbp-52], eax             ; field cursor
+        mov     eax, [r13+28]
+        mov     [rbp-56], eax             ; fields left
+.rc:
+        cmp     dword [rbp-56], 0
+        jle     .next
+        mov     ecx, [rbp-52]
+        call    sm_field_at
+        mov     ecx, [rax+16]
+        mov     edx, [rbp-48]
+        xor     r8d, r8d
+        call    sm_ty_reaches
+        test    eax, eax
+        jnz     .recursive
+        inc     dword [rbp-52]
+        dec     dword [rbp-56]
+        jmp     .rc
+.recursive:
+        lea     rcx, [rel t_rec_struct]
+        call    tail_str
+        mov     rcx, r12                  ; caret on the struct name
+        mov     edx, E_RECURSIVE
+        call    err_struct_name
+.next:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .loop
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ty_has_unknown(ecx = type index, r8d = depth) -> eax = 1 when an unresolved
+;   TY_NAMED entry survives anywhere in the type. Arrays store their element
+;   inline, so look through them; PTR is not followed (its target is a
+;   separate object). TY_NAMED only survives sm_resolve_structs when the name
+;   maps to no struct, so it is a precise signal.
+; ---------------------------------------------------------------------------
+ty_has_unknown:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+        mov     [rbp-12], r8d
+        cmp     r8d, 64
+        jae     .no
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        je      .yes
+        cmp     eax, TY_ARRAY
+        jne     .no
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     ecx, eax
+        mov     r8d, [rbp-12]
+        inc     r8d
+        call    ty_has_unknown
+        jmp     .out
+.yes:
+        mov     eax, 1
+        jmp     .out
+.no:
+        xor     eax, eax
+.out:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_ty_reaches(ecx = type index, edx = target struct id, r8d = depth) -> eax
+;   1 when a struct stored inline (directly or through inline arrays) reaches
+;   `target`, i.e. the target would contain itself. TY_PTR stops the walk:
+;   a pointer to a struct inside that struct is legal. The depth bound keeps
+;   termination independent of the field graph.
+; ---------------------------------------------------------------------------
+sm_ty_reaches:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], ecx             ; type index (dword!)
+        mov     [rbp-36], edx             ; target struct id
+        mov     [rbp-40], r8d             ; depth
+        cmp     r8d, 256
+        ja      .no
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        je      .array
+        cmp     eax, TY_STRUCT
+        jne     .no                       ; primitives and TY_PTR stop here
+        mov     ecx, [rbp-32]
+        call    ty_sid
+        mov     r13d, eax
+        cmp     eax, [rbp-36]
+        je      .yes
+        mov     ecx, r13d
+        call    sm_struct_at
+        mov     r12, rax
+        mov     eax, [r12+28]
+        mov     [rbp-48], eax             ; fields left
+        mov     eax, [r12+24]
+        mov     [rbp-52], eax             ; field cursor
+.fl:
+        cmp     dword [rbp-48], 0
+        jle     .no
+        mov     ecx, [rbp-52]
+        call    sm_field_at
+        mov     ecx, [rax+16]
+        mov     edx, [rbp-36]
+        mov     r8d, [rbp-40]
+        inc     r8d
+        call    sm_ty_reaches
+        test    eax, eax
+        jnz     .yes
+        inc     dword [rbp-52]
+        dec     dword [rbp-48]
+        jmp     .fl
+.array:
+        mov     ecx, [rbp-32]
+        call    ty_elem
+        mov     ecx, eax
+        mov     edx, [rbp-36]
+        mov     r8d, [rbp-40]
+        inc     r8d
+        call    sm_ty_reaches
+        jmp     .out
+.yes:
+        mov     eax, 1
+        jmp     .out
+.no:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; tail_unknown_type(ecx = type index) -> dg_tail "unknown type name 'X'"
+; ---------------------------------------------------------------------------
+tail_unknown_type:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        ; an array of an unknown name: descend to the element
+.descend:
+        mov     ecx, [rbp-8]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .named
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     [rbp-8], eax
+        jmp     .descend
+.named:
+        call    b2_reset
+        lea     rcx, [rel tx_unknown_pre]
+        call    b2_cstr
+        mov     ecx, [rbp-8]
+        call    ty_sid
+        shl     rax, 4
+        lea     rdx, [rel ps_names]
+        add     rdx, rax
+        mov     [rbp-16], rdx
+        mov     rcx, [rdx]
+        mov     rdx, [rdx+8]
+        call    b2_puts
+        lea     rcx, [rel tx_quote]
+        call    b2_cstr
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    diag_set_tail
         leave
         ret
 

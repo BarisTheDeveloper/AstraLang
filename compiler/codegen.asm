@@ -171,6 +171,8 @@ t_mainw1:   db 10, "astra_main:", 10, "    sub rsp, 40", 10, "    call astra_fn_
 t_mainw2:   db "    add rsp, 40", 10, "    ret", 10, 0
 
 t_dq:       db "    dq ", 0
+t_times:    db "    times ", 0
+t_times_tail: db " db 0", 0
 t_db:       db "    db ", 0
 t_comma:    db ",", 0
 
@@ -365,7 +367,7 @@ cg_addr:
         mov     rcx, [rax+NA_B]
         mov     edx, [rax+NA_LEN]
         call    b2_puts
-        lea     rcx, [rel t_closeb]
+        lea     rcx, [rel t_leag_end]
         call    E
         mov     rax, [rbp-16]
         jmp     .done
@@ -1332,6 +1334,7 @@ t_ld_rax_ptr: db "    mov rax, [rax]", 10, 0
 t_ld_f_ptr:  db "    movsd xmm0, [rax]", 10, 0
 t_lea_local: db "    lea rax, [rbp-", 0
 t_lea_global: db "    lea rax, [rel astra_g_", 0
+t_leag_end: db "]", 10, 0
 t_add_rax:   db "    add rax, ", 0
 t_mov_rdi:   db "    mov rdi, rax", 10, 0
 t_mov_rsi:   db "    mov rsi, rax", 10, 0
@@ -2190,7 +2193,14 @@ emit_globals:
         lea     rcx, [rel colonstr]
         call    F_STR
         call    F_NL
-        ; value
+        ; value -- a scalar keeps its dq so an initialiser survives; an
+        ; aggregate reserves its real byte size, otherwise field 2+ of a
+        ; multi-word struct would overwrite the next .data object.
+        mov     eax, [r12+NA_TTYPE]
+        mov     ecx, eax
+        call    ty_size
+        cmp     eax, 8
+        jg      .gsized
         lea     rcx, [rel t_dq]
         call    F_STR
         mov     rcx, [r12+NA_C]
@@ -2213,6 +2223,15 @@ emit_globals:
 .gzero:
         xor     ecx, ecx
         call    F_INT
+        jmp     .gend
+.gsized:
+        mov     [rbp-40], eax
+        lea     rcx, [rel t_times]
+        call    F_STR
+        mov     ecx, [rbp-40]
+        call    F_INT
+        lea     rcx, [rel t_times_tail]
+        call    F_STR
 .gend:
         call    F_NL
 .gnext:
