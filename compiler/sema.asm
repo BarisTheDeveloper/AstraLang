@@ -65,6 +65,12 @@ sm_globals: dq 0
 sm_nglobal: dq 0
 sm_loopdepth: dd 0
 sm_maxlocal: dq 0
+sm_structs:  dq 0
+sm_nstruct:  dq 0
+sm_fields:   dq 0
+sm_nfield:   dq 0
+sm_n2s:      dq 0
+sm_nnameid:  dq 0
 
 section .bss
 sm_locals:  resb 64*512
@@ -95,6 +101,14 @@ t_ret: db "returned value does not match the declared return type", 0
 t_cond:         db "conditions must be Bool", 0
 t_nomain:       db "every program needs 'process main()'", 0
 t_break_out:    db "move it inside a while or for loop", 0
+t_frame:        db "this function needs more than 3904 bytes of locals", 0
+t_dup_struct:   db "a struct with this name already exists", 0
+t_unknown_type: db "unknown type name", 0
+t_no_field:     db "this struct has no such field", 0
+t_not_struct:   db "field access needs a struct value", 0
+
+extern ps_names
+extern ps_nnames
 
 section .text
 
@@ -186,6 +200,29 @@ slen:
         inc     rax
         jmp     .l
 .d:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_slot_bytes(eax = size) -> eax = base offset of the reserved object
+;   Offsets count down from rbp; the object lives at [rbp-offset].
+;   Every object is 8-byte aligned. At least 8 bytes are always reserved.
+; ---------------------------------------------------------------------------
+sm_slot_bytes:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 32
+        cmp     eax, 8
+        jae     .have
+        mov     eax, 8
+.have:
+        add     eax, 7
+        and     eax, -8
+        mov     [rbp-8], eax
+        mov     ecx, [sm_nslot]
+        add     ecx, eax
+        mov     [sm_nslot], ecx
+        mov     eax, [sm_nslot]
+        leave
         ret
 
 ; ---------------------------------------------------------------------------
@@ -455,6 +492,22 @@ sema_run:
         call    arena_alloc
         mov     [sm_globals], rax
 
+        mov     rcx, FN_SIZE*256
+        call    arena_alloc
+        mov     [sm_structs], rax
+        mov     rcx, 256*32
+        call    arena_alloc
+        mov     [sm_fields], rax
+        mov     rcx, 64*8
+        call    arena_alloc
+        mov     [sm_n2s], rax
+        mov     qword [sm_nstruct], 0
+        mov     qword [sm_nfield], 0
+        mov     rcx, [rbp-32]
+        mov     rcx, [rcx+NA_A]
+        call    sm_collect_structs
+        call    sm_resolve_structs
+
         mov     r12, [rbp-32]
         mov     r12, [r12+NA_A]
 .pass1:
@@ -584,6 +637,375 @@ sema_run:
         leave
         ret
 
+; ===========================================================================
+; struct table
+;   struct entry (32 bytes): +0 name ptr, +8 name len, +16 size (-1 = unknown),
+;                            +24 first field index (i32) / +28 field count (i32)
+;   field  entry (32 bytes): +0 name ptr, +8 name len, +16 type idx, +24 offset
+; ===========================================================================
+%define ST_SIZE     32
+%define FLD_SIZE    32
+%define MAX_STRUCT  64
+%define MAX_FIELDS  256
+
+sm_struct_at:
+        ; ecx = struct id -> rax = entry
+        mov     eax, ecx
+        shl     rax, 5
+        add     rax, [sm_structs]
+        ret
+
+sm_field_at:
+        ; ecx = field index -> rax = entry
+        mov     eax, ecx
+        shl     rax, 5
+        add     rax, [sm_fields]
+        ret
+
+sm_find_struct:
+        ; rcx = name ptr, rdx = len -> rax = struct id or -1
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        mov     [rbp-32], rdx
+        xor     ebx, ebx
+.loop:
+        cmp     rbx, [sm_nstruct]
+        jae     .none
+        mov     ecx, ebx
+        call    sm_struct_at
+        mov     r12, rax
+        mov     rax, [r12+8]
+        cmp     rax, [rbp-32]
+        jne     .next
+        mov     rcx, [r12]
+        mov     rdx, [rbp-24]
+        mov     r8, [rbp-32]
+        call    mem_eq
+        test    eax, eax
+        jz      .next
+        mov     rax, rbx
+        jmp     .out
+.next:
+        inc     ebx
+        jmp     .loop
+.none:
+        mov     rax, -1
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_collect_structs(rcx = first declaration)
+;   Registers every N_STRUCT: name, fields (type index, no offsets yet).
+; ---------------------------------------------------------------------------
+sm_collect_structs:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     r12, rcx
+.loop:
+        test    r12, r12
+        jz      .done
+        cmp     dword [r12+NA_KIND], N_STRUCT
+        jne     .next
+        mov     rax, [r12+NA_B]
+        mov     [rbp-32], rax
+        mov     eax, [r12+NA_LEN]
+        mov     [rbp-40], rax
+        mov     rcx, [r12+NA_B]
+        mov     rdx, [r12+NA_LEN]
+        call    sm_find_struct
+        cmp     rax, -1
+        jne     .dup
+        mov     rax, [sm_nstruct]
+        cmp     rax, MAX_STRUCT
+        jae     .done
+        mov     ecx, eax
+        call    sm_struct_at
+        mov     r13, rax
+        mov     rax, [rbp-32]
+        mov     [r13], rax
+        mov     rax, [rbp-40]
+        mov     [r13+8], rax
+        mov     qword [r13+16], -1        ; size unknown
+        mov     eax, [sm_nfield]
+        mov     [r13+24], eax
+        mov     dword [r13+28], 0
+        ; copy fields
+        mov     rbx, [r12+NA_C]
+.fld:
+        test    rbx, rbx
+        jz      .fld_done
+        mov     eax, [sm_nfield]
+        cmp     eax, MAX_FIELDS
+        jae     .fld_done
+        mov     ecx, eax
+        call    sm_field_at
+        mov     [rbp-48], rax
+        mov     rcx, [rbx+NA_B]
+        mov     [rax], rcx
+        mov     ecx, [rbx+NA_LEN]
+        mov     [rax+8], rcx
+        mov     ecx, [rbx+NA_TTYPE]
+        mov     [rax+16], ecx
+        mov     qword [rax+24], 0
+        inc     qword [sm_nfield]
+        inc     dword [r13+28]
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .fld
+.fld_done:
+        inc     qword [sm_nstruct]
+        jmp     .next
+.dup:
+        lea     rcx, [rel t_dup_struct]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_REDEF_STRUCT
+        call    err_node
+.next:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .loop
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_resolve_structs()
+;   1. map parser name ids -> struct ids
+;   2. fixed point over struct sizes (nested structs may be declared later)
+;   3. rewrite TY_NAMED entries into TY_STRUCT, recompute array sizes
+;   4. assign field offsets
+; ---------------------------------------------------------------------------
+sm_resolve_structs:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+
+        ; --- 1. name id -> struct id
+        xor     ebx, ebx
+.map:
+        cmp     ebx, [ps_nnames]
+        jae     .map_done
+        mov     eax, ebx
+        shl     rax, 4
+        lea     rcx, [rel ps_names]
+        mov     rcx, [rcx+rax]
+        lea     rdx, [rel ps_names]
+        mov     rdx, [rdx+rax+8]
+        call    sm_find_struct
+        mov     ecx, ebx
+        mov     rdx, [sm_n2s]
+        mov     [rdx+rcx*8], rax
+        inc     ebx
+        jmp     .map
+.map_done:
+
+        ; --- 2/3. fixed point, at most 8 rounds
+        mov     dword [rbp-32], 0
+.round:
+        inc     dword [rbp-32]
+        cmp     dword [rbp-32], 8
+        ja      .rounds_done
+        mov     dword [rbp-36], 0          ; progress flag
+        xor     ebx, ebx
+.st_loop:
+        cmp     rbx, [sm_nstruct]
+        jae     .st_done
+        mov     ecx, ebx
+        call    sm_struct_at
+        mov     r12, rax
+        cmp     qword [r12+16], -1
+        jne     .st_next                   ; already sized
+        ; all fields known?
+        mov     eax, [r12+24]
+        mov     [rbp-40], eax              ; field cursor
+        mov     eax, [r12+28]
+        mov     [rbp-44], eax              ; fields left
+        xor     r13, r13                   ; byte size
+.f_loop:
+        cmp     dword [rbp-44], 0
+        jle     .f_all_known
+        mov     ecx, [rbp-40]
+        call    sm_field_at
+        mov     rax, [rax+16]              ; field type index
+        mov     [rbp-48], eax
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        jne     .f_concrete
+        ; named field: resolve through the name map
+        mov     ecx, [rbp-48]
+        call    ty_sid
+        cmp     eax, 64
+        jae     .defer
+        mov     rdx, [sm_n2s]
+        mov     rax, [rdx+rax*8]
+        cmp     rax, -1
+        je      .defer                     ; unknown type name
+        mov     [rbp-52], eax              ; struct id
+        mov     ecx, eax
+        call    sm_struct_at
+        cmp     qword [rax+16], -1
+        je      .defer                     ; nested struct not sized yet
+        mov     rcx, [rax+16]
+        jmp     .f_add
+.f_concrete:
+        mov     ecx, [rbp-48]
+        call    ty_size
+        mov     rcx, rax
+.f_add:
+        add     r13, 7
+        and     r13, -8
+        mov     rax, rcx
+        add     rax, 7
+        and     rax, -8
+        add     r13, rax
+        inc     dword [rbp-40]
+        dec     dword [rbp-44]
+        jmp     .f_loop
+.f_all_known:
+        add     r13, 7
+        and     r13, -8
+        test    r13, r13
+        jnz     .store_size
+        mov     r13, 8
+.store_size:
+        mov     [r12+16], r13
+        mov     dword [rbp-36], 1
+.st_next:
+        inc     ebx
+        jmp     .st_loop
+.st_done:
+        cmp     dword [rbp-36], 0
+        jne     .round
+.defer:
+.rounds_done:
+
+        ; --- 4. rewrite named types, then recompute array sizes
+        xor     ebx, ebx
+.fix:
+        cmp     ebx, [ps_nnames]
+        jae     .fix_done
+        mov     ecx, ebx
+        mov     rdx, [sm_n2s]
+        mov     rax, [rdx+rcx*8]
+        cmp     rax, -1
+        je      .fix_next
+        mov     [rbp-56], eax
+        mov     ecx, eax
+        call    sm_struct_at
+        mov     rdx, [rax+16]
+        mov     ecx, ebx
+        mov     r8, rdx
+        mov     edx, [rbp-56]
+        call    ty_fixup_named
+.fix_next:
+        inc     ebx
+        jmp     .fix
+.fix_done:
+        call    ty_recount_arrays
+
+        ; --- 5. field offsets
+        xor     ebx, ebx
+.off_loop:
+        cmp     rbx, [sm_nstruct]
+        jae     .off_done
+        mov     ecx, ebx
+        call    sm_struct_at
+        mov     r12, rax
+        xor     r13, r13
+        mov     eax, [r12+24]
+        mov     [rbp-40], eax
+        mov     eax, [r12+28]
+        mov     [rbp-44], eax
+.of_field:
+        cmp     dword [rbp-44], 0
+        jle     .off_next
+        mov     ecx, [rbp-40]
+        call    sm_field_at
+        mov     [rbp-64], rax
+        add     r13, 7
+        and     r13, -8
+        mov     [rax+24], r13
+        mov     ecx, [rax+16]
+        call    ty_size
+        add     rax, 7
+        and     rax, -8
+        add     r13, rax
+        inc     dword [rbp-40]
+        dec     dword [rbp-44]
+        jmp     .of_field
+.off_next:
+        inc     ebx
+        jmp     .off_loop
+.off_done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_field_lookup(ecx = struct id, rdx = name, r8 = len) -> rax = field entry
+; ---------------------------------------------------------------------------
+sm_field_lookup:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rdx
+        mov     [rbp-32], r8
+        mov     ecx, ecx
+        call    sm_struct_at
+        mov     r12, rax
+        mov     ebx, [r12+24]
+        mov     eax, [r12+28]
+        mov     [rbp-40], eax
+.loop:
+        cmp     dword [rbp-40], 0
+        jle     .none
+        mov     ecx, ebx
+        call    sm_field_at
+        mov     r13, rax
+        mov     rax, [r13+8]
+        cmp     rax, [rbp-32]
+        jne     .next
+        mov     rcx, [r13]
+        mov     rdx, [rbp-24]
+        mov     r8, [rbp-32]
+        call    mem_eq
+        test    eax, eax
+        jz      .next
+        mov     rax, r13
+        jmp     .out
+.next:
+        inc     ebx
+        dec     dword [rbp-40]
+        jmp     .loop
+.none:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
 ; ---------------------------------------------------------------------------
 ; check_fn(rcx = fn node)
 ; ---------------------------------------------------------------------------
@@ -616,11 +1038,25 @@ check_fn:
         mov     [rdi+L_NAME], rcx
         mov     [rdi+L_NLEN], rdx
         mov     eax, [r12+NA_TTYPE]
+        mov     ecx, eax
+        mov     eax, [r12+NA_TTYPE]
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        jne     .type_ok
+        lea     rcx, [rel t_unknown_type]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_TYPE_NAME
+        call    err_node
+.type_ok:
+        mov     eax, [r12+NA_TTYPE]
         mov     [rdi+L_TYPE], eax
-        mov     eax, [sm_nslot]
+        mov     ecx, eax
+        call    ty_size
+        call    sm_slot_bytes
         mov     [rdi+L_SLOT], eax
         mov     [r12+NA_SLOT], eax
-        inc     dword [sm_nslot]
         mov     eax, [r12+NA_FLAGS]
         mov     [rdi+L_FLAGS], eax
         mov     [rdi+L_NODE], r12
@@ -954,16 +1390,36 @@ check_vardecl:
         mov     [rdi+L_NAME], rax
         mov     [rdi+L_NLEN], rdx
         mov     eax, [r12+NA_TTYPE]
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        jne     .type_ok
+        lea     rcx, [rel t_unknown_type]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_TYPE_NAME
+        call    err_node
+.type_ok:
+        mov     eax, [r12+NA_TTYPE]
         mov     [rdi+L_TYPE], eax
-        mov     eax, [sm_nslot]
+        mov     ecx, eax
+        call    ty_size
+        call    sm_slot_bytes
         mov     [rdi+L_SLOT], eax
-        inc     dword [sm_nslot]
         mov     eax, [r12+NA_FLAGS]
         mov     [rdi+L_FLAGS], eax
         mov     [rdi+L_NODE], r12
         mov     dword [rdi+L_USED], 0
         mov     eax, [rdi+L_SLOT]
         mov     [r12+NA_SLOT], eax
+        cmp     dword [sm_nslot], FRAME_LOCAL_MAX
+        jbe     .frame_ok
+        lea     rcx, [rel t_frame]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_FRAME
+        call    err_node
+.frame_ok:
         inc     qword [sm_nlocal]
         call    sm_track_max
 .done:
@@ -1121,32 +1577,8 @@ check_expr:
         mov     eax, TY_ERROR
         jmp     .fin
 .member:
-        mov     r12, [rbp-32]
-        mov     rcx, [r12+NA_A]
-        cmp     dword [rcx+NA_KIND], N_IDENT
-        jne     .member_bad
-        mov     rcx, [rcx+NA_A]           ; base token
-        mov     edx, [rcx+TK_LEN]
-        mov     rcx, [rcx+TK_PTR]
-        mov     [rbp-40], rcx
-        mov     [rbp-48], rdx
-        call    sm_lookup_local
-        test    rax, rax
-        jnz     .member_bad
-        mov     rcx, [rbp-40]
-        mov     rdx, [rbp-48]
-        call    sm_lookup_global
-        test    rax, rax
-        jnz     .member_bad
-        mov     eax, TY_ERROR               ; only meaningful at a call site
-        jmp     .fin
-.member_bad:
-        lea     rcx, [rel t_member]
-        call    tail_str
-        mov     rcx, r12
-        mov     edx, E_UNIMPL
-        call    err_node
-        mov     eax, TY_ERROR
+        mov     rcx, [rbp-32]
+        call    sm_member
         jmp     .fin
 .binop:
         mov     r12, [rbp-32]
@@ -1551,6 +1983,69 @@ check_expr:
 ; ---------------------------------------------------------------------------
 ; check_lvalue(rcx = node) -> eax = type
 ; ---------------------------------------------------------------------------
+; ---------------------------------------------------------------------------
+; sm_member(rcx = N_MEMBER node) -> eax = field type
+;   Annotates the node with NA_TTYPE (field type) and NA_SLOT (byte offset).
+; ---------------------------------------------------------------------------
+sm_member:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        mov     rcx, [rcx+NA_A]
+        call    check_expr
+        mov     [rbp-32], eax
+        cmp     eax, TY_ERROR
+        je      .err
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .not_struct
+        mov     ecx, [rbp-32]
+        call    ty_sid
+        mov     [rbp-36], eax
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_B]
+        mov     rdx, [rcx+TK_PTR]
+        mov     r8d, [rcx+TK_LEN]
+        mov     ecx, [rbp-36]
+        call    sm_field_lookup
+        test    rax, rax
+        jz      .no_field
+        mov     r12, rax
+        mov     rcx, [rbp-24]
+        mov     edx, [r12+16]
+        mov     [rcx+NA_TTYPE], edx
+        mov     edx, [r12+24]
+        mov     [rcx+NA_SLOT], edx
+        mov     eax, [rcx+NA_TTYPE]
+        jmp     .out
+.not_struct:
+        lea     rcx, [rel t_not_struct]
+        call    tail_str
+        mov     rcx, [rbp-24]
+        mov     edx, E_NOTAGG
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .out
+.no_field:
+        lea     rcx, [rel t_no_field]
+        call    tail_str
+        mov     rcx, [rbp-24]
+        mov     edx, E_NOFIELD
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .out
+.err:
+        mov     eax, TY_ERROR
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
 check_lvalue:
         push    rbp
         mov     rbp, rsp
@@ -1560,6 +2055,8 @@ check_lvalue:
         mov     [rbp-24], rcx
         test    rcx, rcx
         jz      .bad
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        je      .member
         cmp     dword [rcx+NA_KIND], N_IDENT
         jne     .bad
         mov     r12, rcx
@@ -1595,6 +2092,10 @@ check_lvalue:
         or      dword [r12+NA_FLAGS], FL_GLOBAL
         mov     dword [rax+G_USED], 1
         mov     eax, [r12+NA_TTYPE]
+        jmp     .out
+.member:
+        mov     rcx, [rbp-24]
+        call    sm_member
         jmp     .out
 .bad:
         lea     rcx, [rel t_undef]

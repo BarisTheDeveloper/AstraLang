@@ -147,6 +147,13 @@
 %define N_EMPTY         23
 %define N_IMPORT        24
 %define N_MEMBER        25
+%define N_STRUCT        26
+%define N_FIELD         27
+%define N_INDEX         28
+%define N_ADDR          29
+%define N_DEREF         30
+%define N_NEW           31
+%define N_DELETE        32
 
 ; node record (80 bytes)
 %define NA_KIND         0
@@ -164,7 +171,8 @@
 %define NA_SLOT         72
 %define NA_LEN          76
 %define NA_SPAN         80
-%define NA_SIZE         96
+%define NA_TLEN         88
+%define NA_SIZE         112
 
 %define FL_CONST        1
 %define FL_GLOBAL       2
@@ -185,6 +193,15 @@
 %define TY_VOID         6
 %define TY_ANY          7
 %define TY_ERROR        8
+%define TY_STRUCT       9
+%define TY_ARRAY        10
+%define TY_PTR          11
+%define TY_NAMED        12
+%define TY_MAX          256
+
+; stack frame: locals live at [rbp-8] .. [rbp-FRAME_LOCAL_MAX]; the argument
+; staging area starts at ARGBASE (4096) below rbp.
+%define FRAME_LOCAL_MAX 3904
 
 ; ------------------------------------------------------- error codes ------
 %define E_CHAR          1    ; E0001
@@ -203,6 +220,14 @@
 %define E_TOOMANY       200  ; E0200
 %define E_UNIMPL        300  ; E0300
 %define E_BREAK         110  ; E0110 (break/continue outside a loop)
+%define E_FRAME         201  ; E0201 (too many local bytes)
+%define E_TYPE_NAME     111  ; E0111 (unknown type name)
+%define E_NOFIELD       112  ; E0112 (no such field)
+%define E_NOTAGG        113  ; E0113 (field/index on a non-aggregate)
+%define E_INDEX         114  ; E0114 (invalid index expression)
+%define E_PTRTYPE       115  ; E0115 (pointer type mismatch)
+%define E_NODEREF       116  ; E0116 (dereference of a non-pointer)
+%define E_REDEF_STRUCT  117  ; E0117 (duplicate struct/field)
 %define E_UNUSED        901  ; W0001
 
 ; ------------------------------------------------------------ globals -----
@@ -290,6 +315,24 @@ extern ast_new
 extern parse_type_at
 extern tok_text
 extern sema_run
+extern ty_init
+extern ty_add
+extern ty_find
+extern ty_kind
+extern ty_size
+extern ty_elem
+extern ty_len
+extern ty_sid
+extern ty_eq
+extern ty_is_agg
+extern ty_ptr
+extern ty_array
+extern ty_struct
+extern ty_named
+extern ty_fixup_named
+extern ty_recount_arrays
+extern ty_total
+
 extern sm_lookup_fn
 extern sm_lookup_local
 extern sm_lookup_global

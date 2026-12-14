@@ -321,9 +321,75 @@ arg_off:
 ; slot_off(ecx = slot) -> eax = byte offset from rbp
 ; ---------------------------------------------------------------------------
 slot_off:
+        ; sema stores the rbp-relative byte offset directly
         mov     eax, ecx
-        inc     eax
-        shl     eax, 3
+        ret
+
+; ---------------------------------------------------------------------------
+; cg_addr(rcx = node) -- leaves the address of an lvalue in rax
+;   supports N_IDENT (local/global), N_MEMBER chains; Ptr deref comes later
+; ---------------------------------------------------------------------------
+cg_addr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], r12
+        mov     [rbp-16], rcx
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_MEMBER
+        je      .member
+        cmp     eax, N_IDENT
+        je      .ident
+        xor     eax, eax
+        jmp     .done
+.ident:
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_FLAGS]
+        test    ecx, FL_GLOBAL
+        jnz     .global
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_SLOT]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     rax, [rbp-16]
+        jmp     .done
+.global:
+        lea     rcx, [rel t_lea_global]
+        call    E
+        mov     rax, [rbp-16]
+        mov     rcx, [rax+NA_B]
+        mov     edx, [rax+NA_LEN]
+        call    b2_puts
+        lea     rcx, [rel t_closeb]
+        call    E
+        mov     rax, [rbp-16]
+        jmp     .done
+.member:
+        mov     rax, [rbp-16]
+        mov     rcx, [rax+NA_A]
+        call    cg_addr                     ; rax = base address
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_SLOT]          ; field offset
+        test    ecx, ecx
+        jz      .mem_done
+        lea     rdx, [rel t_add_rax]
+        mov     rcx, rdx
+        call    E
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_SLOT]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+.mem_done:
+        mov     rax, [rbp-16]
+.done:
+        mov     r12, [rbp-8]
+        leave
         ret
 
 ; ---------------------------------------------------------------------------
@@ -336,6 +402,8 @@ store_to:
         mov     [rbp-8], rcx
         mov     eax, [rcx+NA_TTYPE]
         mov     [rbp-16], eax
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        je      .mem
         mov     eax, [rcx+NA_FLAGS]
         test    eax, FL_GLOBAL
         jnz     .global
@@ -360,6 +428,22 @@ store_to:
         mov     rcx, rax
         call    EI
         lea     rcx, [rel t_st_end_f]
+        call    E
+        jmp     .done
+.mem:
+        ; value is in rax (or xmm0); move it aside, compute address, store
+        cmp     dword [rbp-16], TY_FLOAT
+        je      .mem_f
+        lea     rcx, [rel t_mov_rcx_rax]
+        call    E
+        jmp     .mem_addr
+.mem_f:
+        lea     rcx, [rel t_movq_rcx]
+        call    E
+.mem_addr:
+        mov     rcx, [rbp-8]
+        call    cg_addr
+        lea     rcx, [rel t_st_rax_ptr]
         call    E
         jmp     .done
 .global:
@@ -435,7 +519,30 @@ cg_expr:
         je      .incdec
         cmp     eax, N_CALL
         je      .call
+        cmp     eax, N_MEMBER
+        je      .member
         jmp     .zero
+; ---- member access -------------------------------------------------------
+.member:
+        mov     rcx, [rbp-32]
+        call    cg_addr
+        mov     rcx, [rbp-32]
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_FLOAT
+        je      .mem_f
+        cmp     eax, TY_STRUCT
+        je      .done
+        cmp     eax, TY_ARRAY
+        je      .done
+        lea     rcx, [rel t_ld_rax_ptr]
+        call    E
+        jmp     .done
+.mem_f:
+        lea     rcx, [rel t_ld_f_ptr]
+        call    E
+        jmp     .done
+
 .intlit:
         lea     rcx, [rel t_mov_i]
         call    E
@@ -1175,6 +1282,14 @@ t_do_idiv:   db "    cqo", 10, "    idiv rcx", 10, 0
 t_negdiv:    db "    neg rax", 10, "    xor edx, edx", 10, 0
 t_call_dz:   db "    call astra_div_zero", 10, 0
 t_set_err:   db "    mov ecx, 2", 10, "    call astra_set_target", 10, 0
+t_ld_rax_ptr: db "    mov rax, [rax]", 10, 0
+t_ld_f_ptr:  db "    movsd xmm0, [rax]", 10, 0
+t_lea_local: db "    lea rax, [rbp-", 0
+t_lea_global: db "    lea rax, [rel astra_g_", 0
+t_add_rax:   db "    add rax, ", 0
+t_mov_rcx_rax: db "    mov rcx, rax", 10, 0
+t_movq_rcx:  db "    movq rcx, xmm0", 10, 0
+t_st_rax_ptr: db "    mov [rax], rcx", 10, 0
 t_set_out:   db "    mov ecx, 1", 10, "    call astra_set_target", 10, 0
 
 section .text
@@ -1474,17 +1589,34 @@ section .text
 zero_var:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 64
+        sub     rsp, 80
         mov     [rbp-8], rcx
+        mov     [rbp-16], rbx
+        mov     eax, [rcx+NA_TTYPE]
+        mov     ecx, eax
+        call    ty_size
+        add     eax, 7
+        and     eax, -8
+        mov     [rbp-24], eax              ; bytes to zero
+        xor     ebx, ebx                   ; bytes done
+.z_loop:
+        mov     eax, [rbp-24]
+        cmp     ebx, eax
+        jae     .z_done
         lea     rcx, [rel t_st_z]
         call    E
         mov     rax, [rbp-8]
         mov     ecx, [rax+NA_SLOT]
+        sub     ecx, ebx
         call    slot_off
         mov     rcx, rax
         call    EI
         lea     rcx, [rel t_st_end_z]
         call    E
+        add     ebx, 8
+        jmp     .z_loop
+.z_done:
+        mov     rbx, [rbp-16]
         leave
         ret
 

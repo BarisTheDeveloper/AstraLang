@@ -14,14 +14,14 @@ OBJ="$ROOT/build/compiler"
 mkdir -p "$OBJ" "$ROOT/build"
 rm -f "$OBJ"/*.obj
 
-MODULES="mem lexer diagnostics parser sema codegen main"
+MODULES="mem lexer diagnostics type parser sema codegen main"
 
 for m in $MODULES; do
-  "$NASM" -f win64 -I compiler/ -g -o "$OBJ/$m.obj" "compiler/$m.asm"
+  "$NASM" -f win64 -I compiler/ -g -w-label-redef-late -o "$OBJ/$m.obj" "compiler/$m.asm"
 done
 
 # Runtime object is required by every program the compiler produces.
-"$NASM" -f win64 -g -o "$ROOT/runtime/runtime.obj" "$ROOT/runtime/runtime.asm"
+"$NASM" -f win64 -g -w-label-redef-late -o "$ROOT/runtime/runtime.obj" "$ROOT/runtime/runtime.asm"
 
 RSP="$OBJ/link.rsp"
 {

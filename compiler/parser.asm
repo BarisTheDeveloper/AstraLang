@@ -39,6 +39,10 @@ t_expected_semi: db "expected ';'", 0
 t_expected_lparen: db "expected '('", 0
 t_expected_rparen: db "expected ')'", 0
 t_expected_lbrace: db "expected '{'", 0
+t_expected_lbracket: db "expected '['", 0
+t_expected_rbracket: db "expected ']'", 0
+t_array_len: db "array length must be a positive integer literal", 0
+t_empty_struct: db "a struct needs at least one field", 0
 t_expected_rbrace: db "expected '}'", 0
 t_expected_arrow: db "expected '->' and a return type", 0
 t_expected_name: db "expected a function name", 0
@@ -58,6 +62,13 @@ t_unimpl_async: db "async functions are not implemented yet (planned: stage 6)",
 t_unimpl_types: db "function type declarations are not implemented yet", 0
 t_unimpl_operator: db "operator overloading is not implemented yet (planned: stage 5)", 0
 t_unimpl_module_use: db "this module is not available in this build", 0
+
+global ps_names
+global ps_nnames
+
+section .bss
+ps_names:   resb 64*16
+ps_nnames:  resd 1
 
 section .text
 
@@ -113,6 +124,26 @@ ps_adv:
         jae     .done
         inc     qword [ps_i]
 .done:
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_type_n(ecx = lookahead offset) -> eax = token type at ps_i + ecx
+; ---------------------------------------------------------------------------
+ps_type_n:
+        mov     eax, ecx
+        add     rax, [ps_i]
+        mov     rcx, [ps_ntok]
+        test    rcx, rcx
+        jz      .eof
+        dec     rcx
+        cmp     rax, rcx
+        ja      .eof
+        imul    rax, TK_SIZE
+        add     rax, [ps_tok]
+        mov     eax, [rax+TK_TYPE]
+        ret
+.eof:
+        mov     eax, TT_EOF
         ret
 
 ; ---------------------------------------------------------------------------
@@ -357,10 +388,11 @@ append_node:
 parse_type_at:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 64
+        sub     rsp, 96
         call    ps_cur
         mov     [rbp-8], rax
         mov     eax, [rax+TK_TYPE]
+
         cmp     eax, TT_INT_T
         je      .int
         cmp     eax, TT_FLOAT_T
@@ -376,53 +408,98 @@ parse_type_at:
         cmp     eax, TT_ANY_T
         je      .any
         cmp     eax, TT_IDENT
-        je      .unknown_name
+        je      .ident
         jmp     .bad
-.int:
-        mov     ecx, TY_INT
-        jmp     .take
-.float:
-        mov     ecx, TY_FLOAT
-        jmp     .take
-.bool:
-        mov     ecx, TY_BOOL
-        jmp     .take
-.string:
-        mov     ecx, TY_STRING
-        jmp     .take
-.char:
-        mov     ecx, TY_CHAR
-        jmp     .take
-.void:
-        mov     ecx, TY_VOID
-        jmp     .take
-.any:
-        mov     ecx, TY_ANY
-        jmp     .take
-.unknown_name:
-        ; user-defined type name: parse but reject -- classes/structs/enums
-        ; are not implemented yet, so this is an honest E0300.
-        mov     ecx, TY_ERROR
-        mov     [rbp-16], ecx
+.int:   mov     dword [rbp-16], TY_INT
+        jmp     .prim_take
+.float: mov     dword [rbp-16], TY_FLOAT
+        jmp     .prim_take
+.bool:  mov     dword [rbp-16], TY_BOOL
+        jmp     .prim_take
+.string:mov     dword [rbp-16], TY_STRING
+        jmp     .prim_take
+.char:  mov     dword [rbp-16], TY_CHAR
+        jmp     .prim_take
+.void:  mov     dword [rbp-16], TY_VOID
+        jmp     .prim_take
+.any:   mov     dword [rbp-16], TY_ANY
+        jmp     .prim_take
+.prim_take:
         call    ps_adv
-        mov     ecx, E_UNIMPL
-        lea     rdx, [rel t_unimpl_class]
+        jmp     .suffix
+
+.ident:
+        ; `Ptr[Type]` or a user-defined (struct) type name
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+TK_PTR]
+        mov     ecx, [rcx+TK_LEN]
+        cmp     ecx, 3
+        jne     .named
+        cmp     byte [rdx], 'P'
+        jne     .named
+        cmp     byte [rdx+1], 't'
+        jne     .named
+        cmp     byte [rdx+2], 'r'
+        jne     .named
+        call    ps_adv                       ; 'Ptr'
+        mov     ecx, TT_LBRACKET
+        lea     rdx, [rel t_expected_lbracket]
+        call    ps_expect
+        call    parse_type_at
+        mov     [rbp-20], eax
+        mov     ecx, TT_RBRACKET
+        lea     rdx, [rel t_expected_rbracket]
+        call    ps_expect
+        mov     ecx, [rbp-20]
+        call    ty_ptr
+        mov     [rbp-16], eax
+        jmp     .suffix
+.named:
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+TK_PTR]
+        mov     ecx, [rcx+TK_LEN]
+        call    ps_name_id                   ; eax = name id
+        mov     ecx, eax
+        call    ty_named
+        mov     [rbp-16], eax
+        call    ps_adv
+        jmp     .suffix
+
+.suffix:
+        ; zero or more `[N]` array suffixes
+        call    ps_type
+        cmp     eax, TT_LBRACKET
+        jne     .ok
+        call    ps_adv
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_INTLIT
+        jne     .suffix_bad
+        mov     rcx, [rax+TK_VAL]
+        mov     [rbp-24], ecx
+        call    ps_adv
+        mov     ecx, TT_RBRACKET
+        lea     rdx, [rel t_expected_rbracket]
+        call    ps_expect
+        cmp     dword [rbp-24], 1
+        jge     .suffix_ok
+        mov     ecx, E_INDEX
+        lea     rdx, [rel t_array_len]
         call    ps_err
-        mov     eax, [rbp-16]
+.suffix_ok:
+        mov     ecx, [rbp-16]
+        mov     edx, [rbp-24]
+        call    ty_array
+        mov     [rbp-16], eax
+        jmp     .suffix
+.suffix_bad:
+        mov     ecx, E_INDEX
+        lea     rdx, [rel t_array_len]
+        call    ps_err
+        call    ps_sync
+        mov     eax, TY_ERROR
         leave
         ret
-.take:
-        mov     [rbp-16], ecx
-        call    ps_adv
-        ; reject generic syntax `Name?Arg`
-        call    ps_type
-        cmp     eax, TT_QUESTION
-        jne     .ok
-        mov     ecx, E_UNIMPL
-        lea     rdx, [rel t_unimpl_generic_t]
-        call    ps_err
-        call    ps_adv
-        call    ps_adv
+
 .ok:
         mov     eax, [rbp-16]
         leave
@@ -432,6 +509,54 @@ parse_type_at:
         lea     rdx, [rel t_expected_type]
         call    ps_err
         mov     eax, TY_ERROR
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_name_id(rcx = ptr, edx = len) -> eax = stable id for a type name
+; ---------------------------------------------------------------------------
+ps_name_id:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        mov     [rbp-24], rbx
+        mov     [rbp-32], r12
+        xor     ebx, ebx
+        lea     r12, [rel ps_names]
+.loop:
+        cmp     ebx, [ps_nnames]
+        jae     .add
+        mov     rax, rbx
+        shl     rax, 4
+        mov     rsi, [r12+rax]
+        test    rsi, rsi
+        jz      .next
+        cmp     rsi, [rbp-8]
+        jne     .next
+        mov     eax, ebx
+        jmp     .out
+.next:
+        inc     ebx
+        jmp     .loop
+.add:
+        mov     eax, [ps_nnames]
+        cmp     eax, 64
+        jae     .full
+        mov     rdx, rax
+        shl     rdx, 4
+        mov     rcx, [rbp-8]
+        mov     [r12+rdx], rcx
+        mov     rcx, [rbp-16]
+        mov     [r12+rdx+8], rcx
+        inc     dword [ps_nnames]
+        jmp     .out
+.full:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-24]
+        mov     r12, [rbp-32]
         leave
         ret
 
@@ -527,7 +652,7 @@ parse_decl:
         cmp     eax, TT_CLASS
         je      .unimpl_class
         cmp     eax, TT_STRUCT
-        je      .unimpl_struct
+        je      .struct_decl
         cmp     eax, TT_ENUM
         je      .unimpl_enum
         cmp     eax, TT_NAMESPACE
@@ -602,9 +727,9 @@ parse_decl:
         mov     [rbp-24], 24
         lea     rdx, [rel t_unimpl_class]
         jmp     .unimpl
-.unimpl_struct:
-        lea     rdx, [rel t_unimpl_struct]
-        jmp     .unimpl
+.struct_decl:
+        call    parse_struct
+        jmp     .out
 .unimpl_enum:
         lea     rdx, [rel t_unimpl_enum]
         jmp     .unimpl
@@ -731,6 +856,101 @@ parse_import:
         mov     rax, [rbp-8]
         leave
         ret
+.bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_struct() -> rax = N_STRUCT node (current token is 'struct')
+;   struct Name { Type field; ... }
+; ---------------------------------------------------------------------------
+parse_struct:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 160
+        mov     qword [rbp-80], 0            ; field list head
+        mov     qword [rbp-88], 0            ; field list tail
+
+        call    ps_adv                       ; 'struct'
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .bad
+        mov     [rbp-32], rax                ; name token
+        call    ps_adv
+        mov     ecx, TT_LBRACE
+        lea     rdx, [rel t_expected_lbrace]
+        call    ps_expect
+
+.field_loop:
+        call    ps_type
+        cmp     eax, TT_RBRACE
+        je      .fields_done
+        cmp     eax, TT_EOF
+        je      .fields_done
+        call    parse_type_at
+        mov     [rbp-40], eax                ; field type
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .field_bad
+        mov     [rbp-48], rax                ; field name token
+
+        mov     ecx, N_FIELD
+        call    ast_new
+        mov     [rbp-56], rax
+        mov     edx, [rbp-40]
+        mov     [rax+NA_TTYPE], edx
+        mov     rcx, [rbp-48]
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     [rax+NA_A], rcx
+        call    ps_adv
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+
+        lea     rcx, [rbp-80]
+        lea     rdx, [rbp-88]
+        mov     r8, [rbp-56]
+        call    append_node
+        jmp     .field_loop
+
+.fields_done:
+        mov     ecx, TT_RBRACE
+        lea     rdx, [rel t_expected_rbrace]
+        call    ps_expect
+        cmp     qword [rbp-80], 0
+        jne     .have_fields
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_empty_struct]
+        call    ps_err
+.have_fields:
+        mov     ecx, N_STRUCT
+        call    ast_new
+        mov     [rbp-56], rax
+        mov     rcx, [rbp-32]
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rbp-80]
+        mov     [rax+NA_C], rdx
+        mov     rax, [rbp-56]
+        leave
+        ret
+.field_bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+        jmp     .fields_done
 .bad:
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_expected_ident]
@@ -960,6 +1180,15 @@ parse_stmt:
         je      .var
         cmp     eax, TT_ANY_T
         je      .var
+        cmp     eax, TT_IDENT
+        jne     .not_ident_decl
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_IDENT
+        je      .var
+        cmp     eax, TT_LBRACKET
+        je      .var
+.not_ident_decl:
         cmp     eax, TT_CONST
         je      .const
         cmp     eax, TT_RETURN

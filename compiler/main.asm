@@ -117,6 +117,7 @@ astra_compiler_entry:
         mov     rbp, rsp
         and     rsp, -16
         sub     rsp, 32
+        call    ty_init
         call    comp_main
         mov     ecx, eax
         call    ExitProcess
