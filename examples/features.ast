@@ -1,0 +1,39 @@
+#use std.io
+
+process add(Int a, Int b) -> Int {
+    return a + b;
+}
+
+process main() -> Void {
+    Int x = 10;
+    Int y = 32;
+    io.println(add(x, y));
+
+    Float f = 2.5;
+    Float g = f * 2.0;
+    io.println(g);
+
+    Bool ok = x < y;
+    io.println(ok);
+
+    Int i = 0;
+    while (i < 3) {
+        io.println(i);
+        i += 1;
+    }
+
+    for (Int j = 0; j < 3; j += 1) {
+        if (j == 1) {
+            continue;
+        }
+        io.println(j);
+    }
+
+    String s = "Astra";
+    io.println(s);
+
+    io.println(10 / 3);
+    io.println(10 % 3);
+    io.println(-7 + 2 * 3);
+    io.println((1 << 4) | 3);
+}

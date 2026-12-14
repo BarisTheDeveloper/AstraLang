@@ -1,0 +1,7 @@
+#use std.io
+
+process main() -> Void {
+    Int z = 0;
+    io.println("before");
+    io.println(7 % z);
+}

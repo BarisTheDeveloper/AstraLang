@@ -1,0 +1,11 @@
+#use std.io
+
+// eprint/eprintln write to stderr; stdout must stay unaffected.
+process main() -> Void {
+    io.println("out1");
+    io.eprint("err-");
+    io.eprintln("line");
+    io.println("out2");
+    io.eprintln(42);
+    io.println("out3");
+}

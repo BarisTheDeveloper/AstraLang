@@ -1,0 +1,5 @@
+process main() -> Void {
+    if (true) {
+        continue;
+    }
+}

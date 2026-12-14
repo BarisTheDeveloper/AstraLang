@@ -1,0 +1,4 @@
+process main() -> Void {
+    const Int MAX = 10;
+    MAX = 20;
+}

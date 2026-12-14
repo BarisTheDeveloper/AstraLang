@@ -1,0 +1,15 @@
+#use std.io
+
+process main() -> Void {
+    Bool t = true;
+    Bool f = false;
+    io.println(t);
+    io.println(f);
+    io.println(t && f);
+    io.println(t || f);
+    io.println(!t);
+    io.println(1 < 2);
+    io.println(2 <= 2);
+    io.println(3 == 3);
+    io.println(3 != 3);
+}

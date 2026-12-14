@@ -1,0 +1,7 @@
+build/*.exe
+build/*.asm
+build/*.obj
+build/*.ast
+build/*.bat
+build/compiler/
+tools/nasm.zip

@@ -1,0 +1,22 @@
+#use std.io
+
+// Nested expressions must evaluate with correct precedence and without
+// clobbering each other's temporary slots.
+process main() -> Void {
+    Int a = 2;
+    Int b = 3;
+    Int c = 4;
+
+    io.println((a + b) * c);
+    io.println(a + b * c);
+    io.println((a + b) * (c - a));
+    io.println(((a + b) * c) - ((a * b) + c));
+    io.println(a * b + c * a);
+    io.println((a << 2) + (b << 1));
+    io.println((a | b) & 3);
+    io.println(a + b * c - 1);
+
+    Float f = 1.5;
+    io.println(f * (a + b));
+    io.println((a + b) / 2);
+}

@@ -1,0 +1,17 @@
+#use std.io
+
+process main() -> Void {
+    io.println(1 + 2);
+    io.println(10 - 3);
+    io.println(6 * 7);
+    io.println(100 / 7);
+    io.println(100 % 7);
+    io.println(2 * 3 + 4);
+    io.println(2 + 3 * 4);
+    io.println(-5 + 2);
+    io.println(1 << 4);
+    io.println(16 >> 2);
+    io.println(12 & 10);
+    io.println(12 | 3);
+    io.println(12 ^ 10);
+}

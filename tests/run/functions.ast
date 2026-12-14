@@ -1,0 +1,25 @@
+#use std.io
+
+process add(Int a, Int b) -> Int {
+    return a + b;
+}
+
+process max(Int a, Int b) -> Int {
+    if (a > b) {
+        return a;
+    }
+    return b;
+}
+
+process fact(Int n) -> Int {
+    if (n <= 1) {
+        return 1;
+    }
+    return n * fact(n - 1);
+}
+
+process main() -> Void {
+    io.println(add(2, 3));
+    io.println(max(9, 4));
+    io.println(fact(6));
+}

@@ -1,0 +1,20 @@
+#use std.io
+
+// Negative floats and IEEE-754 special values. The formatter must survive a
+// WriteFile call in the middle of its own output (xmm0 is volatile there).
+process main() -> Void {
+    Float a = -2.5;
+    io.println(a);
+    io.println(-a);
+
+    Float b = 0.0 - 7.25;
+    io.println(b);
+    io.println(-1.5 * 2.0);
+    io.println(-a + 1.0);
+
+    Float z = 0.0;
+    Float one = 1.0;
+    io.println(one / z);
+    io.println(-one / z);
+    io.println(z / z);
+}

@@ -1,0 +1,5 @@
+process main() -> Void {
+    Int unused = 5;
+    Int _ignored = 6;
+    io.println("hi");
+}

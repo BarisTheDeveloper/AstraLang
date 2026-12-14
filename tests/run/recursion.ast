@@ -1,0 +1,37 @@
+#use std.io
+
+process fact(Int n) -> Int {
+    if (n <= 1) {
+        return 1;
+    }
+    return n * fact(n - 1);
+}
+
+process fib(Int n) -> Int {
+    if (n < 2) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+// Mutual recursion: `even` calls `odd`, which is declared later.
+process even(Int n) -> Bool {
+    if (n == 0) {
+        return true;
+    }
+    return odd(n - 1);
+}
+
+process odd(Int n) -> Bool {
+    if (n == 0) {
+        return false;
+    }
+    return even(n - 1);
+}
+
+process main() -> Void {
+    io.println(fact(7));
+    io.println(fib(10));
+    io.println(even(10));
+    io.println(odd(7));
+}

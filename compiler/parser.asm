@@ -1,0 +1,1714 @@
+; ============================================================================
+;  compiler/parser.asm -- recursive-descent parser producing an AST
+; ============================================================================
+
+default rel
+bits 64
+%include "astra.inc"
+
+global ps_tok
+global ps_ntok
+global ps_i
+global ps_prog
+global ps_errs
+global parse_program
+global ps_cur
+global ps_type
+global ps_adv
+global ps_accept
+global ast_new
+global parse_type_at
+global tok_text
+global ps_sync
+
+section .data
+align 8
+ps_tok:     dq 0
+ps_ntok:    dq 0
+ps_i:       dq 0
+ps_prog:    dq 0
+ps_errs:    dq 0
+ps_panic:   dd 0
+
+section .rdata
+kw_use: db "use", 0
+t_expected_type: db "expected a type name", 0
+t_expected_ident: db "expected an identifier", 0
+t_expected_expr: db "expected an expression", 0
+t_expected_semi: db "expected ';'", 0
+t_expected_lparen: db "expected '('", 0
+t_expected_rparen: db "expected ')'", 0
+t_expected_lbrace: db "expected '{'", 0
+t_expected_rbrace: db "expected '}'", 0
+t_expected_arrow: db "expected '->' and a return type", 0
+t_expected_name: db "expected a function name", 0
+t_expected_cond: db "expected a condition expression", 0
+t_expected_param: db "expected a parameter list", 0
+t_assign_target: db "left side of assignment is not assignable", 0
+t_unimpl_class: db "classes are not implemented yet (planned: stage 4)", 0
+t_unimpl_struct: db "structs are not implemented yet (planned: stage 4)", 0
+t_unimpl_enum: db "enums are not implemented yet (planned: stage 4)", 0
+t_unimpl_generic: db "generic parameters are not implemented yet (planned: stage 3)", 0
+t_unimpl_ns: db "namespaces are not implemented yet (planned: stage 5)", 0
+t_unimpl_module: db "module blocks are not implemented yet (planned: stage 5)", 0
+t_unimpl_macro: db "macros are not implemented yet (planned: stage 5)", 0
+t_unimpl_switch: db "switch is not implemented yet (planned: stage 5)", 0
+t_unimpl_generic_t: db "generic types (List?Int) are not implemented yet (planned: stage 3)", 0
+t_unimpl_async: db "async functions are not implemented yet (planned: stage 6)", 0
+t_unimpl_types: db "function type declarations are not implemented yet", 0
+t_unimpl_operator: db "operator overloading is not implemented yet (planned: stage 5)", 0
+t_unimpl_module_use: db "this module is not available in this build", 0
+
+section .text
+
+; ---------------------------------------------------------------------------
+; ps_cur() -> rax = pointer to current token
+; ---------------------------------------------------------------------------
+ps_cur:
+        mov     rax, [ps_i]
+        mov     rcx, [ps_ntok]
+        test    rcx, rcx
+        jz      .zero
+        dec     rcx
+        cmp     rax, rcx
+        jbe     .ok
+        mov     rax, rcx
+.ok:
+        imul    rax, TK_SIZE
+        add     rax, [ps_tok]
+        ret
+.zero:
+        xor     eax, eax
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_type() -> eax = current token type
+; ---------------------------------------------------------------------------
+ps_type:
+        mov     rax, [ps_i]
+        mov     rcx, [ps_ntok]
+        test    rcx, rcx
+        jz      .eof
+        dec     rcx
+        cmp     rax, rcx
+        jbe     .ok
+        mov     eax, TT_EOF
+        ret
+.ok:
+        imul    rax, TK_SIZE
+        add     rax, [ps_tok]
+        mov     eax, [rax+TK_TYPE]
+        ret
+.eof:
+        mov     eax, TT_EOF
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_adv() -- advance one token
+; ---------------------------------------------------------------------------
+ps_adv:
+        mov     rax, [ps_ntok]
+        dec     rax
+        cmp     [ps_i], rax
+        jae     .done
+        inc     qword [ps_i]
+.done:
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_accept(ecx = type) -> eax = 1 consumed / 0 not
+; ---------------------------------------------------------------------------
+ps_accept:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+        call    ps_type
+        cmp     eax, [rbp-8]
+        jne     .no
+        call    ps_adv
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; tok_text(rcx = token ptr, rdx = out len ptr) -> rax = text ptr
+; ---------------------------------------------------------------------------
+tok_text:
+        mov     rax, [rcx+TK_PTR]
+        test    rdx, rdx
+        jz      .done
+        mov     rcx, [rcx+TK_LEN]
+        mov     [rdx], rcx
+.done:
+        ret
+
+; ---------------------------------------------------------------------------
+; tail_cstr(rcx = NUL-terminated) -- set diagnostic detail
+; ---------------------------------------------------------------------------
+tail_cstr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rax, rcx
+.l:
+        cmp     byte [rax], 0
+        je      .d
+        inc     rax
+        jmp     .l
+.d:
+        mov     rdx, rax
+        sub     rdx, [rbp-8]
+        mov     rcx, [rbp-8]
+        call    diag_set_tail
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_err(ecx = code, rdx = NUL-terminated tail)
+; ---------------------------------------------------------------------------
+ps_err:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        mov     [rbp-16], rdx
+        cmp     rdx, 0
+        je      .emit
+        mov     rcx, rdx
+        call    tail_cstr
+.emit:
+        call    ps_cur
+        mov     rcx, rax
+        mov     edx, [rbp-8]
+        call    diag_error_tok
+        inc     qword [ps_errs]
+        cmp     qword [ps_errs], 20
+        jb      .under_limit
+        ; stop parsing after 20 errors: jump to EOF
+        mov     rax, [ps_ntok]
+        test    rax, rax
+        jz      .under_limit
+        dec     rax
+        mov     [ps_i], rax
+.under_limit:
+        mov     dword [ps_panic], 1
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_expect(ecx = type, rdx = tail) -> eax = 1/0 (consumes on success)
+; ---------------------------------------------------------------------------
+ps_expect:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        mov     [rbp-16], rdx
+        call    ps_type
+        cmp     eax, [rbp-8]
+        jne     .fail
+        call    ps_adv
+        mov     eax, 1
+        leave
+        ret
+.fail:
+        mov     ecx, E_SYNTAX
+        mov     rdx, [rbp-16]
+        call    ps_err
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_sync() -- error recovery: skip to a statement boundary
+; ---------------------------------------------------------------------------
+ps_sync:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     dword [ps_panic], 1
+.loop:
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .done
+        cmp     eax, TT_SEMI
+        je      .semi
+        cmp     eax, TT_RBRACE
+        je      .done
+        call    ps_adv
+        jmp     .loop
+.semi:
+        call    ps_adv
+        mov     dword [ps_panic], 0
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ast_new(ecx = kind) -> rax (line/col from current token)
+; ---------------------------------------------------------------------------
+ast_new:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        mov     rcx, NA_SIZE
+        call    arena_alloc
+        test    rax, rax
+        jz      .out
+        mov     [rbp-16], rax
+        mov     ecx, [rbp-8]
+        mov     [rax+NA_KIND], ecx
+        call    ps_cur
+        mov     rcx, [rbp-16]
+        test    rax, rax
+        jz      .ret
+        mov     edx, [rax+TK_LINE]
+        mov     [rcx+NA_LINE], edx
+        mov     edx, [rax+TK_COL]
+        mov     [rcx+NA_COL], edx
+        mov     edx, [rax+TK_SLEN]
+        mov     [rcx+NA_SPAN], edx
+.ret:
+        mov     rax, rcx
+.out:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ast_bin(ecx = op, rdx = left, r8 = right) -> rax
+; ---------------------------------------------------------------------------
+ast_bin:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        mov     [rbp-16], rdx
+        mov     [rbp-24], r8
+        mov     ecx, N_BINOP
+        call    ast_new
+        mov     ecx, [rbp-8]
+        mov     [rax+NA_OP], ecx
+        mov     rdx, [rbp-16]
+        mov     [rax+NA_A], rdx
+        mov     rdx, [rbp-24]
+        mov     [rax+NA_B], rdx
+        mov     [rbp-32], rax
+        mov     rcx, rax
+        mov     rdx, [rbp-16]
+        mov     r8, [rbp-24]
+        call    ast_span_from
+        mov     rax, [rbp-32]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ast_span_from(rcx = node, rdx = start node, r8 = end node)
+;   Gives a compound expression the span of its textual extent, so a caret
+;   covers "3 + 4" instead of just the last token.
+; ---------------------------------------------------------------------------
+ast_span_from:
+        mov     eax, [rdx+NA_LINE]
+        mov     [rcx+NA_LINE], eax
+        mov     eax, [rdx+NA_COL]
+        mov     [rcx+NA_COL], eax
+        mov     eax, [r8+NA_LINE]
+        cmp     eax, [rdx+NA_LINE]
+        jne     .simple
+        mov     eax, [r8+NA_COL]
+        add     eax, [r8+NA_SPAN]
+        sub     eax, [rdx+NA_COL]
+        jns     .store
+.simple:
+        mov     eax, [rdx+NA_SPAN]
+.store:
+        test    eax, eax
+        jnz     .ok
+        mov     eax, 1
+.ok:
+        mov     [rcx+NA_SPAN], eax
+        ret
+
+; ---------------------------------------------------------------------------
+; append_node(rcx = *head, rdx = *tail, r8 = node)
+; ---------------------------------------------------------------------------
+append_node:
+        mov     rax, [rcx]
+        test    rax, rax
+        jnz     .have
+        mov     [rcx], r8
+        mov     [rdx], r8
+        ret
+.have:
+        mov     rax, [rdx]
+        mov     [rax+NA_NEXT], r8
+        mov     [rdx], r8
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_type_at() -> eax = TY_*  (consumes the type token)
+; ---------------------------------------------------------------------------
+parse_type_at:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        call    ps_cur
+        mov     [rbp-8], rax
+        mov     eax, [rax+TK_TYPE]
+        cmp     eax, TT_INT_T
+        je      .int
+        cmp     eax, TT_FLOAT_T
+        je      .float
+        cmp     eax, TT_BOOL_T
+        je      .bool
+        cmp     eax, TT_STRING_T
+        je      .string
+        cmp     eax, TT_CHAR_T
+        je      .char
+        cmp     eax, TT_VOID_T
+        je      .void
+        cmp     eax, TT_ANY_T
+        je      .any
+        cmp     eax, TT_IDENT
+        je      .unknown_name
+        jmp     .bad
+.int:
+        mov     ecx, TY_INT
+        jmp     .take
+.float:
+        mov     ecx, TY_FLOAT
+        jmp     .take
+.bool:
+        mov     ecx, TY_BOOL
+        jmp     .take
+.string:
+        mov     ecx, TY_STRING
+        jmp     .take
+.char:
+        mov     ecx, TY_CHAR
+        jmp     .take
+.void:
+        mov     ecx, TY_VOID
+        jmp     .take
+.any:
+        mov     ecx, TY_ANY
+        jmp     .take
+.unknown_name:
+        ; user-defined type name: parse but reject -- classes/structs/enums
+        ; are not implemented yet, so this is an honest E0300.
+        mov     ecx, TY_ERROR
+        mov     [rbp-16], ecx
+        call    ps_adv
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_class]
+        call    ps_err
+        mov     eax, [rbp-16]
+        leave
+        ret
+.take:
+        mov     [rbp-16], ecx
+        call    ps_adv
+        ; reject generic syntax `Name?Arg`
+        call    ps_type
+        cmp     eax, TT_QUESTION
+        jne     .ok
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_generic_t]
+        call    ps_err
+        call    ps_adv
+        call    ps_adv
+.ok:
+        mov     eax, [rbp-16]
+        leave
+        ret
+.bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_type]
+        call    ps_err
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_program()
+; ---------------------------------------------------------------------------
+parse_program:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     qword [ps_i], 0
+        mov     qword [ps_errs], 0
+        mov     dword [ps_panic], 0
+        mov     ecx, N_PROGRAM
+        call    ast_new
+        mov     [ps_prog], rax
+        mov     [rbp-32], rax
+        xor     r12, r12                  ; head
+        xor     r13, r13                  ; tail
+.loop:
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .done
+        mov     rax, [ps_i]
+        mov     [rbp-40], rax             ; token index guard
+        call    parse_decl
+        test    rax, rax
+        jz      .no_node
+        lea     rcx, [rbp-32+0]           ; placeholder
+        lea     rcx, [rbp-48]             ; head slot
+        mov     [rbp-48], r12
+        lea     rdx, [rbp-56]             ; tail slot
+        mov     [rbp-56], r13
+        mov     r8, rax
+        lea     rcx, [rbp-48]
+        lea     rdx, [rbp-56]
+        call    append_node
+        mov     r12, [rbp-48]
+        mov     r13, [rbp-56]
+.no_node:
+        mov     rax, [ps_i]
+        cmp     rax, [rbp-40]
+        jne     .loop
+        ; no progress: force one token to avoid an infinite loop
+        call    ps_adv
+        jmp     .loop
+.done:
+        mov     rax, [rbp-32]
+        mov     [rax+NA_A], r12
+        mov     qword [ps_prog], rax
+        mov     rax, [ps_errs]
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_decl() -> rax = node or 0
+; ---------------------------------------------------------------------------
+parse_decl:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     dword [ps_panic], 0
+
+        call    ps_type
+        cmp     eax, TT_HASH
+        je      .import
+        cmp     eax, TT_PROCESS
+        je      .fn
+        cmp     eax, TT_TEST
+        je      .test_fn
+        cmp     eax, TT_CONST
+        je      .const
+        cmp     eax, TT_GLOBAL
+        je      .global
+        cmp     eax, TT_PUB
+        je      .modifier
+        cmp     eax, TT_PRIV
+        je      .modifier
+        cmp     eax, TT_PROT
+        je      .modifier
+        cmp     eax, TT_INLINE
+        je      .modifier
+        cmp     eax, TT_ASYNC
+        je      .modifier
+        cmp     eax, TT_CLASS
+        je      .unimpl_class
+        cmp     eax, TT_STRUCT
+        je      .unimpl_struct
+        cmp     eax, TT_ENUM
+        je      .unimpl_enum
+        cmp     eax, TT_NAMESPACE
+        je      .unimpl_ns
+        cmp     eax, TT_MODULE
+        je      .unimpl_module
+        cmp     eax, TT_MACRO
+        je      .unimpl_macro
+        cmp     eax, TT_TYPES
+        je      .unimpl_types
+        cmp     eax, TT_OPERATOR
+        je      .unimpl_operator
+        ; type keyword -> top-level variable (global storage)
+        cmp     eax, TT_INT_T
+        je      .toplevel_var
+        cmp     eax, TT_FLOAT_T
+        je      .toplevel_var
+        cmp     eax, TT_BOOL_T
+        je      .toplevel_var
+        cmp     eax, TT_STRING_T
+        je      .toplevel_var
+        cmp     eax, TT_CHAR_T
+        je      .toplevel_var
+        cmp     eax, TT_ANY_T
+        je      .toplevel_var
+        ; anything else at top level
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_name]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        jmp     .out
+
+.import:
+        call    parse_import
+        jmp     .out
+.fn:
+        call    parse_fn
+        jmp     .out
+.test_fn:
+        call    ps_adv
+        call    parse_fn
+        test    rax, rax
+        jz      .out
+        or      dword [rax+NA_E], FL_TEST
+        jmp     .out
+.const:
+        call    ps_adv
+        call    parse_var_decl2
+        test    rax, rax
+        jz      .out
+        or      dword [rax+NA_FLAGS], FL_CONST
+        jmp     .out
+.global:
+        call    ps_adv
+        call    parse_var_decl2
+        test    rax, rax
+        jz      .out
+        or      dword [rax+NA_FLAGS], FL_GLOBAL
+        jmp     .out
+.toplevel_var:
+        call    parse_var_decl2
+        test    rax, rax
+        jz      .out
+        or      dword [rax+NA_FLAGS], FL_GLOBAL
+        jmp     .out
+.modifier:
+        call    ps_adv
+        call    parse_decl
+        jmp     .out
+.unimpl_class:
+        mov     [rbp-24], 24
+        lea     rdx, [rel t_unimpl_class]
+        jmp     .unimpl
+.unimpl_struct:
+        lea     rdx, [rel t_unimpl_struct]
+        jmp     .unimpl
+.unimpl_enum:
+        lea     rdx, [rel t_unimpl_enum]
+        jmp     .unimpl
+.unimpl_ns:
+        lea     rdx, [rel t_unimpl_ns]
+        jmp     .unimpl
+.unimpl_module:
+        lea     rdx, [rel t_unimpl_module]
+        jmp     .unimpl
+.unimpl_macro:
+        lea     rdx, [rel t_unimpl_macro]
+        jmp     .unimpl
+.unimpl_types:
+        lea     rdx, [rel t_unimpl_types]
+        jmp     .unimpl
+.unimpl_operator:
+        lea     rdx, [rel t_unimpl_operator]
+.unimpl:
+        mov     ecx, E_UNIMPL
+        call    ps_err
+        ; skip the declaration (balanced braces or to ';')
+        call    skip_decl
+        mov     dword [ps_panic], 0
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; skip_decl() -- consumes a balanced block or up to ';'
+; ---------------------------------------------------------------------------
+skip_decl:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rbx
+        xor     ebx, ebx
+.loop:
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .done
+        cmp     eax, TT_LBRACE
+        jne     .notopen
+        inc     ebx
+        call    ps_adv
+        jmp     .loop
+.notopen:
+        cmp     eax, TT_RBRACE
+        jne     .notclose
+        dec     ebx
+        call    ps_adv
+        cmp     ebx, 0
+        jle     .done
+        jmp     .loop
+.notclose:
+        cmp     eax, TT_SEMI
+        jne     .adv
+        cmp     ebx, 0
+        jne     .adv
+        call    ps_adv
+        jmp     .done
+.adv:
+        call    ps_adv
+        jmp     .loop
+.done:
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_import() -> rax = N_IMPORT node
+; ---------------------------------------------------------------------------
+parse_import:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     ecx, N_IMPORT
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv                    ; '#'
+        ; expect the literal word "use"
+        call    ps_cur
+        mov     [rbp-16], rax
+        mov     ecx, [rax+TK_TYPE]
+        cmp     ecx, TT_IDENT
+        jne     .bad
+        mov     rcx, [rax+TK_PTR]
+        lea     rdx, [rel kw_use]
+        mov     r8d, 3
+        call    mem_eq
+        test    eax, eax
+        jz      .bad
+        call    ps_adv
+        call    ps_cur
+        mov     [rbp-24], rax
+        mov     ecx, [rax+TK_TYPE]
+        cmp     ecx, TT_STRLIT
+        je      .string_form
+        cmp     ecx, TT_IDENT
+        jne     .bad
+        mov     rax, [rbp-8]
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        call    ps_adv
+        ; optional .second
+        call    ps_type
+        cmp     eax, TT_DOT
+        jne     .end
+        call    ps_adv
+        call    ps_cur
+        mov     rax, [rbp-8]
+        mov     [rax+NA_B], rcx
+        call    ps_adv
+        jmp     .end
+.string_form:
+        mov     rax, [rbp-8]
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        mov     dword [rax+NA_FLAGS], 1
+        call    ps_adv
+.end:
+        mov     rax, [rbp-8]
+        leave
+        ret
+.bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_fn() -> rax = N_FN node (current token is 'process')
+; ---------------------------------------------------------------------------
+parse_fn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 160
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     dword [ps_panic], 0
+        call    ps_adv                    ; 'process'
+        mov     ecx, N_FN
+        call    ast_new
+        mov     [rbp-32], rax             ; fn node
+        ; name
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .noname
+        mov     rcx, [rbp-32]
+        mov     rdx, [rax+TK_PTR]
+        mov     [rcx+NA_A], rdx
+        mov     edx, [rax+TK_LEN]
+        mov     [rcx+NA_LEN], edx
+        call    ps_adv
+        jmp     .params
+.noname:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_name]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        jmp     .out
+.params:
+        ; optional generic parameter list: type(T, U)
+        call    ps_type
+        cmp     eax, TT_TYPE
+        jne     .no_generics
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_generic]
+        call    ps_err
+        call    ps_adv
+        call    ps_accept
+        mov     ecx, TT_LPAREN
+        call    ps_accept
+        mov     r12d, 1
+.gen_skip:
+        test    r12d, r12d
+        jz      .no_generics
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .no_generics
+        cmp     eax, TT_RPAREN
+        je      .gen_end
+        call    ps_adv
+        jmp     .gen_skip
+.gen_end:
+        call    ps_adv
+.no_generics:
+        mov     ecx, TT_LPAREN
+        lea     rdx, [rel t_expected_lparen]
+        call    ps_expect
+        ; parameters
+        xor     r12, r12                  ; head
+        xor     r13, r13                  ; tail
+.ploop:
+        call    ps_type
+        cmp     eax, TT_RPAREN
+        je      .pdone
+        cmp     eax, TT_EOF
+        je      .pdone
+        call    parse_type_at
+        mov     [rbp-40], eax             ; param type
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .pbad
+        mov     [rbp-48], rax             ; name token
+        mov     ecx, N_VARDECL
+        call    ast_new
+        mov     rcx, [rbp-48]
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     edx, [rbp-40]
+        mov     [rax+NA_TTYPE], edx
+        mov     dword [rax+NA_FLAGS], FL_PARAM
+        lea     rcx, [rbp-56]
+        mov     [rbp-56], r12
+        lea     rdx, [rbp-64]
+        mov     [rbp-64], r13
+        mov     r8, rax
+        lea     rcx, [rbp-56]
+        lea     rdx, [rbp-64]
+        call    append_node
+        mov     r12, [rbp-56]
+        mov     r13, [rbp-64]
+        call    ps_adv
+        call    ps_type
+        cmp     eax, TT_COMMA
+        jne     .pdone
+        call    ps_adv
+        jmp     .ploop
+.pbad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+.pdone:
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        mov     rax, [rbp-32]
+        mov     [rax+NA_B], r12
+        ; return type
+        mov     dword [rbp-72], TY_VOID
+        call    ps_type
+        cmp     eax, TT_ARROW
+        jne     .noret
+        call    ps_adv
+        call    parse_type_at
+        mov     [rbp-72], eax
+.noret:
+        mov     rax, [rbp-32]
+        mov     edx, [rbp-72]
+        mov     [rax+NA_D], edx
+        ; body
+        call    ps_type
+        cmp     eax, TT_LBRACE
+        jne     .nobody
+        call    parse_block
+        mov     rcx, [rbp-32]
+        mov     [rcx+NA_C], rax
+        mov     rax, [rbp-32]
+        jmp     .out
+.nobody:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_lbrace]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_block() -> rax = N_BLOCK
+; ---------------------------------------------------------------------------
+parse_block:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], r12
+        mov     [rbp-16], r13
+        mov     ecx, N_BLOCK
+        call    ast_new
+        mov     [rbp-24], rax
+        mov     ecx, TT_LBRACE
+        lea     rdx, [rel t_expected_lbrace]
+        call    ps_expect
+        xor     r12, r12
+        xor     r13, r13
+.loop:
+        call    ps_type
+        cmp     eax, TT_RBRACE
+        je      .done
+        cmp     eax, TT_EOF
+        je      .done
+        call    parse_stmt
+        test    rax, rax
+        jz      .skip
+        lea     rcx, [rbp-32]
+        mov     [rbp-32], r12
+        lea     rdx, [rbp-40]
+        mov     [rbp-40], r13
+        mov     r8, rax
+        lea     rcx, [rbp-32]
+        lea     rdx, [rbp-40]
+        call    append_node
+        mov     r12, [rbp-32]
+        mov     r13, [rbp-40]
+.skip:
+        jmp     .loop
+.done:
+        mov     ecx, TT_RBRACE
+        lea     rdx, [rel t_expected_rbrace]
+        call    ps_expect
+        mov     rax, [rbp-24]
+        mov     [rax+NA_A], r12
+        mov     r12, [rbp-8]
+        mov     r13, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_stmt() -> rax = node or 0
+; ---------------------------------------------------------------------------
+parse_stmt:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        call    ps_type
+        cmp     eax, TT_LBRACE
+        je      .block
+        cmp     eax, TT_INT_T
+        je      .var
+        cmp     eax, TT_FLOAT_T
+        je      .var
+        cmp     eax, TT_BOOL_T
+        je      .var
+        cmp     eax, TT_STRING_T
+        je      .var
+        cmp     eax, TT_CHAR_T
+        je      .var
+        cmp     eax, TT_ANY_T
+        je      .var
+        cmp     eax, TT_CONST
+        je      .const
+        cmp     eax, TT_RETURN
+        je      .ret
+        cmp     eax, TT_IF
+        je      .if
+        cmp     eax, TT_WHILE
+        je      .while
+        cmp     eax, TT_FOR
+        je      .for
+        cmp     eax, TT_BREAK
+        je      .break
+        cmp     eax, TT_CONTINUE
+        je      .continue
+        cmp     eax, TT_SWITCH
+        je      .switch
+        cmp     eax, TT_ASYNC
+        je      .async_unimpl
+        cmp     eax, TT_UNSAFE
+        je      .unsafe_unimpl
+        cmp     eax, TT_ASM
+        je      .asm_unimpl
+        ; expression statement
+        jmp     .expr
+.block:
+        call    parse_block
+        leave
+        ret
+.var:
+        call    parse_var_decl2
+        leave
+        ret
+.const:
+        call    ps_adv
+        call    parse_var_decl2
+        test    rax, rax
+        jz      .ret
+        or      dword [rax+NA_FLAGS], FL_CONST
+        leave
+        ret
+.ret:
+        mov     ecx, N_RETURN
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv                    ; 'return'
+        call    ps_type
+        cmp     eax, TT_SEMI
+        je      .ret_done
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+.ret_done:
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        mov     rax, [rbp-8]
+        leave
+        ret
+.if:
+        call    parse_if
+        leave
+        ret
+.while:
+        call    parse_while
+        leave
+        ret
+.for:
+        call    parse_for
+        leave
+        ret
+.break:
+        mov     ecx, N_BREAK
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        mov     rax, [rbp-8]
+        leave
+        ret
+.continue:
+        mov     ecx, N_CONTINUE
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        mov     rax, [rbp-8]
+        leave
+        ret
+.switch:
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_switch]
+        call    ps_err
+        call    skip_decl
+        mov     dword [ps_panic], 0
+        xor     eax, eax
+        leave
+        ret
+.async_unimpl:
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_async]
+        call    ps_err
+        call    skip_decl
+        mov     dword [ps_panic], 0
+        xor     eax, eax
+        leave
+        ret
+.unsafe_unimpl:
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_switch]
+        call    ps_err
+        call    skip_decl
+        mov     dword [ps_panic], 0
+        xor     eax, eax
+        leave
+        ret
+.asm_unimpl:
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_switch]
+        call    ps_err
+        call    skip_decl
+        mov     dword [ps_panic], 0
+        xor     eax, eax
+        leave
+        ret
+.expr:
+        call    parse_expr
+        mov     [rbp-16], rax
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        mov     ecx, N_EXPRSTMT
+        call    ast_new
+        mov     rcx, [rbp-16]
+        mov     [rax+NA_A], rcx
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_var_decl2() -> rax (no leading keyword; may be const/global already)
+; ---------------------------------------------------------------------------
+parse_var_decl2:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        call    parse_type_at
+        mov     [rbp-16], eax
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .noname
+        mov     [rbp-24], rax
+        mov     ecx, N_VARDECL
+        call    ast_new
+        mov     [rbp-32], rax
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     edx, [rbp-16]
+        mov     [rax+NA_TTYPE], edx
+        call    ps_adv
+        call    ps_type
+        cmp     eax, TT_ASSIGN
+        jne     .noinit
+        call    ps_adv
+        call    parse_expr
+        mov     rcx, [rbp-32]
+        mov     [rcx+NA_C], rax
+.noinit:
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        mov     rax, [rbp-32]
+        mov     rbx, [rbp-8]
+        leave
+        ret
+.noname:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_if()
+; ---------------------------------------------------------------------------
+parse_if:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     ecx, N_IF
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv
+        mov     ecx, TT_LPAREN
+        lea     rdx, [rel t_expected_lparen]
+        call    ps_expect
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        call    parse_stmt
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_B], rax
+        call    ps_type
+        cmp     eax, TT_ELSE
+        jne     .noelse
+        call    ps_adv
+        call    parse_stmt
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_C], rax
+.noelse:
+        mov     rax, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_while()
+; ---------------------------------------------------------------------------
+parse_while:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     ecx, N_WHILE
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv
+        mov     ecx, TT_LPAREN
+        lea     rdx, [rel t_expected_lparen]
+        call    ps_expect
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        call    parse_stmt
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_B], rax
+        mov     rax, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_for()
+; ---------------------------------------------------------------------------
+parse_for:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     ecx, N_FOR
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv
+        ; optional 'each' form
+        call    ps_type
+        cmp     eax, TT_EACH
+        jne     .classic
+        mov     ecx, E_UNIMPL
+        lea     rdx, [rel t_unimpl_switch]
+        call    ps_err
+        call    skip_decl
+        mov     dword [ps_panic], 0
+        xor     eax, eax
+        leave
+        ret
+.classic:
+        mov     ecx, TT_LPAREN
+        lea     rdx, [rel t_expected_lparen]
+        call    ps_expect
+        ; init
+        call    ps_type
+        cmp     eax, TT_SEMI
+        je      .noinit
+        call    ps_type
+        cmp     eax, TT_INT_T
+        je      .init_var
+        cmp     eax, TT_FLOAT_T
+        je      .init_var
+        cmp     eax, TT_BOOL_T
+        je      .init_var
+        ; expression init
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+        jmp     .init_end
+.init_var:
+        call    parse_var_decl2
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+        jmp     .after_init_semi
+.noinit:
+        call    ps_adv
+        jmp     .cond
+.init_end:
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        jmp     .cond
+.after_init_semi:
+.cond:
+        call    ps_type
+        cmp     eax, TT_SEMI
+        je      .nocond
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_B], rax
+.nocond:
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        ; step
+        call    ps_type
+        cmp     eax, TT_RPAREN
+        je      .nostep
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_C], rax
+.nostep:
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        call    parse_stmt
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_D], rax
+        mov     rax, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; expression parsing
+; ---------------------------------------------------------------------------
+parse_expr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        xor     ecx, ecx                   ; start at the lowest precedence
+        call    parse_bin
+        mov     [rbp-8], rax
+.assign_loop:
+        call    ps_type
+        mov     ecx, eax
+        cmp     eax, TT_ASSIGN
+        je      .assign
+        cmp     eax, TT_PLUSEQ
+        je      .assign
+        cmp     eax, TT_MINUSEQ
+        je      .assign
+        cmp     eax, TT_STAREQ
+        je      .assign
+        cmp     eax, TT_SLASHEQ
+        je      .assign
+        cmp     eax, TT_AMPEQ
+        je      .assign
+        cmp     eax, TT_PIPEEQ
+        je      .assign
+        cmp     eax, TT_CARETEQ
+        je      .assign
+        cmp     eax, TT_SHLEQ
+        je      .assign
+        cmp     eax, TT_SHREQ
+        je      .assign
+        jmp     .done
+.assign:
+        mov     [rbp-16], eax
+        ; validate target
+        mov     rax, [rbp-8]
+        mov     ecx, [rax+NA_KIND]
+        cmp     ecx, N_IDENT
+        je      .ok_target
+        cmp     ecx, N_MEMBER
+        je      .ok_target
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_assign_target]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        leave
+        ret
+.ok_target:
+        call    ps_adv
+        call    parse_expr
+        mov     [rbp-24], rax
+        mov     ecx, N_ASSIGN
+        call    ast_new
+        mov     ecx, [rbp-16]
+        mov     [rax+NA_OP], ecx
+        mov     rcx, [rbp-8]
+        mov     [rax+NA_A], rcx
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_B], rcx
+        mov     [rbp-32], rax
+        mov     rcx, rax
+        mov     rdx, [rbp-8]
+        mov     r8, [rbp-24]
+        call    ast_span_from
+        mov     rax, [rbp-32]
+        mov     [rbp-8], rax
+        jmp     .assign_loop
+.done:
+        mov     rax, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_bin(ecx = level) -- table driven precedence climbing
+; ---------------------------------------------------------------------------
+%define BINLEVELS 10
+
+parse_bin:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], ecx
+        cmp     ecx, BINLEVELS
+        jb      .recurse_ok
+        call    parse_unary
+        jmp     .out
+.recurse_ok:
+        mov     ecx, [rbp-32]
+        inc     ecx
+        call    parse_bin
+        mov     [rbp-40], rax             ; left
+.level_loop:
+        mov     ecx, [rbp-32]
+        lea     rax, [rel leveltab]
+        mov     rax, [rax+rcx*8]
+        mov     [rbp-48], rax             ; token list
+        call    ps_type
+        mov     [rbp-56], eax
+        mov     rbx, [rbp-48]
+.seek:
+        mov     ecx, [rbx]
+        test    ecx, ecx
+        jz      .done
+        cmp     ecx, [rbp-56]
+        je      .match
+        add     rbx, 4
+        jmp     .seek
+.match:
+        mov     eax, [rbp-56]
+        mov     [rbp-64], eax             ; op
+        call    ps_adv
+        mov     ecx, [rbp-32]
+        inc     ecx
+        call    parse_bin
+        mov     r8, rax
+        mov     ecx, [rbp-64]
+        mov     rdx, [rbp-40]
+        call    ast_bin
+        mov     [rbp-40], rax
+        jmp     .level_loop
+.done:
+        mov     rax, [rbp-40]
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_unary()
+; ---------------------------------------------------------------------------
+parse_unary:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        call    ps_type
+        cmp     eax, TT_BANG
+        je      .un
+        cmp     eax, TT_MINUS
+        je      .un
+        cmp     eax, TT_TILDE
+        je      .un
+        cmp     eax, TT_PLUSPLUS
+        je      .incdec
+        cmp     eax, TT_MINUSMINUS
+        je      .incdec
+        call    parse_postfix
+        leave
+        ret
+.un:
+        mov     [rbp-8], eax
+        call    ps_adv
+        call    parse_unary
+        mov     [rbp-16], rax
+        mov     ecx, N_UNOP
+        call    ast_new
+        mov     ecx, [rbp-8]
+        mov     [rax+NA_OP], ecx
+        mov     rcx, [rbp-16]
+        mov     [rax+NA_A], rcx
+        leave
+        ret
+.incdec:
+        mov     [rbp-8], eax
+        call    ps_adv
+        call    parse_unary
+        mov     [rbp-16], rax
+        mov     ecx, N_INCDEC
+        call    ast_new
+        mov     ecx, [rbp-8]
+        mov     [rax+NA_OP], ecx
+        mov     rcx, [rbp-16]
+        mov     [rax+NA_A], rcx
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_postfix()
+; ---------------------------------------------------------------------------
+parse_postfix:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], r12
+        mov     [rbp-16], r13
+        call    parse_primary
+        mov     [rbp-24], rax
+.loop:
+        call    ps_type
+        cmp     eax, TT_LPAREN
+        je      .call
+        cmp     eax, TT_DOT
+        je      .member
+        cmp     eax, TT_PLUSPLUS
+        je      .post_inc
+        cmp     eax, TT_MINUSMINUS
+        je      .post_inc
+        jmp     .done
+.member:
+        call    ps_adv
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .member_bad
+        mov     [rbp-32], rax
+        mov     ecx, N_MEMBER
+        call    ast_new
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        mov     rcx, [rbp-32]
+        mov     [rax+NA_B], rcx
+        mov     [rbp-24], rax
+        call    ps_adv
+        jmp     .loop
+.member_bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+        jmp     .done
+.call:
+        call    ps_adv
+        xor     r12, r12
+        xor     r13, r13
+.arg_loop:
+        call    ps_type
+        cmp     eax, TT_RPAREN
+        je      .args_done
+        call    parse_expr
+        lea     rcx, [rbp-40]
+        mov     [rbp-40], r12
+        lea     rdx, [rbp-48]
+        mov     [rbp-48], r13
+        mov     r8, rax
+        lea     rcx, [rbp-40]
+        lea     rdx, [rbp-48]
+        call    append_node
+        mov     r12, [rbp-40]
+        mov     r13, [rbp-48]
+        call    ps_type
+        cmp     eax, TT_COMMA
+        jne     .args_done
+        call    ps_adv
+        jmp     .arg_loop
+.args_done:
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        mov     ecx, N_CALL
+        call    ast_new
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        mov     [rax+NA_B], r12
+        mov     [rbp-24], rax
+        jmp     .loop
+.post_inc:
+        mov     [rbp-32], eax
+        call    ps_adv
+        mov     ecx, N_INCDEC
+        call    ast_new
+        mov     ecx, [rbp-32]
+        mov     [rax+NA_OP], ecx
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        mov     dword [rax+NA_FLAGS], FL_POSTFIX
+        mov     [rbp-24], rax
+        jmp     .loop
+.done:
+        mov     rax, [rbp-24]
+        mov     r12, [rbp-8]
+        mov     r13, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_primary()
+; ---------------------------------------------------------------------------
+parse_primary:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        call    ps_cur
+        mov     [rbp-8], rax
+        mov     eax, [rax+TK_TYPE]
+        cmp     eax, TT_INTLIT
+        je      .intlit
+        cmp     eax, TT_FLOATLIT
+        je      .floatlit
+        cmp     eax, TT_STRLIT
+        je      .strlit
+        cmp     eax, TT_CHARLIT
+        je      .charlit
+        cmp     eax, TT_TRUE
+        je      .true
+        cmp     eax, TT_FALSE
+        je      .false
+        cmp     eax, TT_IDENT
+        je      .ident
+        cmp     eax, TT_LPAREN
+        je      .paren
+        jmp     .bad
+.intlit:
+        mov     ecx, N_INTLIT
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+TK_VAL]
+        mov     [rax+NA_A], rdx
+        mov     dword [rax+NA_TTYPE], TY_INT
+        call    ps_adv
+        jmp     .ret
+.floatlit:
+        mov     ecx, N_FLOATLIT
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+TK_FVAL]
+        mov     [rax+NA_A], rdx
+        mov     dword [rax+NA_TTYPE], TY_FLOAT
+        call    ps_adv
+        jmp     .ret
+.strlit:
+        mov     ecx, N_STRLIT
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_A], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     dword [rax+NA_TTYPE], TY_STRING
+        call    ps_adv
+        jmp     .ret
+.charlit:
+        mov     ecx, N_CHARLIT
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+TK_VAL]
+        mov     [rax+NA_A], rdx
+        mov     dword [rax+NA_TTYPE], TY_CHAR
+        call    ps_adv
+        jmp     .ret
+.true:
+        mov     ecx, N_BOOLLIT
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     qword [rax+NA_A], 1
+        mov     dword [rax+NA_TTYPE], TY_BOOL
+        call    ps_adv
+        jmp     .ret
+.false:
+        mov     ecx, N_BOOLLIT
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     qword [rax+NA_A], 0
+        mov     dword [rax+NA_TTYPE], TY_BOOL
+        call    ps_adv
+        jmp     .ret
+.ident:
+        mov     ecx, N_IDENT
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        call    ps_adv
+        jmp     .ret
+.paren:
+        call    ps_adv
+        call    parse_expr
+        mov     [rbp-16], rax
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        jmp     .ret
+.bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_expr]
+        call    ps_err
+        mov     ecx, N_EMPTY
+        call    ast_new
+        mov     [rbp-16], rax
+.ret:
+        mov     rax, [rbp-16]
+        leave
+        ret
+
+section .rdata
+align 8
+leveltab:
+        dq lv0, lv1, lv2, lv3, lv4, lv5, lv6, lv7, lv8, lv9
+lv0:    dd TT_OROR, 0
+lv1:    dd TT_ANDAND, 0
+lv2:    dd TT_PIPE, 0
+lv3:    dd TT_CARET, 0
+lv4:    dd TT_AMP, 0
+lv5:    dd TT_EQ, TT_NE, TT_SEQ, TT_SNE, 0
+lv6:    dd TT_GT, TT_LT, TT_GE, TT_LE, 0
+lv7:    dd TT_SHL, TT_SHR, 0
+lv8:    dd TT_PLUS, TT_MINUS, 0
+lv9:    dd TT_STAR, TT_SLASH, TT_PERCENT, 0
+

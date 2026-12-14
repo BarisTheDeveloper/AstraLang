@@ -1,0 +1,2107 @@
+; ============================================================================
+;  compiler/codegen.asm -- AST -> NASM x86-64 (Windows x64 ABI)
+;
+;  Calling convention for generated code (internal, documented in
+;  docs/COMPILER_ARCHITECTURE.md):
+;      Int/Bool/Char/String value  -> rax
+;      Float value                 -> xmm0
+;      argument registers          -> rcx, rdx, r8, r9   (integer class)
+;                                     xmm0..xmm3          (float class)
+;
+;  Every function reserves a fixed 8 KiB frame:
+;      [rbp-8 .. rbp-3200]    locals (400 slots)
+;      [rbp-4096-8*k]         expression temporaries
+;  A fixed frame keeps rsp 16-byte aligned at every call and makes the
+;  backend a single pass.  It is deliberate and documented, not accidental.
+; ============================================================================
+
+default rel
+bits 64
+%include "astra.inc"
+
+global cg_errs
+global codegen_run
+
+%define FRAME       8192
+%define ARGBASE     4096
+%define TEMPBASE    4608
+%define MAXSLOT     400
+
+section .data
+align 8
+cg_errs:    dq 0
+cg_nstr:    dq 0
+cg_label:   dq 0
+cg_temp:    dq 0
+cg_loop:    dq 0
+cg_retlab:  dq 0
+cg_curret:  dq 0
+cg_curfn:   dq 0
+
+section .bss
+strtab:     resb 32*4096
+globs:      resq 1024
+cg_breaklab:    resq 32
+cg_continuelab: resq 32
+
+section .rdata
+hdr1:       db "default rel", 10, "bits 64", 10, 10, 0
+hdr2:       db "global astra_main", 10
+            db "extern astra_print_str", 10
+            db "extern astra_print_int", 10
+            db "extern astra_print_bool", 10
+            db "extern astra_print_char", 10
+            db "extern astra_print_float", 10
+            db "extern astra_print_nl", 10
+            db "extern astra_str_eq", 10
+            db "extern astra_set_target", 10
+            db "extern astra_div_zero", 10, 10, 0
+hdr_rdata:  db "section .rdata", 10, 0
+hdr_data:   db "section .data", 10, 0
+hdr_text:   db "section .text", 10, 0
+s_c_one:    db "astra_c_one: dq 1.0", 10, 0
+s_c_half:   db "astra_c_zero: dq 0.0", 10, 0
+
+t_lea:      db "    lea rax, [rel ", 0
+t_leaend:   db "]", 10, 0
+t_load_g:   db "    mov rax, [rel ", 0
+t_loadsd_g: db "    movsd xmm0, [rel ", 0
+t_store_g:  db "    mov [rel ", 0
+t_storesd_g: db "    movsd [rel ", 0
+t_closeb:   db "], rax", 10, 0
+t_closebsd: db "], xmm0", 10, 0
+
+t_mov_i:    db "    mov rax, ", 0
+t_movq_x:   db "    movq xmm0, rax", 10, 0
+t_mov_q:    db "    movq rax, xmm0", 10, 0
+
+t_test:     db "    test rax, rax", 10, 0
+t_jz:       db "    jz .L", 0
+t_jnz:      db "    jnz .L", 0
+t_jmp:      db "    jmp .L", 0
+t_lab:      db ".L", 0
+t_retlab:   db ".Lret", 0
+
+t_fn:       db 10, "astra_fn_", 0
+t_prol1:    db "    push rbp", 10, "    mov rbp, rsp", 10, "    sub rsp, ", 0
+t_prol2:    db 10, 0
+t_epi_zero: db "    xor eax, eax", 10, 0
+t_epi:      db "    leave", 10, "    ret", 10, 0
+t_call:     db "    call ", 0
+t_call_f:   db "    call astra_fn_", 0
+
+t_st_i:     db "    mov [rbp-", 0
+t_st_f:     db "    movsd [rbp-", 0
+t_st_z:     db "    mov qword [rbp-", 0
+t_st_end:   db "], rax", 10, 0
+t_st_end_f: db "], xmm0", 10, 0
+t_st_end_z: db "], 0", 10, 0
+t_ld_i:     db "    mov rax, [rbp-", 0
+t_ld_f:     db "    movsd xmm0, [rbp-", 0
+t_ld_end:   db "]", 10, 0
+
+t_mov_rcx:  db "    mov rcx, rax", 10, 0
+t_mov_r8:   db "    mov r8, rax", 10, 0
+t_mov_r9:   db "    mov r9, rax", 10, 0
+t_ld_rcx_t: db "    mov rcx, [rbp-", 0
+t_ld_rdx_t: db "    mov rdx, [rbp-", 0
+t_ld_r8_t:  db "    mov r8, [rbp-", 0
+t_ld_r9_t:  db "    mov r9, [rbp-", 0
+t_ld_x0_t:  db "    movsd xmm0, [rbp-", 0
+t_ld_x1_t:  db "    movsd xmm1, [rbp-", 0
+t_ld_x2_t:  db "    movsd xmm2, [rbp-", 0
+t_ld_x3_t:  db "    movsd xmm3, [rbp-", 0
+
+t_add:      db "    add rax, rcx", 10, 0
+t_sub:      db "    sub rax, rcx", 10, 0
+t_imul:     db "    imul rax, rcx", 10, 0
+t_cqo:      db "    cqo", 10, "    idiv rcx", 10, 0
+t_mod:      db "    mov rax, rdx", 10, 0
+t_and:      db "    and rax, rcx", 10, 0
+t_or:       db "    or rax, rcx", 10, 0
+t_xor:      db "    xor rax, rcx", 10, 0
+t_shl:      db "    shl rax, cl", 10, 0
+t_sar:      db "    sar rax, cl", 10, 0
+t_neg:      db "    neg rax", 10, 0
+t_not:      db "    not rax", 10, 0
+t_inc:      db "    add rax, 1", 10, 0
+t_movrcx:   db "    mov rcx, rax", 10, 0
+
+t_cmp:      db "    cmp rax, rcx", 10, 0
+t_setl:     db "    setl al", 10, 0
+t_setg:     db "    setg al", 10, 0
+t_setle:    db "    setle al", 10, 0
+t_setge:    db "    setge al", 10, 0
+t_sete:     db "    sete al", 10, 0
+t_setne:    db "    setne al", 10, 0
+t_setzx:    db "    movzx eax, al", 10, 0
+
+t_addsd:    db "    addsd xmm0, xmm1", 10, 0
+t_subsd:    db "    subsd xmm0, xmm1", 10, 0
+t_mulsd:    db "    mulsd xmm0, xmm1", 10, 0
+t_divsd:    db "    divsd xmm0, xmm1", 10, 0
+t_movapd:   db "    movapd xmm1, xmm0", 10, 0
+t_movapd2:  db "    movapd xmm0, xmm1", 10, 0
+t_comisd:   db "    comisd xmm0, xmm1", 10, 0
+t_seta:     db "    seta al", 10, 0
+t_setae:    db "    setae al", 10, 0
+t_setb:     db "    setb al", 10, 0
+t_setbe:    db "    setbe al", 10, 0
+t_cvtsi:    db "    cvtsi2sd xmm0, rax", 10, 0
+t_cvtsi1:   db "    cvtsi2sd xmm1, rax", 10, 0
+t_movsd_t:  db "    movsd [rbp-", 0
+t_movsd_e:  db "], xmm0", 10, 0
+
+t_negf:     db "    movq rax, xmm0", 10, "    btc rax, 63", 10, "    movq xmm0, rax", 10, 0
+t_sete_nz:  db "    test rax, rax", 10, "    sete al", 10, "    movzx eax, al", 10, 0
+
+t_prni:     db "    mov rcx, rax", 10, "    call astra_print_int", 10, 0
+t_prnb:     db "    mov rcx, rax", 10, "    call astra_print_bool", 10, 0
+t_prnc:     db "    mov rcx, rax", 10, "    call astra_print_char", 10, 0
+t_prns:     db "    mov rdx, [rax]", 10, "    lea rcx, [rax+8]", 10, "    call astra_print_str", 10, 0
+t_prnf:     db "    call astra_print_float", 10, 0
+t_nl:       db "    call astra_print_nl", 10, 0
+
+t_streq1:   db "    mov r8, rax", 10, "    mov r9, [r8]", 10, "    add r8, 8", 10, 0
+t_streq2:   db "    mov rcx, [rbp-", 0
+t_streq3:   db "]", 10, "    mov rdx, [rcx]", 10, "    add rcx, 8", 10, "    call astra_str_eq", 10, 0
+
+t_mainw1:   db 10, "astra_main:", 10, "    sub rsp, 40", 10, "    call astra_fn_main", 10, 0
+t_mainw2:   db "    add rsp, 40", 10, "    ret", 10, 0
+
+t_dq:       db "    dq ", 0
+t_db:       db "    db ", 0
+t_comma:    db ",", 0
+
+s_globals_head: db 0, 0
+
+section .text
+
+; ---------------------------------------------------------------------------
+; E(rcx = NUL) -- append text to the function buffer
+; ---------------------------------------------------------------------------
+E:
+        sub     rsp, 40
+        push    rcx
+        call    b2_cstr
+        pop     rcx
+        add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; EI(rcx = value)
+; ---------------------------------------------------------------------------
+EI:
+        sub     rsp, 40
+        push    rcx
+        call    b2_i64
+        pop     rcx
+        add     rsp, 40
+        ret
+
+EN:
+        sub     rsp, 40
+        mov     ecx, 10
+        call    b2_putc
+        add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; newlabel() -> ecx
+; ---------------------------------------------------------------------------
+newlabel:
+        mov     rax, [cg_label]
+        inc     qword [cg_label]
+        mov     ecx, eax
+        ret
+
+; ---------------------------------------------------------------------------
+; emit_lab(ecx = id)
+; ---------------------------------------------------------------------------
+emit_lab:
+        sub     rsp, 40
+        push    rcx
+        lea     rcx, [rel t_lab]
+        call    E
+        pop     rcx
+        mov     ecx, ecx
+        call    EI
+        lea     rcx, [rel colonstr]
+        call    E
+        call    EN
+        add     rsp, 40
+        ret
+
+section .rdata
+colonstr: db ":", 0
+section .text
+
+; ---------------------------------------------------------------------------
+; emit_jmp_id(ecx)
+; ---------------------------------------------------------------------------
+emit_jmp_id:
+        sub     rsp, 40
+        push    rcx
+        lea     rcx, [rel t_jmp]
+        call    E
+        pop     rcx
+        mov     ecx, ecx
+        call    EI
+        call    EN
+        add     rsp, 40
+        ret
+
+emit_jz_id:
+        sub     rsp, 40
+        push    rcx
+        lea     rcx, [rel t_jz]
+        call    E
+        pop     rcx
+        mov     ecx, ecx
+        call    EI
+        call    EN
+        add     rsp, 40
+        ret
+
+emit_jnz_id:
+        sub     rsp, 40
+        push    rcx
+        lea     rcx, [rel t_jnz]
+        call    E
+        pop     rcx
+        mov     ecx, ecx
+        call    EI
+        call    EN
+        add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; str_register(rcx = ptr, rdx = len) -> eax = id
+; ---------------------------------------------------------------------------
+str_register:
+        mov     rax, [cg_nstr]
+        mov     r8, rax
+        shl     r8, 5
+        lea     rdi, [rel strtab]
+        add     rdi, r8
+        mov     [rdi], rcx
+        mov     [rdi+8], rdx
+        inc     qword [cg_nstr]
+        ret
+
+; ---------------------------------------------------------------------------
+; temp_off(ecx = temp index) -> eax = byte offset from rbp
+; ---------------------------------------------------------------------------
+temp_off:
+        mov     eax, ecx
+        shl     eax, 3
+        add     eax, TEMPBASE
+        ret
+
+; arg_off(ecx = argument index) -> eax = byte offset from rbp
+arg_off:
+        mov     eax, ecx
+        shl     eax, 3
+        add     eax, ARGBASE
+        ret
+
+; ---------------------------------------------------------------------------
+; slot_off(ecx = slot) -> eax = byte offset from rbp
+; ---------------------------------------------------------------------------
+slot_off:
+        mov     eax, ecx
+        inc     eax
+        shl     eax, 3
+        ret
+
+; ---------------------------------------------------------------------------
+; store_to(rcx = node) -- store rax (or xmm0 for Float) into a variable node
+; ---------------------------------------------------------------------------
+store_to:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rcx
+        mov     eax, [rcx+NA_TTYPE]
+        mov     [rbp-16], eax
+        mov     eax, [rcx+NA_FLAGS]
+        test    eax, FL_GLOBAL
+        jnz     .global
+        mov     ecx, [rcx+NA_SLOT]
+        mov     [rbp-24], ecx
+        cmp     dword [rbp-16], TY_FLOAT
+        je      .local_f
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     ecx, [rbp-24]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        jmp     .done
+.local_f:
+        lea     rcx, [rel t_st_f]
+        call    E
+        mov     ecx, [rbp-24]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_st_end_f]
+        call    E
+        jmp     .done
+.global:
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_A]           ; token
+        mov     edx, [rax+TK_LEN]
+        mov     rsi, [rax+TK_PTR]
+        mov     [rbp-32], rsi
+        mov     [rbp-40], rdx
+        cmp     dword [rbp-16], TY_FLOAT
+        je      .global_f
+        lea     rcx, [rel t_store_g]
+        call    E
+        jmp     .gname
+.global_f:
+        lea     rcx, [rel t_storesd_g]
+        call    E
+.gname:
+        lea     rcx, [rel gname_prefix]
+        call    E
+        mov     rcx, [rbp-32]
+        mov     rdx, [rbp-40]
+        call    b2_puts
+        cmp     dword [rbp-16], TY_FLOAT
+        je      .gend_f
+        lea     rcx, [rel t_closeb]
+        call    E
+        jmp     .done
+.gend_f:
+        lea     rcx, [rel t_closebsd]
+        call    E
+.done:
+        leave
+        ret
+
+section .rdata
+gname_prefix: db "astra_g_", 0
+section .text
+
+; ---------------------------------------------------------------------------
+; cg_expr(rcx = node) -- value in rax (or xmm0 for Float)
+; ---------------------------------------------------------------------------
+cg_expr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 192
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], rcx
+        test    rcx, rcx
+        jz      .zero
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_INTLIT
+        je      .intlit
+        cmp     eax, N_BOOLLIT
+        je      .intlit
+        cmp     eax, N_CHARLIT
+        je      .intlit
+        cmp     eax, N_FLOATLIT
+        je      .floatlit
+        cmp     eax, N_STRLIT
+        je      .strlit
+        cmp     eax, N_IDENT
+        je      .ident
+        cmp     eax, N_BINOP
+        je      .binop
+        cmp     eax, N_UNOP
+        je      .unop
+        cmp     eax, N_ASSIGN
+        je      .assign
+        cmp     eax, N_INCDEC
+        je      .incdec
+        cmp     eax, N_CALL
+        je      .call
+        jmp     .zero
+.intlit:
+        lea     rcx, [rel t_mov_i]
+        call    E
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_A]
+        call    EI
+        call    EN
+        jmp     .done
+.floatlit:
+        lea     rcx, [rel t_mov_i]
+        call    E
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_A]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_movq_x]
+        call    E
+        jmp     .done
+.strlit:
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_A]
+        mov     edx, [rax+NA_LEN]
+        call    str_register
+        mov     [rbp-40], eax
+        lea     rcx, [rel t_lea]
+        call    E
+        lea     rcx, [rel sname]
+        call    E
+        mov     ecx, [rbp-40]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        jmp     .done
+.ident:
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_FLAGS]
+        test    ecx, FL_GLOBAL
+        jnz     .id_global
+        mov     ecx, [rax+NA_SLOT]
+        mov     [rbp-40], ecx
+        mov     edx, [rax+NA_TTYPE]
+        cmp     edx, TY_FLOAT
+        je      .id_local_f
+        lea     rcx, [rel t_ld_i]
+        call    E
+        mov     ecx, [rbp-40]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        jmp     .done
+.id_local_f:
+        lea     rcx, [rel t_ld_f]
+        call    E
+        mov     ecx, [rbp-40]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        jmp     .done
+.id_global:
+        mov     rax, [rbp-32]
+        mov     rax, [rax+NA_A]
+        mov     edx, [rax+TK_LEN]
+        mov     rsi, [rax+TK_PTR]
+        mov     [rbp-44], rsi
+        mov     [rbp-56], rdx
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_TTYPE]
+        cmp     ecx, TY_FLOAT
+        je      .idg_f
+        lea     rcx, [rel t_load_g]
+        call    E
+        jmp     .idg_name
+.idg_f:
+        lea     rcx, [rel t_loadsd_g]
+        call    E
+.idg_name:
+        lea     rcx, [rel gname_prefix]
+        call    E
+        mov     rcx, [rbp-44]
+        mov     rdx, [rbp-56]
+        call    b2_puts
+        lea     rcx, [rel t_closeb2]
+        call    E
+        jmp     .done
+
+; ---- binary ---------------------------------------------------------------
+.binop:
+        mov     r12, [rbp-32]
+        mov     [cg_curfn], r12
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_ANDAND
+        je      .land
+        cmp     eax, TT_OROR
+        je      .lor
+        ; string equality uses a descriptor pair instead of a numeric op
+        mov     rax, [r12+NA_A]
+        cmp     dword [rax+NA_TTYPE], TY_STRING
+        je      .streq
+        ; reserve one frame temporary for this nesting level
+        mov     rax, [cg_temp]
+        mov     [rbp-72], rax
+        inc     qword [cg_temp]
+        mov     rax, [r12+NA_A]
+        mov     eax, [rax+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .a_float
+        mov     dword [rbp-40], 0
+        jmp     .check_b
+.a_float:
+        mov     dword [rbp-40], 1
+.check_b:
+        mov     rax, [r12+NA_B]
+        mov     eax, [rax+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .b_float
+        mov     dword [rbp-44], 0
+        jmp     .dispatch
+.b_float:
+        mov     dword [rbp-44], 1
+.dispatch:
+        mov     eax, [rbp-40]
+        add     eax, [rbp-44]
+        cmp     eax, 0
+        je      .int_int
+        cmp     eax, 2
+        je      .float_float
+        jmp     .mixed
+
+; ---- int op int -----------------------------------------------------------
+.int_int:
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     ecx, [rbp-72]
+        call    temp_off
+        mov     [rbp-80], rax
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        lea     rcx, [rel t_movrcx]
+        call    E
+        lea     rcx, [rel t_ld_i]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     edx, [r12+NA_OP]
+        call    int_op
+        dec     qword [cg_temp]
+        jmp     .done
+
+; ---- float op float -------------------------------------------------------
+.float_float:
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     ecx, [rbp-72]
+        call    temp_off
+        mov     [rbp-80], rax
+        lea     rcx, [rel t_movsd_t]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_movsd_e]
+        call    E
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        lea     rcx, [rel t_movapd]
+        call    E
+        lea     rcx, [rel t_ld_f]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     edx, [r12+NA_OP]
+        call    float_op
+        dec     qword [cg_temp]
+        jmp     .done
+
+; ---- mixed int/float ------------------------------------------------------
+.mixed:
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     ecx, [rbp-72]
+        call    temp_off
+        mov     [rbp-80], rax
+        cmp     dword [rbp-40], 1
+        jne     .mix_a_int
+        lea     rcx, [rel t_movsd_t]
+        call    E
+        jmp     .mix_a_emit
+.mix_a_int:
+        lea     rcx, [rel t_st_i]
+        call    E
+.mix_a_emit:
+        mov     rcx, [rbp-80]
+        call    EI
+        cmp     dword [rbp-40], 1
+        jne     .mix_a_end
+        lea     rcx, [rel t_movsd_e]
+        call    E
+        jmp     .mix_b
+.mix_a_end:
+        lea     rcx, [rel t_st_end]
+        call    E
+.mix_b:
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        cmp     dword [rbp-40], 1
+        je      .mix_a_float
+        ; a is Int, b is Float: xmm1 = b, xmm0 = (double) a
+        lea     rcx, [rel t_movapd]
+        call    E
+        lea     rcx, [rel t_ld_i]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        lea     rcx, [rel t_cvtsi]
+        call    E
+        mov     edx, [r12+NA_OP]
+        call    float_op
+        dec     qword [cg_temp]
+        jmp     .done
+.mix_a_float:
+        lea     rcx, [rel t_cvtsi1]
+        call    E
+        lea     rcx, [rel t_ld_f]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     edx, [r12+NA_OP]
+        call    float_op
+        dec     qword [cg_temp]
+        jmp     .done
+
+; ---- string equality ------------------------------------------------------
+.streq:
+        mov     rax, [cg_temp]
+        mov     [rbp-72], rax
+        inc     qword [cg_temp]
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     ecx, [rbp-72]
+        call    temp_off
+        mov     [rbp-80], rax
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        lea     rcx, [rel t_streq1]
+        call    E
+        lea     rcx, [rel t_streq2]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_streq3]
+        call    E
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_NE
+        je      .streq_neg
+        cmp     eax, TT_SNE
+        jne     .streq_end
+.streq_neg:
+        lea     rcx, [rel t_invert]
+        call    E
+.streq_end:
+        dec     qword [cg_temp]
+        jmp     .done
+
+; ---- short circuit logical ------------------------------------------------
+.land:
+        call    newlabel
+        mov     [rbp-52], ecx
+        call    newlabel
+        mov     [rbp-56], ecx
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        lea     rcx, [rel t_test]
+        call    E
+        mov     ecx, [rbp-52]
+        call    emit_jz_id
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        lea     rcx, [rel t_test]
+        call    E
+        mov     ecx, [rbp-52]
+        call    emit_jz_id
+        lea     rcx, [rel t_mov_one]
+        call    E
+        mov     ecx, [rbp-56]
+        call    emit_jmp_id
+        mov     ecx, [rbp-52]
+        call    emit_lab
+        lea     rcx, [rel t_mov_zero]
+        call    E
+        mov     ecx, [rbp-56]
+        call    emit_lab
+        jmp     .done
+.lor:
+        call    newlabel
+        mov     [rbp-52], ecx
+        call    newlabel
+        mov     [rbp-56], ecx
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        lea     rcx, [rel t_test]
+        call    E
+        mov     ecx, [rbp-52]
+        call    emit_jnz_id
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        lea     rcx, [rel t_test]
+        call    E
+        mov     ecx, [rbp-52]
+        call    emit_jnz_id
+        lea     rcx, [rel t_mov_zero]
+        call    E
+        mov     ecx, [rbp-56]
+        call    emit_jmp_id
+        mov     ecx, [rbp-52]
+        call    emit_lab
+        lea     rcx, [rel t_mov_one]
+        call    E
+        mov     ecx, [rbp-56]
+        call    emit_lab
+        jmp     .done
+
+
+; ---- unary ----------------------------------------------------------------
+.unop:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     r12, [rbp-32]
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_BANG
+        je      .u_not
+        cmp     eax, TT_TILDE
+        je      .u_tilde
+        ; negation
+        mov     rax, [r12+NA_A]
+        mov     eax, [rax+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .u_negf
+        lea     rcx, [rel t_neg]
+        call    E
+        jmp     .done
+.u_negf:
+        lea     rcx, [rel t_negf]
+        call    E
+        jmp     .done
+.u_not:
+        lea     rcx, [rel t_sete_nz]
+        call    E
+        jmp     .done
+.u_tilde:
+        lea     rcx, [rel t_not]
+        call    E
+        jmp     .done
+
+;; ---- assignment -----------------------------------------------------------
+.assign:
+        mov     r12, [rbp-32]
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_ASSIGN
+        je      .as_plain
+        ; compound assignment: Int only (Float is rejected in sema)
+        mov     rax, [cg_temp]
+        mov     [rbp-72], rax
+        inc     qword [cg_temp]
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        mov     ecx, [rbp-72]
+        call    temp_off
+        mov     [rbp-80], rax
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        mov     rcx, [r12+NA_A]
+        call    cg_expr                    ; rax = old value
+        lea     rcx, [rel t_ld_rcx_t]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E                          ; rcx = rhs value
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_PLUSEQ
+        je      .as_add
+        cmp     eax, TT_MINUSEQ
+        je      .as_sub
+        cmp     eax, TT_STAREQ
+        je      .as_mul
+        cmp     eax, TT_SLASHEQ
+        je      .as_div
+        cmp     eax, TT_AMPEQ
+        je      .as_and
+        cmp     eax, TT_PIPEEQ
+        je      .as_or
+        cmp     eax, TT_CARETEQ
+        je      .as_xor
+        cmp     eax, TT_SHLEQ
+        je      .as_shl
+        jmp     .as_shr
+.as_add:
+        lea     rcx, [rel t_add]
+        call    E
+        jmp     .as_store
+.as_sub:
+        lea     rcx, [rel t_sub]
+        call    E
+        jmp     .as_store
+.as_mul:
+        lea     rcx, [rel t_imul]
+        call    E
+        jmp     .as_store
+.as_div:
+        call    emit_divseq
+        jmp     .as_store
+.as_and:
+        lea     rcx, [rel t_and]
+        call    E
+        jmp     .as_store
+.as_or:
+        lea     rcx, [rel t_or]
+        call    E
+        jmp     .as_store
+.as_xor:
+        lea     rcx, [rel t_xor]
+        call    E
+        jmp     .as_store
+.as_shl:
+        lea     rcx, [rel t_shl]
+        call    E
+        jmp     .as_store
+.as_shr:
+        lea     rcx, [rel t_sar]
+        call    E
+        jmp     .as_store
+.as_plain:
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        ; Int -> Float widening
+        mov     rax, [r12+NA_A]
+        cmp     dword [rax+NA_TTYPE], TY_FLOAT
+        jne     .as_store
+        mov     rax, [r12+NA_B]
+        cmp     dword [rax+NA_TTYPE], TY_INT
+        jne     .as_store
+        lea     rcx, [rel t_cvtsi]
+        call    E
+.as_store:
+        mov     rcx, [r12+NA_A]
+        call    store_to
+        ; release the temporary if this was a compound assignment
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_ASSIGN
+        je      .done
+        dec     qword [cg_temp]
+        jmp     .done
+
+
+; ---- increment / decrement ------------------------------------------------
+.incdec:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     r12, [rbp-32]
+        mov     rax, [r12+NA_A]
+        mov     eax, [rax+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .inc_f
+        lea     rcx, [rel t_movrcx]
+        call    E
+        lea     rcx, [rel t_inc]
+        call    E
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_MINUSMINUS
+        jne     .inc_store
+        lea     rcx, [rel t_dec2]
+        call    E
+.inc_store:
+        mov     rcx, [r12+NA_A]
+        call    store_to
+        mov     eax, [r12+NA_FLAGS]
+        test    eax, FL_POSTFIX
+        jz      .done
+        lea     rcx, [rel t_mov_rax_rcx]
+        call    E
+        jmp     .done
+.inc_f:
+        lea     rcx, [rel t_add_one_f]
+        call    E
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_MINUSMINUS
+        jne     .inc_f_store
+        lea     rcx, [rel t_sub_one_f]
+        call    E
+.inc_f_store:
+        mov     rcx, [r12+NA_A]
+        call    store_to
+        jmp     .done
+
+; ---- call -----------------------------------------------------------------
+.call:
+        mov     r12, [rbp-32]
+        mov     eax, [r12+NA_OP]
+        test    eax, eax
+        jnz     .builtin
+        ; user function
+        xor     r13d, r13d                ; arg index
+        mov     rbx, [r12+NA_B]
+.argloop:
+        test    rbx, rbx
+        jz      .argdone
+        mov     rcx, rbx
+        call    cg_expr
+        ; store into argument slot r13
+        mov     ecx, r13d
+        call    arg_off
+        mov     [rbp-64], rax
+        mov     eax, [rbx+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .argf
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-64]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        jmp     .argnext
+.argf:
+        lea     rcx, [rel t_movsd_t]
+        call    E
+        mov     rcx, [rbp-64]
+        call    EI
+        lea     rcx, [rel t_movsd_e]
+        call    E
+.argnext:
+        inc     r13d
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .argloop
+.argdone:
+        ; load registers in ABI order
+        xor     r13d, r13d                ; arg index
+        xor     r10d, r10d                ; int position
+        xor     r11d, r11d                ; float position
+        mov     rbx, [r12+NA_B]
+.regloop:
+        test    rbx, rbx
+        jz      .regdone
+        mov     eax, [rbx+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .regf
+        mov     ecx, r13d
+        call    arg_off
+        mov     [rbp-64], rax
+        cmp     r10d, 0
+        jne     .ri1
+        lea     rcx, [rel t_ld_rcx_t]
+        jmp     .riemit
+.ri1:
+        cmp     r10d, 1
+        jne     .ri2
+        lea     rcx, [rel t_ld_rdx_t]
+        jmp     .riemit
+.ri2:
+        cmp     r10d, 2
+        jne     .ri3
+        lea     rcx, [rel t_ld_r8_t]
+        jmp     .riemit
+.ri3:
+        lea     rcx, [rel t_ld_r9_t]
+.riemit:
+        call    E
+        mov     rcx, [rbp-64]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        inc     r10d
+        jmp     .regnext
+.regf:
+        mov     ecx, r13d
+        call    arg_off
+        mov     [rbp-64], rax
+        cmp     r11d, 0
+        jne     .rf1
+        lea     rcx, [rel t_ld_x0_t]
+        jmp     .rfemit
+.rf1:
+        cmp     r11d, 1
+        jne     .rf2
+        lea     rcx, [rel t_ld_x1_t]
+        jmp     .rfemit
+.rf2:
+        cmp     r11d, 2
+        jne     .rf3
+        lea     rcx, [rel t_ld_x2_t]
+        jmp     .rfemit
+.rf3:
+        lea     rcx, [rel t_ld_x3_t]
+.rfemit:
+        call    E
+        mov     rcx, [rbp-64]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        inc     r11d
+.regnext:
+        inc     r13d
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .regloop
+.regdone:
+        lea     rcx, [rel t_call_f]
+        call    E
+        mov     rax, [r12+NA_A]
+        mov     rax, [rax+NA_A]           ; callee token
+        mov     edx, [rax+TK_LEN]
+        mov     rsi, [rax+TK_PTR]
+        mov     rcx, rsi
+        call    b2_puts
+        call    EN
+        jmp     .done
+.builtin:
+        mov     eax, [r12+NA_OP]
+        cmp     eax, 3
+        jb      .bi_go
+        lea     rcx, [rel t_set_err]
+        call    E
+.bi_go:
+        mov     rbx, [r12+NA_B]
+        test    rbx, rbx
+        jz      .bi_nl
+        mov     rcx, rbx
+        call    cg_expr
+        mov     rbx, [rbp-32]
+        mov     rbx, [rbx+NA_B]
+        mov     eax, [rbx+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .bi_f
+        cmp     eax, TY_BOOL
+        je      .bi_b
+        cmp     eax, TY_CHAR
+        je      .bi_c
+        cmp     eax, TY_STRING
+        je      .bi_s
+        lea     rcx, [rel t_prni]
+        call    E
+        jmp     .bi_nl
+.bi_f:
+        lea     rcx, [rel t_prnf]
+        call    E
+        jmp     .bi_nl
+.bi_b:
+        lea     rcx, [rel t_prnb]
+        call    E
+        jmp     .bi_nl
+.bi_c:
+        lea     rcx, [rel t_prnc]
+        call    E
+        jmp     .bi_nl
+.bi_s:
+        lea     rcx, [rel t_prns]
+        call    E
+.bi_nl:
+        mov     eax, [r12+NA_OP]
+        cmp     eax, 2
+        je      .bi_do_nl
+        cmp     eax, 4
+        jne     .bi_restore
+.bi_do_nl:
+        lea     rcx, [rel t_nl]
+        call    E
+.bi_restore:
+        mov     eax, [r12+NA_OP]
+        cmp     eax, 3
+        jb      .done
+        lea     rcx, [rel t_set_out]
+        call    E
+        jmp     .done
+.zero:
+        lea     rcx, [rel t_mov_zero]
+        call    E
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        jmp     .fin
+
+.fin:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+section .rdata
+sname:      db "astra_str_", 0
+t_closeb2:  db "]", 10, 0
+t_invert:   db "    xor eax, 1", 10, 0
+t_mov_one:  db "    mov eax, 1", 10, 0
+t_mov_zero: db "    xor eax, eax", 10, 0
+t_dec2:     db "    sub rax, 2", 10, 0
+t_mov_rax_rcx: db "    mov rax, rcx", 10, 0
+t_add_one_f: db "    movsd xmm1, [rel astra_c_one]", 10, "    addsd xmm0, xmm1", 10, 0
+t_sub_one_f: db "    movsd xmm1, [rel astra_c_one]", 10, "    subsd xmm0, xmm1", 10, 0
+
+; division guard pieces
+t_test_rcx:  db "    test rcx, rcx", 10, 0
+t_cmp_m1:    db "    cmp rcx, -1", 10, 0
+t_jz_lbl:    db "    jz .L", 0
+t_je_lbl:    db "    je .L", 0
+t_jmp_lbl:   db "    jmp .L", 0
+t_do_idiv:   db "    cqo", 10, "    idiv rcx", 10, 0
+t_negdiv:    db "    neg rax", 10, "    xor edx, edx", 10, 0
+t_call_dz:   db "    call astra_div_zero", 10, 0
+t_set_err:   db "    mov ecx, 2", 10, "    call astra_set_target", 10, 0
+t_set_out:   db "    mov ecx, 1", 10, "    call astra_set_target", 10, 0
+
+section .text
+
+; int_op -- rax = a, rcx = b
+; ---------------------------------------------------------------------------
+; emit_jl(rcx = jump prefix such as "    jz .L", edx = label id)
+; ---------------------------------------------------------------------------
+emit_jl:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     eax, edx
+        mov     [rbp-16], rax
+        call    E
+        mov     rcx, [rbp-16]
+        call    EI
+        call    EN
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; emit_divseq() -- guarded signed division.
+;   rax = dividend, rcx = divisor (runtime values in the *generated* code)
+;
+;   divisor == 0        -> astra_div_zero (message on stderr, exit 101)
+;   divisor == -1       -> negate instead of idiv (avoids the INT64_MIN trap)
+;   otherwise           -> cqo / idiv
+;
+; Leaves the quotient in rax and the remainder in rdx.
+; ---------------------------------------------------------------------------
+emit_divseq:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        call    newlabel
+        mov     [rbp-16], ecx             ; zero divisor label
+        call    newlabel
+        mov     [rbp-20], ecx             ; minus one label
+        call    newlabel
+        mov     [rbp-24], ecx             ; done label
+
+        lea     rcx, [rel t_test_rcx]
+        call    E
+        lea     rcx, [rel t_jz_lbl]
+        mov     edx, [rbp-16]
+        call    emit_jl
+
+        lea     rcx, [rel t_cmp_m1]
+        call    E
+        lea     rcx, [rel t_je_lbl]
+        mov     edx, [rbp-20]
+        call    emit_jl
+
+        lea     rcx, [rel t_do_idiv]
+        call    E
+        lea     rcx, [rel t_jmp_lbl]
+        mov     edx, [rbp-24]
+        call    emit_jl
+
+        mov     ecx, [rbp-20]
+        call    emit_lab
+        lea     rcx, [rel t_negdiv]
+        call    E
+        lea     rcx, [rel t_jmp_lbl]
+        mov     edx, [rbp-24]
+        call    emit_jl
+
+        mov     ecx, [rbp-16]
+        call    emit_lab
+        lea     rcx, [rel t_call_dz]
+        call    E
+
+        mov     ecx, [rbp-24]
+        call    emit_lab
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+int_op:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rax
+        mov     [rbp-32], rcx
+        mov     [rbp-40], edx
+        cmp     edx, TT_PLUS
+        jne     .n_add
+        lea     rcx, [rel t_add]
+        call    E
+        jmp     .out
+.n_add:
+        cmp     edx, TT_MINUS
+        jne     .n_sub
+        lea     rcx, [rel t_sub]
+        call    E
+        jmp     .out
+.n_sub:
+        cmp     edx, TT_STAR
+        jne     .n_mul
+        lea     rcx, [rel t_imul]
+        call    E
+        jmp     .out
+.n_mul:
+        cmp     edx, TT_SLASH
+        jne     .n_div
+        call    emit_divseq
+        jmp     .out
+.n_div:
+        cmp     edx, TT_PERCENT
+        jne     .n_mod
+        call    emit_divseq
+        lea     rcx, [rel t_mod]
+        call    E
+        jmp     .out
+.n_mod:
+        cmp     edx, TT_AMP
+        jne     .n_and
+        lea     rcx, [rel t_and]
+        call    E
+        jmp     .out
+.n_and:
+        cmp     edx, TT_PIPE
+        jne     .n_or
+        lea     rcx, [rel t_or]
+        call    E
+        jmp     .out
+.n_or:
+        cmp     edx, TT_CARET
+        jne     .n_xor
+        lea     rcx, [rel t_xor]
+        call    E
+        jmp     .out
+.n_xor:
+        cmp     edx, TT_SHL
+        jne     .n_shl
+        lea     rcx, [rel t_shl]
+        call    E
+        jmp     .out
+.n_shl:
+        cmp     edx, TT_SHR
+        jne     .n_shr
+        lea     rcx, [rel t_sar]
+        call    E
+        jmp     .out
+.n_shr:
+        lea     rcx, [rel t_cmp]
+        call    E
+        mov     rbx, 0
+.scan:
+        lea     rax, [rel int_cmp_tab]
+        mov     r12, [rax+rbx]
+        test    r12, r12
+        jz      .fallback
+        mov     ecx, [rbp-40]
+        cmp     r12d, ecx
+        je      .emit_set
+        add     rbx, 16
+        jmp     .scan
+.emit_set:
+        lea     rax, [rel int_cmp_tab]
+        mov     rcx, [rax+rbx+8]
+        call    E
+        jmp     .tail
+.fallback:
+        lea     rcx, [rel t_setl]
+        call    E
+.tail:
+        lea     rcx, [rel t_setzx]
+        call    E
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+section .rdata
+align 8
+int_cmp_tab:
+        dq TT_LT, t_setl
+        dq TT_GT, t_setg
+        dq TT_LE, t_setle
+        dq TT_GE, t_setge
+        dq TT_EQ, t_sete
+        dq TT_SEQ, t_sete
+        dq TT_NE, t_setne
+        dq TT_SNE, t_setne
+        dq 0, 0
+section .text
+
+; float_op -- xmm0 = a, xmm1 = b
+float_op:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-24], rdx
+        mov     eax, [rbp-24]
+        cmp     eax, TT_PLUS
+        je      .add
+        cmp     eax, TT_MINUS
+        je      .sub
+        cmp     eax, TT_STAR
+        je      .mul
+        cmp     eax, TT_SLASH
+        je      .div
+        jmp     .cmp
+.add:
+        lea     rcx, [rel t_addsd]
+        call    E
+        jmp     .out
+.sub:
+        lea     rcx, [rel t_subsd]
+        call    E
+        jmp     .out
+.mul:
+        lea     rcx, [rel t_mulsd]
+        call    E
+        jmp     .out
+.div:
+        lea     rcx, [rel t_divsd]
+        call    E
+        jmp     .out
+.cmp:
+        lea     rcx, [rel t_comisd]
+        call    E
+        mov     eax, [rbp-24]
+        cmp     eax, TT_LT
+        je      .c_lt
+        cmp     eax, TT_GT
+        je      .c_gt
+        cmp     eax, TT_LE
+        je      .c_le
+        cmp     eax, TT_GE
+        je      .c_ge
+        cmp     eax, TT_EQ
+        je      .c_eq
+        cmp     eax, TT_SEQ
+        je      .c_eq
+        cmp     eax, TT_NE
+        je      .c_ne
+        jmp     .c_lt
+.c_lt:
+        lea     rcx, [rel t_setb]
+        jmp     .set
+.c_gt:
+        lea     rcx, [rel t_seta]
+        jmp     .set
+.c_le:
+        lea     rcx, [rel t_setbe]
+        jmp     .set
+.c_ge:
+        lea     rcx, [rel t_setae]
+        jmp     .set
+.c_eq:
+        lea     rcx, [rel t_sete]
+        jmp     .set
+.c_ne:
+        lea     rcx, [rel t_setne]
+.set:
+        call    E
+        lea     rcx, [rel t_setzx]
+        call    E
+.out:
+        leave
+        ret
+
+; ===========================================================================
+;  statements
+; ===========================================================================
+section .rdata
+t_st_rcx:   db "    mov [rbp-", 0
+t_st_rdx:   db "    mov [rbp-", 0
+t_st_r8:    db "    mov [rbp-", 0
+t_st_r9:    db "    mov [rbp-", 0
+t_end_rcx:  db "], rcx", 10, 0
+t_end_rdx:  db "], rdx", 10, 0
+t_end_r8:   db "], r8", 10, 0
+t_end_r9:   db "], r9", 10, 0
+t_x0:       db "    movsd [rbp-", 0
+t_x1:       db "    movsd [rbp-", 0
+t_x2:       db "    movsd [rbp-", 0
+t_x3:       db "    movsd [rbp-", 0
+t_end_x0:   db "], xmm0", 10, 0
+t_end_x1:   db "], xmm1", 10, 0
+t_end_x2:   db "], xmm2", 10, 0
+t_end_x3:   db "], xmm3", 10, 0
+t_jmp_ret:  db "    jmp .Lret", 0
+section .text
+
+; ---------------------------------------------------------------------------
+; zero_var(rcx = node)
+; ---------------------------------------------------------------------------
+zero_var:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        lea     rcx, [rel t_st_z]
+        call    E
+        mov     rax, [rbp-8]
+        mov     ecx, [rax+NA_SLOT]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_st_end_z]
+        call    E
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; jmp_ret()
+; ---------------------------------------------------------------------------
+jmp_ret:
+        sub     rsp, 40
+        lea     rcx, [rel t_jmp_ret]
+        call    E
+        mov     rcx, [cg_curret]
+        call    EI
+        call    EN
+        add     rsp, 40
+        ret
+
+cg_stmt:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 144
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], rcx
+        test    rcx, rcx
+        jz      .done
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_BLOCK
+        je      .block
+        cmp     eax, N_VARDECL
+        je      .vardecl
+        cmp     eax, N_EXPRSTMT
+        je      .exprstmt
+        cmp     eax, N_RETURN
+        je      .ret
+        cmp     eax, N_IF
+        je      .if
+        cmp     eax, N_WHILE
+        je      .while
+        cmp     eax, N_FOR
+        je      .for
+        cmp     eax, N_BREAK
+        je      .break
+        cmp     eax, N_CONTINUE
+        je      .continue
+        jmp     .done
+.block:
+        mov     r12, [rcx+NA_A]
+        mov     [rbp-64], r12
+.bloop:
+        mov     r12, [rbp-64]
+        test    r12, r12
+        jz      .done
+        mov     rcx, r12
+        call    cg_stmt
+        mov     r12, [rbp-32]
+        mov     r12, [rbp-64]
+        mov     r12, [r12+NA_NEXT]
+        mov     [rbp-64], r12
+        jmp     .bloop
+.vardecl:
+        mov     r12, rcx
+        mov     rcx, [r12+NA_C]
+        test    rcx, rcx
+        jz      .vd_zero
+        call    cg_expr
+        mov     r12, [rbp-32]
+        mov     rax, [r12+NA_TTYPE]
+        mov     [rbp-40], eax
+        cmp     dword [rbp-40], TY_FLOAT
+        jne     .vd_store
+        mov     rax, [r12+NA_C]
+        cmp     dword [rax+NA_TTYPE], TY_INT
+        jne     .vd_store
+        lea     rcx, [rel t_cvtsi]
+        call    E
+.vd_store:
+        mov     rcx, r12
+        call    store_to
+        jmp     .done
+.vd_zero:
+        mov     rcx, r12
+        call    zero_var
+        jmp     .done
+.exprstmt:
+        mov     rcx, [rcx+NA_A]
+        call    cg_expr
+        mov     r12, [rbp-32]
+        jmp     .done
+.ret:
+        mov     r12, [rcx+NA_A]
+        test    r12, r12
+        jz      .ret_jump
+        mov     rcx, r12
+        call    cg_expr
+        mov     r12, [rbp-32]
+.ret_jump:
+        call    jmp_ret
+        jmp     .done
+.if:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     r12, [rbp-32]
+        call    newlabel
+        mov     [rbp-48], ecx
+        lea     rcx, [rel t_test]
+        call    E
+        mov     ecx, [rbp-48]
+        call    emit_jz_id
+        mov     rcx, [r12+NA_B]
+        call    cg_stmt
+        mov     r12, [rbp-32]
+        call    newlabel
+        mov     [rbp-52], ecx
+        mov     ecx, [rbp-52]
+        call    emit_jmp_id
+        mov     ecx, [rbp-48]
+        call    emit_lab
+        mov     rcx, [r12+NA_C]
+        test    rcx, rcx
+        jz      .if_end
+        call    cg_stmt
+        mov     r12, [rbp-32]
+.if_end:
+        mov     ecx, [rbp-52]
+        call    emit_lab
+        jmp     .done
+.while:
+        mov     r12, [rbp-32]
+        call    newlabel
+        mov     [rbp-48], ecx
+        mov     ecx, [rbp-48]
+        call    emit_lab
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        mov     r12, [rbp-32]
+        call    newlabel
+        mov     [rbp-52], ecx
+        lea     rcx, [rel t_test]
+        call    E
+        mov     ecx, [rbp-52]
+        call    emit_jz_id
+        mov     rax, [cg_loop]
+        lea     rdi, [rel cg_breaklab]
+        mov     ecx, [rbp-52]
+        mov     [rdi+rax*8], rcx
+        lea     rdi, [rel cg_continuelab]
+        mov     ecx, [rbp-48]
+        mov     [rdi+rax*8], rcx
+        inc     qword [cg_loop]
+        mov     rcx, [r12+NA_B]
+        call    cg_stmt
+        mov     r12, [rbp-32]
+        dec     qword [cg_loop]
+        mov     ecx, [rbp-48]
+        call    emit_jmp_id
+        mov     ecx, [rbp-52]
+        call    emit_lab
+        jmp     .done
+.for:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        test    rcx, rcx
+        jz      .for_cond
+        cmp     dword [rcx+NA_KIND], N_VARDECL
+        jne     .for_init_expr
+        call    cg_stmt
+        mov     r12, [rbp-32]
+        jmp     .for_cond
+.for_init_expr:
+        call    cg_expr
+        mov     r12, [rbp-32]
+.for_cond:
+        call    newlabel
+        mov     [rbp-48], ecx
+        mov     ecx, [rbp-48]
+        call    emit_lab
+        mov     rcx, [r12+NA_B]
+        test    rcx, rcx
+        jz      .for_body
+        call    cg_expr
+        mov     r12, [rbp-32]
+        call    newlabel
+        mov     [rbp-52], ecx
+        lea     rcx, [rel t_test]
+        call    E
+        mov     ecx, [rbp-52]
+        call    emit_jz_id
+.for_body:
+        call    newlabel
+        mov     [rbp-56], ecx
+        mov     rax, [cg_loop]
+        lea     rdi, [rel cg_breaklab]
+        mov     ecx, [rbp-52]
+        mov     [rdi+rax*8], rcx
+        lea     rdi, [rel cg_continuelab]
+        mov     ecx, [rbp-56]
+        mov     [rdi+rax*8], rcx
+        inc     qword [cg_loop]
+        mov     rcx, [r12+NA_D]
+        test    rcx, rcx
+        jz      .for_step
+        call    cg_stmt
+        mov     r12, [rbp-32]
+.for_step:
+        mov     ecx, [rbp-56]
+        call    emit_lab
+        mov     rcx, [r12+NA_C]
+        test    rcx, rcx
+        jz      .for_back
+        call    cg_expr
+        mov     r12, [rbp-32]
+.for_back:
+        dec     qword [cg_loop]
+        mov     ecx, [rbp-48]
+        call    emit_jmp_id
+        mov     ecx, [rbp-52]
+        call    emit_lab
+        jmp     .done
+.break:
+        mov     rax, [cg_loop]
+        test    rax, rax
+        jz      .done
+        dec     rax
+        lea     rdi, [rel cg_breaklab]
+        mov     ecx, [rdi+rax*8]
+        call    emit_jmp_id
+        jmp     .done
+.continue:
+        mov     rax, [cg_loop]
+        test    rax, rax
+        jz      .done
+        dec     rax
+        lea     rdi, [rel cg_continuelab]
+        mov     ecx, [rdi+rax*8]
+        call    emit_jmp_id
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+section .data
+sm_curfn_slot: dq -1
+section .text
+
+; ===========================================================================
+;  function emission
+; ===========================================================================
+section .rdata
+t_pst_rcx:  db "    mov [rbp-", 0
+t_pend_rcx: db "], rcx", 10, 0
+t_pend_rdx: db "], rdx", 10, 0
+t_pend_r8:  db "], r8", 10, 0
+t_pend_r9:  db "], r9", 10, 0
+t_pend_x0:  db "], xmm0", 10, 0
+t_pend_x1:  db "], xmm1", 10, 0
+t_pend_x2:  db "], xmm2", 10, 0
+t_pend_x3:  db "], xmm3", 10, 0
+section .text
+
+; ---------------------------------------------------------------------------
+; emit_fn(rcx = function node)
+; ---------------------------------------------------------------------------
+emit_fn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 176
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], rcx
+        ; fresh return label
+        mov     rax, [cg_label]
+        inc     qword [cg_label]
+        mov     [cg_curret], rax
+        ; label
+        lea     rcx, [rel t_fn]
+        call    E
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_A]
+        mov     edx, [rax+NA_LEN]
+        call    b2_puts
+        lea     rcx, [rel colon2]
+        call    E
+        call    EN
+
+        ; prologue
+        lea     rcx, [rel t_prol1]
+        call    E
+        mov     rcx, FRAME
+        call    EI
+        lea     rcx, [rel t_prol2]
+        call    E
+
+        ; parameters -> slots
+        xor     r12d, r12d
+        xor     r13d, r13d
+        mov     rbx, [rbp-32]
+        mov     rbx, [rbx+NA_B]
+.param:
+        test    rbx, rbx
+        jz      .pdone
+        mov     rax, rbx
+        mov     ecx, [rax+NA_SLOT]
+        call    slot_off
+        mov     [rbp-56], eax
+        mov     eax, [rbx+NA_TTYPE]
+        cmp     eax, TY_FLOAT
+        je      .pf
+        lea     rcx, [rel t_pst_rcx]
+        call    E
+        mov     rcx, [rbp-56]
+        call    EI
+        cmp     r12d, 0
+        jne     .pi1
+        lea     rcx, [rel t_pend_rcx]
+        jmp     .piemit
+.pi1:
+        cmp     r12d, 1
+        jne     .pi2
+        lea     rcx, [rel t_pend_rdx]
+        jmp     .piemit
+.pi2:
+        cmp     r12d, 2
+        jne     .pi3
+        lea     rcx, [rel t_pend_r8]
+        jmp     .piemit
+.pi3:
+        lea     rcx, [rel t_pend_r9]
+.piemit:
+        call    E
+        inc     r12d
+        jmp     .pnext
+.pf:
+        lea     rcx, [rel t_pst_rcx]
+        call    E
+        mov     rcx, [rbp-56]
+        call    EI
+        cmp     r13d, 0
+        jne     .pf1
+        lea     rcx, [rel t_pend_x0]
+        jmp     .pfemit
+.pf1:
+        cmp     r13d, 1
+        jne     .pf2
+        lea     rcx, [rel t_pend_x1]
+        jmp     .pfemit
+.pf2:
+        cmp     r13d, 2
+        jne     .pf3
+        lea     rcx, [rel t_pend_x2]
+        jmp     .pfemit
+.pf3:
+        lea     rcx, [rel t_pend_x3]
+.pfemit:
+        call    E
+        inc     r13d
+.pnext:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .param
+.pdone:
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_C]
+        test    rcx, rcx
+        jz      .body_done
+        call    cg_stmt
+.body_done:
+        lea     rcx, [rel t_epi_zero]
+        call    E
+        ; .Lret<id>:
+        lea     rcx, [rel t_retlab]
+        call    E
+        mov     rcx, [cg_curret]
+        call    EI
+        lea     rcx, [rel colonstr]
+        call    E
+        call    EN
+        lea     rcx, [rel t_epi]
+        call    E
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ===========================================================================
+;  final assembly (sb buffer)
+; ===========================================================================
+; FS(rcx = NUL)
+F_STR:
+        sub     rsp, 40
+        push    rcx
+        call    sb_cstr
+        pop     rcx
+        add     rsp, 40
+        ret
+
+F_INT:
+        sub     rsp, 40
+        push    rcx
+        call    sb_i64
+        pop     rcx
+        add     rsp, 40
+        ret
+
+F_NL:
+        sub     rsp, 40
+        mov     ecx, 10
+        call    sb_putc
+        add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; emit_strings()
+; ---------------------------------------------------------------------------
+emit_strings:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        xor     r12, r12
+.sloop:
+        cmp     r12, [cg_nstr]
+        jae     .done
+        mov     rax, r12
+        shl     rax, 5
+        lea     rdi, [rel strtab]
+        add     rdi, rax
+        mov     [rbp-24], rdi
+        lea     rcx, [rel sname]
+        call    F_STR
+        mov     rcx, r12
+        call    F_INT
+        lea     rcx, [rel colonstr]
+        call    F_STR
+        call    F_NL
+        lea     rcx, [rel t_dq]
+        call    F_STR
+        mov     rdi, [rbp-24]
+        mov     rcx, [rdi+8]
+        call    F_INT
+        call    F_NL
+        lea     rcx, [rel t_db]
+        call    F_STR
+        mov     rdi, [rbp-24]
+        mov     rbx, [rdi+8]
+        test    rbx, rbx
+        jnz     .bytes
+        xor     ecx, ecx
+        call    F_INT
+        jmp     .bend
+.bytes:
+        xor     r13, r13
+.bloop:
+        cmp     r13, rbx
+        jae     .bend
+        mov     rdi, [rbp-24]
+        mov     rax, [rdi]
+        movzx   ecx, byte [rax+r13]
+        call    F_INT
+        inc     r13
+        cmp     r13, rbx
+        jae     .bend
+        lea     rcx, [rel t_comma]
+        call    F_STR
+        jmp     .bloop
+.bend:
+        call    F_NL
+        inc     r12
+        jmp     .sloop
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; emit_globals(rcx = first decl)
+; ---------------------------------------------------------------------------
+emit_globals:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     r12, rcx
+.gloop:
+        test    r12, r12
+        jz      .done
+        cmp     dword [r12+NA_KIND], N_VARDECL
+        jne     .gnext
+        mov     eax, [r12+NA_FLAGS]
+        test    eax, FL_GLOBAL
+        jz      .gnext
+        ; label
+        lea     rcx, [rel gname_prefix]
+        call    F_STR
+        mov     rax, [r12+NA_A]
+        mov     edx, [rax+TK_LEN]
+        mov     rsi, [rax+TK_PTR]
+        mov     [rbp-24], rsi
+        mov     [rbp-32], rdx
+        mov     rcx, [rbp-24]
+        mov     rdx, [rbp-32]
+        call    sb_puts
+        lea     rcx, [rel colonstr]
+        call    F_STR
+        call    F_NL
+        ; value
+        lea     rcx, [rel t_dq]
+        call    F_STR
+        mov     rcx, [r12+NA_C]
+        test    rcx, rcx
+        jz      .gzero
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_INTLIT
+        je      .glit
+        cmp     eax, N_BOOLLIT
+        je      .glit
+        cmp     eax, N_CHARLIT
+        je      .glit
+        cmp     eax, N_FLOATLIT
+        je      .glit
+        jmp     .gzero
+.glit:
+        mov     rcx, [rcx+NA_A]
+        call    F_INT
+        jmp     .gend
+.gzero:
+        xor     ecx, ecx
+        call    F_INT
+.gend:
+        call    F_NL
+.gnext:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .gloop
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; codegen_run(rcx = program) -> eax = 0
+; ---------------------------------------------------------------------------
+codegen_run:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     qword [cg_errs], 0
+        mov     qword [cg_nstr], 0
+        mov     qword [cg_label], 0
+        mov     qword [cg_temp], 0
+        mov     qword [cg_loop], 0
+        mov     [rbp-24], rcx
+        call    b2_reset
+        ; ---- functions
+        mov     rcx, [rbp-24]
+        mov     r12, [rcx+NA_A]
+        mov     r12, [rcx+NA_A]
+.floop:
+        test    r12, r12
+        jz      .fdone
+        cmp     dword [r12+NA_KIND], N_FN
+        jne     .fnext
+        mov     rcx, r12
+        call    emit_fn
+.fnext:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .floop
+.fdone:
+        ; ---- assemble the final module
+        call    sb_reset
+        lea     rcx, [rel hdr1]
+        call    F_STR
+        lea     rcx, [rel hdr2]
+        call    F_STR
+        lea     rcx, [rel hdr_rdata]
+        call    F_STR
+        lea     rcx, [rel s_c_one]
+        call    F_STR
+        lea     rcx, [rel s_c_half]
+        call    F_STR
+        call    emit_strings
+        lea     rcx, [rel hdr_data]
+        call    F_STR
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_A]
+        call    emit_globals
+        lea     rcx, [rel hdr_text]
+        call    F_STR
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    sb_puts
+        lea     rcx, [rel t_mainw1]
+        call    F_STR
+        lea     rcx, [rel t_mainw2]
+        call    F_STR
+        xor     eax, eax
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+section .rdata
+
+section .rdata
+
+section .text
+section .rdata
+colon2: db ":", 0
+
+section .text
+diag_write1:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], cl
+        lea     rcx, [rbp-8]
+        mov     rdx, 1
+        call    diag_write
+        leave
+        ret
+
+
+section .rdata
+
+section .rdata

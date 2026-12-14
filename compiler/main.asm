@@ -1,0 +1,1410 @@
+; ============================================================================
+;  compiler/main.asm -- CLI driver: build / run / check / clean / explain
+;
+;  The `astra` program.  Pure NASM, links against kernel32 only; shells out to
+;  nasm.exe and link.exe for the object/link steps.
+; ============================================================================
+
+default rel
+bits 64
+%include "astra.inc"
+
+extern ExitProcess
+
+global astra_compiler_entry
+global build_mode
+
+%define MODE_DEBUG   0
+%define MODE_RELEASE 1
+%define MODE_ULTRA   2
+
+section .data
+align 8
+fname_buf:      times 1024 db 0
+out_base:       times 256 db 0
+exe_path:       times 512 db 0
+build_mode:     dq MODE_DEBUG
+tc_nasm_p:      dq 0
+tc_nasm_l:      dq 0
+tc_link_p:      dq 0
+tc_link_l:      dq 0
+tc_libs_p:      dq 0
+tc_libs_l:      dq 0
+tc_runtime_p:   dq 0
+tc_runtime_l:   dq 0
+src_ptr:        dq 0
+src_len:        dq 0
+selfdir:        dq 0
+
+section .rdata
+msg_usage:
+        db "astra -- compiler for the Astra programming language", 10
+        db 10
+        db "usage:", 10
+        db "  astra build [--debug|--release|--ultra] [file.ast]", 10
+        db "  astra run   [--release] [file.ast]", 10
+        db "  astra check [file.ast]", 10
+        db "  astra clean", 10
+        db "  astra explain <E0101>", 10
+        db "  astra tokens [file.ast]     (developer: dump the token stream)", 10
+        db "  astra version", 10
+        db 10
+        db "not implemented in this build: fmt, test, debug, lsp, install,", 10
+        db "remove, update, lock, list, search, info", 10, 0
+msg_version: db "astra 0.1.0 (stage 2, x86-64 Windows, compiler written in NASM)", 10, 0
+msg_nofile:  db "error: no input file (expected main.ast)", 10, 0
+msg_noread:  db "error: cannot read source file: ", 0
+msg_noconf:  db "error: toolchain.conf not found next to astra.exe", 10
+             db "       run: python tools/setup_toolchain.py", 10, 0
+msg_nonasm:  db "error: NASM failed", 10, 0
+msg_nolink:  db "error: linker failed", 10, 0
+msg_ok:      db "ok: ", 0
+msg_built:   db "built ", 0
+msg_clean:   db "cleaned Astra artifacts", 10, 0
+msg_noclean: db "nothing to clean", 10, 0
+msg_unimpl:  db "error: '", 0
+msg_unimpl2: db "' is not implemented in this build (see docs/ROADMAP.md)", 10, 0
+msg_badcmd:  db "error: unknown command '", 0
+msg_badcmd2: db "' -- run 'astra help'", 10, 0
+msg_explain: db ": no such diagnostic code", 10, 0
+
+p_main_ast:   db "main.ast", 0
+p_src_main:   db "src\main.ast", 0
+p_conf:       db "toolchain.conf", 0
+p_build:      db "build", 0
+p_slash:      db "\", 0
+p_parent:     db "..\", 0
+
+a_build:   db "build"
+a_run:     db "run"
+a_check:   db "check"
+a_clean:   db "clean"
+a_version: db "version"
+a_help:    db "help"
+a_explain: db "explain"
+a_tokens:  db "tokens"
+a_fmt:     db "fmt"
+a_test:    db "test"
+a_install: db "install"
+a_remove:  db "remove"
+a_update:  db "update"
+a_lock:    db "lock"
+a_list:    db "list"
+
+f_debug:   db "--debug"
+f_release: db "--release"
+f_ultra:   db "--ultra"
+
+c_obj:       db ".obj", 0
+c_exe:       db ".exe", 0
+c_asm:       db ".asm", 0
+c_manifest:  db "build\.astra-artifacts.txt", 0
+c_nasm_g:    db " -f win64 -g -o ", 0
+c_nasm_g0:   db " -f win64 -o ", 0
+c_nasm_tail: db " ", 0
+c_link_mid:  db " /NOLOGO /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib ", 0
+c_space:     db " ", 0
+c_out:       db " /OUT:", 0
+c_libpath:   db " /LIBPATH:", 0
+q:           db 34, 0
+NL:          db 10, 0
+
+codes:  dd 1,2,3,100,101,102,103,104,105,106,107,108,109,110,200,300,901,0
+
+section .text
+
+astra_compiler_entry:
+        mov     rbp, rsp
+        and     rsp, -16
+        sub     rsp, 32
+        call    comp_main
+        mov     ecx, eax
+        call    ExitProcess
+
+; ---------------------------------------------------------------------------
+; out_c(rcx = NUL-terminated)
+; ---------------------------------------------------------------------------
+out_c:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rax, rcx
+.l:
+        cmp     byte [rax], 0
+        je      .d
+        inc     rax
+        jmp     .l
+.d:
+        mov     rdx, rax
+        sub     rdx, [rbp-8]
+        mov     rcx, [rbp-8]
+        call    diag_write
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; putc_out(ecx = byte)
+; ---------------------------------------------------------------------------
+putc_out:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], cl
+        lea     rcx, [rbp-8]
+        mov     rdx, 1
+        call    diag_write
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; copy_cstr(rcx = src, rdx = len) -> rax = fname_buf
+; ---------------------------------------------------------------------------
+copy_cstr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        lea     rdi, [rel fname_buf]
+        mov     rsi, [rbp-8]
+        mov     rcx, [rbp-16]
+        cmp     rcx, 1000
+        jbe     .ok
+        mov     rcx, 1000
+.ok:
+        rep     movsb
+        mov     byte [rdi], 0
+        lea     rax, [rel fname_buf]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; arg_text(ecx = index) -> rax = ptr, rdx = len (zero when absent)
+; ---------------------------------------------------------------------------
+arg_text:
+        mov     r10d, ecx
+        cmp     r10, [sys_argc]
+        jae     .none
+        mov     rcx, [sys_argv]
+        mov     rax, [rcx+r10*8]
+        mov     rcx, [sys_argv_len]
+        mov     rdx, [rcx+r10*8]
+        ret
+.none:
+        xor     eax, eax
+        xor     edx, edx
+        ret
+
+; ---------------------------------------------------------------------------
+; arg_is(ecx = index, rdx = literal, r8 = len) -> eax
+; ---------------------------------------------------------------------------
+arg_is:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rdx
+        mov     [rbp-16], r8
+        mov     [rbp-24], ecx
+        call    arg_text
+        test    rax, rax
+        jz      .no
+        cmp     rdx, [rbp-16]
+        jne     .no
+        mov     rcx, rax
+        mov     rdx, [rbp-8]
+        mov     r8, [rbp-16]
+        call    mem_eq
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; arg_is_flag(ecx = index) -> eax = 1 when it starts with "--"
+; ---------------------------------------------------------------------------
+arg_is_flag:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    arg_text
+        test    rax, rax
+        jz      .no
+        cmp     rdx, 2
+        jb      .no
+        cmp     byte [rax], '-'
+        jne     .no
+        cmp     byte [rax+1], '-'
+        jne     .no
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; line_starts(rcx = line, rdx = prefix, r8 = len) -> eax
+; ---------------------------------------------------------------------------
+line_starts:
+        jmp     mem_eq
+
+; ---------------------------------------------------------------------------
+; tc_load(rcx = conf path) -> eax = 1/0
+; ---------------------------------------------------------------------------
+tc_load:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], r14
+        call    sys_read_file
+        test    rax, rax
+        jz      .fail
+        mov     r12, rax                  ; line start
+        mov     r13, rax
+        add     r13, rdx                  ; end
+.line:
+        cmp     r12, r13
+        jae     .done
+        mov     r14, r12
+.findend:
+        cmp     r14, r13
+        jae     .haveend
+        cmp     byte [r14], 10
+        je      .haveend
+        cmp     byte [r14], 13
+        je      .haveend
+        inc     r14
+        jmp     .findend
+.haveend:
+        mov     rcx, r12
+        lea     rdx, [rel k_nasm]
+        mov     r8d, 5
+        call    line_starts
+        test    eax, eax
+        jz      .t1
+        lea     rax, [r12+5]
+        mov     [tc_nasm_p], rax
+        mov     rcx, r14
+        sub     rcx, rax
+        mov     [tc_nasm_l], rcx
+        jmp     .next
+.t1:
+        mov     rcx, r12
+        lea     rdx, [rel k_link]
+        mov     r8d, 5
+        call    line_starts
+        test    eax, eax
+        jz      .t2
+        lea     rax, [r12+5]
+        mov     [tc_link_p], rax
+        mov     rcx, r14
+        sub     rcx, rax
+        mov     [tc_link_l], rcx
+        jmp     .next
+.t2:
+        mov     rcx, r12
+        lea     rdx, [rel k_libs]
+        mov     r8d, 5
+        call    line_starts
+        test    eax, eax
+        jz      .t3
+        lea     rax, [r12+5]
+        mov     [tc_libs_p], rax
+        mov     rcx, r14
+        sub     rcx, rax
+        mov     [tc_libs_l], rcx
+        jmp     .next
+.t3:
+        mov     rcx, r12
+        lea     rdx, [rel k_runtime]
+        mov     r8d, 8
+        call    line_starts
+        test    eax, eax
+        jz      .next
+        lea     rax, [r12+8]
+        mov     [tc_runtime_p], rax
+        mov     rcx, r14
+        sub     rcx, rax
+        mov     [tc_runtime_l], rcx
+.next:
+        mov     r12, r14
+        cmp     r12, r13
+        jae     .done
+        inc     r12
+        jmp     .line
+.done:
+        cmp     qword [tc_nasm_l], 0
+        je      .fail
+        cmp     qword [tc_link_l], 0
+        je      .fail
+        mov     eax, 1
+        jmp     .out
+.fail:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        mov     r14, [rbp-32]
+        leave
+        ret
+
+section .rdata
+k_nasm:    db "nasm="
+k_link:    db "link="
+k_libs:    db "libs="
+k_runtime: db "runtime="
+section .text
+
+; ---------------------------------------------------------------------------
+; find_default_source() -> rax = path, rdx = len (0 when missing)
+; ---------------------------------------------------------------------------
+find_default_source:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        lea     rcx, [rel p_main_ast]
+        call    sys_file_exists
+        test    eax, eax
+        jz      .alt
+        lea     rax, [rel p_main_ast]
+        mov     rdx, 8
+        leave
+        ret
+.alt:
+        lea     rcx, [rel p_src_main]
+        call    sys_file_exists
+        test    eax, eax
+        jz      .none
+        lea     rax, [rel p_src_main]
+        mov     rdx, 11
+        leave
+        ret
+.none:
+        xor     eax, eax
+        xor     edx, edx
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; derive_base(rcx = path, rdx = len) -- fills out_base
+; ---------------------------------------------------------------------------
+derive_base:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        xor     r8, r8                    ; start index after last separator
+        xor     r9, r9
+.scan:
+        cmp     r9, [rbp-16]
+        jae     .copy
+        mov     rsi, [rbp-8]
+        movzx   eax, byte [rsi+r9]
+        cmp     al, '\'
+        je      .sep
+        cmp     al, '/'
+        jne     .cont
+.sep:
+        lea     r8, [r9+1]
+.cont:
+        inc     r9
+        jmp     .scan
+.copy:
+        mov     rsi, [rbp-8]
+        add     rsi, r8
+        mov     rcx, [rbp-16]
+        sub     rcx, r8
+        cmp     rcx, 200
+        jbe     .ok
+        mov     rcx, 200
+.ok:
+        lea     rdi, [rel out_base]
+        xor     r10, r10
+.cl:
+        cmp     r10, rcx
+        jae     .cld
+        mov     al, [rsi+r10]
+        mov     [rdi+r10], al
+        inc     r10
+        jmp     .cl
+.cld:
+        mov     byte [rdi+r10], 0
+        ; strip a trailing ".ast"
+        cmp     r10, 4
+        jb      .done
+        mov     byte [rdi+r10-4], 0
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; analyze(rcx = path, rdx = len) -> eax = error count
+; ---------------------------------------------------------------------------
+analyze:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        call    copy_cstr
+        mov     [dg_filename], rax
+        mov     rcx, rax
+        call    sys_read_file
+        test    rax, rax
+        jz      .noread
+        mov     [src_ptr], rax
+        mov     [src_len], rdx
+        call    diag_reset
+        mov     rcx, [src_ptr]
+        mov     rdx, [src_len]
+        call    lex_all
+        cmp     qword [lx_errs], 0
+        jne     .fail
+        mov     rcx, [lx_toks]
+        mov     [ps_tok], rcx
+        mov     rax, [lx_ntok]
+        mov     [ps_ntok], rax
+        call    parse_program
+        cmp     qword [dg_count], 0
+        jne     .fail
+        mov     rcx, [ps_prog]
+        call    sema_run
+        cmp     qword [dg_count], 0
+        jne     .fail
+        xor     eax, eax
+        leave
+        ret
+.fail:
+        call    diag_summary
+        mov     rax, [dg_count]
+        test    rax, rax
+        jnz     .ret
+        mov     eax, 1
+.ret:
+        leave
+        ret
+.noread:
+        lea     rcx, [rel msg_noread]
+        call    out_c
+        mov     rcx, [dg_filename]
+        call    out_c
+        lea     rcx, [rel NL]
+        call    out_c
+        mov     eax, 1
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; path_build_asm() -- sb = "build\<base>.asm"
+; ---------------------------------------------------------------------------
+path_build_asm:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    sb_reset
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_asm]
+        call    sb_cstr
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; path_build_asm_b2() -- b2 = "build\<base>.asm"
+; ---------------------------------------------------------------------------
+path_build_asm_b2:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    b2_reset
+        lea     rcx, [rel p_build]
+        call    b2_cstr
+        lea     rcx, [rel p_slash]
+        call    b2_cstr
+        lea     rcx, [rel out_base]
+        call    b2_cstr
+        lea     rcx, [rel c_asm]
+        call    b2_cstr
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; nasm_cmd()
+; ---------------------------------------------------------------------------
+nasm_cmd:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        call    path_build_asm_b2         ; b2 = asm path
+        mov     rax, [b2_ptr]
+        mov     [rbp-8], rax
+        mov     rax, [b2_len]
+        mov     [rbp-16], rax
+        call    sb_reset
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     rcx, [tc_nasm_p]
+        mov     rdx, [tc_nasm_l]
+        call    sb_puts
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     rax, [build_mode]
+        test    rax, rax
+        jnz     .release
+        lea     rcx, [rel c_nasm_g]
+        call    sb_cstr
+        jmp     .paths
+.release:
+        lea     rcx, [rel c_nasm_g0]
+        call    sb_cstr
+.paths:
+        ; output object
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_obj]
+        call    sb_cstr
+        lea     rcx, [rel c_nasm_tail]
+        call    sb_cstr
+        ; input asm (quoted, absolute-ish path already)
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
+        call    sb_puts
+        lea     rcx, [rel q]
+        call    sb_cstr
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; runtime_path() -- resolve the runtime object into b2:
+;   <selfdir><runtime>  or  <selfdir>..\<runtime>
+; ---------------------------------------------------------------------------
+runtime_path:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        call    b2_reset
+        mov     rcx, [selfdir]
+        call    b2_cstr
+        mov     rcx, [tc_runtime_p]
+        mov     rdx, [tc_runtime_l]
+        call    b2_puts
+        mov     rcx, [b2_ptr]
+        call    sys_file_exists
+        test    eax, eax
+        jnz     .done
+        call    b2_reset
+        mov     rcx, [selfdir]
+        call    b2_cstr
+        lea     rcx, [rel p_parent]
+        call    b2_cstr
+        mov     rcx, [tc_runtime_p]
+        mov     rdx, [tc_runtime_l]
+        call    b2_puts
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; link_cmd()
+; ---------------------------------------------------------------------------
+link_cmd:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], r12
+        mov     [rbp-16], r13
+        mov     [rbp-24], r14
+        call    sb_reset
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     rcx, [tc_link_p]
+        mov     rdx, [tc_link_l]
+        call    sb_puts
+        lea     rcx, [rel q]
+        call    sb_cstr
+        lea     rcx, [rel c_link_mid]
+        call    sb_cstr
+        ; runtime object (resolved)
+        call    runtime_path
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    sb_puts
+        lea     rcx, [rel q]
+        call    sb_cstr
+        ; generated object
+        lea     rcx, [rel c_space]
+        call    sb_cstr
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_obj]
+        call    sb_cstr
+        ; /OUT:build\<base>.exe
+        lea     rcx, [rel c_out]
+        call    sb_cstr
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_exe]
+        call    sb_cstr
+        ; remember the exe path for `astra run`
+        lea     rdi, [rel exe_path]
+        lea     rsi, [rel p_build]
+        mov     rcx, 5
+        rep     movsb
+        lea     rsi, [rel p_slash]
+        mov     rcx, 1
+        rep     movsb
+        lea     rsi, [rel out_base]
+.cp:
+        mov     al, [rsi]
+        mov     [rdi], al
+        test    al, al
+        jz      .cpd
+        inc     rsi
+        inc     rdi
+        jmp     .cp
+.cpd:
+        lea     rsi, [rel c_exe]
+        mov     rcx, 4
+        rep     movsb
+        mov     byte [rdi], 0
+        ; /LIBPATH entries
+        mov     r12, [tc_libs_p]
+        mov     r13, [tc_libs_l]
+        test    r12, r12
+        jz      .done
+        add     r13, r12
+.split:
+        cmp     r12, r13
+        jae     .done
+        lea     rcx, [rel c_libpath]
+        call    sb_cstr
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     r14, r12
+.findend:
+        cmp     r14, r13
+        jae     .emit
+        cmp     byte [r14], ';'
+        je      .emit
+        inc     r14
+        jmp     .findend
+.emit:
+        mov     rcx, r12
+        mov     rdx, r14
+        sub     rdx, r12
+        call    sb_puts
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     r12, r14
+        cmp     r12, r13
+        jae     .done
+        inc     r12
+        jmp     .split
+.done:
+        mov     r12, [rbp-8]
+        mov     r13, [rbp-16]
+        mov     r14, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; manifest_add() -- merge this build's artifacts into build\.astra-artifacts.txt
+; ---------------------------------------------------------------------------
+manifest_add:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        ; keep the previous manifest contents (if any)
+        lea     rcx, [rel c_manifest]
+        call    sys_read_file
+        test    rax, rax
+        jz      .fresh
+        mov     r12, rax
+        mov     rbx, rdx
+        call    sb_reset
+        mov     rcx, r12
+        mov     rdx, rbx
+        call    sb_puts
+        jmp     .append
+.fresh:
+        call    sb_reset
+.append:
+        ; .asm
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_asm]
+        call    sb_cstr
+        lea     rcx, [rel NL]
+        call    sb_cstr
+        ; .obj
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_obj]
+        call    sb_cstr
+        lea     rcx, [rel NL]
+        call    sb_cstr
+        ; .exe
+        lea     rcx, [rel exe_path]
+        call    sb_cstr
+        lea     rcx, [rel NL]
+        call    sb_cstr
+        lea     rcx, [rel c_manifest]
+        mov     rdx, [sb_ptr]
+        mov     r8, [sb_len]
+        call    sys_write_file
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; build(rcx = path, rdx = len) -> eax = exit code
+; ---------------------------------------------------------------------------
+build:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        call    derive_base
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
+        call    analyze
+        test    eax, eax
+        jnz     .compile_error
+        mov     rcx, [ps_prog]
+        call    codegen_run
+        ; generated source is in sb -- keep it
+        mov     rax, [sb_ptr]
+        mov     [rbp-24], rax
+        mov     rax, [sb_len]
+        mov     [rbp-32], rax
+        lea     rcx, [rel p_build]
+        call    sys_mkdir
+        call    path_build_asm_b2
+        mov     rcx, [b2_ptr]
+        mov     rdx, [rbp-24]
+        mov     r8, [rbp-32]
+        call    sys_write_file
+        test    eax, eax
+        jz      .nasm_fail
+        ; NASM
+        call    nasm_cmd
+        mov     rcx, [sb_ptr]
+        call    sys_run
+        test    eax, eax
+        jnz     .nasm_fail
+        ; link
+        call    link_cmd
+        mov     rcx, [sb_ptr]
+        call    sys_run
+        test    eax, eax
+        jnz     .link_fail
+        call    manifest_add
+        lea     rcx, [rel msg_built]
+        call    out_c
+        lea     rcx, [rel exe_path]
+        call    out_c
+        lea     rcx, [rel NL]
+        call    out_c
+        xor     eax, eax
+        leave
+        ret
+.nasm_fail:
+        lea     rcx, [rel msg_nonasm]
+        call    out_c
+        mov     eax, 3
+        leave
+        ret
+.link_fail:
+        lea     rcx, [rel msg_nolink]
+        call    out_c
+        mov     eax, 3
+        leave
+        ret
+.compile_error:
+        mov     eax, 1
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; cmd_clean()
+; ---------------------------------------------------------------------------
+cmd_clean:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        lea     rcx, [rel c_manifest]
+        call    sys_read_file
+        test    rax, rax
+        jz      .nothing
+        mov     rsi, rax
+        mov     r13, rax
+        add     r13, rdx
+        mov     r14, rax
+.line:
+        cmp     rsi, r13
+        jae     .after
+        mov     r12, rsi
+.find:
+        cmp     rsi, r13
+        jae     .end
+        cmp     byte [rsi], 10
+        je      .end
+        inc     rsi
+        jmp     .find
+.end:
+        mov     byte [rsi], 0
+        cmp     byte [r12], 0
+        je      .skip
+        mov     rcx, r12
+        call    sys_delete
+.skip:
+        inc     rsi
+        jmp     .line
+.after:
+        lea     rcx, [rel c_manifest]
+        call    sys_delete
+        lea     rcx, [rel msg_clean]
+        call    out_c
+        xor     eax, eax
+        leave
+        ret
+.nothing:
+        lea     rcx, [rel msg_noclean]
+        call    out_c
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; cmd_explain(rcx = code text, rdx = len)
+; ---------------------------------------------------------------------------
+cmd_explain:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        lea     rbx, [rel codes]
+.scan:
+        mov     ecx, [rbx]
+        test    ecx, ecx
+        jz      .none
+        call    diag_lookup
+        test    rax, rax
+        jz      .next
+        mov     [rbp-24], rax
+        mov     rcx, [rax+8]
+        mov     rdx, [rbp-8]
+        mov     r8, [rbp-16]
+        call    mem_eq
+        test    eax, eax
+        jz      .next
+        mov     rax, [rbp-24]
+        mov     rcx, [rax+8]
+        call    out_c
+        lea     rcx, [rel k_colon]
+        call    out_c
+        mov     rax, [rbp-24]
+        mov     rcx, [rax+16]
+        call    out_c
+        lea     rcx, [rel NL]
+        call    out_c
+        xor     eax, eax
+        leave
+        ret
+.next:
+        add     rbx, 4
+        jmp     .scan
+.none:
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
+        call    diag_write
+        lea     rcx, [rel msg_explain]
+        call    out_c
+        mov     eax, 2
+        leave
+        ret
+
+section .rdata
+k_colon: db ": ", 0
+section .text
+
+; ---------------------------------------------------------------------------
+; print_num(ecx = unsigned)
+; ---------------------------------------------------------------------------
+print_num:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+        lea     rdi, [rbp-32+16]
+        mov     eax, [rbp-8]
+        mov     ecx, 10
+.d:
+        xor     edx, edx
+        div     ecx
+        add     dl, '0'
+        dec     rdi
+        mov     [rdi], dl
+        test    eax, eax
+        jnz     .d
+        lea     rdx, [rbp-32+16]
+        sub     rdx, rdi
+        mov     rcx, rdi
+        call    diag_write
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; cmd_tokens(rcx = path, rdx = len)
+; ---------------------------------------------------------------------------
+cmd_tokens:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], r12
+        call    copy_cstr
+        mov     [dg_filename], rax
+        mov     rcx, rax
+        call    sys_read_file
+        test    rax, rax
+        jz      .nofile
+        call    diag_reset
+        mov     rcx, [dg_filename]
+        call    sys_read_file
+        test    rax, rax
+        jz      .nofile
+        mov     rcx, rax
+        call    lex_all
+        xor     r12, r12
+.loop:
+        cmp     r12, [lx_ntok]
+        jae     .done
+        mov     rax, r12
+        imul    rax, TK_SIZE
+        add     rax, [lx_toks]
+        mov     [rbp-24], rax
+        mov     ecx, [rax+TK_LINE]
+        call    print_num
+        mov     ecx, ':'
+        call    putc_out
+        mov     rax, [rbp-24]
+        mov     ecx, [rax+TK_COL]
+        call    print_num
+        mov     ecx, ' '
+        call    putc_out
+        mov     rax, [rbp-24]
+        mov     eax, [rax+TK_TYPE]
+        call    token_name
+        mov     rcx, rax
+        call    diag_write
+        mov     rax, [rbp-24]
+        mov     eax, [rax+TK_TYPE]
+        cmp     eax, TT_IDENT
+        je      .txt
+        cmp     eax, TT_INTLIT
+        je      .txt
+        cmp     eax, TT_STRLIT
+        je      .txt
+        jmp     .nl
+.txt:
+        mov     ecx, ' '
+        call    putc_out
+        mov     rax, [rbp-24]
+        mov     rcx, [rax+TK_PTR]
+        mov     edx, [rax+TK_LEN]
+        call    diag_write
+.nl:
+        lea     rcx, [rel NL]
+        call    out_c
+        inc     r12
+        jmp     .loop
+.done:
+        mov     r12, [rbp-8]
+        xor     eax, eax
+        leave
+        ret
+.nofile:
+        lea     rcx, [rel msg_noread]
+        call    out_c
+        lea     rcx, [rel fname_buf]
+        call    out_c
+        lea     rcx, [rel NL]
+        call    out_c
+        mov     r12, [rbp-8]
+        mov     eax, 3
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; pick_source() -> rax = path, rdx = len
+; ---------------------------------------------------------------------------
+pick_source:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     r12, 2
+.loop:
+        cmp     r12, [sys_argc]
+        jae     .dflt
+        mov     ecx, r12d
+        call    arg_is_flag
+        test    eax, eax
+        jz      .found
+        inc     r12
+        jmp     .loop
+.found:
+        mov     ecx, r12d
+        call    arg_text
+        leave
+        ret
+.dflt:
+        call    find_default_source
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; scan_mode_flags()
+; ---------------------------------------------------------------------------
+scan_mode_flags:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     r12, 2
+.loop:
+        cmp     r12, [sys_argc]
+        jae     .done
+        mov     ecx, r12d
+        lea     rdx, [rel f_release]
+        mov     r8d, 9
+        call    arg_is
+        test    eax, eax
+        jz      .ultra
+        mov     qword [build_mode], MODE_RELEASE
+        jmp     .next
+.ultra:
+        mov     ecx, r12d
+        lea     rdx, [rel f_ultra]
+        mov     r8d, 7
+        call    arg_is
+        test    eax, eax
+        jz      .next
+        mov     qword [build_mode], MODE_ULTRA
+.next:
+        inc     r12
+        jmp     .loop
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; load_toolchain()
+; ---------------------------------------------------------------------------
+load_toolchain:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        call    sb_reset
+        mov     rcx, [selfdir]
+        call    sb_cstr
+        lea     rcx, [rel p_conf]
+        call    sb_cstr
+        mov     rcx, [sb_ptr]
+        call    sys_file_exists
+        test    eax, eax
+        jz      .parent
+        mov     rcx, [sb_ptr]
+        call    tc_load
+        leave
+        ret
+.parent:
+        ; also accept the config one directory above the compiler binary
+        call    sb_reset
+        mov     rcx, [selfdir]
+        call    sb_cstr
+        lea     rcx, [rel p_parent]
+        call    sb_cstr
+        lea     rcx, [rel p_conf]
+        call    sb_cstr
+        mov     rcx, [sb_ptr]
+        call    tc_load
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; comp_main() -> eax
+; ---------------------------------------------------------------------------
+comp_main:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 256
+        mov     rcx, 128*1024*1024
+        call    arena_init
+        test    eax, eax
+        jz      .oom
+        call    sb_init
+        call    b2_init
+        call    sys_args
+        call    sys_self_dir
+        mov     [selfdir], rax
+        call    load_toolchain
+        test    eax, eax
+        jz      .noconf
+        cmp     qword [sys_argc], 2
+        jae     .dispatch
+        lea     rcx, [rel msg_usage]
+        call    out_c
+        mov     eax, 2
+        leave
+        ret
+.dispatch:
+        mov     ecx, 1
+        lea     rdx, [rel a_build]
+        mov     r8d, 5
+        call    arg_is
+        test    eax, eax
+        jnz     .build
+        mov     ecx, 1
+        lea     rdx, [rel a_run]
+        mov     r8d, 3
+        call    arg_is
+        test    eax, eax
+        jnz     .run
+        mov     ecx, 1
+        lea     rdx, [rel a_check]
+        mov     r8d, 5
+        call    arg_is
+        test    eax, eax
+        jnz     .check
+        mov     ecx, 1
+        lea     rdx, [rel a_clean]
+        mov     r8d, 5
+        call    arg_is
+        test    eax, eax
+        jnz     .clean
+        mov     ecx, 1
+        lea     rdx, [rel a_version]
+        mov     r8d, 7
+        call    arg_is
+        test    eax, eax
+        jnz     .version
+        mov     ecx, 1
+        lea     rdx, [rel a_help]
+        mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jnz     .help
+        mov     ecx, 1
+        lea     rdx, [rel a_explain]
+        mov     r8d, 7
+        call    arg_is
+        test    eax, eax
+        jnz     .explain
+        mov     ecx, 1
+        lea     rdx, [rel a_tokens]
+        mov     r8d, 6
+        call    arg_is
+        test    eax, eax
+        jnz     .tokens
+        ; recognised but unimplemented
+        mov     ecx, 1
+        lea     rdx, [rel a_fmt]
+        mov     r8d, 3
+        call    arg_is
+        test    eax, eax
+        jnz     .unimpl
+        mov     ecx, 1
+        lea     rdx, [rel a_test]
+        mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jnz     .unimpl
+        mov     ecx, 1
+        lea     rdx, [rel a_install]
+        mov     r8d, 7
+        call    arg_is
+        test    eax, eax
+        jnz     .unimpl
+        mov     ecx, 1
+        lea     rdx, [rel a_remove]
+        mov     r8d, 6
+        call    arg_is
+        test    eax, eax
+        jnz     .unimpl
+        mov     ecx, 1
+        lea     rdx, [rel a_update]
+        mov     r8d, 6
+        call    arg_is
+        test    eax, eax
+        jnz     .unimpl
+        mov     ecx, 1
+        lea     rdx, [rel a_lock]
+        mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jnz     .unimpl
+        mov     ecx, 1
+        lea     rdx, [rel a_list]
+        mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jnz     .unimpl
+        lea     rcx, [rel msg_badcmd]
+        call    out_c
+        mov     ecx, 1
+        call    arg_text
+        mov     rcx, rax
+        call    diag_write
+        lea     rcx, [rel msg_badcmd2]
+        call    out_c
+        mov     eax, 2
+        leave
+        ret
+.unimpl:
+        lea     rcx, [rel msg_unimpl]
+        call    out_c
+        mov     ecx, 1
+        call    arg_text
+        mov     rcx, rax
+        call    diag_write
+        lea     rcx, [rel msg_unimpl2]
+        call    out_c
+        mov     eax, 3
+        leave
+        ret
+.help:
+        lea     rcx, [rel msg_usage]
+        call    out_c
+        xor     eax, eax
+        leave
+        ret
+.version:
+        lea     rcx, [rel msg_version]
+        call    out_c
+        xor     eax, eax
+        leave
+        ret
+.clean:
+        call    cmd_clean
+        leave
+        ret
+.build:
+        mov     qword [build_mode], MODE_DEBUG
+        call    scan_mode_flags
+        call    pick_source
+        test    rax, rax
+        jz      .nofile
+        mov     rcx, rax
+        call    build
+        leave
+        ret
+.run:
+        mov     qword [build_mode], MODE_DEBUG
+        call    scan_mode_flags
+        call    pick_source
+        test    rax, rax
+        jz      .nofile
+        mov     rcx, rax
+        call    build
+        test    eax, eax
+        jnz     .run_done
+        lea     rcx, [rel exe_path]
+        call    sys_run
+.run_done:
+        leave
+        ret
+.check:
+        call    pick_source
+        test    rax, rax
+        jz      .nofile
+        mov     rcx, rax
+        call    analyze
+        test    eax, eax
+        jnz     .check_bad
+        lea     rcx, [rel msg_ok]
+        call    out_c
+        mov     rcx, [dg_filename]
+        call    out_c
+        lea     rcx, [rel NL]
+        call    out_c
+        xor     eax, eax
+        leave
+        ret
+.check_bad:
+        mov     eax, 1
+        leave
+        ret
+.explain:
+        cmp     qword [sys_argc], 3
+        jb      .help
+        mov     ecx, 2
+        call    arg_text
+        mov     rcx, rax
+        call    cmd_explain
+        leave
+        ret
+.tokens:
+        call    pick_source
+        test    rax, rax
+        jz      .nofile
+        mov     rcx, rax
+        call    cmd_tokens
+        leave
+        ret
+.nofile:
+        lea     rcx, [rel msg_nofile]
+        call    out_c
+        mov     eax, 2
+        leave
+        ret
+.noconf:
+        lea     rcx, [rel msg_noconf]
+        call    out_c
+        mov     eax, 3
+        leave
+        ret
+.oom:
+        mov     eax, 3
+        leave
+        ret

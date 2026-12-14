@@ -1,0 +1,1624 @@
+; ============================================================================
+;  compiler/sema.asm -- symbol tables, scopes, type checking, AST annotation
+;
+;  Annotates nodes with NA_TTYPE / NA_SLOT / NA_FLAGS / NA_E so the backend
+;  never has to perform a lookup again.
+; ============================================================================
+
+default rel
+bits 64
+%include "astra.inc"
+
+global sm_errs
+global sm_nfunc
+global sm_main
+global sm_locals
+global sm_nlocal
+global sm_nslot
+global sm_curfn
+global sm_fns
+global sema_run
+global sm_lookup_fn
+global sm_lookup_local
+global sm_lookup_global
+global type_name
+global types_assignable
+
+%define FN_SIZE     64
+%define GLOB_SIZE   48
+%define LOC_SIZE    48
+
+%define L_NAME      0
+%define L_NLEN      8
+%define L_TYPE      16
+%define L_SLOT      20
+%define L_FLAGS     24
+%define L_LINE      28
+%define L_NODE      32
+%define L_USED      40
+
+%define G_NAME      0
+%define G_NLEN      8
+%define G_TYPE      16
+%define G_FLAGS     20
+%define G_NODE      24
+%define G_USED      32
+
+%define F_NAME      0
+%define F_NLEN      8
+%define F_NODE      16
+%define F_RET       24
+%define F_NPARAM    28
+%define F_PTYPES    32
+%define F_FLAGS     48
+
+section .data
+align 8
+sm_errs:    dq 0
+sm_nfunc:   dq 0
+sm_main:    dq 0
+sm_nlocal:  dq 0
+sm_nslot:   dq 0
+sm_curfn:   dq 0
+sm_fns:     dq 0
+sm_globals: dq 0
+sm_nglobal: dq 0
+sm_loopdepth: dd 0
+sm_maxlocal: dq 0
+
+section .bss
+sm_locals:  resb 64*512
+
+section .rdata
+tn_int:     db "Int", 0
+tn_float:   db "Float", 0
+tn_bool:    db "Bool", 0
+tn_string:  db "String", 0
+tn_char:    db "Char", 0
+tn_void:    db "Void", 0
+tn_any:     db "AnyType", 0
+tn_err:     db "error", 0
+tn_unknown: db "unknown", 0
+
+tx_expected:    db " expected ", 0
+tx_found:       db ", found ", 0
+
+t_undef: db "not found in this scope", 0
+t_unused:       db "prefix the name with '_' if it is intentional", 0
+t_toomany: db "the backend supports at most 4 parameters", 0
+t_anytype: db "AnyType needs runtime type info (planned: stage 3)", 0
+t_assign_const: db "constants cannot be reassigned", 0
+t_redecl: db "a variable with this name already exists in this scope", 0
+t_member: db "field and method access needs classes/structs (planned: stage 4)", 0
+t_argcount: db "argument count does not match the declaration", 0
+t_ret: db "returned value does not match the declared return type", 0
+t_cond:         db "conditions must be Bool", 0
+t_nomain:       db "every program needs 'process main()'", 0
+t_break_out:    db "move it inside a while or for loop", 0
+
+section .text
+
+; ---------------------------------------------------------------------------
+; type_name(eax = type) -> rax = ptr, rdx = length
+; ---------------------------------------------------------------------------
+type_name:
+        cmp     eax, TY_INT
+        je      .int
+        cmp     eax, TY_FLOAT
+        je      .float
+        cmp     eax, TY_BOOL
+        je      .bool
+        cmp     eax, TY_STRING
+        je      .string
+        cmp     eax, TY_CHAR
+        je      .char
+        cmp     eax, TY_VOID
+        je      .void
+        cmp     eax, TY_ANY
+        je      .any
+        cmp     eax, TY_ERROR
+        je      .err
+        lea     rax, [rel tn_unknown]
+        mov     rdx, 7
+        ret
+.int:
+        lea     rax, [rel tn_int]
+        mov     rdx, 3
+        ret
+.float:
+        lea     rax, [rel tn_float]
+        mov     rdx, 5
+        ret
+.bool:
+        lea     rax, [rel tn_bool]
+        mov     rdx, 4
+        ret
+.string:
+        lea     rax, [rel tn_string]
+        mov     rdx, 6
+        ret
+.char:
+        lea     rax, [rel tn_char]
+        mov     rdx, 4
+        ret
+.void:
+        lea     rax, [rel tn_void]
+        mov     rdx, 4
+        ret
+.any:
+        lea     rax, [rel tn_any]
+        mov     rdx, 7
+        ret
+.err:
+        lea     rax, [rel tn_err]
+        mov     rdx, 5
+        ret
+
+; ---------------------------------------------------------------------------
+; node_name(rcx = node) -> rax = text ptr, rdx = length
+; ---------------------------------------------------------------------------
+node_name:
+        mov     edx, [rcx+NA_LEN]
+        cmp     dword [rcx+NA_KIND], N_FN
+        je      .fn
+        mov     rax, [rcx+NA_B]
+        test    rax, rax
+        jz      .none
+        ret
+.fn:
+        mov     rax, [rcx+NA_A]
+        test    rax, rax
+        jz      .none
+        ret
+.none:
+        xor     eax, eax
+        xor     edx, edx
+        ret
+
+; ---------------------------------------------------------------------------
+; str_len(rcx) -> rax
+; ---------------------------------------------------------------------------
+slen:
+        xor     eax, eax
+.l:
+        cmp     byte [rcx+rax], 0
+        je      .d
+        inc     rax
+        jmp     .l
+.d:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_track_max() -- remember the high-water mark of local slots, so unused
+; variable warnings can still see locals after their block was popped.
+; ---------------------------------------------------------------------------
+sm_track_max:
+        mov     rax, [sm_nlocal]
+        cmp     rax, [sm_maxlocal]
+        jbe     .done
+        mov     [sm_maxlocal], rax
+.done:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_lookup_local(rcx = name, rdx = len) -> rax = entry or 0
+; ---------------------------------------------------------------------------
+sm_lookup_local:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        mov     [rbp-32], rdx
+        xor     rbx, rbx
+        mov     r12, [sm_nlocal]
+.l:
+        cmp     rbx, r12
+        jae     .none
+        imul    rax, rbx, LOC_SIZE
+        lea     rdi, [rel sm_locals]
+        add     rdi, rax
+        mov     [rbp-40], rdi
+        mov     rax, [rdi+L_NLEN]
+        cmp     rax, [rbp-32]
+        jne     .next
+        mov     rcx, [rdi+L_NAME]
+        mov     rdx, [rbp-24]
+        mov     r8, [rbp-32]
+        test    r8, r8
+        jz      .hit
+.cmp_loop:
+        mov     al, [rcx]
+        cmp     al, [rdx]
+        jne     .next
+        inc     rcx
+        inc     rdx
+        dec     r8
+        jnz     .cmp_loop
+.hit:
+        mov     rax, [rbp-40]
+        jmp     .out
+.next:
+        inc     rbx
+        jmp     .l
+.none:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_lookup_global(rcx = name, rdx = len) -> rax
+; ---------------------------------------------------------------------------
+sm_lookup_global:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        mov     [rbp-32], rdx
+        xor     rbx, rbx
+        mov     r12, [sm_nglobal]
+        test    r12, r12
+        jz      .none
+.l:
+        cmp     rbx, r12
+        jae     .none
+        imul    rax, rbx, GLOB_SIZE
+        add     rax, [sm_globals]
+        mov     [rbp-40], rax
+        mov     rcx, [rax+G_NLEN]
+        cmp     rcx, [rbp-32]
+        jne     .next
+        mov     rcx, [rax+G_NAME]
+        mov     rdx, [rbp-24]
+        mov     r8, [rbp-32]
+        call    mem_eq
+        test    eax, eax
+        jz      .next
+        mov     rax, [rbp-40]
+        jmp     .out
+.next:
+        inc     rbx
+        jmp     .l
+.none:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_lookup_fn(rcx = name, rdx = len) -> rax
+; ---------------------------------------------------------------------------
+sm_lookup_fn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        mov     [rbp-32], rdx
+        xor     rbx, rbx
+        mov     r12, [sm_nfunc]
+.l:
+        cmp     rbx, r12
+        jae     .none
+        imul    rax, rbx, FN_SIZE
+        add     rax, [sm_fns]
+        mov     [rbp-40], rax
+        mov     rcx, [rax+F_NLEN]
+        cmp     rcx, [rbp-32]
+        jne     .next
+        mov     rcx, [rax+F_NAME]
+        mov     rdx, [rbp-24]
+        mov     r8, [rbp-32]
+        call    mem_eq
+        test    eax, eax
+        jz      .next
+        mov     rax, [rbp-40]
+        jmp     .out
+.next:
+        inc     rbx
+        jmp     .l
+.none:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; tail_type(ecx = expected, edx = found) -> dg_tail " expected X, found Y"
+; ---------------------------------------------------------------------------
+tail_type:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], ecx
+        mov     [rbp-16], edx
+        call    b2_reset
+        lea     rcx, [rel tx_expected]
+        call    b2_cstr
+        mov     eax, [rbp-8]
+        call    type_name
+        mov     rcx, rax
+        call    b2_puts
+        lea     rcx, [rel tx_found]
+        call    b2_cstr
+        mov     eax, [rbp-16]
+        call    type_name
+        mov     rcx, rax
+        call    b2_puts
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    diag_set_tail
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; tail_str(rcx = NUL-terminated static string)
+; ---------------------------------------------------------------------------
+tail_str:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        call    slen
+        mov     rdx, rax
+        mov     rcx, [rbp-8]
+        call    diag_set_tail
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; err_node(rcx = node, edx = code)
+; ---------------------------------------------------------------------------
+err_node:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-16], edx
+        mov     rax, [rbp-8]
+        mov     r10d, [rax+NA_LINE]
+        mov     r11d, [rax+NA_COL]
+        mov     eax, [rax+NA_SPAN]
+        test    eax, eax
+        jnz     .have_span
+        mov     eax, 1
+.have_span:
+        mov     [rbp-24], eax
+        mov     ecx, [rbp-16]
+        mov     edx, r10d
+        mov     r8d, r11d
+        mov     r9d, [rbp-24]
+        call    diag_error
+        inc     qword [sm_errs]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; warn_node(rcx = node, edx = code)
+; ---------------------------------------------------------------------------
+warn_node:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-16], edx
+        mov     rax, [rbp-8]
+        mov     r10d, [rax+NA_LINE]
+        mov     r11d, [rax+NA_COL]
+        mov     eax, [rax+NA_SPAN]
+        test    eax, eax
+        jnz     .wspan
+        mov     eax, 1
+.wspan:
+        mov     [rbp-24], eax
+        mov     ecx, [rbp-16]
+        mov     edx, r10d
+        mov     r8d, r11d
+        mov     r9d, [rbp-24]
+        call    diag_warn_at
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sema_run(rcx = program node) -> rax = error count
+; ---------------------------------------------------------------------------
+sema_run:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 160
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     qword [sm_errs], 0
+        mov     qword [sm_nfunc], 0
+        mov     qword [sm_nlocal], 0
+        mov     qword [sm_nslot], 0
+        mov     qword [sm_main], 0
+        mov     qword [sm_nglobal], 0
+        mov     [rbp-32], rcx
+
+        mov     rcx, FN_SIZE*256
+        call    arena_alloc
+        mov     [sm_fns], rax
+        mov     rcx, GLOB_SIZE*256
+        call    arena_alloc
+        mov     [sm_globals], rax
+
+        mov     r12, [rbp-32]
+        mov     r12, [r12+NA_A]
+.pass1:
+        test    r12, r12
+        jz      .pass1_done
+        mov     eax, [r12+NA_KIND]
+        cmp     eax, N_FN
+        je      .p1_fn
+        cmp     eax, N_VARDECL
+        je      .p1_glob
+        jmp     .p1_next
+.p1_fn:
+        mov     rcx, r12
+        call    node_name
+        mov     rcx, rax
+        call    sm_lookup_fn
+        test    rax, rax
+        jz      .p1_fn_new
+        lea     rcx, [rel t_redecl]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_REDECL
+        call    err_node
+        jmp     .p1_next
+.p1_fn_new:
+        mov     rax, [sm_nfunc]
+        imul    rax, FN_SIZE
+        add     rax, [sm_fns]
+        mov     [rbp-56], rax
+        mov     rcx, r12
+        call    node_name
+        mov     rcx, [rbp-56]
+        mov     [rcx+F_NAME], rax
+        mov     [rcx+F_NLEN], rdx
+        mov     [rcx+F_NODE], r12
+        mov     eax, [r12+NA_D]
+        mov     [rcx+F_RET], eax
+        mov     rdx, rcx
+        ; params
+        mov     rcx, [r12+NA_B]
+        xor     r13d, r13d
+.p1_param:
+        test    rcx, rcx
+        jz      .p1_param_done
+        cmp     r13d, 4
+        jae     .p1_param_skip
+        mov     eax, [rcx+NA_TTYPE]
+        mov     [rdx+F_PTYPES+r13*4], eax
+        inc     r13d
+.p1_param_skip:
+        mov     rcx, [rcx+NA_NEXT]
+        jmp     .p1_param
+.p1_param_done:
+        mov     rdx, [rbp-56]
+        mov     [rdx+F_NPARAM], r13d
+        cmp     r13d, 4
+        jbe     .p1_counted
+        lea     rcx, [rel t_toomany]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_TOOMANY
+        call    err_node
+.p1_counted:
+        inc     qword [sm_nfunc]
+        ; main?
+        cmp     dword [r12+NA_LEN], 4
+        jne     .p1_next
+        mov     rax, [r12+NA_A]
+        cmp     byte [rax], 'm'
+        jne     .p1_next
+        cmp     byte [rax+1], 'a'
+        jne     .p1_next
+        cmp     byte [rax+2], 'i'
+        jne     .p1_next
+        cmp     byte [rax+3], 'n'
+        jne     .p1_next
+        mov     [sm_main], r12
+        jmp     .p1_next
+.p1_glob:
+        mov     rax, [sm_nglobal]
+        imul    rax, GLOB_SIZE
+        add     rax, [sm_globals]
+        mov     [rbp-64], rax
+        mov     rcx, r12
+        call    node_name
+        mov     rcx, [rbp-64]
+        mov     [rcx+G_NAME], rax
+        mov     [rcx+G_NLEN], rdx
+        mov     eax, [r12+NA_TTYPE]
+        mov     [rcx+G_TYPE], eax
+        mov     eax, [r12+NA_FLAGS]
+        mov     [rcx+G_FLAGS], eax
+        mov     [rcx+G_NODE], r12
+        inc     qword [sm_nglobal]
+.p1_next:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .pass1
+.pass1_done:
+        cmp     qword [sm_main], 0
+        jne     .have_main
+        lea     rcx, [rel t_nomain]
+        call    tail_str
+        mov     ecx, E_NOMAIN
+        mov     edx, 1
+        mov     r8d, 1
+        mov     r9d, 1
+        call    diag_error
+        inc     qword [sm_errs]
+.have_main:
+        mov     r12, [rbp-32]
+        mov     r12, [r12+NA_A]
+.pass2:
+        test    r12, r12
+        jz      .pass2_done
+        cmp     dword [r12+NA_KIND], N_FN
+        jne     .p2_next
+        mov     rcx, r12
+        call    check_fn
+.p2_next:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .pass2
+.pass2_done:
+        mov     rax, [sm_errs]
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; check_fn(rcx = fn node)
+; ---------------------------------------------------------------------------
+check_fn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 160
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], rcx
+        mov     [sm_curfn], rcx
+        mov     qword [sm_nlocal], 0
+        mov     qword [sm_nslot], 0
+        mov     qword [sm_maxlocal], 0
+        mov     dword [sm_loopdepth], 0
+        mov     r12, [rcx+NA_B]
+.param:
+        test    r12, r12
+        jz      .params_done
+        mov     rax, [sm_nlocal]
+        imul    rax, LOC_SIZE
+        lea     rdi, [rel sm_locals]
+        add     rdi, rax
+        mov     [rbp-40], rdi
+        mov     rax, [r12+NA_A]
+        mov     edx, [rax+TK_LEN]
+        mov     rcx, [rax+TK_PTR]
+        mov     rdi, [rbp-40]
+        mov     [rdi+L_NAME], rcx
+        mov     [rdi+L_NLEN], rdx
+        mov     eax, [r12+NA_TTYPE]
+        mov     [rdi+L_TYPE], eax
+        mov     eax, [sm_nslot]
+        mov     [rdi+L_SLOT], eax
+        mov     [r12+NA_SLOT], eax
+        inc     dword [sm_nslot]
+        mov     eax, [r12+NA_FLAGS]
+        mov     [rdi+L_FLAGS], eax
+        mov     [rdi+L_NODE], r12
+        mov     dword [rdi+L_USED], 0
+        inc     qword [sm_nlocal]
+        call    sm_track_max
+        mov     r12, [r12+NA_NEXT]
+        jmp     .param
+.params_done:
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_C]
+        test    rcx, rcx
+        jz      .body_done
+        call    check_block
+.body_done:
+        xor     r12, r12
+        mov     r13, [sm_maxlocal]
+.warn_loop:
+        cmp     r12, r13
+        jae     .warn_done
+        imul    rax, r12, LOC_SIZE
+        lea     rdi, [rel sm_locals]
+        add     rdi, rax
+        cmp     dword [rdi+L_USED], 0
+        jne     .warn_next
+        mov     rax, [rdi+L_FLAGS]
+        test    eax, FL_PARAM
+        jnz     .warn_next
+        mov     rcx, [rdi+L_NAME]
+        cmp     byte [rcx], '_'
+        je      .warn_next
+        lea     rcx, [rel t_unused]
+        call    tail_str
+        mov     rcx, [rdi+L_NODE]
+        mov     edx, E_UNUSED
+        call    warn_node
+.warn_next:
+        inc     r12
+        jmp     .warn_loop
+.warn_done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; check_block(rcx = block node)
+; ---------------------------------------------------------------------------
+check_block:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        mov     r12, [sm_nlocal]
+        mov     [rbp-32], r12
+        mov     r12, [rcx+NA_A]
+.stmt:
+        test    r12, r12
+        jz      .done
+        mov     rcx, r12
+        call    check_stmt
+        mov     r12, [r12+NA_NEXT]
+        jmp     .stmt
+.done:
+        mov     rax, [rbp-32]
+        mov     [sm_nlocal], rax
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; check_stmt(rcx = node)
+; ---------------------------------------------------------------------------
+check_stmt:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        test    rcx, rcx
+        jz      .done
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_BLOCK
+        je      .block
+        cmp     eax, N_VARDECL
+        je      .vardecl
+        cmp     eax, N_EXPRSTMT
+        je      .expr
+        cmp     eax, N_RETURN
+        je      .ret
+        cmp     eax, N_IF
+        je      .if
+        cmp     eax, N_WHILE
+        je      .while
+        cmp     eax, N_FOR
+        je      .for
+        cmp     eax, N_BREAK
+        je      .st_break
+        cmp     eax, N_CONTINUE
+        je      .st_cont
+        jmp     .done
+.block:
+        mov     rcx, [rbp-24]
+        call    check_block
+        jmp     .done
+.vardecl:
+        mov     rcx, [rbp-24]
+        call    check_vardecl
+        jmp     .done
+.expr:
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_A]
+        call    check_expr
+        jmp     .done
+.ret:
+        mov     rcx, [rbp-24]
+        mov     r12, [rcx+NA_A]
+        mov     rbx, [sm_curfn]
+        mov     eax, [rbx+NA_D]
+        mov     [rbp-32], eax
+        test    r12, r12
+        jz      .ret_void
+        mov     rcx, r12
+        call    check_expr
+        mov     [rbp-40], eax
+        cmp     dword [rbp-40], TY_ERROR
+        je      .done
+        cmp     dword [rbp-32], TY_VOID
+        je      .ret_value_in_void
+        mov     ecx, [rbp-32]
+        mov     edx, [rbp-40]
+        call    types_assignable
+        test    eax, eax
+        jnz     .done
+        lea     rcx, [rel t_ret]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_RETTYPE
+        call    err_node
+        jmp     .done
+.ret_void:
+        cmp     dword [rbp-32], TY_VOID
+        je      .done
+        lea     rcx, [rel t_ret]
+        call    tail_str
+        mov     rcx, [rbp-24]
+        mov     edx, E_RETTYPE
+        call    err_node
+        jmp     .done
+.ret_value_in_void:
+        lea     rcx, [rel t_ret]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_RETTYPE
+        call    err_node
+        jmp     .done
+.if:
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_A]
+        call    check_bool_expr
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_B]
+        test    rcx, rcx
+        jz      .if_else
+        call    check_stmt
+.if_else:
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_C]
+        test    rcx, rcx
+        jz      .done
+        call    check_stmt
+        jmp     .done
+.while:
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_A]
+        call    check_bool_expr
+        inc     dword [sm_loopdepth]
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_B]
+        call    check_stmt
+        dec     dword [sm_loopdepth]
+        jmp     .done
+.for:
+        mov     r12, [sm_nlocal]
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_A]
+        test    rcx, rcx
+        jz      .for_cond
+        cmp     dword [rcx+NA_KIND], N_VARDECL
+        jne     .for_init_expr
+        call    check_vardecl
+        jmp     .for_cond
+.for_init_expr:
+        call    check_expr
+.for_cond:
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_B]
+        test    rcx, rcx
+        jz      .for_step
+        call    check_bool_expr
+.for_step:
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_C]
+        test    rcx, rcx
+        jz      .for_body
+        call    check_expr
+.for_body:
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_D]
+        test    rcx, rcx
+        jz      .for_end
+        inc     dword [sm_loopdepth]
+        call    check_stmt
+        dec     dword [sm_loopdepth]
+.for_end:
+        mov     [sm_nlocal], r12
+        jmp     .done
+.st_break:
+        cmp     dword [sm_loopdepth], 0
+        jne     .done
+        lea     rcx, [rel t_break_out]
+        call    tail_str
+        mov     rcx, [rbp-24]
+        mov     edx, E_BREAK
+        call    err_node
+        jmp     .done
+.st_cont:
+        cmp     dword [sm_loopdepth], 0
+        jne     .done
+        lea     rcx, [rel t_break_out]
+        call    tail_str
+        mov     rcx, [rbp-24]
+        mov     edx, E_BREAK
+        call    err_node
+        jmp     .done
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; check_bool_expr(rcx = expr)
+; ---------------------------------------------------------------------------
+check_bool_expr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        call    check_expr
+        mov     [rbp-16], eax
+        cmp     eax, TY_ERROR
+        je      .done
+        cmp     eax, TY_BOOL
+        je      .done
+        lea     rcx, [rel t_cond]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_COND_TYPE
+        call    err_node
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; check_vardecl(rcx = node)
+; ---------------------------------------------------------------------------
+check_vardecl:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        mov     r12, rcx
+        mov     rcx, r12
+        call    node_name
+        mov     rcx, rax
+        call    sm_lookup_local
+        test    rax, rax
+        jz      .notdup
+        lea     rcx, [rel t_redecl]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_REDECL
+        call    err_node
+        jmp     .done
+.notdup:
+        mov     eax, [r12+NA_TTYPE]
+        cmp     eax, TY_ANY
+        jne     .no_any
+        lea     rcx, [rel t_anytype]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNIMPL
+        call    err_node
+        jmp     .done
+.no_any:
+        mov     rcx, [r12+NA_C]
+        test    rcx, rcx
+        jz      .register
+        call    check_expr
+        mov     [rbp-32], eax
+        mov     ecx, [r12+NA_TTYPE]
+        mov     edx, [rbp-32]
+        call    types_assignable
+        test    eax, eax
+        jnz     .register
+        mov     ecx, [r12+NA_TTYPE]
+        mov     edx, [rbp-32]
+        call    tail_type
+        mov     rcx, [r12+NA_C]           ; report at the initialiser, not the name
+        mov     edx, E_TYPE
+        call    err_node
+.register:
+        mov     rax, [sm_nlocal]
+        cmp     rax, 500
+        jae     .done
+        imul    rax, LOC_SIZE
+        lea     rdi, [rel sm_locals]
+        add     rdi, rax
+        mov     [rbp-40], rdi
+        mov     rcx, r12
+        call    node_name
+        mov     rdi, [rbp-40]
+        mov     [rdi+L_NAME], rax
+        mov     [rdi+L_NLEN], rdx
+        mov     eax, [r12+NA_TTYPE]
+        mov     [rdi+L_TYPE], eax
+        mov     eax, [sm_nslot]
+        mov     [rdi+L_SLOT], eax
+        inc     dword [sm_nslot]
+        mov     eax, [r12+NA_FLAGS]
+        mov     [rdi+L_FLAGS], eax
+        mov     [rdi+L_NODE], r12
+        mov     dword [rdi+L_USED], 0
+        mov     eax, [rdi+L_SLOT]
+        mov     [r12+NA_SLOT], eax
+        inc     qword [sm_nlocal]
+        call    sm_track_max
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; types_assignable(ecx = target, edx = source) -> eax 1/0
+; ---------------------------------------------------------------------------
+types_assignable:
+        cmp     ecx, edx
+        je      .yes
+        cmp     ecx, TY_ERROR
+        je      .yes
+        cmp     edx, TY_ERROR
+        je      .yes
+        cmp     ecx, TY_FLOAT
+        jne     .no
+        cmp     edx, TY_INT
+        jne     .no
+.yes:
+        mov     eax, 1
+        ret
+.no:
+        xor     eax, eax
+        ret
+
+; ---------------------------------------------------------------------------
+; numeric_result(ecx = left, edx = right) -> eax (0 = not numeric)
+; ---------------------------------------------------------------------------
+numeric_result:
+        cmp     ecx, TY_INT
+        je      .l_int
+        cmp     ecx, TY_FLOAT
+        jne     .bad
+        cmp     edx, TY_INT
+        je      .f
+        cmp     edx, TY_FLOAT
+        jne     .bad
+.f:
+        mov     eax, TY_FLOAT
+        ret
+.l_int:
+        cmp     edx, TY_INT
+        je      .i
+        cmp     edx, TY_FLOAT
+        je      .f
+        jmp     .bad
+.i:
+        mov     eax, TY_INT
+        ret
+.bad:
+        xor     eax, eax
+        ret
+
+; ---------------------------------------------------------------------------
+; check_expr(rcx = node) -> eax = type
+; ---------------------------------------------------------------------------
+check_expr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 160
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], rcx
+        test    rcx, rcx
+        jz      .err
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_INTLIT
+        je      .lit_int
+        cmp     eax, N_FLOATLIT
+        je      .lit_float
+        cmp     eax, N_BOOLLIT
+        je      .lit_bool
+        cmp     eax, N_STRLIT
+        je      .lit_string
+        cmp     eax, N_CHARLIT
+        je      .lit_char
+        cmp     eax, N_IDENT
+        je      .ident
+        cmp     eax, N_MEMBER
+        je      .member
+        cmp     eax, N_BINOP
+        je      .binop
+        cmp     eax, N_UNOP
+        je      .unop
+        cmp     eax, N_ASSIGN
+        je      .assign
+        cmp     eax, N_INCDEC
+        je      .incdec
+        cmp     eax, N_CALL
+        je      .call
+        cmp     eax, N_EMPTY
+        je      .err
+        jmp     .err
+.lit_int:
+        mov     eax, TY_INT
+        jmp     .store_self
+.lit_float:
+        mov     eax, TY_FLOAT
+        jmp     .store_self
+.lit_bool:
+        mov     eax, TY_BOOL
+        jmp     .store_self
+.lit_string:
+        mov     eax, TY_STRING
+        jmp     .store_self
+.lit_char:
+        mov     eax, TY_CHAR
+.store_self:
+        mov     rcx, [rbp-32]
+        mov     [rcx+NA_TTYPE], eax
+        jmp     .fin
+.err:
+        mov     eax, TY_ERROR
+        jmp     .fin
+.ident:
+        mov     r12, [rbp-32]
+        mov     rcx, r12
+        call    node_name
+        mov     [rbp-40], rax
+        mov     [rbp-48], rdx
+        mov     rcx, [rbp-40]
+        call    sm_lookup_local
+        test    rax, rax
+        jz      .id_global
+        mov     ecx, [rax+L_TYPE]
+        mov     [r12+NA_TTYPE], ecx
+        mov     ecx, [rax+L_SLOT]
+        mov     [r12+NA_SLOT], ecx
+        mov     dword [rax+L_USED], 1
+        mov     eax, [r12+NA_TTYPE]
+        jmp     .fin
+.id_global:
+        mov     rcx, [rbp-40]
+        mov     rdx, [rbp-48]
+        call    sm_lookup_global
+        test    rax, rax
+        jz      .id_unknown
+        mov     ecx, [rax+G_TYPE]
+        mov     [r12+NA_TTYPE], ecx
+        or      dword [r12+NA_FLAGS], FL_GLOBAL
+        mov     dword [rax+G_USED], 1
+        mov     eax, [r12+NA_TTYPE]
+        jmp     .fin
+.id_unknown:
+        lea     rcx, [rel t_undef]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNDEF_VAR
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .fin
+.member:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        jne     .member_bad
+        mov     rcx, [rcx+NA_A]           ; base token
+        mov     edx, [rcx+TK_LEN]
+        mov     rcx, [rcx+TK_PTR]
+        mov     [rbp-40], rcx
+        mov     [rbp-48], rdx
+        call    sm_lookup_local
+        test    rax, rax
+        jnz     .member_bad
+        mov     rcx, [rbp-40]
+        mov     rdx, [rbp-48]
+        call    sm_lookup_global
+        test    rax, rax
+        jnz     .member_bad
+        mov     eax, TY_ERROR               ; only meaningful at a call site
+        jmp     .fin
+.member_bad:
+        lea     rcx, [rel t_member]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNIMPL
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .fin
+.binop:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    check_expr
+        mov     [rbp-40], eax
+        mov     rcx, [r12+NA_B]
+        call    check_expr
+        mov     [rbp-48], eax
+        mov     eax, [r12+NA_OP]
+        mov     [rbp-56], eax
+        cmp     dword [rbp-40], TY_ERROR
+        je      .bin_err
+        cmp     dword [rbp-48], TY_ERROR
+        je      .bin_err
+        mov     eax, [rbp-56]
+        cmp     eax, TT_PLUS
+        je      .arith
+        cmp     eax, TT_MINUS
+        je      .arith
+        cmp     eax, TT_STAR
+        je      .arith
+        cmp     eax, TT_SLASH
+        je      .arith
+        cmp     eax, TT_PERCENT
+        je      .arith
+        cmp     eax, TT_AMP
+        je      .bitwise
+        cmp     eax, TT_PIPE
+        je      .bitwise
+        cmp     eax, TT_CARET
+        je      .bitwise
+        cmp     eax, TT_SHL
+        je      .bitwise
+        cmp     eax, TT_SHR
+        je      .bitwise
+        cmp     eax, TT_ANDAND
+        je      .logical
+        cmp     eax, TT_OROR
+        je      .logical
+        cmp     eax, TT_EQ
+        je      .compare
+        cmp     eax, TT_NE
+        je      .compare
+        cmp     eax, TT_SEQ
+        je      .compare
+        cmp     eax, TT_SNE
+        je      .compare
+        cmp     eax, TT_GT
+        je      .compare
+        cmp     eax, TT_LT
+        je      .compare
+        cmp     eax, TT_GE
+        je      .compare
+        cmp     eax, TT_LE
+        je      .compare
+        jmp     .bin_err
+.arith:
+        cmp     dword [rbp-56], TT_PERCENT
+        jne     .arith_ok
+        cmp     dword [rbp-40], TY_INT
+        jne     .bin_bad_types
+        cmp     dword [rbp-48], TY_INT
+        jne     .bin_bad_types
+        mov     eax, TY_INT
+        jmp     .bin_store
+.arith_ok:
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-48]
+        call    numeric_result
+        cmp     eax, 0
+        je      .bin_bad_types
+        jmp     .bin_store
+.bitwise:
+        cmp     dword [rbp-40], TY_INT
+        jne     .bin_bad_types
+        cmp     dword [rbp-48], TY_INT
+        jne     .bin_bad_types
+        mov     eax, TY_INT
+        jmp     .bin_store
+.logical:
+        cmp     dword [rbp-40], TY_BOOL
+        jne     .bin_bad_types
+        cmp     dword [rbp-48], TY_BOOL
+        jne     .bin_bad_types
+        mov     eax, TY_BOOL
+        jmp     .bin_store
+.compare:
+        cmp     dword [rbp-40], TY_STRING
+        jne     .cmp_numeric
+        cmp     dword [rbp-48], TY_STRING
+        jne     .bin_bad_types
+        mov     eax, [rbp-56]
+        cmp     eax, TT_EQ
+        je      .cmp_ok
+        cmp     eax, TT_NE
+        je      .cmp_ok
+        cmp     eax, TT_SEQ
+        je      .cmp_ok
+        cmp     eax, TT_SNE
+        je      .cmp_ok
+        jmp     .bin_bad_types
+.cmp_numeric:
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-48]
+        call    numeric_result
+        cmp     eax, 0
+        je      .bin_bad_types
+.cmp_ok:
+        mov     eax, TY_BOOL
+        jmp     .bin_store
+.bin_store:
+        mov     [rbp-64], eax
+        mov     rcx, [rbp-32]
+        mov     edx, [rbp-64]
+        mov     [rcx+NA_TTYPE], edx
+        mov     eax, edx
+        jmp     .fin
+.bin_bad_types:
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-48]
+        call    tail_type
+        mov     rcx, [rbp-32]
+        mov     edx, E_TYPE
+        call    err_node
+.bin_err:
+        mov     eax, TY_ERROR
+        jmp     .fin
+.unop:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    check_expr
+        mov     [rbp-40], eax
+        cmp     eax, TY_ERROR
+        je      .bin_err
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_BANG
+        jne     .un_not
+        cmp     dword [rbp-40], TY_BOOL
+        jne     .un_bad
+        mov     eax, TY_BOOL
+        jmp     .un_store
+.un_not:
+        cmp     eax, TT_TILDE
+        jne     .un_minus
+        cmp     dword [rbp-40], TY_INT
+        jne     .un_bad
+        mov     eax, TY_INT
+        jmp     .un_store
+.un_minus:
+        mov     eax, [rbp-40]
+        cmp     eax, TY_INT
+        je      .un_store
+        cmp     eax, TY_FLOAT
+        je      .un_store
+        jmp     .un_bad
+.un_bad:
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-40]
+        call    tail_type
+        mov     rcx, r12
+        mov     edx, E_TYPE
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .fin
+.un_store:
+        mov     ecx, eax
+        mov     [r12+NA_TTYPE], ecx
+        jmp     .fin
+.assign:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    check_lvalue
+        mov     [rbp-40], eax
+        mov     rcx, [r12+NA_A]
+        mov     ecx, [rcx+NA_FLAGS]
+        test    ecx, FL_CONST
+        jz      .as_no_const
+        lea     rcx, [rel t_assign_const]
+        call    tail_str
+        mov     rcx, [r12+NA_A]
+        mov     edx, E_CONST
+        call    err_node
+.as_no_const:
+        mov     rcx, [r12+NA_B]
+        call    check_expr
+        mov     [rbp-48], eax
+        cmp     dword [rbp-40], TY_ERROR
+        je      .as_err
+        cmp     dword [rbp-48], TY_ERROR
+        je      .as_err
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-48]
+        call    types_assignable
+        test    eax, eax
+        jnz     .as_ok
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-48]
+        call    tail_type
+        mov     rcx, [r12+NA_B]           ; underline the offending value
+        mov     edx, E_TYPE
+        call    err_node
+        jmp     .as_err
+.as_ok:
+        mov     ecx, [rbp-40]
+        mov     [r12+NA_TTYPE], ecx
+        mov     eax, ecx
+        jmp     .fin
+.as_err:
+        mov     eax, TY_ERROR
+        jmp     .fin
+.incdec:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    check_lvalue
+        cmp     eax, TY_INT
+        je      .inc_ok
+        cmp     eax, TY_FLOAT
+        jne     .inc_bad
+.inc_ok:
+        mov     ecx, eax
+        mov     [r12+NA_TTYPE], ecx
+        jmp     .fin
+.inc_bad:
+        mov     ecx, eax
+        mov     edx, eax
+        call    tail_type
+        mov     rcx, r12
+        mov     edx, E_TYPE
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .fin
+.call:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        je      .call_member
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        jne     .call_bad
+        mov     rcx, [rcx+NA_A]           ; token
+        mov     edx, [rcx+TK_LEN]
+        mov     r8, [rcx+TK_PTR]
+        mov     rcx, r8
+        call    sm_lookup_fn
+        test    rax, rax
+        jz      .call_undef
+        mov     [r12+NA_E], rax
+        mov     ecx, [rax+F_RET]
+        mov     [r12+NA_TTYPE], ecx
+        mov     rbx, [r12+NA_B]
+        xor     r13d, r13d
+.argc:
+        test    rbx, rbx
+        jz      .argc_done
+        mov     rcx, rbx
+        call    check_expr
+        mov     [rbp-40], eax
+        mov     rdx, [r12+NA_E]
+        cmp     r13d, [rdx+F_NPARAM]
+        jae     .argc_next
+        mov     ecx, [rdx+F_PTYPES+r13*4]
+        mov     edx, [rbp-40]
+        call    types_assignable
+        test    eax, eax
+        jnz     .argc_next
+        mov     rdx, [r12+NA_E]
+        mov     ecx, [rdx+F_PTYPES+r13*4]
+        mov     edx, [rbp-40]
+        call    tail_type
+        mov     rcx, rbx
+        mov     edx, E_TYPE
+        call    err_node
+.argc_next:
+        inc     r13d
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .argc
+.argc_done:
+        mov     rdx, [r12+NA_E]
+        cmp     r13d, [rdx+F_NPARAM]
+        je      .call_ok
+        lea     rcx, [rel t_argcount]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_ARGS
+        call    err_node
+.call_ok:
+        mov     eax, [r12+NA_TTYPE]
+        jmp     .fin
+.call_undef:
+        lea     rcx, [rel t_undef]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNDEF_FN
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .fin
+.call_bad:
+        mov     eax, TY_ERROR
+        jmp     .fin
+.call_member:
+        ; io.print / io.println / io.eprint / io.eprintln
+        mov     rcx, [r12+NA_A]
+        mov     rax, [rcx+NA_B]
+        mov     ecx, [rax+TK_LEN]
+        mov     rdx, [rax+TK_PTR]
+        mov     [rbp-40], rdx
+        mov     [rbp-48], rcx
+        mov     rax, [r12+NA_A]
+        mov     rax, [rax+NA_A]           ; base ident node
+        mov     rax, [rax+NA_A]           ; base token
+        cmp     dword [rax+TK_LEN], 2
+        jne     .call_ns_bad
+        mov     rdx, [rax+TK_PTR]
+        cmp     byte [rdx], 'i'
+        jne     .call_ns_bad
+        cmp     byte [rdx+1], 'o'
+        jne     .call_ns_bad
+        mov     rcx, [rbp-40]
+        mov     rdx, [rbp-48]
+        cmp     rdx, 5
+        je      .try_print
+        cmp     rdx, 7
+        je      .try_println
+        cmp     rdx, 6
+        je      .try_eprint
+        cmp     rdx, 8
+        je      .try_eprintln
+        jmp     .call_ns_bad
+.try_print:
+        mov     rcx, [rbp-40]
+        lea     rdx, [rel nm_print]
+        mov     r8d, 5
+        call    mem_eq
+        test    eax, eax
+        jz      .call_ns_bad
+        mov     dword [r12+NA_OP], 1
+        jmp     .builtin_args
+.try_println:
+        mov     rcx, [rbp-40]
+        lea     rdx, [rel nm_println]
+        mov     r8d, 7
+        call    mem_eq
+        test    eax, eax
+        jz      .call_ns_bad
+        mov     dword [r12+NA_OP], 2
+        jmp     .builtin_args
+.try_eprint:
+        mov     rcx, [rbp-40]
+        lea     rdx, [rel nm_eprint]
+        mov     r8d, 6
+        call    mem_eq
+        test    eax, eax
+        jz      .call_ns_bad
+        mov     dword [r12+NA_OP], 3
+        jmp     .builtin_args
+.try_eprintln:
+        mov     rcx, [rbp-40]
+        lea     rdx, [rel nm_eprintln]
+        mov     r8d, 8
+        call    mem_eq
+        test    eax, eax
+        jz      .call_ns_bad
+        mov     dword [r12+NA_OP], 4
+.builtin_args:
+        mov     rbx, [r12+NA_B]
+        test    rbx, rbx
+        jz      .bi_done
+        mov     rcx, rbx
+        call    check_expr
+        mov     [rbp-40], eax
+        mov     rbx, [rbx+NA_NEXT]
+        cmp     rbx, 0
+        je      .bi_done
+        ; only one argument supported for the printers in this build
+        mov     rcx, rbx
+        call    check_expr
+        lea     rcx, [rel t_argcount]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_ARGS
+        call    err_node
+.bi_done:
+        mov     dword [r12+NA_TTYPE], TY_VOID
+        mov     eax, TY_VOID
+        jmp     .fin
+.call_ns_bad:
+        lea     rcx, [rel t_undef]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNDEF_FN
+        call    err_node
+        mov     eax, TY_ERROR
+        jmp     .fin
+
+.fin:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; check_lvalue(rcx = node) -> eax = type
+; ---------------------------------------------------------------------------
+check_lvalue:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rcx
+        test    rcx, rcx
+        jz      .bad
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        jne     .bad
+        mov     r12, rcx
+        mov     rcx, r12
+        call    node_name
+        mov     [rbp-32], rax
+        mov     [rbp-40], rdx
+        mov     rcx, rax
+        call    sm_lookup_local
+        test    rax, rax
+        jz      .glob
+        mov     ecx, [rax+L_TYPE]
+        mov     [r12+NA_TTYPE], ecx
+        mov     ecx, [rax+L_SLOT]
+        mov     [r12+NA_SLOT], ecx
+        mov     ecx, [rax+L_FLAGS]
+        and     ecx, FL_CONST
+        or      [r12+NA_FLAGS], ecx
+        mov     dword [rax+L_USED], 1
+        mov     eax, [r12+NA_TTYPE]
+        jmp     .out
+.glob:
+        mov     rcx, [rbp-32]
+        mov     rdx, [rbp-40]
+        call    sm_lookup_global
+        test    rax, rax
+        jz      .bad
+        mov     ecx, [rax+G_TYPE]
+        mov     [r12+NA_TTYPE], ecx
+        mov     ecx, [rax+G_FLAGS]
+        and     ecx, FL_CONST
+        or      [r12+NA_FLAGS], ecx
+        or      dword [r12+NA_FLAGS], FL_GLOBAL
+        mov     dword [rax+G_USED], 1
+        mov     eax, [r12+NA_TTYPE]
+        jmp     .out
+.bad:
+        lea     rcx, [rel t_undef]
+        call    tail_str
+        mov     rcx, [rbp-24]
+        mov     edx, E_UNDEF_VAR
+        call    err_node
+        mov     eax, TY_ERROR
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+section .rdata
+nm_print: db "print", 0
+nm_println: db "println", 0
+nm_eprint: db "eprint", 0
+nm_eprintln: db "eprintln", 0
+
+section .rdata
+
+section .rdata
+
+
+
+section .text

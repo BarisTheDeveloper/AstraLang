@@ -1,0 +1,14 @@
+#use std.io
+
+process main() -> Void {
+    Float a = 2.5;
+    Float b = 4.0;
+    io.println(a + b);
+    io.println(b - a);
+    io.println(a * b);
+    io.println(b / a);
+    io.println(1.0);
+    io.println(0.1 + 0.2);
+    io.println(a < b);
+    io.println(a > b);
+}

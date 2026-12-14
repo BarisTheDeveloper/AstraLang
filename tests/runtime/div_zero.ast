@@ -1,0 +1,8 @@
+#use std.io
+
+process main() -> Void {
+    io.println("before");
+    Int z = 0;
+    io.println(100 / z);
+    io.println("unreachable");
+}

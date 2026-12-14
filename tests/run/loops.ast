@@ -1,0 +1,19 @@
+#use std.io
+
+process main() -> Void {
+    Int i = 0;
+    while (i < 3) {
+        io.println(i);
+        i += 1;
+    }
+
+    for (Int j = 0; j < 5; j += 1) {
+        if (j == 2) {
+            continue;
+        }
+        if (j == 4) {
+            break;
+        }
+        io.println(j);
+    }
+}

@@ -1,0 +1,22 @@
+#use std.io
+
+process inc(Int x) -> Int {
+    return x + 1;
+}
+
+process dbl(Int x) -> Int {
+    return x * 2;
+}
+
+// Calls nested inside calls, and several calls in one expression.
+process main() -> Void {
+    io.println(inc(dbl(3)));
+    io.println(dbl(inc(3)));
+    io.println(inc(inc(inc(0))));
+
+    Int a = dbl(5);
+    Int b = inc(a);
+    io.println(a + b);
+    io.println(dbl(inc(dbl(1))));
+    io.println(inc(dbl(2)) + dbl(inc(2)));
+}

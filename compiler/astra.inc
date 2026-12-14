@@ -1,0 +1,326 @@
+; ============================================================================
+;  compiler/astra.inc -- shared constants and cross-module declarations
+;  This header is included by every compiler module.
+; ============================================================================
+
+%ifndef ASTRA_INC
+%define ASTRA_INC
+
+; ---------------------------------------------------------------- tokens ---
+%define TT_EOF          0
+%define TT_IDENT        1
+%define TT_INTLIT       2
+%define TT_FLOATLIT     3
+%define TT_STRLIT       4
+%define TT_CHARLIT      5
+
+%define TT_PROCESS      10
+%define TT_TYPE         11
+%define TT_INT_T        12
+%define TT_FLOAT_T      13
+%define TT_BOOL_T       14
+%define TT_STRING_T     15
+%define TT_CHAR_T       16
+%define TT_VOID_T       17
+%define TT_ANY_T        18
+%define TT_RETURN       19
+%define TT_IF           20
+%define TT_ELSE         21
+%define TT_WHILE        22
+%define TT_FOR          23
+%define TT_BREAK        24
+%define TT_CONTINUE     25
+%define TT_CONST        26
+%define TT_GLOBAL       27
+%define TT_PRIV         28
+%define TT_PUB          29
+%define TT_PROT         30
+%define TT_INLINE       31
+%define TT_ASYNC        32
+%define TT_AWAIT        33
+%define TT_TRUE         34
+%define TT_FALSE        35
+%define TT_STRUCT       36
+%define TT_CLASS        37
+%define TT_ENUM         38
+%define TT_SWITCH       39
+%define TT_CASE         40
+%define TT_DEFAULT      41
+%define TT_TEST         42
+%define TT_ASM          43
+%define TT_UNSAFE       44
+%define TT_MACRO        45
+%define TT_NAMESPACE    46
+%define TT_MODULE       47
+%define TT_EACH         48
+%define TT_INIT         49
+%define TT_OVERRIDE     50
+%define TT_TYPES        51
+%define TT_OPERATOR     52
+%define TT_IMPORT       53
+
+%define TT_LPAREN       60
+%define TT_RPAREN       61
+%define TT_LBRACE       62
+%define TT_RBRACE       63
+%define TT_COMMA        64
+%define TT_SEMI         65
+%define TT_COLON        66
+%define TT_ARROW        67
+%define TT_FATARROW     68
+%define TT_DOT          69
+%define TT_QUESTION     70
+%define TT_LBRACKET     71
+%define TT_RBRACKET     72
+%define TT_HASH         73
+
+%define TT_PLUS         80
+%define TT_MINUS        81
+%define TT_STAR         82
+%define TT_SLASH        83
+%define TT_PERCENT      84
+%define TT_ASSIGN       85
+%define TT_EQ           86
+%define TT_NE           87
+%define TT_SEQ          88
+%define TT_SNE          89
+%define TT_GT           90
+%define TT_LT           91
+%define TT_GE           92
+%define TT_LE           93
+%define TT_ANDAND       94
+%define TT_OROR         95
+%define TT_BANG         96
+%define TT_AMP          97
+%define TT_PIPE         98
+%define TT_CARET        99
+%define TT_TILDE        100
+%define TT_SHL          101
+%define TT_SHR          102
+%define TT_PLUSEQ       103
+%define TT_MINUSEQ      104
+%define TT_STAREQ       105
+%define TT_SLASHEQ      106
+%define TT_AMPEQ        107
+%define TT_PIPEEQ       108
+%define TT_CARETEQ      109
+%define TT_SHLEQ        110
+%define TT_SHREQ        111
+%define TT_PLUSPLUS     112
+%define TT_MINUSMINUS   113
+
+; token record (56 bytes)
+%define TK_TYPE         0
+%define TK_LINE         4
+%define TK_COL          8
+%define TK_LEN          12
+%define TK_PTR          16
+%define TK_VAL          24
+%define TK_FVAL         32
+%define TK_SLEN         40
+%define TK_SPTR         48
+%define TK_SIZE         56
+
+; ------------------------------------------------------------- ast nodes ---
+%define N_PROGRAM       1
+%define N_FN            2
+%define N_VARDECL       3
+%define N_BLOCK         4
+%define N_RETURN        5
+%define N_IF            6
+%define N_WHILE         7
+%define N_FOR           8
+%define N_BREAK         9
+%define N_CONTINUE      10
+%define N_BINOP         11
+%define N_UNOP          12
+%define N_INTLIT        13
+%define N_FLOATLIT      14
+%define N_STRLIT        15
+%define N_BOOLLIT       16
+%define N_IDENT         17
+%define N_CALL          18
+%define N_ASSIGN        19
+%define N_EXPRSTMT      20
+%define N_CHARLIT       21
+%define N_INCDEC        22
+%define N_EMPTY         23
+%define N_IMPORT        24
+%define N_MEMBER        25
+
+; node record (80 bytes)
+%define NA_KIND         0
+%define NA_OP           4
+%define NA_A            8
+%define NA_B            16
+%define NA_C            24
+%define NA_D            32
+%define NA_E            40
+%define NA_NEXT         48
+%define NA_LINE         56
+%define NA_COL          60
+%define NA_TTYPE        64
+%define NA_FLAGS        68
+%define NA_SLOT         72
+%define NA_LEN          76
+%define NA_SPAN         80
+%define NA_SIZE         96
+
+%define FL_CONST        1
+%define FL_GLOBAL       2
+%define FL_PARAM        4
+%define FL_USED         8
+%define FL_TEST         16
+%define FL_INLINE       32
+%define FL_ASYNC        64
+%define FL_POSTFIX      128
+
+; ---------------------------------------------------------------- types ---
+%define TY_UNKNOWN      0
+%define TY_INT          1
+%define TY_FLOAT        2
+%define TY_BOOL         3
+%define TY_STRING       4
+%define TY_CHAR         5
+%define TY_VOID         6
+%define TY_ANY          7
+%define TY_ERROR        8
+
+; ------------------------------------------------------- error codes ------
+%define E_CHAR          1    ; E0001
+%define E_STR           2    ; E0002
+%define E_COMMENT       3    ; E0003
+%define E_SYNTAX        100  ; E0100
+%define E_TYPE          101  ; E0101
+%define E_UNDEF_VAR     102  ; E0102
+%define E_UNDEF_FN      103  ; E0103
+%define E_CONST         104  ; E0104
+%define E_REDECL        105  ; E0105
+%define E_NOMAIN        106  ; E0106
+%define E_COND_TYPE     107  ; E0107
+%define E_RETTYPE       108  ; E0108
+%define E_ARGS          109  ; E0109
+%define E_TOOMANY       200  ; E0200
+%define E_UNIMPL        300  ; E0300
+%define E_BREAK         110  ; E0110 (break/continue outside a loop)
+%define E_UNUSED        901  ; W0001
+
+; ------------------------------------------------------------ globals -----
+extern arena_base
+extern arena_used
+extern arena_cap
+
+extern lx_src
+extern lx_len
+extern lx_pos
+extern lx_line
+extern lx_col
+extern lx_toks
+extern lx_ntok
+extern lx_tokcap
+extern lx_errs
+
+extern ps_tok
+extern ps_ntok
+extern ps_i
+extern ps_prog
+extern ps_errs
+
+extern sm_errs
+extern sm_nfunc
+extern sm_main
+
+extern cg_errs
+
+extern dg_count
+extern dg_filename
+extern dg_last_line
+
+extern sb_ptr
+extern sb_len
+extern sb_cap
+extern b2_ptr
+extern b2_len
+extern b2_cap
+
+; ------------------------------------------------------------ routines ----
+extern arena_init
+extern arena_alloc
+extern sb_init
+extern sb_reset
+extern sb_putc
+extern sb_puts
+extern sb_cstr
+extern sb_i64
+extern sb_space
+extern sb_hex
+extern b2_init
+extern b2_reset
+extern b2_putc
+extern b2_puts
+extern b2_cstr
+extern b2_i64
+extern b2_space
+
+extern sys_read_file
+extern sys_write_file
+extern sys_mkdir
+extern sys_run
+extern sys_self_dir
+extern sys_args
+extern sys_argc
+extern sys_argv
+extern sys_argv_len
+extern sys_file_exists
+extern sys_delete
+
+extern mem_eq
+
+extern lex_all
+extern lx_emit
+extern kw_lookup
+extern token_name
+extern parse_program
+extern ps_cur
+extern ps_type
+extern ps_adv
+extern ps_accept
+extern ps_sync
+extern ast_new
+extern parse_type_at
+extern tok_text
+extern sema_run
+extern sm_lookup_fn
+extern sm_lookup_local
+extern sm_lookup_global
+extern sm_nfunc
+extern sm_fns
+extern sm_main
+extern sm_nlocal
+extern sm_nslot
+extern sm_curfn
+extern sm_locals
+extern codegen_run
+extern diag_error
+extern diag_error_at
+extern diag_error_tok
+extern diag_warn_at
+extern diag_warn_tok
+extern diag_note
+extern diag_summary
+extern diag_reset
+extern diag_show
+extern diag_lookup
+extern diag_set_tail
+extern diag_write
+extern dg_count
+extern dg_warncount
+extern dg_filename
+extern dg_tail_ptr
+extern dg_tail_len
+extern dg_last_line
+extern types_assignable
+extern node_name
+extern type_name
+
+%endif
