@@ -177,7 +177,7 @@ ct_unimpl:    db "not implemented in this build", 0
 ct_break:     db "break/continue outside of a loop", 0
 ct_type_name: db "unknown type name", 0
 ct_nofield:   db "this struct has no such field", 0
-ct_notagg:    db "field access needs a struct value", 0
+ct_notagg:    db "wrong kind of value for field or index access", 0
 ct_index:     db "invalid index expression", 0
 ct_ptrtype:   db "pointer type mismatch", 0
 ct_noderef:   db "dereference of a non-pointer", 0

@@ -1,0 +1,35 @@
+struct P { Int x; Float w; String tag; }
+struct Grid { P[2] row; Int after; }
+
+global Grid[2] grids;
+
+process idx(Int i) -> Int { return i; }
+
+process main() {
+    P[3] ps;
+    ps[0].x = 1;
+    ps[0].w = 1.5;
+    ps[0].tag = "a";
+    ps[1] = ps[0];
+    ps[1].x++;
+    ps[1].w += 1;
+    ps[idx(2)] = ps[idx(1)];
+    ps[0].x = 100;
+    io.println(ps[2].x);
+    io.println(ps[2].w);
+    io.println(ps[2].tag);
+    io.println(ps[0].x);
+
+    grids[1].after = 3;
+    grids[1].row[idx(1)].x = 9;
+    grids[0] = grids[1];
+    P got = grids[idx(0)].row[1];
+    io.println(got.x);
+    io.println(grids[0].after);
+
+    Int[8] m;
+    for (Int i = 0; i < 8; i++) { m[i] = idx(i) * idx(i); }
+    io.println(m[idx(m[idx(2)])]);
+    Int n = (m[1] = 41) + 1;
+    io.println(n);
+}

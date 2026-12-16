@@ -1,0 +1,16 @@
+process main() {
+    Int[4] xs;
+    for (Int i = 0; i < 4; i++) { xs[i] = i * 10; }
+    Int sum = 0;
+    for (Int i = 0; i < 4; i++) { sum += xs[i]; }
+    io.println(sum);
+    io.println(xs[0]);
+    io.println(xs[3]);
+    Int before = 111;
+    Int[2] ys;
+    Int after = 222;
+    ys[0] = 1;
+    ys[1] = 2;
+    io.println(before);
+    io.println(after);
+}

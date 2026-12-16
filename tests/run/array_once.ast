@@ -1,0 +1,30 @@
+struct P { Int[2] v; }
+
+process next() -> Int {
+    io.println("next");
+    return 1;
+}
+
+process main() {
+    Int[4] a;
+    Int i = 0;
+    a[i++] += 5;
+    io.println(i);
+    io.println(a[0]);
+    a[next()] += 3;
+    io.println(a[1]);
+    io.println(a[next()]++);
+    io.println(a[1]);
+    Int k = 2;
+    a[2] = 1;
+    a[k] += k++;
+    io.println(a[2]);
+    io.println(k);
+    io.println(a[3]);
+    a[a[0]++ - 5] += 1;
+    io.println(a[0]);
+    P p;
+    p.v[next()] = 4;
+    p.v[1] += p.v[1]++;
+    io.println(p.v[1]);
+}

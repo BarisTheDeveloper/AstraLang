@@ -1,0 +1,8 @@
+process main() {
+    io.println(0.0);
+    io.println(0.5);
+    io.println(-0.5);
+    io.println(100.0);
+    Float z;
+    io.println(z);
+}

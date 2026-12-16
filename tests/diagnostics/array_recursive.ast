@@ -1,0 +1,5 @@
+struct S { S[2] kids; }
+
+process main() {
+    S s;
+}

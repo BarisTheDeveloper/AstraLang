@@ -41,7 +41,7 @@ t_expected_rparen: db "expected ')'", 0
 t_expected_lbrace: db "expected '{'", 0
 t_expected_lbracket: db "expected '['", 0
 t_expected_rbracket: db "expected ']'", 0
-t_array_len: db "array length must be a positive integer literal", 0
+t_array_len: db "array length must be an integer literal from 1 to 65536", 0
 t_empty_struct: db "a struct needs at least one field", 0
 t_expected_rbrace: db "expected '}'", 0
 t_expected_arrow: db "expected '->' and a return type", 0
@@ -144,6 +144,51 @@ ps_type_n:
         ret
 .eof:
         mov     eax, TT_EOF
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_is_array_decl() -> eax = 1 when the current `Name[` starts a declaration:
+;   after all the balanced [..] groups comes another identifier. An expression
+;   such as `a[i] = 1` or `a[i].x++` never has that shape.
+; ---------------------------------------------------------------------------
+ps_is_array_decl:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     dword [rbp-8], 1              ; lookahead offset
+        mov     dword [rbp-12], 0             ; bracket depth
+.scan:
+        mov     ecx, [rbp-8]
+        call    ps_type_n
+        cmp     eax, TT_EOF
+        je      .no
+        cmp     eax, TT_SEMI
+        je      .no
+        cmp     eax, TT_LBRACKET
+        jne     .not_open
+        inc     dword [rbp-12]
+        jmp     .next
+.not_open:
+        cmp     eax, TT_RBRACKET
+        jne     .not_close
+        dec     dword [rbp-12]
+        jmp     .next
+.not_close:
+        cmp     dword [rbp-12], 0
+        jne     .next
+        cmp     eax, TT_IDENT
+        je      .yes
+        jmp     .no
+.next:
+        inc     dword [rbp-8]
+        jmp     .scan
+.yes:
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
         ret
 
 ; ---------------------------------------------------------------------------
@@ -468,31 +513,50 @@ parse_type_at:
         jmp     .suffix
 
 .suffix:
-        ; zero or more `[N]` array suffixes
+        ; zero or more `[N]` suffixes; collect first, then build inside-out so
+        ; that in `Int[2][3] g` the leftmost bracket is the outermost dimension
+        mov     dword [rbp-28], 0             ; number of dimensions
+.suffix_loop:
         call    ps_type
         cmp     eax, TT_LBRACKET
-        jne     .ok
+        jne     .build
         call    ps_adv
         call    ps_cur
         cmp     dword [rax+TK_TYPE], TT_INTLIT
         jne     .suffix_bad
         mov     rcx, [rax+TK_VAL]
         mov     [rbp-24], ecx
+        cmp     rcx, 1
+        jl      .len_bad
+        cmp     rcx, 65536
+        jle     .len_ok
+.len_bad:
+        mov     ecx, E_INDEX
+        lea     rdx, [rel t_array_len]
+        call    ps_err
+        mov     dword [rbp-24], 1
+.len_ok:
         call    ps_adv
         mov     ecx, TT_RBRACKET
         lea     rdx, [rel t_expected_rbracket]
         call    ps_expect
-        cmp     dword [rbp-24], 1
-        jge     .suffix_ok
-        mov     ecx, E_INDEX
-        lea     rdx, [rel t_array_len]
-        call    ps_err
-.suffix_ok:
+        mov     eax, [rbp-28]
+        cmp     eax, 8
+        jae     .suffix_bad
+        mov     ecx, [rbp-24]
+        mov     [rbp-64+rax*4], ecx
+        inc     dword [rbp-28]
+        jmp     .suffix_loop
+.build:
+        cmp     dword [rbp-28], 0
+        je      .ok
+        dec     dword [rbp-28]
+        mov     eax, [rbp-28]
         mov     ecx, [rbp-16]
-        mov     edx, [rbp-24]
+        mov     edx, [rbp-64+rax*4]
         call    ty_array
         mov     [rbp-16], eax
-        jmp     .suffix
+        jmp     .build
 .suffix_bad:
         mov     ecx, E_INDEX
         lea     rdx, [rel t_array_len]
@@ -1208,7 +1272,12 @@ parse_stmt:
         cmp     eax, TT_IDENT
         je      .var
         cmp     eax, TT_LBRACKET
-        je      .var
+        jne     .not_ident_decl
+        call    ps_is_array_decl
+        test    eax, eax
+        jnz     .var
+        mov     eax, TT_IDENT
+        jmp     .not_ident_decl_expr
 .not_ident_decl:
         cmp     eax, TT_CONST
         je      .const
@@ -1232,6 +1301,7 @@ parse_stmt:
         je      .unsafe_unimpl
         cmp     eax, TT_ASM
         je      .asm_unimpl
+.not_ident_decl_expr:
         ; expression statement
         jmp     .expr
 .block:
@@ -1593,6 +1663,8 @@ parse_expr:
         je      .ok_target
         cmp     ecx, N_MEMBER
         je      .ok_target
+        cmp     ecx, N_INDEX
+        je      .ok_target
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_assign_target]
         call    ps_err
@@ -1750,6 +1822,8 @@ parse_postfix:
         je      .call
         cmp     eax, TT_DOT
         je      .member
+        cmp     eax, TT_LBRACKET
+        je      .index
         cmp     eax, TT_PLUSPLUS
         je      .post_inc
         cmp     eax, TT_MINUSMINUS
@@ -1776,6 +1850,27 @@ parse_postfix:
         call    ps_err
         call    ps_sync
         jmp     .done
+.index:
+        call    ps_adv                       ; '['
+        call    parse_expr
+        mov     [rbp-32], rax                ; index expression
+        mov     ecx, N_INDEX
+        call    ast_new                      ; positioned at ']'
+        mov     [rbp-56], rax
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rbp-32]
+        mov     [rax+NA_B], rdx
+        mov     rcx, rax                     ; span: base .. ']'
+        mov     rdx, [rbp-24]
+        mov     r8, rax
+        call    ast_span_from
+        mov     rax, [rbp-56]
+        mov     [rbp-24], rax
+        mov     ecx, TT_RBRACKET
+        lea     rdx, [rel t_expected_rbracket]
+        call    ps_expect
+        jmp     .loop
 .call:
         call    ps_adv
         xor     r12, r12

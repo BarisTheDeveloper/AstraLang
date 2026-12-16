@@ -1,0 +1,39 @@
+struct P { Int x; Int y; }
+struct S { P[2] ps; Int tail; }
+struct Early { Later[2] items; Int n; }
+struct Later { Int a; Int b; }
+
+global P[3] pts;
+global Int guard = 42;
+
+process main() {
+    S s;
+    s.tail = 7;
+    s.ps[0].x = 1;
+    s.ps[1].y = 2;
+    io.println(s.tail);
+    io.println(s.ps[1].y);
+
+    Early e;
+    e.n = 9;
+    e.items[1].b = 5;
+    io.println(e.n);
+    io.println(e.items[1].b);
+
+    pts[2].y = 8;
+    io.println(pts[2].y);
+    io.println(guard);
+
+    P p;
+    p.x = 3;
+    p.y = 4;
+    pts[1] = p;
+    P q = pts[1];
+    p.x = 100;
+    io.println(q.x + q.y);
+
+    S t = s;
+    s.ps[1].y = 50;
+    io.println(t.ps[1].y);
+    io.println(t.tail);
+}

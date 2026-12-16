@@ -54,6 +54,7 @@ ty_prims:
         dd TY_ANY,     0
         dd TY_ERROR,   0
 %define TY_PRIM_COUNT 9
+%define TY_MAX_BYTES  0x1000000
 
 section .bss
 ty_tab:     resb TY_MAX * 32
@@ -359,6 +360,7 @@ ty_array:
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], ecx
+        mov     qword [rbp-16], 0
         mov     [rbp-16], edx
         mov     ecx, TY_ARRAY
         mov     edx, [rbp-8]
@@ -368,7 +370,11 @@ ty_array:
         jnz     .out
         mov     ecx, [rbp-8]
         call    ty_size
-        imul    eax, [rbp-16]
+        imul    rax, [rbp-16]
+        cmp     rax, TY_MAX_BYTES
+        jbe     .size_ok
+        mov     eax, TY_MAX_BYTES
+.size_ok:
         mov     [rbp-24], eax
         mov     ecx, TY_ARRAY
         mov     edx, [rbp-8]
@@ -526,7 +532,12 @@ ty_recount_arrays:
         jne     .next
         mov     ecx, [r12+4]
         call    ty_size
-        imul    eax, [r12+8]
+        mov     ecx, [r12+8]
+        imul    rax, rcx
+        cmp     rax, TY_MAX_BYTES
+        jbe     .size_ok
+        mov     eax, TY_MAX_BYTES
+.size_ok:
         mov     [r12+12], eax
 .next:
         add     r12, 32

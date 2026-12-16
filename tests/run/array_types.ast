@@ -1,0 +1,20 @@
+process main() {
+    Float[3] f;
+    f[1] = 2;
+    f[1] += 0.5;
+    f[2] = f[1] * 2.0;
+    io.println(f[0]);
+    io.println(f[1]);
+    io.println(f[2]);
+    String[2] s;
+    s[1] = "b";
+    io.println(s[0]);
+    io.println(s[1]);
+    Bool[2] b;
+    b[1] = true;
+    io.println(b[0]);
+    io.println(b[1]);
+    Char[1] c;
+    c[0] = 'Z';
+    io.println(c[0]);
+}

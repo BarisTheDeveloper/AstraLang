@@ -38,6 +38,8 @@ cg_loop:    dq 0
 cg_retlab:  dq 0
 cg_curret:  dq 0
 cg_curfn:   dq 0
+cg_pin_node: dq 0              ; lvalue whose address is held in a temporary
+cg_pin_off:  dq 0
 
 section .bss
 strtab:     resb 32*4096
@@ -56,7 +58,8 @@ hdr2:       db "global astra_main", 10
             db "extern astra_print_nl", 10
             db "extern astra_str_eq", 10
             db "extern astra_set_target", 10
-            db "extern astra_div_zero", 10, 10, 0
+            db "extern astra_div_zero", 10
+            db "extern astra_bounds_fail", 10, 10, 0
 hdr_rdata:  db "section .rdata", 10, 0
 s_c_empty:  db "astra_str_empty: dq 0", 10, 0
 hdr_data:   db "section .data", 10, 0
@@ -338,7 +341,11 @@ cg_addr:
         sub     rsp, 96
         mov     [rbp-8], r12
         mov     [rbp-16], rcx
+        cmp     rcx, [cg_pin_node]
+        je      .pinned
         mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_INDEX
+        je      .index
         cmp     eax, N_MEMBER
         je      .member
         cmp     eax, N_IDENT
@@ -346,6 +353,75 @@ cg_addr:
         cmp     eax, N_VARDECL             ; destination of `P b = a;`
         je      .ident
         xor     eax, eax
+        jmp     .done
+.pinned:
+        lea     rcx, [rel t_ld_i]
+        call    E
+        mov     rcx, [cg_pin_off]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        jmp     .done
+.index:
+        ;   base address -> temp; index in rax; unsigned bounds check;
+        ;   rax = base + index * stride
+        mov     rax, [rbp-16]
+        mov     rcx, [rax+NA_A]
+        call    cg_addr
+        mov     ecx, [cg_temp]
+        inc     qword [cg_temp]
+        call    temp_off
+        mov     [rbp-24], rax
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-24]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        mov     rax, [rbp-16]
+        mov     rcx, [rax+NA_B]
+        call    cg_expr
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_A]
+        mov     ecx, [rax+NA_TTYPE]          ; array type of the base
+        call    ty_len
+        mov     [rbp-32], rax
+        call    newlabel
+        mov     [rbp-40], ecx
+        lea     rcx, [rel t_cmp_rax]
+        call    E
+        mov     rcx, [rbp-32]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_jb_lbl]
+        mov     edx, [rbp-40]
+        call    emit_jl
+        lea     rcx, [rel t_oob_args]
+        call    E
+        mov     rcx, [rbp-32]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_call_oob]
+        call    E
+        mov     ecx, [rbp-40]
+        call    emit_lab
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_TTYPE]          ; element type
+        call    ty_size
+        mov     [rbp-32], rax
+        lea     rcx, [rel t_imul_rax]
+        call    E
+        mov     rcx, [rbp-32]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_add_temp]
+        call    E
+        mov     rcx, [rbp-24]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        dec     qword [cg_temp]
+        mov     rax, [rbp-16]
         jmp     .done
 .ident:
         mov     rax, [rbp-16]
@@ -407,14 +483,29 @@ emit_agg_copy:
         sub     rsp, 96
         mov     [rbp-8], rcx
         mov     [rbp-16], rdx
+        mov     rcx, [rbp-16]
+        call    cg_addr                      ; rax = source address
+        mov     ecx, [cg_temp]
+        inc     qword [cg_temp]
+        call    temp_off
+        mov     [rbp-32], rax
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-32]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
         mov     rcx, [rbp-8]
         call    cg_addr                      ; rax = destination address
         lea     rcx, [rel t_mov_rdi]
         call    E
-        mov     rcx, [rbp-16]
-        call    cg_addr                      ; rax = source address
-        lea     rcx, [rel t_mov_rsi]
+        lea     rcx, [rel t_ld_rsi_t]
         call    E
+        mov     rcx, [rbp-32]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        dec     qword [cg_temp]
         mov     rcx, [rbp-8]
         mov     ecx, [rcx+NA_TTYPE]
         call    ty_size
@@ -444,6 +535,8 @@ store_to:
         mov     [rbp-16], eax
         cmp     dword [rcx+NA_KIND], N_MEMBER
         je      .mem
+        cmp     dword [rcx+NA_KIND], N_INDEX
+        je      .mem
         mov     eax, [rcx+NA_FLAGS]
         test    eax, FL_GLOBAL
         jnz     .global
@@ -471,24 +564,43 @@ store_to:
         call    E
         jmp     .done
 .mem:
-        ; value is in rax (or xmm0); move it aside, compute address, store
+        ; value in rax (or xmm0): park it in a temporary, compute the address,
+        ; then store. rax/xmm0 still hold the stored value afterwards.
+        mov     ecx, [cg_temp]
+        inc     qword [cg_temp]
+        call    temp_off
+        mov     [rbp-24], rax
+        lea     rcx, [rel t_st_i]
         cmp     dword [rbp-16], TY_FLOAT
-        je      .mem_f
-        lea     rcx, [rel t_mov_rcx_rax]
+        jne     .mem_save
+        lea     rcx, [rel t_movsd_t]
+.mem_save:
         call    E
-        jmp     .mem_addr
-.mem_f:
-        lea     rcx, [rel t_movq_rcx]
+        mov     rcx, [rbp-24]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        cmp     dword [rbp-16], TY_FLOAT
+        jne     .mem_saved
+        lea     rcx, [rel t_movsd_e]
+.mem_saved:
         call    E
-.mem_addr:
         mov     rcx, [rbp-8]
         call    cg_addr
+        lea     rcx, [rel t_ld_rcx_t]
+        call    E
+        mov     rcx, [rbp-24]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
         lea     rcx, [rel t_st_rax_ptr]
         call    E
-        cmp     dword [rbp-16], TY_FLOAT
-        je      .done
         lea     rcx, [rel t_mov_rax_rcx]
+        cmp     dword [rbp-16], TY_FLOAT
+        jne     .mem_result
+        lea     rcx, [rel t_movq_x0_rcx]
+.mem_result:
         call    E
+        dec     qword [cg_temp]
         jmp     .done
 .global:
         mov     rax, [rbp-8]
@@ -528,6 +640,46 @@ gname_prefix: db "astra_g_", 0
 section .text
 
 ; ---------------------------------------------------------------------------
+; pin_addr(rcx = lvalue) -- for a field or element target of `+=`, `++` etc.
+;   compute the address once and make later cg_addr calls reuse it, so that
+;   `a[i++] += 1` runs `i++` once. Plain variables need no pinning.
+;   The temporary stays reserved until unpin_addr.
+; ---------------------------------------------------------------------------
+pin_addr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        je      .done
+        call    cg_addr
+        mov     ecx, [cg_temp]
+        inc     qword [cg_temp]
+        call    temp_off
+        mov     [rbp-16], rax
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-16]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        mov     rax, [rbp-8]
+        mov     [cg_pin_node], rax
+        mov     rax, [rbp-16]
+        mov     [cg_pin_off], rax
+.done:
+        leave
+        ret
+
+unpin_addr:
+        cmp     qword [cg_pin_node], 0
+        je      .done
+        mov     qword [cg_pin_node], 0
+        dec     qword [cg_temp]
+.done:
+        ret
+
+; ---------------------------------------------------------------------------
 ; cg_expr(rcx = node) -- value in rax (or xmm0 for Float)
 ; ---------------------------------------------------------------------------
 cg_expr:
@@ -564,6 +716,8 @@ cg_expr:
         cmp     eax, N_CALL
         je      .call
         cmp     eax, N_MEMBER
+        je      .member
+        cmp     eax, N_INDEX
         je      .member
         jmp     .zero
 ; ---- member access -------------------------------------------------------
@@ -989,6 +1143,8 @@ cg_expr:
         lea     rcx, [rel t_st_end]
         call    E
         mov     rcx, [r12+NA_A]
+        call    pin_addr
+        mov     rcx, [r12+NA_A]
         call    cg_expr                    ; rax = old value
         lea     rcx, [rel t_ld_rcx_t]
         call    E
@@ -1072,6 +1228,8 @@ cg_expr:
         lea     rcx, [rel t_movsd_e]
         call    E
         mov     rcx, [r12+NA_A]
+        call    pin_addr
+        mov     rcx, [r12+NA_A]
         call    cg_expr
         lea     rcx, [rel t_ld_x1_t]
         call    E
@@ -1125,12 +1283,16 @@ cg_expr:
         cmp     eax, TT_ASSIGN
         je      .done
         dec     qword [cg_temp]
+        call    unpin_addr
         jmp     .done
 
 
 ; ---- increment / decrement ------------------------------------------------
 ;   Store the new value; a postfix form then steps rax/xmm0 back by one.
 .incdec:
+        mov     r12, [rbp-32]
+        mov     rcx, [r12+NA_A]
+        call    pin_addr
         mov     r12, [rbp-32]
         mov     rcx, [r12+NA_A]
         call    cg_expr
@@ -1146,6 +1308,7 @@ cg_expr:
         call    E
         mov     rcx, [r12+NA_A]
         call    store_to
+        call    unpin_addr
         test    dword [r12+NA_FLAGS], FL_POSTFIX
         jz      .done
         lea     rcx, [rel t_dec]
@@ -1164,6 +1327,7 @@ cg_expr:
         call    E
         mov     rcx, [r12+NA_A]
         call    store_to
+        call    unpin_addr
         test    dword [r12+NA_FLAGS], FL_POSTFIX
         jz      .done
         lea     rcx, [rel t_sub_one_f]
@@ -1405,11 +1569,19 @@ t_lea_local: db "    lea rax, [rbp-", 0
 t_lea_global: db "    lea rax, [rel astra_g_", 0
 t_leag_end: db "]", 10, 0
 t_add_rax:   db "    add rax, ", 0
+t_cmp_rax:   db "    cmp rax, ", 0
+t_jb_lbl:    db "    jb .L", 0
+t_oob_args:  db "    mov rcx, rax", 10, "    mov rdx, ", 0
+t_call_oob:  db "    call astra_bounds_fail", 10, 0
+t_imul_rax:  db "    imul rax, rax, ", 0
+t_add_temp:  db "    add rax, [rbp-", 0
+t_ld_rsi_t:  db "    mov rsi, [rbp-", 0
 t_mov_rdi:   db "    mov rdi, rax", 10, 0
 t_mov_rsi:   db "    mov rsi, rax", 10, 0
 t_mov_ecx:   db "    mov ecx, ", 0
 t_rep:       db "    rep movsb", 10, 0
 t_mov_rcx_rax: db "    mov rcx, rax", 10, 0
+t_movq_x0_rcx: db "    movq xmm0, rcx", 10, 0
 t_movq_rcx:  db "    movq rcx, xmm0", 10, 0
 t_st_rax_ptr: db "    mov [rax], rcx", 10, 0
 t_set_out:   db "    mov ecx, 1", 10, "    call astra_set_target", 10, 0
@@ -2343,6 +2515,7 @@ codegen_run:
         mov     qword [cg_label], 0
         mov     qword [cg_temp], 0
         mov     qword [cg_loop], 0
+        mov     qword [cg_pin_node], 0
         mov     [rbp-24], rcx
         call    b2_reset
         ; ---- functions

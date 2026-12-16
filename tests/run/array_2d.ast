@@ -1,0 +1,9 @@
+process main() {
+    Int[2][3] g;
+    for (Int r = 0; r < 2; r++) {
+        for (Int c = 0; c < 3; c++) { g[r][c] = r * 10 + c; }
+    }
+    io.println(g[0][2]);
+    io.println(g[1][0]);
+    io.println(g[1][2]);
+}

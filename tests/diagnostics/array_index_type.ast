@@ -1,0 +1,4 @@
+process main() {
+    Int[4] xs;
+    xs[true] = 1;
+}

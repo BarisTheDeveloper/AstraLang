@@ -34,6 +34,7 @@ global astra_str_eq
 global astra_panic
 global astra_set_target
 global astra_div_zero
+global astra_bounds_fail
 
 extern GetStdHandle
 extern WriteFile
@@ -47,6 +48,7 @@ extern astra_main
 section .rdata
 rt_nl:        db 10
 rt_dot:       db "."
+rt_zero:      db "0.0"
 rt_zero_dot:  db ".0"
 rt_true:      db "true"
 rt_false:     db "false"
@@ -57,6 +59,7 @@ rt_minus:     db "-"
 rt_e:         db "e"
 rt_panic:     db "astra: runtime panic", 10
 rt_divzero:   db "astra: division by zero", 10, 0
+rt_bounds:    db "astra: index out of bounds", 10, 0
 
 align 8
 c_ten:        dq 10.0
@@ -275,8 +278,8 @@ astra_print_float:
         call    .fixed
         jmp     .done
 .zero:
-        lea     rcx, [rel rt_zero_dot]
-        mov     rdx, 2
+        lea     rcx, [rel rt_zero]
+        mov     rdx, 3
         call    astra_print_str
         jmp     .done
 .special:
@@ -487,12 +490,21 @@ astra_set_target:
 ; astra_div_zero() -- integer division by zero: message on stderr, exit 101.
 ; Never returns.
 ; ---------------------------------------------------------------------------
+astra_bounds_fail:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     qword [rt_target], 2
+        lea     rsi, [rel rt_bounds]
+        jmp     rt_fatal
+
 astra_div_zero:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
         mov     qword [rt_target], 2
         lea     rsi, [rel rt_divzero]
+rt_fatal:
         xor     edx, edx
 .len:
         cmp     byte [rsi+rdx], 0

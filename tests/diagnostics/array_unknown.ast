@@ -1,0 +1,3 @@
+process main() {
+    Foo[2] x;
+}

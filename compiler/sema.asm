@@ -85,6 +85,8 @@ tn_char:    db "Char", 0
 tn_void:    db "Void", 0
 tn_any:     db "AnyType", 0
 tn_err:     db "error", 0
+tn_struct:  db "struct", 0
+tn_array:   db "array", 0
 tn_unknown: db "unknown", 0
 
 tx_expected:    db " expected ", 0
@@ -117,6 +119,11 @@ t_agg_temp:     db "a struct value must be read from a variable or field", 0
 t_op_type:      db "this operator is not defined for this type", 0
 t_glob_lit:     db "a global initialiser must be a literal", 0
 t_glob_struct:  db "global struct initialisers are not supported yet", 0
+t_arr_init:     db "array initialisers are not supported yet", 0
+t_arr_assign:   db "a whole array cannot be assigned", 0
+t_not_array:    db "indexing needs an array", 0
+t_index_type:   db "the index must be an Int", 0
+t_index_range:  db "index out of bounds", 0
 t_agg_print:    db "this value cannot be printed", 0
 
 extern ps_names
@@ -144,6 +151,14 @@ type_name:
         je      .any
         cmp     eax, TY_ERROR
         je      .err
+        sub     rsp, 40
+        mov     ecx, eax
+        call    ty_kind
+        add     rsp, 40
+        cmp     eax, TY_STRUCT
+        je      .struct
+        cmp     eax, TY_ARRAY
+        je      .array
         lea     rax, [rel tn_unknown]
         mov     rdx, 7
         ret
@@ -174,6 +189,14 @@ type_name:
 .any:
         lea     rax, [rel tn_any]
         mov     rdx, 7
+        ret
+.struct:
+        lea     rax, [rel tn_struct]
+        mov     rdx, 6
+        ret
+.array:
+        lea     rax, [rel tn_array]
+        mov     rdx, 5
         ret
 .err:
         lea     rax, [rel tn_err]
@@ -839,6 +862,61 @@ sm_collect_structs:
         ret
 
 ; ---------------------------------------------------------------------------
+; sm_pending_size(ecx = type index) -> rax = byte size, or -1 while unknown
+;   Used before TY_NAMED entries are rewritten: the size cached on an array
+;   type is stale (0) when its element is a struct that is not sized yet.
+; ---------------------------------------------------------------------------
+sm_pending_size:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        je      .named
+        cmp     eax, TY_ARRAY
+        je      .array
+        mov     ecx, [rbp-8]
+        call    ty_size
+        leave
+        ret
+.named:
+        mov     ecx, [rbp-8]
+        call    ty_sid
+        cmp     eax, 64
+        jae     .unknown
+        mov     rdx, [sm_n2s]
+        mov     rax, [rdx+rax*8]
+        cmp     rax, -1
+        je      .unknown
+        mov     ecx, eax
+        call    sm_struct_at
+        mov     rax, [rax+16]
+        leave
+        ret
+.array:
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     ecx, eax
+        call    sm_pending_size
+        cmp     rax, -1
+        je      .unknown
+        mov     [rbp-16], rax
+        mov     ecx, [rbp-8]
+        call    ty_len
+        imul    rax, [rbp-16]
+        cmp     rax, 0x1000000
+        jbe     .done
+        mov     eax, 0x1000000
+.done:
+        leave
+        ret
+.unknown:
+        mov     rax, -1
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; sm_resolve_structs()
 ;   1. map parser name ids -> struct ids
 ;   2. fixed point over struct sizes (nested structs may be declared later)
@@ -900,32 +978,11 @@ sm_resolve_structs:
         mov     ecx, [rbp-40]
         call    sm_field_at
         mov     rax, [rax+16]              ; field type index
-        mov     [rbp-48], eax
         mov     ecx, eax
-        call    ty_kind
-        cmp     eax, TY_NAMED
-        jne     .f_concrete
-        ; named field: resolve through the name map
-        mov     ecx, [rbp-48]
-        call    ty_sid
-        cmp     eax, 64
-        jae     .defer_field
-        mov     rdx, [sm_n2s]
-        mov     rax, [rdx+rax*8]
+        call    sm_pending_size
         cmp     rax, -1
-        je      .defer_field                     ; unknown type name
-        mov     [rbp-52], eax              ; struct id
-        mov     ecx, eax
-        call    sm_struct_at
-        cmp     qword [rax+16], -1
-        je      .defer_field                     ; nested struct not sized yet
-        mov     rcx, [rax+16]
-        jmp     .f_add
-.f_concrete:
-        mov     ecx, [rbp-48]
-        call    ty_size
+        je      .defer_field               ; nested struct not sized yet
         mov     rcx, rax
-.f_add:
         add     r13, 7
         and     r13, -8
         mov     rax, rcx
@@ -1372,8 +1429,11 @@ sm_require_place:
         sub     rsp, 48
         mov     [rbp-8], rcx
 .walk:
+        cmp     dword [rcx+NA_KIND], N_INDEX
+        je      .up
         cmp     dword [rcx+NA_KIND], N_MEMBER
         jne     .root
+.up:
         mov     rcx, [rcx+NA_A]
         jmp     .walk
 .root:
@@ -1400,8 +1460,11 @@ sm_check_writable:
         sub     rsp, 48
         mov     [rbp-8], rcx
 .walk:
+        cmp     dword [rcx+NA_KIND], N_INDEX
+        je      .up
         cmp     dword [rcx+NA_KIND], N_MEMBER
         jne     .root
+.up:
         mov     rcx, [rcx+NA_A]
         jmp     .walk
 .root:
@@ -1432,9 +1495,12 @@ sm_check_global:
         mov     [rbp-16], r12
         mov     r12, rcx
         mov     ecx, [r12+NA_TTYPE]
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jnz     .unknown
+        mov     ecx, [r12+NA_TTYPE]
         call    ty_kind
-        cmp     eax, TY_NAMED
-        je      .unknown
         cmp     eax, TY_ANY
         je      .any
         mov     rbx, [r12+NA_C]
@@ -1568,9 +1634,10 @@ check_fn:
         mov     ecx, eax
         mov     eax, [r12+NA_TTYPE]
         mov     ecx, eax
-        call    ty_kind
-        cmp     eax, TY_NAMED
-        jne     .type_ok
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jz      .type_ok
         lea     rcx, [rel t_unknown_type]
         call    tail_str
         mov     rcx, r12
@@ -1940,6 +2007,18 @@ check_vardecl:
         mov     rcx, [r12+NA_C]
         test    rcx, rcx
         jz      .register
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .has_init
+        lea     rcx, [rel t_arr_init]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNIMPL
+        call    err_node
+        jmp     .register
+.has_init:
+        mov     rcx, [r12+NA_C]
         call    check_expr
         mov     [rbp-32], eax
         mov     ecx, [r12+NA_TTYPE]
@@ -1977,9 +2056,10 @@ check_vardecl:
         mov     [rdi+L_NLEN], rdx
         mov     eax, [r12+NA_TTYPE]
         mov     ecx, eax
-        call    ty_kind
-        cmp     eax, TY_NAMED
-        jne     .type_ok
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jz      .type_ok
         lea     rcx, [rel t_unknown_type]
         call    tail_str
         mov     rcx, r12
@@ -2123,6 +2203,8 @@ check_expr:
         je      .ident
         cmp     eax, N_MEMBER
         je      .member
+        cmp     eax, N_INDEX
+        je      .index
         cmp     eax, N_BINOP
         je      .binop
         cmp     eax, N_UNOP
@@ -2204,6 +2286,10 @@ check_expr:
 .member:
         mov     rcx, [rbp-32]
         call    sm_member
+        jmp     .fin
+.index:
+        mov     rcx, [rbp-32]
+        call    sm_index
         jmp     .fin
 .binop:
         mov     r12, [rbp-32]
@@ -2403,6 +2489,17 @@ check_expr:
         mov     rdi, [rbp-40]
         jmp     .as_err
 .as_typed:
+        mov     ecx, [rbp-40]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .as_not_array
+        lea     rcx, [rel t_arr_assign]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_AGGOP
+        call    err_node
+        jmp     .as_err
+.as_not_array:
         ; compound operators exist for Int (all) and Float (+= -= *= /=)
         mov     eax, [r12+NA_OP]
         cmp     eax, TT_ASSIGN
@@ -2738,6 +2835,89 @@ sm_member:
         leave
         ret
 
+; ---------------------------------------------------------------------------
+; sm_index(rcx = N_INDEX node) -> eax = element type
+;   Annotates NA_TTYPE (element type); the backend reads length and stride
+;   from the base node's array type.
+; ---------------------------------------------------------------------------
+sm_index:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     r12, rcx
+        mov     rcx, [r12+NA_A]
+        call    check_expr
+        mov     [rbp-24], eax                 ; base type
+        mov     rcx, [r12+NA_B]
+        call    check_expr
+        mov     [rbp-28], eax                 ; index type
+        cmp     dword [rbp-24], TY_ERROR
+        je      .err
+        mov     ecx, [rbp-24]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .not_array
+        mov     rcx, [r12+NA_A]
+        call    sm_require_place
+        cmp     dword [rbp-28], TY_ERROR
+        je      .err
+        cmp     dword [rbp-28], TY_INT
+        jne     .bad_index
+        ; a literal index is checked now; anything else at run time
+        mov     rbx, [r12+NA_B]
+        xor     eax, eax
+        cmp     dword [rbx+NA_KIND], N_INTLIT
+        je      .literal
+        cmp     dword [rbx+NA_KIND], N_UNOP
+        jne     .ok
+        cmp     dword [rbx+NA_OP], TT_MINUS
+        jne     .ok
+        mov     rbx, [rbx+NA_A]
+        cmp     dword [rbx+NA_KIND], N_INTLIT
+        jne     .ok
+        cmp     qword [rbx+NA_A], 0
+        jne     .out_of_range
+        jmp     .ok
+.literal:
+        mov     ecx, [rbp-24]
+        call    ty_len
+        cmp     [rbx+NA_A], rax               ; unsigned: negative is huge
+        jae     .out_of_range
+.ok:
+        mov     ecx, [rbp-24]
+        call    ty_elem
+        mov     [r12+NA_TTYPE], eax
+        jmp     .out
+.not_array:
+        lea     rcx, [rel t_not_array]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_NOTAGG
+        call    err_node
+        jmp     .err
+.bad_index:
+        lea     rcx, [rel t_index_type]
+        call    tail_str
+        mov     rcx, [r12+NA_B]
+        mov     edx, E_INDEX
+        call    err_node
+        jmp     .err
+.out_of_range:
+        lea     rcx, [rel t_index_range]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_INDEX
+        call    err_node
+.err:
+        mov     eax, TY_ERROR
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
 check_lvalue:
         push    rbp
         mov     rbp, rsp
@@ -2749,6 +2929,8 @@ check_lvalue:
         jz      .bad
         cmp     dword [rcx+NA_KIND], N_MEMBER
         je      .member
+        cmp     dword [rcx+NA_KIND], N_INDEX
+        je      .index
         cmp     dword [rcx+NA_KIND], N_IDENT
         jne     .bad
         mov     r12, rcx
@@ -2788,6 +2970,10 @@ check_lvalue:
 .member:
         mov     rcx, [rbp-24]
         call    sm_member
+        jmp     .out
+.index:
+        mov     rcx, [rbp-24]
+        call    sm_index
         jmp     .out
 .bad:
         lea     rcx, [rel t_undef]

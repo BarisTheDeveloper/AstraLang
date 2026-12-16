@@ -1,0 +1,6 @@
+process main() {
+    Int[4] xs;
+    Int i = 0 - 1;
+    io.println("before");
+    io.println(xs[i]);
+}
