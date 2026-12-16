@@ -1,0 +1,66 @@
+#use std.io
+struct P { Int x; Int y; }
+struct W { P a; }
+struct H { Int[3] v; Ptr[Int] p; }
+global P g;
+
+process mutate_g() -> Int { g.x = 99; return 1; }
+process f(P a, Int k) -> Int { return a.x * 10 + k; }
+process frees(Ptr[P] p) -> Int { delete p; return 2; }
+process clobber(Ptr[P] p) -> Int { (*p).x = 70; return 3; }
+process touch(H h) -> Int { h.v[0] += 100; *h.p += 1; return h.v[0] + h.v[1] + h.v[2]; }
+process re(P a, P b) -> Int { a = b; a.x += 1; return a.x * 100 + b.x; }
+process inner(P a) -> Int { a.x += 1; return a.x; }
+process outer(P a) -> Int { Int r = inner(a); return r * 100 + a.x; }
+process viaptr(P a) -> Int {
+    Ptr[P] pp = &a;
+    (*pp).x += 1;
+    Ptr[Int] py = &a.y;
+    *py = 5;
+    P c = a;
+    c.y = 9;
+    return a.x * 10 + a.y;
+}
+
+process main() -> Void {
+    g.x = 4;
+    io.println(f(g, mutate_g()));
+    io.println(g.x);
+    Ptr[P] p = new P;
+    (*p).x = 5;
+    io.println(f(*p, frees(p)));
+    P a;
+    a.x = 1;
+    io.println(f(a, clobber(&a)));
+    io.println(a.x);
+    P q;
+    q.x = 6;
+    io.println(f(q, f(q, clobber(&q))));
+    io.println(q.x);
+
+    Int cell = 40;
+    H h;
+    h.v[0] = 1; h.v[1] = 2; h.v[2] = 3;
+    h.p = &cell;
+    io.println(touch(h));
+    io.println(h.v[0]);
+    io.println(cell);
+
+    P[2] ps;
+    ps[1].x = 8;
+    io.println(f(ps[1], 0));
+    W w;
+    w.a.x = 9;
+    io.println(f(w.a, 1));
+    Int s = 0;
+    for (Int i = 0; i < 3; i += 1) { q.x = i; s += f(q, i); }
+    io.println(s);
+
+    P x; x.x = 1;
+    P y; y.x = 2;
+    io.println(re(x, y));
+    io.println(x.x * 10 + y.x);
+    io.println(outer(y));
+    io.println(viaptr(y));
+    io.println(y.x * 10 + y.y);
+}

@@ -1,0 +1,9 @@
+#use std.io
+struct P { Int a; Int b; }
+process f(P s, Int x) -> Int { s.a += x; return s.a; }
+process main() -> Void {
+    P s;
+    s.a = 1;
+    io.println(f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, f(s, 0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+    io.println(s.a);
+}

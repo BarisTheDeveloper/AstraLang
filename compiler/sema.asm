@@ -114,6 +114,7 @@ t_call_deep:  db "calls are nested more than 64 deep", 0
 t_ret: db "returned value does not match the declared return type", 0
 t_cond:         db "conditions must be Bool", 0
 t_nomain:       db "every program needs 'process main()'", 0
+t_main_params:  db "'main' takes no parameters", 0
 t_break_out:    db "move it inside a while or for loop", 0
 t_many_structs: db "more than 64 structs", 0
 t_many_fields:  db "more than 256 struct fields in total", 0
@@ -141,7 +142,7 @@ t_rec_struct:   db "this struct would contain itself", 0
 t_unknown_type: db "unknown type name", 0
 t_no_field:     db "this struct has no such field", 0
 t_not_struct:   db "field access needs a struct value", 0
-t_agg_param:    db "struct and array parameters are not supported yet", 0
+t_agg_param:    db "array parameters are not supported yet", 0
 t_agg_ret:      db "struct and array return types are not supported yet", 0
 t_agg_temp:     db "a struct value must be read from a variable or field", 0
 t_op_type:      db "this operator is not defined for this type", 0
@@ -771,6 +772,13 @@ sema_run:
         cmp     byte [rax+3], 'n'
         jne     .p1_next
         mov     [sm_main], r12
+        cmp     qword [r12+NA_B], 0
+        je      .p1_next
+        lea     rcx, [rel t_main_params]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_ARGS
+        call    err_node
         jmp     .p1_next
 .p1_glob:
         mov     rcx, r12
@@ -1631,6 +1639,71 @@ sm_is_agg:
         ret
 
 ; ---------------------------------------------------------------------------
+; sm_check_frame(rcx = node) -- E0201 once the locals no longer fit
+; ---------------------------------------------------------------------------
+sm_check_frame:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        cmp     dword [sm_nslot], FRAME_LOCAL_MAX
+        jbe     .done
+        lea     rcx, [rel t_frame]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_FRAME
+        call    err_node
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_call_block(rcx = checked N_CALL of a user function)
+;   Reserves the locals that hold this call site's copies of its struct
+;   arguments, in argument order, and records the base offset in NA_SLOT.
+;   Codegen walks the block with the same per-argument rounding.
+; ---------------------------------------------------------------------------
+sm_call_block:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rcx
+        mov     dword [rbp-20], 0          ; bytes needed
+        mov     rbx, [rcx+NA_B]
+.arg:
+        test    rbx, rbx
+        jz      .sized
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .next
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_size
+        cmp     eax, 8                     ; signed, as in sm_slot_bytes
+        jge     .round
+        mov     eax, 8
+.round:
+        add     eax, 7
+        and     eax, -8
+        add     [rbp-20], eax
+.next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .arg
+.sized:
+        mov     eax, [rbp-20]
+        test    eax, eax
+        jz      .done
+        call    sm_slot_bytes
+        mov     rcx, [rbp-16]
+        mov     [rcx+NA_SLOT], eax
+        call    sm_check_frame
+.done:
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; sm_require_place(rcx = struct-valued expression)
 ;   The backend copies structs by address, so the source must have one: a
 ;   variable, or a field chain rooted at a variable. Anything else (e.g. the
@@ -1886,10 +1959,16 @@ check_fn:
         mov     rcx, r12
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_pointee
+        ; a struct parameter is the address of the caller's copy
         mov     ecx, [r12+NA_TTYPE]
-        call    sm_is_agg
-        test    eax, eax
-        jz      .by_value_ok
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .not_struct_param
+        or      dword [r12+NA_FLAGS], FL_BYREF
+        jmp     .by_value_ok
+.not_struct_param:
+        cmp     eax, TY_ARRAY
+        jne     .by_value_ok
         lea     rcx, [rel t_agg_param]
         call    tail_str
         mov     rcx, r12
@@ -1901,6 +1980,10 @@ check_fn:
         mov     [rdi+L_TYPE], eax
         mov     ecx, eax
         call    ty_size
+        test    dword [r12+NA_FLAGS], FL_BYREF
+        jz      .param_sized
+        mov     eax, 8
+.param_sized:
         call    sm_slot_bytes
         mov     [rdi+L_SLOT], eax
         mov     [r12+NA_SLOT], eax
@@ -1910,6 +1993,8 @@ check_fn:
         mov     dword [rdi+L_USED], 0
         inc     qword [sm_nlocal]
         call    sm_track_max
+        mov     rcx, r12
+        call    sm_check_frame
         mov     r12, [r12+NA_NEXT]
         jmp     .param
 .params_done:
@@ -2605,7 +2690,7 @@ check_expr:
         mov     ecx, [rax+L_SLOT]
         mov     [r12+NA_SLOT], ecx
         mov     ecx, [rax+L_FLAGS]
-        and     ecx, FL_CONST
+        and     ecx, FL_CONST | FL_BYREF
         or      [r12+NA_FLAGS], ecx
         mov     dword [rax+L_USED], 1
         mov     eax, [r12+NA_TTYPE]
@@ -3137,6 +3222,15 @@ check_expr:
         call    types_assignable
         test    eax, eax
         jz      .argc_bad
+        ; a struct argument is copied from its address
+        mov     ecx, [rbp-40]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .argc_scalar
+        mov     rcx, rbx
+        call    sm_require_place
+        jmp     .argc_next
+.argc_scalar:
         cmp     dword [rbp-40], TY_INT
         jne     .argc_next
         mov     rdx, [r12+NA_E]
@@ -3174,6 +3268,8 @@ check_expr:
         call    err_node
         mov     rdi, [rbp-40]
 .call_ok:
+        mov     rcx, r12
+        call    sm_call_block
         mov     eax, [r12+NA_TTYPE]
         jmp     .fin
 .call_undef:
@@ -3797,7 +3893,7 @@ check_lvalue:
         mov     ecx, [rax+L_SLOT]
         mov     [r12+NA_SLOT], ecx
         mov     ecx, [rax+L_FLAGS]
-        and     ecx, FL_CONST
+        and     ecx, FL_CONST | FL_BYREF
         or      [r12+NA_FLAGS], ecx
         mov     dword [rax+L_USED], 1
         mov     eax, [r12+NA_TTYPE]

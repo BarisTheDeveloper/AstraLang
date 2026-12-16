@@ -1,0 +1,9 @@
+#use std.io
+struct S { Int[3] v; Int guard; }
+process get(S s, Int i) -> Int { return s.v[i]; }
+process main() {
+    S s;
+    io.println("before");
+    io.println(get(s, 3));
+    io.println("after");
+}

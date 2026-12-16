@@ -1,0 +1,17 @@
+#use std.io
+struct F { Int a; Int[4] pad; }
+
+process down(F f, Int n) -> Int {
+    if (n == 0) { return f.a; }
+    F mine = f;
+    f.a += 1;
+    Int r = down(f, n - 1);
+    return r + mine.a;
+}
+
+process main() -> Void {
+    F s;
+    io.println(down(s, 5));
+    io.println(down(s, 1000));
+    io.println(s.a);
+}

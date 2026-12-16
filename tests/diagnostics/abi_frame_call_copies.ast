@@ -1,0 +1,7 @@
+struct Big { Int[200] d; }
+process f(Big b) -> Int { return b.d[0]; }
+process main() {
+    Big b;
+    io.println(f(b));
+    io.println(f(b));
+}

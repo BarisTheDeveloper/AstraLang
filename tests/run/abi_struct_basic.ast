@@ -1,0 +1,55 @@
+#use std.io
+struct One { Int a; }
+struct P { Int x; Int y; }
+struct Mix { Int n; Float f; Bool b; Char c; String s; }
+global P gp;
+global Mix gm;
+
+process sum1(One o) -> Int { o.a += 1; return o.a; }
+process sum(P p) -> Int { return p.x * 10 + p.y; }
+process clobber(P p) { p.x = 99; p.y = 98; io.println(sum(p)); }
+process show(Mix m) {
+    io.println(m.n);
+    io.println(m.f);
+    io.println(m.b);
+    io.println(m.c);
+    io.println(m.s);
+    m.n = 0;
+    m.s = "changed";
+}
+process two(P a, P b) -> Int { a.x = a.x + b.x; return sum(a) * 1000 + sum(b); }
+process four(P a, P b, P c, P d) -> Int { return a.x + b.x * 10 + c.x * 100 + d.x * 1000; }
+process touch_global(P p) { gp.x = 50; io.println(p.x); p.y = 60; io.println(gp.y); }
+
+process main() -> Void {
+    One o;
+    o.a = 4;
+    io.println(sum1(o));
+    io.println(o.a);
+    P p;
+    p.x = 1;
+    p.y = 2;
+    io.println(sum(p));
+    clobber(p);
+    io.println(sum(p));
+    P q;
+    q.x = 3;
+    q.y = 4;
+    io.println(two(p, q));
+    io.println(two(p, p));
+    P r; r.x = 5;
+    P s; s.x = 6;
+    io.println(four(p, q, r, s));
+    gp.x = 7;
+    gp.y = 8;
+    touch_global(gp);
+    io.println(sum(gp));
+    gm.n = 11;
+    gm.f = 2.5;
+    gm.b = true;
+    gm.c = 'z';
+    gm.s = "hi";
+    show(gm);
+    io.println(gm.n);
+    io.println(gm.s);
+}

@@ -1,0 +1,9 @@
+#use std.io
+struct P { Int a; }
+process f(P p) { io.println(p.a); }
+process main() {
+    Ptr[P] p = null;
+    io.println("before");
+    f(*p);
+    io.println("after");
+}

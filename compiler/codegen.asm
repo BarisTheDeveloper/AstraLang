@@ -450,6 +450,20 @@ cg_addr:
         mov     ecx, [rax+NA_FLAGS]
         test    ecx, FL_GLOBAL
         jnz     .global
+        test    ecx, FL_BYREF
+        jz      .local
+        lea     rcx, [rel t_ld_i]           ; the slot holds the address
+        call    E
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_SLOT]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     rax, [rbp-16]
+        jmp     .done
+.local:
         lea     rcx, [rel t_lea_local]
         call    E
         mov     rax, [rbp-16]
@@ -1426,6 +1440,8 @@ cg_expr:
         mov     rax, [cg_temp]
         mov     [rbp-72], rax             ; first of this call's four temporaries
         add     qword [cg_temp], 4
+        mov     eax, [r12+NA_SLOT]
+        mov     [rbp-88], eax             ; where the next struct copy goes
 .argloop:
         test    rbx, rbx
         jz      .argdone
@@ -1436,6 +1452,50 @@ cg_expr:
         lea     rcx, [rel t_cvtsi]
         call    E
 .arg_nowiden:
+        ; a struct is copied now, before the next argument can change it
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .arg_store
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_size
+        mov     [rbp-96], eax
+        lea     rcx, [rel t_mov_rsi]
+        call    E
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     ecx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        lea     rcx, [rel t_mov_rdi]
+        call    E
+        cmp     dword [rbp-96], 0
+        jle     .arg_copied               ; never rep movsb with size <= 0
+        lea     rcx, [rel t_mov_ecx]
+        call    E
+        mov     ecx, [rbp-96]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_rep]
+        call    E
+.arg_copied:
+        ; the copy's address is the argument value
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     ecx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     eax, [rbp-96]
+        cmp     eax, 8
+        jge     .arg_round
+        mov     eax, 8
+.arg_round:
+        add     eax, 7
+        and     eax, -8
+        sub     [rbp-88], eax
+.arg_store:
         ; store into argument slot r13
         mov     ecx, [rbp-72]
         add     ecx, r13d

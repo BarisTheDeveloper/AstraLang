@@ -1,0 +1,4 @@
+struct P { Int a; }
+struct Q { Int a; }
+process f(P p) -> Ptr[P] { return &p; }
+process main() { }

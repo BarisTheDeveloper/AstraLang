@@ -1,0 +1,25 @@
+#use std.io
+struct P { Int x; Int y; }
+struct V { Float f; Int n; }
+
+process bump(Ptr[V] p) -> Float { (*p).f = 50.0; return 0.5; }
+process a(Int i, Float f, P p, Float g) {
+    io.println(i); io.println(f); io.println(p.x); io.println(g);
+}
+process b(V v, P p, Float f, Int i) -> Float {
+    io.println(p.x * 10 + p.y);
+    io.println(i);
+    return v.f + f * 10.0 + v.n * 100.0;
+}
+process c(Float f, V v, Int i, V w) -> Float { return f * 1000.0 + v.f * 100.0 + i * 10 + w.f; }
+
+process main() -> Void {
+    P p; p.x = 7; p.y = 8;
+    a(1, 2.5, p, 4);
+    V v; v.f = 1.5; v.n = 2;
+    io.println(b(v, p, 3, 9));
+    io.println(c(bump(&v), v, 4, v));
+    v.f = 2.0;
+    io.println(c(bump(&v), v, 0, v));
+    io.println(v.f);
+}

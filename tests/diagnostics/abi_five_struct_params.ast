@@ -1,0 +1,4 @@
+struct P { Int a; }
+struct Q { Int a; }
+process f(P a, P b, P c, P d, P e) -> Int { return a.a + b.a + c.a + d.a + e.a; }
+process main() { }
