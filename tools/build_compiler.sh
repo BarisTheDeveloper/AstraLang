@@ -12,7 +12,9 @@ NASM="$ROOT/tools/nasm/nasm.exe"
 LINK=$(grep '^link=' toolchain.conf | cut -d= -f2-)
 OBJ="$ROOT/build/compiler"
 mkdir -p "$OBJ" "$ROOT/build"
-rm -f "$OBJ"/*.obj
+# Remove the old compiler first: a build that fails must not leave a stale
+# binary behind for tests/run_tests.sh to pass against.
+rm -f "$OBJ"/*.obj "$ROOT/build/astra.exe"
 
 MODULES="mem lexer diagnostics type parser sema codegen main"
 
@@ -38,8 +40,6 @@ RSP="$OBJ/link.rsp"
   done
 } > "$RSP"
 
-cmd.exe //c "echo off" >/dev/null 2>&1 || true
-
 # Link through a .bat so paths containing spaces survive cmd.exe parsing.
 BAT="$OBJ/link.bat"
 {
@@ -47,7 +47,10 @@ BAT="$OBJ/link.bat"
   printf '"%s" @"%s"\r\n' "$LINK" "$(cygpath -w "$RSP" 2>/dev/null || echo "$RSP")"
 } > "$BAT"
 
-cmd.exe /c "$(cygpath -w "$BAT" 2>/dev/null || echo "$BAT")" || {
+# MSYS2_ARG_CONV_EXCL: Git Bash would otherwise rewrite "/c" into "C:/", which
+# starts an interactive cmd.exe that never runs the .bat.
+MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$(cygpath -w "$BAT" 2>/dev/null || echo "$BAT")" </dev/null || {
   echo "link failed"; exit 1; }
+[ -f "$ROOT/build/astra.exe" ] || { echo "link produced no astra.exe"; exit 1; }
 
 echo "built $ROOT/build/astra.exe"
