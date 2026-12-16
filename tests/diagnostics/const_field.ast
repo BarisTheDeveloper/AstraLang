@@ -1,0 +1,8 @@
+struct P { Int a; }
+
+process main() {
+    P q;
+    const P p = q;
+    p.a = 9;
+    io.println(p.a);
+}

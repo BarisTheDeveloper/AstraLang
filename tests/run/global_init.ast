@@ -1,0 +1,18 @@
+const Int LIMIT = 5;
+global Int neg = -5;
+global Float half = 2;
+global Float nf = -1.5;
+global String greet = "hi";
+global String blank;
+
+process main() {
+    io.println(LIMIT);
+    io.println(neg);
+    io.println(half);
+    io.println(nf);
+    io.println(greet);
+    io.println(blank);
+    String s;
+    io.println(s);
+    io.println(s == "");
+}

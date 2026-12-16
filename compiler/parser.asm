@@ -718,7 +718,7 @@ parse_decl:
         call    parse_var_decl2
         test    rax, rax
         jz      .out
-        or      dword [rax+NA_FLAGS], FL_CONST
+        or      dword [rax+NA_FLAGS], FL_CONST | FL_GLOBAL
         jmp     .out
 .global:
         call    ps_adv

@@ -1,0 +1,5 @@
+process main() {
+    const Int c = 1;
+    c++;
+    io.println(c);
+}

@@ -1,0 +1,4 @@
+global Int g = 1;
+global Int g = 2;
+
+process main() { io.println(g); }

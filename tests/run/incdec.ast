@@ -1,0 +1,19 @@
+struct P { Int a; }
+
+process main() {
+    Float f = 5.0;
+    f--;
+    io.println(f);
+    io.println(f++);
+    io.println(f);
+    io.println(--f);
+    Int i = 5;
+    io.println(i--);
+    io.println(++i);
+    P p;
+    p.a = 5;
+    io.println(p.a++);
+    io.println(p.a);
+    Int x = (p.a = 3);
+    io.println(x);
+}

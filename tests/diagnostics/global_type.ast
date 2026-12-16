@@ -1,0 +1,3 @@
+global Int g = "a";
+
+process main() { io.println(g); }

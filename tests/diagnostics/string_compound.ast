@@ -1,0 +1,5 @@
+process main() {
+    String s = "a";
+    s += "b";
+    io.println(s);
+}

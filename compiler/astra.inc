@@ -182,6 +182,7 @@
 %define FL_INLINE       32
 %define FL_ASYNC        64
 %define FL_POSTFIX      128
+%define FL_TOFLOAT      256  ; Int value that must be widened to Float
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0

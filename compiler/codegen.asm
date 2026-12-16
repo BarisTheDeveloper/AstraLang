@@ -58,6 +58,7 @@ hdr2:       db "global astra_main", 10
             db "extern astra_set_target", 10
             db "extern astra_div_zero", 10, 10, 0
 hdr_rdata:  db "section .rdata", 10, 0
+s_c_empty:  db "astra_str_empty: dq 0", 10, 0
 hdr_data:   db "section .data", 10, 0
 hdr_text:   db "section .text", 10, 0
 s_c_one:    db "astra_c_one: dq 1.0", 10, 0
@@ -159,13 +160,13 @@ t_sete_nz:  db "    test rax, rax", 10, "    sete al", 10, "    movzx eax, al", 
 t_prni:     db "    mov rcx, rax", 10, "    call astra_print_int", 10, 0
 t_prnb:     db "    mov rcx, rax", 10, "    call astra_print_bool", 10, 0
 t_prnc:     db "    mov rcx, rax", 10, "    call astra_print_char", 10, 0
-t_prns:     db "    mov rdx, [rax]", 10, "    lea rcx, [rax+8]", 10, "    call astra_print_str", 10, 0
+t_prns:     db "    lea rcx, [rel astra_str_empty]", 10, "    test rax, rax", 10, "    cmovz rax, rcx", 10, "    mov rdx, [rax]", 10, "    lea rcx, [rax+8]", 10, "    call astra_print_str", 10, 0
 t_prnf:     db "    call astra_print_float", 10, 0
 t_nl:       db "    call astra_print_nl", 10, 0
 
-t_streq1:   db "    mov r8, rax", 10, "    mov r9, [r8]", 10, "    add r8, 8", 10, 0
+t_streq1:   db "    lea rcx, [rel astra_str_empty]", 10, "    test rax, rax", 10, "    cmovz rax, rcx", 10, "    mov r8, rax", 10, "    mov r9, [r8]", 10, "    add r8, 8", 10, 0
 t_streq2:   db "    mov rcx, [rbp-", 0
-t_streq3:   db "]", 10, "    mov rdx, [rcx]", 10, "    add rcx, 8", 10, "    call astra_str_eq", 10, 0
+t_streq3:   db "]", 10, "    lea rax, [rel astra_str_empty]", 10, "    test rcx, rcx", 10, "    cmovz rcx, rax", 10, "    mov rdx, [rcx]", 10, "    add rcx, 8", 10, "    call astra_str_eq", 10, 0
 
 t_mainw1:   db 10, "astra_main:", 10, "    sub rsp, 40", 10, "    call astra_fn_main", 10, 0
 t_mainw2:   db "    add rsp, 40", 10, "    ret", 10, 0
@@ -342,6 +343,8 @@ cg_addr:
         je      .member
         cmp     eax, N_IDENT
         je      .ident
+        cmp     eax, N_VARDECL             ; destination of `P b = a;`
+        je      .ident
         xor     eax, eax
         jmp     .done
 .ident:
@@ -481,6 +484,10 @@ store_to:
         mov     rcx, [rbp-8]
         call    cg_addr
         lea     rcx, [rel t_st_rax_ptr]
+        call    E
+        cmp     dword [rbp-16], TY_FLOAT
+        je      .done
+        lea     rcx, [rel t_mov_rax_rcx]
         call    E
         jmp     .done
 .global:
@@ -963,7 +970,10 @@ cg_expr:
         mov     eax, [r12+NA_OP]
         cmp     eax, TT_ASSIGN
         je      .as_plain
-        ; compound assignment: Int only (Float is rejected in sema)
+        mov     rax, [r12+NA_A]
+        cmp     dword [rax+NA_TTYPE], TY_FLOAT
+        je      .as_float
+        ; Int compound assignment
         mov     rax, [cg_temp]
         mov     [rbp-72], rax
         inc     qword [cg_temp]
@@ -1039,6 +1049,51 @@ cg_expr:
         lea     rcx, [rel t_sar]
         call    E
         jmp     .as_store
+.as_float:
+        ; xmm0 = old value, xmm1 = right-hand side
+        mov     rax, [cg_temp]
+        mov     [rbp-72], rax
+        inc     qword [cg_temp]
+        mov     rcx, [r12+NA_B]
+        call    cg_expr
+        mov     rax, [r12+NA_B]
+        cmp     dword [rax+NA_TTYPE], TY_INT
+        jne     .asf_save
+        lea     rcx, [rel t_cvtsi]
+        call    E
+.asf_save:
+        mov     ecx, [rbp-72]
+        call    temp_off
+        mov     [rbp-80], rax
+        lea     rcx, [rel t_movsd_t]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_movsd_e]
+        call    E
+        mov     rcx, [r12+NA_A]
+        call    cg_expr
+        lea     rcx, [rel t_ld_x1_t]
+        call    E
+        mov     rcx, [rbp-80]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     eax, [r12+NA_OP]
+        mov     edx, TT_PLUS
+        cmp     eax, TT_PLUSEQ
+        je      .asf_op
+        mov     edx, TT_MINUS
+        cmp     eax, TT_MINUSEQ
+        je      .asf_op
+        mov     edx, TT_STAR
+        cmp     eax, TT_STAREQ
+        je      .asf_op
+        mov     edx, TT_SLASH
+.asf_op:
+        call    float_op
+        jmp     .as_store
+
 .as_plain:
         ; struct-to-struct assignment copies the value
         mov     rax, [r12+NA_A]
@@ -1074,44 +1129,49 @@ cg_expr:
 
 
 ; ---- increment / decrement ------------------------------------------------
+;   Store the new value; a postfix form then steps rax/xmm0 back by one.
 .incdec:
         mov     r12, [rbp-32]
         mov     rcx, [r12+NA_A]
         call    cg_expr
         mov     r12, [rbp-32]
         mov     rax, [r12+NA_A]
-        mov     eax, [rax+NA_TTYPE]
-        cmp     eax, TY_FLOAT
+        cmp     dword [rax+NA_TTYPE], TY_FLOAT
         je      .inc_f
-        lea     rcx, [rel t_movrcx]
-        call    E
         lea     rcx, [rel t_inc]
+        cmp     dword [r12+NA_OP], TT_MINUSMINUS
+        jne     .inc_emit
+        lea     rcx, [rel t_dec]
+.inc_emit:
         call    E
-        mov     eax, [r12+NA_OP]
-        cmp     eax, TT_MINUSMINUS
-        jne     .inc_store
-        lea     rcx, [rel t_dec2]
-        call    E
-.inc_store:
         mov     rcx, [r12+NA_A]
         call    store_to
-        mov     eax, [r12+NA_FLAGS]
-        test    eax, FL_POSTFIX
+        test    dword [r12+NA_FLAGS], FL_POSTFIX
         jz      .done
-        lea     rcx, [rel t_mov_rax_rcx]
+        lea     rcx, [rel t_dec]
+        cmp     dword [r12+NA_OP], TT_MINUSMINUS
+        jne     .inc_back
+        lea     rcx, [rel t_inc]
+.inc_back:
         call    E
         jmp     .done
 .inc_f:
         lea     rcx, [rel t_add_one_f]
-        call    E
-        mov     eax, [r12+NA_OP]
-        cmp     eax, TT_MINUSMINUS
-        jne     .inc_f_store
+        cmp     dword [r12+NA_OP], TT_MINUSMINUS
+        jne     .incf_emit
         lea     rcx, [rel t_sub_one_f]
+.incf_emit:
         call    E
-.inc_f_store:
         mov     rcx, [r12+NA_A]
         call    store_to
+        test    dword [r12+NA_FLAGS], FL_POSTFIX
+        jz      .done
+        lea     rcx, [rel t_sub_one_f]
+        cmp     dword [r12+NA_OP], TT_MINUSMINUS
+        jne     .incf_back
+        lea     rcx, [rel t_add_one_f]
+.incf_back:
+        call    E
         jmp     .done
 
 ; ---- call -----------------------------------------------------------------
@@ -1129,10 +1189,17 @@ cg_expr:
         jz      .argdone
         mov     rcx, rbx
         call    cg_expr
+        test    dword [rbx+NA_FLAGS], FL_TOFLOAT
+        jz      .arg_nowiden
+        lea     rcx, [rel t_cvtsi]
+        call    E
+.arg_nowiden:
         ; store into argument slot r13
         mov     ecx, r13d
         call    arg_off
         mov     [rbp-64], rax
+        test    dword [rbx+NA_FLAGS], FL_TOFLOAT
+        jnz     .argf
         mov     eax, [rbx+NA_TTYPE]
         cmp     eax, TY_FLOAT
         je      .argf
@@ -1163,6 +1230,8 @@ cg_expr:
 .regloop:
         test    rbx, rbx
         jz      .regdone
+        test    dword [rbx+NA_FLAGS], FL_TOFLOAT
+        jnz     .regf
         mov     eax, [rbx+NA_TTYPE]
         cmp     eax, TY_FLOAT
         je      .regf
@@ -1315,7 +1384,7 @@ t_closeb2:  db "]", 10, 0
 t_invert:   db "    xor eax, 1", 10, 0
 t_mov_one:  db "    mov eax, 1", 10, 0
 t_mov_zero: db "    xor eax, eax", 10, 0
-t_dec2:     db "    sub rax, 2", 10, 0
+t_dec:      db "    sub rax, 1", 10, 0
 t_mov_rax_rcx: db "    mov rax, rcx", 10, 0
 t_add_one_f: db "    movsd xmm1, [rel astra_c_one]", 10, "    addsd xmm0, xmm1", 10, 0
 t_sub_one_f: db "    movsd xmm1, [rel astra_c_one]", 10, "    subsd xmm0, xmm1", 10, 0
@@ -1777,6 +1846,11 @@ cg_stmt:
         mov     rcx, r12
         call    cg_expr
         mov     r12, [rbp-32]
+        mov     rax, [r12+NA_A]
+        test    dword [rax+NA_FLAGS], FL_TOFLOAT
+        jz      .ret_jump
+        lea     rcx, [rel t_cvtsi]
+        call    E
 .ret_jump:
         call    jmp_ret
         jmp     .done
@@ -1859,13 +1933,13 @@ cg_stmt:
         mov     [rbp-48], ecx
         mov     ecx, [rbp-48]
         call    emit_lab
+        call    newlabel
+        mov     [rbp-52], ecx
         mov     rcx, [r12+NA_B]
         test    rcx, rcx
         jz      .for_body
         call    cg_expr
         mov     r12, [rbp-32]
-        call    newlabel
-        mov     [rbp-52], ecx
         lea     rcx, [rel t_test]
         call    E
         mov     ecx, [rbp-52]
@@ -2018,7 +2092,7 @@ emit_fn:
         inc     r12d
         jmp     .pnext
 .pf:
-        lea     rcx, [rel t_pst_rcx]
+        lea     rcx, [rel t_x0]             ; "movsd [rbp-" (mov cannot take xmm)
         call    E
         mov     rcx, [rbp-56]
         call    EI
@@ -2215,7 +2289,19 @@ emit_globals:
         je      .glit
         cmp     eax, N_FLOATLIT
         je      .glit
+        cmp     eax, N_STRLIT
+        je      .gstr
         jmp     .gzero
+.gstr:
+        mov     edx, [rcx+NA_LEN]
+        mov     rcx, [rcx+NA_A]
+        call    str_register
+        mov     [rbp-40], eax
+        lea     rcx, [rel sname]
+        call    F_STR
+        mov     ecx, [rbp-40]
+        call    F_INT
+        jmp     .gend
 .glit:
         mov     rcx, [rcx+NA_A]
         call    F_INT
@@ -2280,18 +2366,20 @@ codegen_run:
         call    F_STR
         lea     rcx, [rel hdr2]
         call    F_STR
+        lea     rcx, [rel hdr_data]
+        call    F_STR
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_A]
+        call    emit_globals                ; may register string literals
         lea     rcx, [rel hdr_rdata]
+        call    F_STR
+        lea     rcx, [rel s_c_empty]
         call    F_STR
         lea     rcx, [rel s_c_one]
         call    F_STR
         lea     rcx, [rel s_c_half]
         call    F_STR
         call    emit_strings
-        lea     rcx, [rel hdr_data]
-        call    F_STR
-        mov     rcx, [rbp-24]
-        mov     rcx, [rcx+NA_A]
-        call    emit_globals
         lea     rcx, [rel hdr_text]
         call    F_STR
         mov     rcx, [b2_ptr]

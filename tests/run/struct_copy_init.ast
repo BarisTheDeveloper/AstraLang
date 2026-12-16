@@ -12,4 +12,5 @@ process main() -> Void {
     io.println(a.x);
     io.println(b.x);
     io.println(a.y);
+    io.println(b.y);
 }

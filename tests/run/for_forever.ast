@@ -1,0 +1,8 @@
+process main() {
+    Int i = 0;
+    for (;;) {
+        i++;
+        if (i > 3) { break; }
+    }
+    io.println(i);
+}

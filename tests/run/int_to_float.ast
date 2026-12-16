@@ -1,0 +1,10 @@
+process half(Float x, Int n, Float y) -> Float {
+    io.println(x);
+    io.println(n);
+    io.println(y);
+    return n;
+}
+
+process main() {
+    io.println(half(3, 7, 2.5));
+}

@@ -114,6 +114,9 @@ t_not_struct:   db "field access needs a struct value", 0
 t_agg_param:    db "struct and array parameters are not supported yet", 0
 t_agg_ret:      db "struct and array return types are not supported yet", 0
 t_agg_temp:     db "a struct value must be read from a variable or field", 0
+t_op_type:      db "this operator is not defined for this type", 0
+t_glob_lit:     db "a global initialiser must be a literal", 0
+t_glob_struct:  db "global struct initialisers are not supported yet", 0
 t_agg_print:    db "this value cannot be printed", 0
 
 extern ps_names
@@ -609,6 +612,21 @@ sema_run:
         mov     [sm_main], r12
         jmp     .p1_next
 .p1_glob:
+        mov     rcx, r12
+        call    node_name
+        mov     rcx, rax
+        call    sm_lookup_global
+        test    rax, rax
+        jz      .p1_glob_new
+        lea     rcx, [rel t_redecl]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_REDECL
+        call    err_node
+        jmp     .p1_next
+.p1_glob_new:
+        mov     rcx, r12
+        call    sm_check_global
         mov     rax, [sm_nglobal]
         imul    rax, GLOB_SIZE
         add     rax, [sm_globals]
@@ -1373,6 +1391,149 @@ sm_require_place:
         ret
 
 ; ---------------------------------------------------------------------------
+; sm_check_writable(rcx = assignment / ++ / -- target)
+;   A constant stays constant through its fields.
+; ---------------------------------------------------------------------------
+sm_check_writable:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+.walk:
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        jne     .root
+        mov     rcx, [rcx+NA_A]
+        jmp     .walk
+.root:
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        jne     .done
+        test    dword [rcx+NA_FLAGS], FL_CONST
+        jz      .done
+        lea     rcx, [rel t_assign_const]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_CONST
+        call    err_node
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_check_global(rcx = top-level N_VARDECL)
+;   A global lives in .data, so its initialiser must be a literal (optionally
+;   negated). The literal is folded here into its final bit pattern, so the
+;   backend only ever sees a plain literal of the declared type.
+; ---------------------------------------------------------------------------
+sm_check_global:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     r12, rcx
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        je      .unknown
+        cmp     eax, TY_ANY
+        je      .any
+        mov     rbx, [r12+NA_C]
+        test    rbx, rbx
+        jz      .done
+        mov     ecx, [r12+NA_TTYPE]
+        call    sm_is_agg
+        test    eax, eax
+        jnz     .struct_init
+        mov     dword [rbp-24], 0             ; negated?
+        cmp     dword [rbx+NA_KIND], N_UNOP
+        jne     .lit
+        cmp     dword [rbx+NA_OP], TT_MINUS
+        jne     .not_lit
+        mov     rbx, [rbx+NA_A]
+        mov     dword [rbp-24], 1
+        cmp     dword [rbx+NA_KIND], N_INTLIT
+        je      .typed
+        cmp     dword [rbx+NA_KIND], N_FLOATLIT
+        je      .typed
+        jmp     .not_lit
+.lit:
+        mov     eax, [rbx+NA_KIND]
+        cmp     eax, N_INTLIT
+        je      .typed
+        cmp     eax, N_FLOATLIT
+        je      .typed
+        cmp     eax, N_BOOLLIT
+        je      .typed
+        cmp     eax, N_CHARLIT
+        je      .typed
+        cmp     eax, N_STRLIT
+        je      .typed
+        jmp     .not_lit
+.typed:
+        mov     ecx, [r12+NA_TTYPE]
+        mov     edx, [rbx+NA_TTYPE]
+        call    types_assignable
+        test    eax, eax
+        jz      .mismatch
+        cmp     dword [rbp-24], 0
+        je      .widen
+        cmp     dword [rbx+NA_KIND], N_FLOATLIT
+        je      .neg_f
+        neg     qword [rbx+NA_A]
+        jmp     .widen
+.neg_f:
+        btc     qword [rbx+NA_A], 63
+.widen:
+        cmp     dword [r12+NA_TTYPE], TY_FLOAT
+        jne     .fold
+        cmp     dword [rbx+NA_KIND], N_INTLIT
+        jne     .fold
+        cvtsi2sd xmm0, qword [rbx+NA_A]
+        movq    [rbx+NA_A], xmm0
+        mov     dword [rbx+NA_KIND], N_FLOATLIT
+        mov     dword [rbx+NA_TTYPE], TY_FLOAT
+.fold:
+        mov     [r12+NA_C], rbx
+        jmp     .done
+.unknown:
+        lea     rcx, [rel t_unknown_type]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_TYPE_NAME
+        call    err_node
+        jmp     .done
+.any:
+        lea     rcx, [rel t_anytype]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNIMPL
+        call    err_node
+        jmp     .done
+.struct_init:
+        lea     rcx, [rel t_glob_struct]
+        jmp     .unimpl
+.not_lit:
+        lea     rcx, [rel t_glob_lit]
+.unimpl:
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNIMPL
+        call    err_node
+        jmp     .done
+.mismatch:
+        mov     ecx, [r12+NA_TTYPE]
+        mov     edx, [rbx+NA_TTYPE]
+        call    tail_type
+        mov     rcx, r12
+        mov     edx, E_TYPE
+        call    err_node
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; check_fn(rcx = fn node)
 ; ---------------------------------------------------------------------------
 check_fn:
@@ -1596,7 +1757,14 @@ check_stmt:
         mov     edx, [rbp-40]
         call    types_assignable
         test    eax, eax
-        jnz     .done
+        jz      .ret_mismatch
+        cmp     dword [rbp-32], TY_FLOAT
+        jne     .done
+        cmp     dword [rbp-40], TY_INT
+        jne     .done
+        or      dword [r12+NA_FLAGS], FL_TOFLOAT
+        jmp     .done
+.ret_mismatch:
         lea     rcx, [rel t_ret]
         call    tail_str
         mov     rcx, r12
@@ -2003,6 +2171,9 @@ check_expr:
         mov     [r12+NA_TTYPE], ecx
         mov     ecx, [rax+L_SLOT]
         mov     [r12+NA_SLOT], ecx
+        mov     ecx, [rax+L_FLAGS]
+        and     ecx, FL_CONST
+        or      [r12+NA_FLAGS], ecx
         mov     dword [rax+L_USED], 1
         mov     eax, [r12+NA_TTYPE]
         jmp     .fin
@@ -2014,7 +2185,10 @@ check_expr:
         jz      .id_unknown
         mov     ecx, [rax+G_TYPE]
         mov     [r12+NA_TTYPE], ecx
-        or      dword [r12+NA_FLAGS], FL_GLOBAL
+        mov     ecx, [rax+G_FLAGS]
+        and     ecx, FL_CONST
+        or      ecx, FL_GLOBAL
+        or      [r12+NA_FLAGS], ecx
         mov     dword [rax+G_USED], 1
         mov     eax, [r12+NA_TTYPE]
         jmp     .fin
@@ -2207,16 +2381,7 @@ check_expr:
         call    check_lvalue
         mov     [rbp-40], eax
         mov     rcx, [r12+NA_A]
-        mov     ecx, [rcx+NA_FLAGS]
-        test    ecx, FL_CONST
-        jz      .as_no_const
-        lea     rcx, [rel t_assign_const]
-        call    tail_str
-        mov     rcx, [r12+NA_A]
-        mov     edx, E_CONST
-        call    err_node
-        mov     rdi, [rbp-40]
-.as_no_const:
+        call    sm_check_writable
         mov     rcx, [r12+NA_B]
         call    check_expr
         mov     [rbp-48], eax
@@ -2228,7 +2393,7 @@ check_expr:
         mov     edx, [rbp-48]
         call    types_assignable
         test    eax, eax
-        jnz     .as_ok
+        jnz     .as_typed
         mov     ecx, [rbp-40]
         mov     edx, [rbp-48]
         call    tail_type
@@ -2236,6 +2401,30 @@ check_expr:
         mov     edx, E_TYPE
         call    err_node
         mov     rdi, [rbp-40]
+        jmp     .as_err
+.as_typed:
+        ; compound operators exist for Int (all) and Float (+= -= *= /=)
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_ASSIGN
+        je      .as_ok
+        cmp     dword [rbp-40], TY_INT
+        je      .as_ok
+        cmp     dword [rbp-40], TY_FLOAT
+        jne     .as_bad_op
+        cmp     eax, TT_PLUSEQ
+        je      .as_ok
+        cmp     eax, TT_MINUSEQ
+        je      .as_ok
+        cmp     eax, TT_STAREQ
+        je      .as_ok
+        cmp     eax, TT_SLASHEQ
+        je      .as_ok
+.as_bad_op:
+        lea     rcx, [rel t_op_type]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_TYPE
+        call    err_node
         jmp     .as_err
 .as_ok:
         mov     ecx, [rbp-48]
@@ -2256,6 +2445,10 @@ check_expr:
         mov     r12, [rbp-32]
         mov     rcx, [r12+NA_A]
         call    check_lvalue
+        mov     [rbp-40], eax
+        mov     rcx, [r12+NA_A]
+        call    sm_check_writable
+        mov     eax, [rbp-40]
         cmp     eax, TY_INT
         je      .inc_ok
         cmp     eax, TY_FLOAT
@@ -2311,7 +2504,15 @@ check_expr:
         mov     edx, [rbp-40]
         call    types_assignable
         test    eax, eax
-        jnz     .argc_next
+        jz      .argc_bad
+        cmp     dword [rbp-40], TY_INT
+        jne     .argc_next
+        mov     rdx, [r12+NA_E]
+        cmp     dword [rdx+F_PTYPES+r13*4], TY_FLOAT
+        jne     .argc_next
+        or      dword [rbx+NA_FLAGS], FL_TOFLOAT
+        jmp     .argc_next
+.argc_bad:
         mov     rdx, [r12+NA_E]
         mov     ecx, [rdx+F_PTYPES+r13*4]
         mov     edx, [rbp-40]

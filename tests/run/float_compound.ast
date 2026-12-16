@@ -1,0 +1,17 @@
+struct V { Float x; }
+
+process main() {
+    Float f = 1.5;
+    f += 2.0;
+    io.println(f);
+    f -= 1;
+    io.println(f);
+    f *= 4.0;
+    io.println(f);
+    f /= 2;
+    io.println(f);
+    V v;
+    v.x = 1.0;
+    v.x += 0.5;
+    io.println(v.x);
+}
