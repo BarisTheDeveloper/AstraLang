@@ -1,0 +1,8 @@
+process depth(Int n) -> Int {
+    if (n == 0) { return 0; }
+    return depth(n - 1) + 1;
+}
+
+process main() {
+    io.println(depth(5000));
+}

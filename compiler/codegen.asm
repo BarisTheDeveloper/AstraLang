@@ -88,7 +88,8 @@ t_lab:      db ".L", 0
 t_retlab:   db ".Lret", 0
 
 t_fn:       db 10, "astra_fn_", 0
-t_prol1:    db "    push rbp", 10, "    mov rbp, rsp", 10, "    sub rsp, ", 0
+; the frame is larger than a guard page: touch each page in order first
+t_prol1:    db "    push rbp", 10, "    mov rbp, rsp", 10, "    test [rsp-4096], eax", 10, "    test [rsp-8192], eax", 10, "    sub rsp, ", 0
 t_prol2:    db 10, 0
 t_epi_zero: db "    xor eax, eax", 10, 0
 t_epi:      db "    leave", 10, "    ret", 10, 0

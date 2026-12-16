@@ -102,7 +102,7 @@ c_manifest:  db "build\.astra-artifacts.txt", 0
 c_nasm_g:    db " -f win64 -g -o ", 0
 c_nasm_g0:   db " -f win64 -o ", 0
 c_nasm_tail: db " ", 0
-c_link_mid:  db " /NOLOGO /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib ", 0
+c_link_mid:  db " /NOLOGO /STACK:67108864 /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib ", 0
 c_space:     db " ", 0
 c_out:       db " /OUT:", 0
 c_libpath:   db " /LIBPATH:", 0
