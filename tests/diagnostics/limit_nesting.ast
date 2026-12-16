@@ -1,0 +1,8 @@
+#use std.io
+
+process add(Int a, Int b) -> Int { return a + b; }
+
+process main() -> Void {
+    Int x = 1;
+    io.println(x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x + add(x, x))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+}

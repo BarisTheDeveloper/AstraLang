@@ -39,6 +39,7 @@ global diag_lookup
 global diag_set_tail
 global diag_write
 global dg_ice_node
+global dg_too_deep
 
 section .data
 align 8
@@ -66,6 +67,7 @@ msg_prev_many:  db "s", 0
 msg_ok:         db "compiled successfully", 10, 0
 msg_ice:        db "astra: internal compiler error: unknown diagnostic code ", 0
 msg_ice_node:   db "astra: internal compiler error: unhandled node kind ", 0
+msg_too_deep:  db "error[E0203]: compiler limit exceeded: expression or call nesting is too deep", 0
 msg_warn_sum:   db "warning: ", 0
 msg_warn_many:  db " warnings emitted", 10, 0
 msg_warn_one:   db " warning emitted", 10, 0
@@ -470,6 +472,24 @@ dg_ice_node:
         mov     rdx, [sb_len]
         call    diag_write
         mov     ecx, 3
+        call    ExitProcess
+
+; ---------------------------------------------------------------------------
+; dg_too_deep() -- codegen ran out of expression temporaries: exit 1, no output
+; ---------------------------------------------------------------------------
+dg_too_deep:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        call    sb_reset
+        lea     rcx, [rel msg_too_deep]
+        call    sb_cstr
+        mov     ecx, 10
+        call    sb_putc
+        mov     rcx, [sb_ptr]
+        mov     rdx, [sb_len]
+        call    diag_write
+        mov     ecx, 1
         call    ExitProcess
 
 ; ---------------------------------------------------------------------------

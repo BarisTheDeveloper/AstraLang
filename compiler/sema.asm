@@ -24,6 +24,7 @@ global sm_lookup_global
 global type_name
 global types_assignable
 
+%define MAX_CALL_NEST 64
 %define FN_SIZE     64
 %define GLOB_SIZE   48
 %define LOC_SIZE    48
@@ -76,6 +77,7 @@ sm_n2s:      dq 0
 sm_nnameid:  dq 0
 
 section .bss
+sm_calldepth: resq 1
 sm_locals:  resb 64*512
 %define TN_CAP 200
 tn_buf:     resb TN_CAP + 8
@@ -108,6 +110,7 @@ t_assign_const: db "constants cannot be reassigned", 0
 t_redecl: db "a variable with this name already exists in this scope", 0
 t_member: db "field and method access needs classes/structs (planned: stage 4)", 0
 t_argcount: db "argument count does not match the declaration", 0
+t_call_deep:  db "calls are nested more than 64 deep", 0
 t_ret: db "returned value does not match the declared return type", 0
 t_cond:         db "conditions must be Bool", 0
 t_nomain:       db "every program needs 'process main()'", 0
@@ -3075,6 +3078,17 @@ check_expr:
         test    rax, rax
         jz      .call_undef
         mov     [r12+NA_E], rax
+        ; each nested call holds four of codegen's temporaries
+        inc     qword [sm_calldepth]
+        cmp     qword [sm_calldepth], MAX_CALL_NEST + 1
+        jne     .depth_ok
+        lea     rcx, [rel t_call_deep]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_LIMIT
+        call    err_node
+        mov     rax, [r12+NA_E]
+.depth_ok:
         mov     ecx, [rax+F_RET]
         mov     [r12+NA_TTYPE], ecx
         mov     rbx, [r12+NA_B]
@@ -3124,6 +3138,7 @@ check_expr:
         mov     rbx, [rbx+NA_NEXT]
         jmp     .argc
 .argc_done:
+        dec     qword [sm_calldepth]
         mov     rdx, [r12+NA_E]
         cmp     r13d, [rdx+F_NPARAM]
         je      .call_ok
@@ -3632,10 +3647,18 @@ sm_is_local_addr:
         xor     eax, eax
         cmp     dword [rcx+NA_KIND], N_ADDR
         jne     .done
+.place:
         mov     rcx, [rcx+NA_A]
         sub     rsp, 40
         call    sm_place_root
         add     rsp, 40
+        cmp     dword [rax+NA_KIND], N_DEREF     ; `*&x` is x
+        jne     .root
+        mov     rcx, [rax+NA_A]
+        cmp     dword [rcx+NA_KIND], N_ADDR
+        je      .place
+        jmp     .no
+.root:
         cmp     dword [rax+NA_KIND], N_IDENT
         jne     .no
         test    dword [rax+NA_FLAGS], FL_GLOBAL

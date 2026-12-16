@@ -1,0 +1,7 @@
+#use std.io
+
+process main() -> Void {
+    for (Ptr[Int] p = new Int; *p < 3; (*p)++) {
+        io.println(*p);
+    }
+}

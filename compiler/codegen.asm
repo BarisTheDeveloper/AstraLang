@@ -23,8 +23,8 @@ global cg_errs
 global codegen_run
 
 %define FRAME       8192
-%define ARGBASE     4096
 %define TEMPBASE    4608
+%define TEMP_MAX    448           ; 8-byte temporaries up to the 8192 frame
 %define MAXSLOT     400
 
 section .data
@@ -33,7 +33,6 @@ cg_errs:    dq 0
 cg_nstr:    dq 0
 cg_label:   dq 0
 cg_temp:    dq 0
-cg_argdepth: dq 0
 cg_loop:    dq 0
 cg_retlab:  dq 0
 cg_curret:  dq 0
@@ -304,28 +303,16 @@ str_register:
 ; temp_off(ecx = temp index) -> eax = byte offset from rbp
 ; ---------------------------------------------------------------------------
 temp_off:
+        cmp     ecx, TEMP_MAX
+        jae     .too_deep
         mov     eax, ecx
         shl     eax, 3
         add     eax, TEMPBASE
         ret
-
-; arg_off(ecx = argument index) -> eax = byte offset from rbp
-arg_off:
-        ; ecx = argument index -> eax = byte offset from rbp.
-        ; Every nesting level of a call gets its own 32-byte band, so an
-        ; argument expression that itself calls a function cannot clobber the
-        ; arguments already staged for the outer call.
-        mov     eax, ecx
-        shl     eax, 3
-        add     eax, ARGBASE
-        mov     edx, [cg_argdepth]
-        test    edx, edx
-        jz      .done
-        dec     edx
-        shl     edx, 5
-        add     eax, edx
-.done:
-        ret
+.too_deep:
+        and     rsp, -16
+        sub     rsp, 32
+        call    dg_too_deep
 
 ; ---------------------------------------------------------------------------
 ; slot_off(ecx = slot) -> eax = byte offset from rbp
@@ -1432,7 +1419,9 @@ cg_expr:
         ; user function
         xor     r13d, r13d                ; arg index
         mov     rbx, [r12+NA_B]
-        inc     qword [cg_argdepth]
+        mov     rax, [cg_temp]
+        mov     [rbp-72], rax             ; first of this call's four temporaries
+        add     qword [cg_temp], 4
 .argloop:
         test    rbx, rbx
         jz      .argdone
@@ -1444,8 +1433,9 @@ cg_expr:
         call    E
 .arg_nowiden:
         ; store into argument slot r13
-        mov     ecx, r13d
-        call    arg_off
+        mov     ecx, [rbp-72]
+        add     ecx, r13d
+        call    temp_off
         mov     [rbp-64], rax
         test    dword [rbx+NA_FLAGS], FL_TOFLOAT
         jnz     .argf
@@ -1484,8 +1474,9 @@ cg_expr:
         mov     eax, [rbx+NA_TTYPE]
         cmp     eax, TY_FLOAT
         je      .regf
-        mov     ecx, r13d
-        call    arg_off
+        mov     ecx, [rbp-72]
+        add     ecx, r13d
+        call    temp_off
         mov     [rbp-64], rax
         cmp     r10d, 0
         jne     .ri1
@@ -1512,8 +1503,9 @@ cg_expr:
         inc     r10d
         jmp     .regnext
 .regf:
-        mov     ecx, r13d
-        call    arg_off
+        mov     ecx, [rbp-72]
+        add     ecx, r13d
+        call    temp_off
         mov     [rbp-64], rax
         cmp     r11d, 0
         jne     .rf1
@@ -1543,7 +1535,7 @@ cg_expr:
         mov     rbx, [rbx+NA_NEXT]
         jmp     .regloop
 .regdone:
-        dec     qword [cg_argdepth]
+        sub     qword [cg_temp], 4
         lea     rcx, [rel t_call_f]
         call    E
         mov     rax, [r12+NA_A]

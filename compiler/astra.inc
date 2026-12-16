@@ -353,6 +353,7 @@ extern ty_total
 extern ty_overflow
 extern ty_too_big
 extern dg_ice_node
+extern dg_too_deep
 
 extern sm_lookup_fn
 extern sm_lookup_local

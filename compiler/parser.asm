@@ -196,6 +196,46 @@ ps_is_array_decl:
         ret
 
 ; ---------------------------------------------------------------------------
+; ps_starts_decl() -> eax = 1 when the current token begins a declaration
+; ---------------------------------------------------------------------------
+ps_starts_decl:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    ps_type
+        cmp     eax, TT_INT_T
+        je      .yes
+        cmp     eax, TT_FLOAT_T
+        je      .yes
+        cmp     eax, TT_BOOL_T
+        je      .yes
+        cmp     eax, TT_STRING_T
+        je      .yes
+        cmp     eax, TT_CHAR_T
+        je      .yes
+        cmp     eax, TT_ANY_T
+        je      .yes
+        cmp     eax, TT_IDENT
+        jne     .no
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_IDENT
+        je      .yes
+        cmp     eax, TT_LBRACKET
+        jne     .no
+        call    ps_is_array_decl
+        leave
+        ret
+.yes:
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; ps_accept(ecx = type) -> eax = 1 consumed / 0 not
 ; ---------------------------------------------------------------------------
 ps_accept:
@@ -1647,13 +1687,9 @@ parse_for:
         call    ps_type
         cmp     eax, TT_SEMI
         je      .noinit
-        call    ps_type
-        cmp     eax, TT_INT_T
-        je      .init_var
-        cmp     eax, TT_FLOAT_T
-        je      .init_var
-        cmp     eax, TT_BOOL_T
-        je      .init_var
+        call    ps_starts_decl
+        test    eax, eax
+        jnz     .init_var
         ; expression init
         call    parse_expr
         mov     rcx, [rbp-8]
