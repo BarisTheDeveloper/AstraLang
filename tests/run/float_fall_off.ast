@@ -1,0 +1,12 @@
+// A Float function that falls off the end returns 0.0.
+process nothing(Bool take) -> Float {
+    if (take) { return 2.5; }
+}
+
+process main() -> Void {
+    io.println(nothing(true));
+    io.println(nothing(false));
+    Float x = 9.25;
+    x = x + nothing(false);
+    io.println(x);
+}

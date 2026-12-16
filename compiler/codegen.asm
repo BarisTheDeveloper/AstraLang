@@ -24,7 +24,9 @@ global codegen_run
 
 %define FRAME       8192
 %define TEMPBASE    4608
-%define TEMP_MAX    448           ; 8-byte temporaries up to the 8192 frame
+; 8-byte temporaries; the last one ends above the shadow space at the bottom
+; of the 8192-byte frame
+%define TEMP_MAX    444
 %define MAXSLOT     400
 
 section .data
@@ -94,6 +96,7 @@ t_fn:       db 10, "astra_fn_", 0
 t_prol1:    db "    push rbp", 10, "    mov rbp, rsp", 10, "    test [rsp-4096], eax", 10, "    test [rsp-8192], eax", 10, "    sub rsp, ", 0
 t_prol2:    db 10, 0
 t_epi_zero: db "    xor eax, eax", 10, 0
+t_epi_zero_f: db "    xorpd xmm0, xmm0", 10, 0
 t_epi:      db "    leave", 10, "    ret", 10, 0
 t_call:     db "    call ", 0
 t_call_f:   db "    call astra_fn_", 0
@@ -151,10 +154,11 @@ t_divsd:    db "    divsd xmm0, xmm1", 10, 0
 t_movapd:   db "    movapd xmm1, xmm0", 10, 0
 t_movapd2:  db "    movapd xmm0, xmm1", 10, 0
 t_comisd:   db "    comisd xmm0, xmm1", 10, 0
+t_comisd_rev: db "    comisd xmm1, xmm0", 10, 0
+t_sete_ord: db "    sete al", 10, "    setnp cl", 10, "    and al, cl", 10, 0
+t_setne_unord: db "    setne al", 10, "    setp cl", 10, "    or al, cl", 10, 0
 t_seta:     db "    seta al", 10, 0
 t_setae:    db "    setae al", 10, 0
-t_setb:     db "    setb al", 10, 0
-t_setbe:    db "    setbe al", 10, 0
 t_cvtsi:    db "    cvtsi2sd xmm0, rax", 10, 0
 t_cvtsi1:   db "    cvtsi2sd xmm1, rax", 10, 0
 t_movsd_t:  db "    movsd [rbp-", 0
@@ -1547,17 +1551,56 @@ cg_expr:
         call    EN
         jmp     .done
 .builtin:
-        mov     eax, [r12+NA_OP]
-        cmp     eax, 3
-        jb      .bi_go
-        lea     rcx, [rel t_set_err]
-        call    E
-.bi_go:
+        ; eprint switches the target only after the argument has been evaluated,
+        ; so that output produced by the argument goes to its own stream
         mov     rbx, [r12+NA_B]
         test    rbx, rbx
-        jz      .bi_nl
+        jnz     .bi_go
+        cmp     dword [r12+NA_OP], 3
+        jb      .bi_nl
+        lea     rcx, [rel t_set_err]
+        call    E
+        jmp     .bi_nl
+.bi_go:
         mov     rcx, rbx
         call    cg_expr
+        cmp     dword [r12+NA_OP], 3
+        jb      .bi_print
+        ; the switch is a call: keep the value in a temporary across it
+        mov     ecx, [cg_temp]
+        inc     qword [cg_temp]
+        call    temp_off
+        mov     [rbp-88], rax
+        cmp     dword [rbx+NA_TTYPE], TY_FLOAT
+        je      .bi_save_f
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     rcx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        lea     rcx, [rel t_set_err]
+        call    E
+        lea     rcx, [rel t_ld_i]
+        jmp     .bi_reload
+.bi_save_f:
+        lea     rcx, [rel t_movsd_t]
+        call    E
+        mov     rcx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_movsd_e]
+        call    E
+        lea     rcx, [rel t_set_err]
+        call    E
+        lea     rcx, [rel t_ld_f]
+.bi_reload:
+        call    E
+        mov     rcx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        dec     qword [cg_temp]
+.bi_print:
         mov     rbx, [rbp-32]
         mov     rbx, [rbx+NA_B]
         mov     eax, [rbx+NA_TTYPE]
@@ -1892,7 +1935,18 @@ float_op:
         call    E
         jmp     .out
 .cmp:
+        ; unordered (NaN) sets ZF, PF and CF, so only seta/setae are false on
+        ; their own: < and <= compare with the operands swapped, and == / !=
+        ; also look at PF
         lea     rcx, [rel t_comisd]
+        mov     eax, [rbp-24]
+        cmp     eax, TT_LT
+        je      .swapped
+        cmp     eax, TT_LE
+        jne     .compare
+.swapped:
+        lea     rcx, [rel t_comisd_rev]
+.compare:
         call    E
         mov     eax, [rbp-24]
         cmp     eax, TT_LT
@@ -1909,24 +1963,26 @@ float_op:
         je      .c_eq
         cmp     eax, TT_NE
         je      .c_ne
+        cmp     eax, TT_SNE
+        je      .c_ne
         jmp     .c_lt
 .c_lt:
-        lea     rcx, [rel t_setb]
+        lea     rcx, [rel t_seta]
         jmp     .set
 .c_gt:
         lea     rcx, [rel t_seta]
         jmp     .set
 .c_le:
-        lea     rcx, [rel t_setbe]
+        lea     rcx, [rel t_setae]
         jmp     .set
 .c_ge:
         lea     rcx, [rel t_setae]
         jmp     .set
 .c_eq:
-        lea     rcx, [rel t_sete]
+        lea     rcx, [rel t_sete_ord]
         jmp     .set
 .c_ne:
-        lea     rcx, [rel t_setne]
+        lea     rcx, [rel t_setne_unord]
 .set:
         call    E
         lea     rcx, [rel t_setzx]
@@ -2387,7 +2443,13 @@ emit_fn:
         jz      .body_done
         call    cg_stmt
 .body_done:
+        ; falling off the end returns zero, in xmm0 for a Float function
+        mov     rax, [rbp-32]
         lea     rcx, [rel t_epi_zero]
+        cmp     dword [rax+NA_D], TY_FLOAT
+        jne     .zero_result
+        lea     rcx, [rel t_epi_zero_f]
+.zero_result:
         call    E
         ; .Lret<id>:
         lea     rcx, [rel t_retlab]

@@ -583,8 +583,13 @@ lex_all:
         jmp     .ch_ready
 .ch_r:
         cmp     al, 'r'
-        jne     .ch_ready
+        jne     .ch_0
         mov     eax, 13
+        jmp     .ch_ready
+.ch_0:
+        cmp     al, '0'
+        jne     .ch_ready
+        xor     eax, eax
 .ch_ready:
         mov     [rbp-64], rax
         mov     rsi, [lx_src]

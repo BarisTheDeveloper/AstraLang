@@ -1,0 +1,32 @@
+// !== and IEEE NaN behaviour of the Float comparisons.
+process main() -> Void {
+    Float a = 1.0;
+    Float b = 2.0;
+    Float z = 0.0;
+    Float n = z / z;
+    io.println(a !== b);
+    io.println(b !== a);
+    io.println(a !== a);
+    io.println(a != b);
+    io.println(a == a);
+    io.println("nan");
+    io.println(n == n);
+    io.println(n === n);
+    io.println(n != n);
+    io.println(n !== n);
+    io.println(n == a);
+    io.println(n != a);
+    io.println("order");
+    io.println(n < a);
+    io.println(n <= a);
+    io.println(n > a);
+    io.println(n >= a);
+    io.println(a < n);
+    io.println(a <= n);
+    io.println(a > n);
+    io.println(a >= n);
+    io.println("mixed");
+    io.println(1 == n);
+    io.println(n != 1);
+    io.println(2 !== a);
+}

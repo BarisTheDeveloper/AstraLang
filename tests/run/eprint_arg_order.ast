@@ -1,0 +1,14 @@
+// The argument of io.eprint/eprintln is evaluated before the target switches.
+process noisy() -> Int {
+    io.println("inside-out");
+    io.eprintln("inside-err");
+    return 7;
+}
+
+process main() -> Void {
+    io.eprintln(noisy());
+    io.println("after");
+    io.eprint(noisy());
+    io.eprintln("");
+    io.println(noisy());
+}
