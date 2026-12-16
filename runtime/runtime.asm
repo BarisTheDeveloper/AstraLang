@@ -35,6 +35,12 @@ global astra_panic
 global astra_set_target
 global astra_div_zero
 global astra_bounds_fail
+global astra_halloc
+global astra_hfree
+global astra_null_deref
+
+%define HEAP_CAP      0x40000000          ; live bytes: 1 GiB
+%define HEAP_DEAD_MAX 32768               ; freed addresses kept over a rehash
 
 extern GetStdHandle
 extern WriteFile
@@ -60,6 +66,10 @@ rt_e:         db "e"
 rt_panic:     db "astra: runtime panic", 10
 rt_divzero:   db "astra: division by zero", 10, 0
 rt_bounds:    db "astra: index out of bounds", 10, 0
+rt_oom:       db "astra: out of memory", 10, 0
+rt_dfree:     db "astra: double delete", 10, 0
+rt_ifree:     db "astra: invalid delete", 10, 0
+rt_nullptr:   db "astra: null pointer dereference", 10, 0
 
 align 8
 c_ten:        dq 10.0
@@ -73,6 +83,13 @@ rt_stdout:    resq 1
 rt_stderr:    resq 1
 rt_target:    resq 1                    ; 1 = stdout, 2 = stderr
 rt_itoa_buf:  resb 32
+; Heap table: open addressing, linear probing, 16-byte slots
+;   +0 address (0 = empty)   +8 size in bytes, or -1 once deleted
+rt_htab:      resq 1
+rt_hcap:      resq 1                    ; slots, a power of two
+rt_hused:     resq 1                    ; non-empty slots (live + deleted)
+rt_hlive:     resq 1                    ; live blocks
+rt_hbytes:    resq 1                    ; live bytes, at most HEAP_CAP
 
 section .text
 
@@ -530,3 +547,233 @@ astra_panic:
         call    astra_print_str
         mov     ecx, 101
         call    ExitProcess
+
+; ===========================================================================
+;  Heap behind `new` / `delete` (docs/POINTER_DESIGN.md)
+;
+;  Every block is recorded by address in rt_htab, so astra_hfree never reads
+;  through the pointer it is given.  Single-threaded.
+; ===========================================================================
+
+; ---------------------------------------------------------------------------
+; astra_halloc(rcx = size in bytes) -> rax = zeroed, 16-byte aligned block.
+; Never returns null: over the cap, or if the block or the table cannot be
+; allocated, it prints "astra: out of memory" and exits 101.
+; ---------------------------------------------------------------------------
+astra_halloc:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rax, HEAP_CAP
+        sub     rax, [rt_hbytes]
+        cmp     rcx, rax                  ; unsigned: huge sizes fail too
+        ja      rt_heap_oom
+        call    rt_hreserve               ; first, so failure leaks nothing
+        mov     rcx, [rbp-8]
+        call    rt_zalloc
+        test    rax, rax
+        jz      rt_heap_oom
+        mov     rcx, rax
+        call    rt_hfind                  ; rax = slot, rcx kept
+        cmp     qword [rax], 0
+        jne     .known                    ; address of a deleted block, reused
+        inc     qword [rt_hused]
+.known:
+        mov     [rax], rcx
+        mov     rdx, [rbp-8]
+        mov     [rax+8], rdx
+        add     [rt_hbytes], rdx
+        inc     qword [rt_hlive]
+        mov     rax, rcx
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; astra_hfree(rcx = pointer).  Null does nothing.  A deleted block whose
+; address is not yet reused: "astra: double delete".  Anything else not
+; returned by astra_halloc: "astra: invalid delete".  Both exit 101.
+; ---------------------------------------------------------------------------
+astra_hfree:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        test    rcx, rcx
+        jz      .done
+        cmp     qword [rt_hcap], 0
+        je      .invalid
+        mov     [rbp-8], rcx
+        call    rt_hfind
+        cmp     qword [rax], 0
+        je      .invalid
+        mov     rdx, [rax+8]
+        cmp     rdx, -1
+        je      .double
+        mov     qword [rax+8], -1
+        sub     [rt_hbytes], rdx
+        dec     qword [rt_hlive]
+        call    GetProcessHeap
+        mov     rcx, rax
+        xor     edx, edx
+        mov     r8, [rbp-8]
+        call    HeapFree
+.done:
+        leave
+        ret
+.invalid:
+        lea     rsi, [rel rt_ifree]
+        jmp     rt_die
+.double:
+        lea     rsi, [rel rt_dfree]
+        jmp     rt_die
+
+; ---------------------------------------------------------------------------
+; astra_null_deref() -- never returns.
+; ---------------------------------------------------------------------------
+astra_null_deref:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        lea     rsi, [rel rt_nullptr]
+        jmp     rt_die
+
+rt_heap_oom:
+        lea     rsi, [rel rt_oom]
+; rsi = message; rsp must be 16-byte aligned with 32 bytes of shadow space
+rt_die:
+        mov     qword [rt_target], 2
+        jmp     rt_fatal
+
+; rt_zalloc(rcx = bytes) -> rax = zeroed block, or 0
+rt_zalloc:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        call    GetProcessHeap
+        test    rax, rax
+        jz      .done
+        mov     rcx, rax
+        mov     edx, 8                    ; HEAP_ZERO_MEMORY
+        mov     r8, [rbp-8]
+        call    HeapAlloc
+.done:
+        leave
+        ret
+
+; rt_hfind(rcx = address, nonzero) -> rax = its slot, else the empty slot
+; where it belongs.  Needs rt_hcap > 0.  Leaf; clobbers rax, rdx, r8, r9.
+rt_hfind:
+        mov     rax, rcx
+        shr     rax, 4
+        mov     rdx, 0x9E3779B97F4A7C15
+        imul    rax, rdx
+        shr     rax, 32
+        mov     r8, [rt_hcap]
+        dec     r8
+        mov     r9, [rt_htab]
+.probe:
+        and     rax, r8
+        mov     rdx, rax
+        shl     rdx, 4
+        add     rdx, r9
+        cmp     [rdx], rcx
+        je      .found
+        cmp     qword [rdx], 0
+        je      .found
+        inc     rax
+        jmp     .probe
+.found:
+        mov     rax, rdx
+        ret
+
+; rt_hreserve() -- make room for one more entry, keeping load <= 1/2.
+; A rebuild keeps deleted addresses (for "double delete") while there are at
+; most HEAP_DEAD_MAX of them and drops them all otherwise, so churn cannot
+; grow the table without bound.  Fatal if the new table cannot be allocated.
+rt_hreserve:
+        mov     rax, [rt_hused]
+        inc     rax
+        add     rax, rax
+        cmp     rax, [rt_hcap]
+        ja      .grow
+        ret
+.grow:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        push    r13
+        push    r14                       ; even count keeps rsp aligned
+        sub     rsp, 32
+        xor     r13d, r13d                ; r13 = 1: keep deleted entries
+        mov     rax, [rt_hused]
+        mov     rdx, rax
+        sub     rdx, [rt_hlive]           ; deleted entries
+        cmp     rdx, HEAP_DEAD_MAX
+        ja      .count
+        mov     r13d, 1
+        jmp     .counted
+.count:
+        mov     rax, [rt_hlive]
+.counted:
+        inc     rax
+        shl     rax, 2                    ; load <= 1/4 after the rebuild
+        mov     ebx, 64
+.size:
+        cmp     rbx, rax
+        jae     .sized
+        add     rbx, rbx
+        jmp     .size
+.sized:
+        mov     rcx, rbx
+        shl     rcx, 4
+        call    rt_zalloc
+        test    rax, rax
+        jz      rt_heap_oom
+        mov     rsi, [rt_htab]            ; old table (0 the first time)
+        mov     r12, [rt_hcap]
+        mov     [rt_htab], rax
+        mov     [rt_hcap], rbx
+        mov     qword [rt_hused], 0
+        mov     rdi, rsi
+.copy:
+        test    r12, r12
+        jz      .copied
+        mov     rcx, [rdi]
+        test    rcx, rcx
+        jz      .next
+        cmp     qword [rdi+8], -1
+        jne     .move
+        test    r13d, r13d
+        jz      .next
+.move:
+        call    rt_hfind
+        mov     [rax], rcx
+        mov     rdx, [rdi+8]
+        mov     [rax+8], rdx
+        inc     qword [rt_hused]
+.next:
+        add     rdi, 16
+        dec     r12
+        jmp     .copy
+.copied:
+        test    rsi, rsi
+        jz      .out
+        call    GetProcessHeap
+        mov     rcx, rax
+        xor     edx, edx
+        mov     r8, rsi
+        call    HeapFree
+.out:
+        add     rsp, 32
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
