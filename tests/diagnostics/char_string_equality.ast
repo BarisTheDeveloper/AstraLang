@@ -1,0 +1,5 @@
+// Char and String do not compare.
+process main() -> Void {
+    Bool x = 'a' === "a";
+    io.println(x);
+}

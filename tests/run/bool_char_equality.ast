@@ -1,0 +1,55 @@
+// ==, !=, === and !== on Bool and Char, from every kind of storage.
+struct Cell { Bool on; Char tag; }
+
+global Bool g_flag = true;
+global Char g_letter = 'z';
+
+process same(Char a, Char b) -> Bool { return a == b; }
+process yes() -> Bool { return true; }
+process letter() -> Char { return 'q'; }
+
+process main() -> Void {
+    Bool t = true;
+    Bool f = false;
+    io.println(t == t);
+    io.println(t == f);
+    io.println(t != f);
+    io.println(f != f);
+    io.println(t === t);
+    io.println(t === f);
+    io.println(t !== f);
+    io.println(t !== t);
+    io.println("char");
+    Char a = 'a';
+    Char b = 'b';
+    io.println(a == a);
+    io.println(a == b);
+    io.println(a != b);
+    io.println(a != a);
+    io.println(a === a);
+    io.println(a === b);
+    io.println(a !== b);
+    io.println(a !== a);
+    io.println("sources");
+    io.println(g_flag == yes());
+    io.println(g_letter == 'z');
+    io.println(letter() != 'q');
+    io.println(same('x', 'x'));
+    io.println(same('x', 'y'));
+    io.println((1 < 2) == (a == b));
+    io.println(!f == t);
+    Cell c;
+    io.println(c.on == false);
+    io.println(c.tag == '\0');
+    c.on = true;
+    c.tag = 'k';
+    Char[3] word;
+    word[1] = 'k';
+    Ptr[Cell] p = new Cell;
+    (*p).tag = 'k';
+    io.println(c.tag == word[1]);
+    io.println((*p).tag == c.tag);
+    io.println((*p).on == c.on);
+    io.println(word[0] != word[1]);
+    delete p;
+}

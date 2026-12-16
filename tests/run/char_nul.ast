@@ -1,11 +1,9 @@
 // '\0' is the zero byte, not the digit.
 process main() -> Void {
     Char c = '\0';
-    Char d = '0';
-    io.print("[");
-    io.print(c);
-    io.print("]");
-    io.println(d);
+    io.println(c != '0');
+    io.println(c == '\0');
+    io.println('0' == '\0');
     io.println('\'');
     io.println('\\');
 }

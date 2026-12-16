@@ -1,0 +1,5 @@
+// Int and Bool do not compare.
+process main() -> Void {
+    Bool x = 0 != false;
+    io.println(x);
+}

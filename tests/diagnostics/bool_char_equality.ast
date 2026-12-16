@@ -1,0 +1,5 @@
+// Bool and Char do not compare.
+process main() -> Void {
+    Bool x = false !== 'f';
+    io.println(x);
+}

@@ -1,0 +1,5 @@
+// Bool has no ordering.
+process main() -> Void {
+    Bool x = true < false;
+    io.println(x);
+}

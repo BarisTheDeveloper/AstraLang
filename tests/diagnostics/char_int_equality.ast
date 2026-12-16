@@ -1,0 +1,5 @@
+// Char and Int do not compare.
+process main() -> Void {
+    Bool x = 'a' == 97;
+    io.println(x);
+}

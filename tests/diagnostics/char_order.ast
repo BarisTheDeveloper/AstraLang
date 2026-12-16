@@ -1,0 +1,5 @@
+// Char has no ordering.
+process main() -> Void {
+    Bool x = 'a' >= 'b';
+    io.println(x);
+}

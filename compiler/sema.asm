@@ -2794,6 +2794,11 @@ check_expr:
         mov     eax, TY_BOOL
         jmp     .bin_store
 .compare:
+        ; Bool and Char: equality with the same type only, no ordering
+        cmp     dword [rbp-40], TY_BOOL
+        je      .cmp_same
+        cmp     dword [rbp-40], TY_CHAR
+        je      .cmp_same
         cmp     dword [rbp-40], TY_STRING
         jne     .cmp_numeric
         cmp     dword [rbp-48], TY_STRING
@@ -2808,6 +2813,26 @@ check_expr:
         cmp     eax, TT_SNE
         je      .cmp_ok
         jmp     .bin_bad_types
+.cmp_same:
+        mov     eax, [rbp-40]
+        cmp     eax, [rbp-48]
+        jne     .bin_bad_types
+        mov     eax, [rbp-56]
+        cmp     eax, TT_EQ
+        je      .cmp_ok
+        cmp     eax, TT_NE
+        je      .cmp_ok
+        cmp     eax, TT_SEQ
+        je      .cmp_ok
+        cmp     eax, TT_SNE
+        je      .cmp_ok
+        ; "expected Bool, found Bool" would not say what is wrong
+        lea     rcx, [rel t_op_type]
+        call    tail_str
+        mov     edx, E_TYPE
+        mov     rcx, [rbp-32]
+        call    err_node
+        jmp     .bin_err
 .cmp_numeric:
         mov     ecx, [rbp-40]
         mov     edx, [rbp-48]
