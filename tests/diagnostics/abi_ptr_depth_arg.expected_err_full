@@ -1,0 +1,4 @@
+error[E0115]: pointer type mismatch
+  --> tests/diagnostics/abi_ptr_depth_arg.ast:4:18
+   |
+ 4 |     io.println(f(&x));

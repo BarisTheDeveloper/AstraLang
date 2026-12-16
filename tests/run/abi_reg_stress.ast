@@ -1,0 +1,42 @@
+#use std.io
+
+// Stack alignment and register stress: Float, Int, struct, array and pointer
+// arguments mixed in deep expressions, with aggregate results feeding calls.
+
+struct V { Float f; Int n; }
+struct T { Int a; Int b; Int c; }
+
+process v(Float f, Int n) -> V { V r; r.f = f; r.n = n; return r; }
+process arr(Int a, Int b) -> Int[3] { Int[3] r; r[0] = a; r[1] = b; r[2] = a + b; return r; }
+process t(Int a, Int b, Int c) -> T { T r; r.a = a; r.b = b; r.c = c; return r; }
+process cell(Int x) -> Ptr[Int] { Ptr[Int] p = new Int; *p = x; return p; }
+process mix(Float f, Ptr[Int] p, V s, Int[3] a) -> V {
+    return v(f + s.f, *p + s.n * 10 + a[2] * 100);
+}
+process mix2(Int[3] a, Float f, T s, Ptr[Int] p) -> Float {
+    io.println(a[0] * 100000 + a[1] * 10000 + s.a * 1000 + s.b * 100 + s.c * 10 + *p);
+    return f * 2.0;
+}
+process rot(T s) -> T { return t(s.b, s.c, s.a); }
+process num(T s) -> Int { return s.a * 100 + s.b * 10 + s.c; }
+process add(Int a, Int b) -> Int { return a + b; }
+process half(Float f) -> Float { return f / 2.0; }
+
+process main() -> Void {
+    V r = mix(0.5, cell(7), v(1.25, 2), arr(1, 2));
+    io.println(r.f);
+    io.println(r.n);
+
+    V q = mix(half(3.0), cell(add(1, add(2, 3))), mix(half(1.0), cell(1), v(2, 3), arr(4, 5)), arr(add(1, 1), 1));
+    io.println(q.f);
+    io.println(q.n);
+
+    Float g = mix2(arr(1, 2), half(half(10.0)), rot(rot(t(3, 4, 5))), cell(6));
+    io.println(g);
+
+    Int k = 1 + add(2, num(rot(t(1, 2, 3))) + add(num(t(add(1, 0), 0, 0)), 3 * add(4, num(rot(rot(t(0, 0, 1)))))));
+    io.println(k);
+
+    Float z = half(1.0) + half(2.0 + mix(1.0, cell(0), v(half(4.0), 0), arr(0, 0)).f);
+    io.println(z);
+}

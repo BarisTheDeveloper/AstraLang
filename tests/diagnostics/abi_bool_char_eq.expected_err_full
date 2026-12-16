@@ -1,0 +1,4 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/abi_bool_char_eq.ast:2:16
+   |
+ 2 |     io.println(true == 'a');

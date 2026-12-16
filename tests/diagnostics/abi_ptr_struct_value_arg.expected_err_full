@@ -1,0 +1,4 @@
+error[E0115]: pointer type mismatch
+  --> tests/diagnostics/abi_ptr_struct_value_arg.ast:5:18
+   |
+ 5 |     io.println(f(v));

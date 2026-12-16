@@ -1,0 +1,59 @@
+#use std.io
+// Pointers as parameters and results: null, field and element pointers, heap.
+struct Node { Int v; Ptr[Node] next; }
+struct P { Int x; Int[3] a; }
+
+process inc(Ptr[Int] p) { *p += 1; }
+process same(Ptr[Int] p) -> Ptr[Int] { return p; }
+process none() -> Ptr[Int] { return null; }
+process isnull(Ptr[Int] p) -> Bool { return p == null; }
+process repoint(Ptr[Int] p) { p = null; io.println(p == null); }
+process set(Ptr[Ptr[Int]] pp, Ptr[Int] p) { *pp = p; }
+process cons(Int v, Ptr[Node] n) -> Ptr[Node] { Ptr[Node] r = new Node; (*r).v = v; (*r).next = n; return r; }
+process total(Ptr[Node] n) -> Int { if (n == null) { return 0; } return (*n).v + total((*n).next); }
+process fld(Ptr[P] p) -> Ptr[Int] { return &(*p).x; }
+process elem(Ptr[Int[3]] p, Int i) -> Ptr[Int] { return &(*p)[i]; }
+process val(P s) -> Int { s.x += 1; s.a[0] += 1; return s.x * 10 + s.a[0]; }
+process load(Ptr[P] p) -> P { return *p; }
+process arr(Int[3] a) -> Int { a[0] += 1; return a[0]; }
+
+process main() -> Void {
+    Int x = 5;
+    inc(&x);
+    io.println(x);
+    Ptr[Int] p = same(&x);
+    inc(same(p));
+    io.println(x);
+    io.println(none() == null);
+    io.println(isnull(none()));
+    io.println(isnull(&x));
+    io.println(isnull(null));
+    repoint(p);
+    io.println(p == &x);
+    Ptr[Int] q;
+    set(&q, p);
+    io.println(*q);
+    Ptr[Node] list = cons(1, cons(2, cons(3, null)));
+    io.println(total(list));
+    io.println((*(*list).next).v);
+    Ptr[P] h = new P;
+    Ptr[Int] f = fld(h);
+    *f = 3;
+    inc(&(*h).a[2]);
+    inc(elem(&(*h).a, 1));
+    inc(elem(&(*h).a, 1));
+    io.println((*h).x);
+    io.println((*h).a[1] * 10 + (*h).a[2]);
+    io.println(val(*h));
+    io.println((*h).x * 10 + (*h).a[0]);
+    P copy = load(h);
+    (*h).x = 100;
+    io.println(copy.x);
+    io.println(arr((*h).a));
+    io.println((*h).a[0]);
+    P local;
+    Ptr[Int] e = &local.a[1];
+    inc(e);
+    io.println(local.a[1]);
+    delete h;
+}

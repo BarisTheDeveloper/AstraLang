@@ -1,0 +1,6 @@
+struct P { Int a; }
+process f(Ptr[P] p) -> Int { return (*p).a; }
+process main() {
+    P v;
+    io.println(f(v));
+}

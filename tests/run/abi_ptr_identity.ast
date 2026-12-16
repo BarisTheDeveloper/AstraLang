@@ -1,0 +1,117 @@
+#use std.io
+
+// Pointers are passed and returned as values: identity is preserved and the
+// pointed-to object is never copied.
+
+struct Node { Int v; Ptr[Node] next; }
+struct Box { Int[2] a; Node n; }
+
+global Ptr[Node] gn;
+
+process id(Ptr[Node] p) -> Ptr[Node] { return p; }
+process set(Ptr[Node] p, Int v) { (*p).v = v; }
+process same(Ptr[Node] a, Ptr[Node] b) -> Bool { return a == b; }
+process null_node() -> Ptr[Node] { return null; }
+process both_null(Ptr[Int] a, Ptr[Float] b, Ptr[Node] c, Ptr[Ptr[Int]] d) -> Bool {
+    return a == null && b == null && c == null && d == null;
+}
+process pick(Ptr[Int] a, Ptr[Int] b, Ptr[Int] c, Ptr[Int] d) -> Ptr[Int] {
+    *a += 1;
+    *b += 2;
+    *c += 3;
+    *d += 4;
+    return d;
+}
+process deref2(Ptr[Ptr[Int]] pp) -> Ptr[Int] { return *pp; }
+process wrap(Ptr[Int] p) -> Ptr[Ptr[Int]] {
+    Ptr[Ptr[Int]] pp = new Ptr[Int];
+    *pp = p;
+    return pp;
+}
+process retarget(Ptr[Ptr[Node]] pp, Ptr[Node] n) { *pp = n; }
+process push(Ptr[Node] head, Int v) -> Ptr[Node] {
+    Ptr[Node] n = new Node;
+    (*n).v = v;
+    (*n).next = head;
+    return n;
+}
+process build(Int n, Ptr[Node] tail) -> Ptr[Node] {
+    if (n == 0) { return tail; }
+    return build(n - 1, push(tail, n));
+}
+process last(Ptr[Node] p) -> Ptr[Node] {
+    if ((*p).next == null) { return p; }
+    return last((*p).next);
+}
+process sum(Ptr[Node] p) -> Int {
+    if (p == null) { return 0; }
+    return (*p).v + sum((*p).next);
+}
+process elem(Ptr[Box] b, Int i) -> Ptr[Int] { return &(*b).a[i]; }
+process inner(Ptr[Box] b) -> Ptr[Node] { return &(*b).n; }
+process remember(Ptr[Node] p) -> Ptr[Node] { gn = p; return gn; }
+
+process main() -> Void {
+    Ptr[Node] n = new Node;
+    Ptr[Node] m = id(id(id(n)));
+    io.println(m == n);
+    set(id(n), 41);
+    io.println((*n).v);
+    io.println((*m).v);
+    io.println(same(n, m));
+    io.println(same(n, new Node));
+    io.println(same(null, null));
+    io.println(same(null_node(), n));
+    io.println(id(null) == null);
+    io.println(both_null(null, null, null_node(), null));
+
+    Int w = 10;
+    Int x = 20;
+    Int y = 30;
+    Int z = 40;
+    Ptr[Int] r = pick(&w, &x, &y, &z);
+    io.println(w * 1000000 + x * 10000 + y * 100 + z);
+    io.println(r == &z);
+    Ptr[Int] h = new Int;
+    r = pick(h, h, h, h);
+    io.println(*h);
+    io.println(r == h);
+
+    Ptr[Ptr[Int]] pp = wrap(h);
+    io.println(deref2(pp) == h);
+    *deref2(pp) = 5;
+    io.println(*h);
+    io.println(**wrap(deref2(wrap(h))));
+
+    Ptr[Node] cur = n;
+    retarget(&cur, new Node);
+    io.println(cur == n);
+    retarget(&cur, id(n));
+    io.println(cur == n);
+
+    Ptr[Node] list = build(100, null);
+    io.println(sum(list));
+    Ptr[Node] tail = last(list);
+    io.println((*tail).v);
+    set(last(id(list)), 1000);
+    io.println((*tail).v);
+    io.println(sum(push(push(list, 1), 2)));
+
+    Ptr[Box] b = new Box;
+    Ptr[Int] e = elem(b, 1);
+    *e = 8;
+    io.println((*b).a[1]);
+    io.println(elem(b, 1) == e);
+    io.println(elem(b, 0) == e);
+    set(inner(b), 77);
+    io.println((*b).n.v);
+    io.println(inner(b) == &(*b).n);
+
+    io.println(remember(n) == n);
+    set(gn, 12);
+    io.println((*n).v);
+
+    delete deref2(pp);
+    delete pp;
+    delete n;
+}

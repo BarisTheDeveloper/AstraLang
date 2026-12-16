@@ -1,0 +1,5 @@
+process f(Ptr[Ptr[Int]] p) -> Int { return **p; }
+process main() {
+    Int x = 1;
+    io.println(f(&x));
+}
