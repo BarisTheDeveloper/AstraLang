@@ -15,15 +15,18 @@ Hello, Astra!
 
 ## Status
 
-Stage 2 of the roadmap: a small language that actually works end to end.
+Stage 3.2 — structs work end to end; arrays, heap and pointers are next.
 
 Working today:
 
 * `Int`, `Float`, `Bool`, `Char`, `String`, `Void`
-* typed variable declarations, `const`, `global`
+* typed variable declarations, `const`, `global` (scalars and structs)
 * `process` functions with up to 4 parameters, return values, recursion
 * `if`/`else`, `while`, `for`, `break`, `continue`
 * full operator set with correct precedence, short-circuit `&&`/`||`
+* **structs**: declarations, field read/write, nested structs (depth 2–3),
+  value semantics (copy on init and on assignment, independent copies),
+  global structs, duplicate-field / unknown-type / recursive-layout validation
 * `io.print` / `io.println` for every supported type, plus `io.eprint` /
   `io.eprintln` writing to stderr
 * `break`/`continue` are rejected outside a loop (`E0110`)
@@ -31,13 +34,18 @@ Working today:
   101 instead of faulting
 * diagnostics `E0001`–`E0300` with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 22 automated tests (`bash tests/run_tests.sh`): run, runtime, warning and
+* 37 automated tests (`bash tests/run_tests.sh`): run, runtime, warning and
   diagnostics suites
 
-Not implemented, and rejected with `E0300` rather than silently ignored:
-classes, structs, enums, generics, `AnyType`, namespaces, modules, macros,
-`switch`, `async`, threads, exceptions, pointers, IR, and any optimisation.
-See `docs/ROADMAP.md`.
+Not implemented: **arrays**, **heap allocation**, **pointers**, classes,
+methods, enums, generics, `AnyType`, namespaces, modules, macros, `switch`,
+async, threads, exceptions, IR and optimisation. Struct **parameters and
+return values are unsupported and currently silent** — they must become a
+diagnostic before anything relies on them.
+
+Known defects are listed in `docs/STAGE3_PROGRESS.md` and at the bottom of
+`docs/REVIEW_STRUCT_SAFETY.md`; the three P0s are array-of-struct field
+sizing, non-lvalue struct copy, and struct parameter/return handling.
 
 ## Layout
 
@@ -72,8 +80,8 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Float printing is 6 fractional digits, not shortest round-trip.
 * Runtime failures (integer division by zero, panic) print to stderr and exit
   with code 101. There is no unwinding.
-* The compiler is not self-hosting. Self-hosting is stage 10 and needs arrays,
-  structs and heap allocation first.
+* The compiler is not self-hosting. Self-hosting is stage 10 and needs arrays
+  and heap allocation first.
 
 ## Documentation
 
