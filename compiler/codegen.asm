@@ -1356,7 +1356,10 @@ cg_expr:
         mov     ecx, [rax+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_STRUCT
+        je      .agg0
+        cmp     eax, TY_ARRAY
         jne     .as_scalar
+.agg0:
         mov     rcx, [r12+NA_A]
         mov     rdx, [r12+NA_B]
         call    emit_agg_copy
@@ -1454,7 +1457,10 @@ cg_expr:
         mov     ecx, [r12+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_STRUCT
+        je      .agg1
+        cmp     eax, TY_ARRAY
         jne     .argloop_start
+.agg1:
         mov     ecx, [r12+NA_TTYPE]
         call    ty_size
         cmp     eax, 8
@@ -1480,7 +1486,10 @@ cg_expr:
         mov     ecx, [rbx+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_STRUCT
+        je      .agg2
+        cmp     eax, TY_ARRAY
         jne     .arg_store
+.agg2:
         mov     ecx, [rbx+NA_TTYPE]
         call    ty_size
         mov     [rbp-96], eax
@@ -2232,7 +2241,10 @@ cg_stmt:
         mov     ecx, [r12+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_STRUCT
+        je      .agg3
+        cmp     eax, TY_ARRAY
         jne     .vd_expr
+.agg3:
         mov     rcx, r12
         mov     rdx, [r12+NA_C]
         call    emit_agg_copy
@@ -2274,7 +2286,10 @@ cg_stmt:
         mov     ecx, [rax+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_STRUCT
+        je      .agg4
+        cmp     eax, TY_ARRAY
         jne     .ret_scalar
+.agg4:
         mov     rax, [r12+NA_A]
         mov     ecx, [rax+NA_TTYPE]
         call    ty_size
@@ -2501,7 +2516,10 @@ emit_fn:
         mov     ecx, [rax+NA_D]
         call    ty_kind
         cmp     eax, TY_STRUCT
+        je      .agg5
+        cmp     eax, TY_ARRAY
         jne     .no_dest
+.agg5:
         lea     rcx, [rel t_save_r10]
         call    E
 .no_dest:
@@ -2585,7 +2603,10 @@ emit_fn:
         mov     ecx, [rax+NA_D]
         call    ty_kind
         cmp     eax, TY_STRUCT
+        je      .agg6
+        cmp     eax, TY_ARRAY
         jne     .scalar_zero
+.agg6:
         mov     rax, [rbp-32]
         mov     ecx, [rax+NA_D]
         call    ty_size

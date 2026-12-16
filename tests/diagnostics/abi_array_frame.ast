@@ -1,0 +1,3 @@
+global Int[600] g;
+process f(Int[600] a) -> Int { return a[0]; }
+process main() { io.println(f(g)); }

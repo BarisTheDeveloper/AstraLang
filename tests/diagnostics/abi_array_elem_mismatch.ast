@@ -1,0 +1,2 @@
+process f(Float[2] a) -> Float { return a[0]; }
+process main() { Int[2] b; io.println(f(b)); }

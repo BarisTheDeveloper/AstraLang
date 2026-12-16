@@ -146,15 +146,13 @@ t_rec_struct:   db "this struct would contain itself", 0
 t_unknown_type: db "unknown type name", 0
 t_no_field:     db "this struct has no such field", 0
 t_not_struct:   db "field access needs a struct value", 0
-t_agg_param:    db "array parameters are not supported yet", 0
-t_agg_ret:      db "array return types are not supported yet", 0
-t_main_ret:     db "'main' cannot return a struct", 0
-t_agg_temp:     db "a struct value must be read from a variable or field", 0
+t_main_ret:     db "'main' cannot return a struct or array", 0
+t_agg_temp:     db "a struct or array value must be read from a variable or field", 0
 t_op_type:      db "this operator is not defined for this type", 0
 t_glob_lit:     db "a global initialiser must be a literal", 0
 t_glob_struct:  db "global struct initialisers are not supported yet", 0
-t_arr_init:     db "array initialisers are not supported yet", 0
-t_arr_assign:   db "a whole array cannot be assigned", 0
+t_arr_init:     db "an array can only be initialised from a function call", 0
+t_arr_assign:   db "a whole array can only be assigned from a function call", 0
 t_not_array:    db "indexing needs an array", 0
 t_index_type:   db "the index must be an Int", 0
 t_index_range:  db "index out of bounds", 0
@@ -779,9 +777,9 @@ sema_run:
         mov     [sm_main], r12
         ; the entry stub passes no result destination
         mov     ecx, [r12+NA_D]
-        call    ty_kind
-        cmp     eax, TY_STRUCT
-        jne     .main_ret_ok
+        call    sm_is_agg
+        test    eax, eax
+        jz      .main_ret_ok
         lea     rcx, [rel t_main_ret]
         call    tail_str
         mov     rcx, r12
@@ -1676,7 +1674,7 @@ sm_check_frame:
 ; ---------------------------------------------------------------------------
 ; sm_call_block(rcx = checked N_CALL of a user function)
 ;   Reserves the locals that hold this call site's struct result, then its
-;   copies of struct arguments in argument order; the base goes in NA_SLOT.
+;   copies of struct and array arguments in argument order; the base goes in NA_SLOT.
 ;   Codegen walks the block with the same per-argument rounding.
 ; ---------------------------------------------------------------------------
 sm_call_block:
@@ -1687,9 +1685,9 @@ sm_call_block:
         mov     [rbp-16], rcx
         mov     dword [rbp-20], 0          ; bytes needed
         mov     ecx, [rcx+NA_TTYPE]
-        call    ty_kind
-        cmp     eax, TY_STRUCT
-        jne     .no_result
+        call    sm_is_agg
+        test    eax, eax
+        jz      .no_result
         mov     rcx, [rbp-16]
         mov     ecx, [rcx+NA_TTYPE]
         call    ty_size
@@ -1707,9 +1705,9 @@ sm_call_block:
         test    rbx, rbx
         jz      .sized
         mov     ecx, [rbx+NA_TTYPE]
-        call    ty_kind
-        cmp     eax, TY_STRUCT
-        jne     .next
+        call    sm_is_agg
+        test    eax, eax
+        jz      .next
         mov     ecx, [rbx+NA_TTYPE]
         call    ty_size
         cmp     eax, 8                     ; signed, as in sm_slot_bytes
@@ -1990,21 +1988,12 @@ check_fn:
         mov     rcx, r12
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_pointee
-        ; a struct parameter is the address of the caller's copy
+        ; a struct or array parameter is the address of the caller's copy
         mov     ecx, [r12+NA_TTYPE]
-        call    ty_kind
-        cmp     eax, TY_STRUCT
-        jne     .not_struct_param
+        call    sm_is_agg
+        test    eax, eax
+        jz      .by_value_ok
         or      dword [r12+NA_FLAGS], FL_BYREF
-        jmp     .by_value_ok
-.not_struct_param:
-        cmp     eax, TY_ARRAY
-        jne     .by_value_ok
-        lea     rcx, [rel t_agg_param]
-        call    tail_str
-        mov     rcx, r12
-        mov     edx, E_AGGVAL
-        call    err_node
 .by_value_ok:
         mov     rdi, [rbp-40]
         mov     eax, [r12+NA_TTYPE]
@@ -2045,16 +2034,6 @@ check_fn:
         mov     rcx, [rbp-32]
         mov     edx, [rcx+NA_D]
         call    sm_check_pointee
-        mov     rax, [rbp-32]
-        mov     ecx, [rax+NA_D]
-        call    ty_kind
-        cmp     eax, TY_ARRAY
-        jne     .ret_type_ok
-        lea     rcx, [rel t_agg_ret]
-        call    tail_str
-        mov     rcx, [rbp-32]
-        mov     edx, E_AGGVAL
-        call    err_node
 .ret_type_ok:
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_C]
@@ -2196,9 +2175,9 @@ check_stmt:
         test    eax, eax
         jz      .ret_mismatch
         mov     ecx, [rbp-40]
-        call    ty_kind
-        cmp     eax, TY_STRUCT
-        jne     .ret_scalar
+        call    sm_is_agg
+        test    eax, eax
+        jz      .ret_scalar
         mov     rcx, r12
         call    sm_require_place
         jmp     .done
@@ -2440,6 +2419,9 @@ check_vardecl:
         call    ty_kind
         cmp     eax, TY_ARRAY
         jne     .has_init
+        mov     rcx, [r12+NA_C]           ; only a call result initialises an array
+        cmp     dword [rcx+NA_KIND], N_CALL
+        je      .has_init
         lea     rcx, [rel t_arr_init]
         call    tail_str
         mov     rcx, r12
@@ -3099,6 +3081,13 @@ check_expr:
         call    ty_kind
         cmp     eax, TY_ARRAY
         jne     .as_not_array
+        ; only `target = call()` assigns a whole array
+        cmp     dword [r12+NA_OP], TT_ASSIGN
+        jne     .as_arr_bad
+        mov     rax, [r12+NA_B]
+        cmp     dword [rax+NA_KIND], N_CALL
+        je      .as_not_array
+.as_arr_bad:
         lea     rcx, [rel t_arr_assign]
         call    tail_str
         mov     rcx, r12
@@ -3234,11 +3223,11 @@ check_expr:
         call    types_assignable
         test    eax, eax
         jz      .argc_bad
-        ; a struct argument is copied from its address
+        ; a struct or array argument is copied from its address
         mov     ecx, [rbp-40]
-        call    ty_kind
-        cmp     eax, TY_STRUCT
-        jne     .argc_scalar
+        call    sm_is_agg
+        test    eax, eax
+        jz      .argc_scalar
         mov     rcx, rbx
         call    sm_require_place
         jmp     .argc_next

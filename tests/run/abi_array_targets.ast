@@ -1,0 +1,71 @@
+// A call result can initialise or be assigned to a variable, global, struct
+// field, element or *p of array type; its elements can be read directly.
+struct P { Int x; Int y; }
+struct Box { Int before; Int[3] v; Int after; }
+global Int[3] g;
+global Int calls = 0;
+
+process make(Int a) -> Int[3] { Int[3] r; r[0] = a; r[1] = a + 1; r[2] = a + 2; return r; }
+process rev(Int[3] a) -> Int[3] { Int[3] r; r[0] = a[2]; r[1] = a[1]; r[2] = a[0]; return r; }
+process revg() -> Int[3] { Int[3] r; r[0] = g[2]; r[1] = g[1]; r[2] = g[0]; return r; }
+process digits(Int[3] a) -> Int { return a[0] * 100 + a[1] * 10 + a[2]; }
+process digits3(Int[3] a, Int[3] b, Int[3] c) -> Int {
+    return digits(a) * 1000000 + digits(b) * 1000 + digits(c);
+}
+process next() -> Int { calls += 1; return calls; }
+process points(Int n) -> P[4] {
+    P[4] r;
+    for (Int i = 0; i < 4; i += 1) { r[i].x = n + i; r[i].y = 10 * i; }
+    return r;
+}
+process shift(P[4] ps) -> P[4] {
+    for (Int i = 0; i < 4; i += 1) { ps[i].x += 100; }
+    return ps;
+}
+process rows() -> Int[2][3] { Int[2][3] r; r[0] = make(1); r[1] = make(4); return r; }
+
+process main() -> Void {
+    Int[3] a = make(1);
+    a = rev(a);
+    io.println(digits(a));
+    g = make(5);
+    g = rev(g);
+    io.println(digits(g));
+    g = revg();
+    io.println(digits(g));
+
+    Box b;
+    b.before = 7;
+    b.after = 8;
+    b.v = make(2);
+    io.println(digits(b.v));
+    b.v = rev(b.v);
+    io.println(digits(b.v));
+    io.println(b.before * 10 + b.after);
+
+    Int[2][3] m;
+    m[1] = make(3);
+    m[next() - 1] = rev(m[1]);
+    io.println(digits(m[0]));
+    io.println(digits(m[1]));
+    io.println(calls);
+
+    Int[2][3] heap;
+    Ptr[Int[3]] p = &heap[1];
+    *p = make(6);
+    *p = rev(*p);
+    io.println(digits(*p));
+    io.println(digits(heap[1]));
+    io.println(digits(heap[0]));
+
+    io.println(make(7)[0] + make(7)[2]);
+    io.println(rows()[1][2]);
+    io.println(points(1)[3].x + points(1)[3].y);
+    Int k = 2;
+    io.println(rev(make(1))[k]);
+    io.println(digits(rows()[0]));
+    io.println(digits3(make(1), rev(make(1)), rows()[1]));
+    io.println(digits(rev(rev(rev(make(1))))));
+    P[4] q = shift(shift(points(0)));
+    io.println(q[0].x + q[3].x * 1000 + q[3].y * 1000000);
+}

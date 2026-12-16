@@ -1,0 +1,1 @@
+process main() { Int[2] a; Int[2] b; io.println(a == b); }

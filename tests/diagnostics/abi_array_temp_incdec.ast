@@ -1,0 +1,2 @@
+process f() -> Int[2][2] { Int[2][2] r; return r; }
+process main() { f()[0][1]++; }

@@ -1,0 +1,47 @@
+#use std.io
+struct P { Int x; Int y; }
+global Int[3] g;
+
+process make(Int a) -> Int[3] { Int[3] r; r[0] = a; r[1] = a + 1; r[2] = a + 2; return r; }
+process floats() -> Float[2] { Float[2] r; r[0] = 1.5; r[1] = 2; return r; }
+process grid() -> Int[2][2] { Int[2][2] r; r[1][0] = 3; r[0][1] = 2; return r; }
+process pts() -> P[2] { P[2] r; r[1].y = 6; return r; }
+process rev(Int[3] a) -> Int[3] { Int[3] r; r[0] = a[2]; r[1] = a[1]; r[2] = a[0]; return r; }
+process same(Int[3] a) -> Int[3] { return a; }
+process glob() -> Int[3] { return g; }
+process digits(Int[3] a) -> Int { return a[0] * 100 + a[1] * 10 + a[2]; }
+process pick(Bool b) -> Int[3] { if (b) { return make(1); } else { return make(5); } }
+process rec(Int n) -> Int[3] {
+    if (n == 0) { return make(0); }
+    Int[3] r = rec(n - 1);
+    r[0] += 1; r[2] += 2;
+    return r;
+}
+
+process main() -> Void {
+    Int[3] a = make(1);
+    io.println(digits(a));
+    io.println(digits(make(4)));
+    io.println(digits(rev(a)));
+    io.println(digits(rev(rev(a))));
+    Int[3] b = same(a);
+    b[0] = 9;
+    io.println(digits(a));
+    io.println(digits(b));
+    g[0] = 7; g[2] = 7;
+    Int[3] c = glob();
+    c[1] = 5;
+    io.println(digits(g));
+    io.println(digits(c));
+    io.println(digits(pick(true)));
+    io.println(digits(pick(false)));
+    io.println(digits(rec(4)));
+    Float[2] f = floats();
+    io.println(f[0]);
+    io.println(f[1]);
+    Int[2][2] m = grid();
+    io.println(m[0][0] * 1000 + m[0][1] * 100 + m[1][0] * 10 + m[1][1]);
+    P[2] p = pts();
+    io.println(p[0].x + p[1].y);
+    make(3);
+}

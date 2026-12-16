@@ -1,0 +1,22 @@
+// Arrays of pointers by value: the pointers are copied, the targets shared.
+global Int gx = 3;
+global Int gy = 4;
+process both() -> Ptr[Int][2] { Ptr[Int][2] r; r[0] = &gx; r[1] = &gy; return r; }
+process bump(Ptr[Int][2] a) { *a[0] += 10; a[1] = null; }
+process pass(Ptr[Int][2] a) -> Ptr[Int][2] { return a; }
+
+process main() -> Void {
+    Ptr[Int][2] a = both();
+    bump(a);
+    io.println(gx);
+    io.println(*a[1]);
+    Int local = 9;
+    a[0] = &local;
+    bump(a);
+    io.println(local);
+    io.println(*both()[1]);
+    Ptr[Int][2] b;
+    b = pass(both());
+    *b[1] = 40;
+    io.println(gy);
+}

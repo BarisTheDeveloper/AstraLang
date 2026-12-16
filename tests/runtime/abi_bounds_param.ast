@@ -1,0 +1,8 @@
+#use std.io
+process get(Int[4] xs, Int i) -> Int { return xs[i]; }
+process main() {
+    Int[4] xs;
+    io.println("before");
+    io.println(get(xs, 4));
+    io.println("after");
+}

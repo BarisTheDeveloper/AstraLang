@@ -1,0 +1,76 @@
+#use std.io
+struct P { Int x; Int y; }
+struct S { Int[3] v; P[2] ps; }
+global Int[4] g;
+global Int[2][3] gg;
+
+process sum(Int[4] xs) -> Int {
+    Int s = xs[0] * 1000 + xs[1] * 100 + xs[2] * 10 + xs[3];
+    xs[0] = 9; xs[3] = 9;
+    return s;
+}
+process fsum(Float[3] xs) -> Float { xs[0] += 1.0; return xs[0] + xs[1] + xs[2]; }
+process grid(Int[2][3] m) -> Int {
+    Int s = 0;
+    for (Int i = 0; i < 2; i += 1) {
+        for (Int j = 0; j < 3; j += 1) { s = s * 10 + m[i][j]; m[i][j] = 0; }
+    }
+    return s;
+}
+process row(Int[3] r) -> Int { r[0] += 1; return r[0] + r[1] + r[2]; }
+process pts(P[2] a) -> Int { a[0].x += 1; return a[0].x + a[0].y * 10 + a[1].x * 100 + a[1].y * 1000; }
+process inside(S s) -> Int { s.v[1] += 5; s.ps[1].y += 5; return s.v[1] * 100 + s.ps[1].y; }
+process chars(Char[2] c, Bool[2] b, String[2] s) {
+    io.println(c[0]); io.println(c[1]); io.println(b[0]); io.println(b[1]); io.println(s[0]); io.println(s[1]);
+}
+process two(Int[4] a, Int[4] b) -> Int { a[0] = 8; return a[0] * 10 + b[0]; }
+process side(Int[4] a) { g[1] = 77; io.println(a[1]); a[2] = 66; io.println(g[2]); }
+
+process main() -> Void {
+    Int[4] xs;
+    for (Int i = 0; i < 4; i += 1) { xs[i] = i + 1; }
+    io.println(sum(xs));
+    io.println(sum(xs));
+    io.println(two(xs, xs));
+    io.println(xs[0]);
+    g[0] = 5; g[1] = 6; g[2] = 7; g[3] = 8;
+    io.println(sum(g));
+    side(g);
+    io.println(g[1] * 100 + g[2]);
+
+    Float[3] fs;
+    fs[0] = 0.5; fs[1] = 1.0; fs[2] = 2.0;
+    io.println(fsum(fs));
+    io.println(fs[0]);
+
+    Int[2][3] m;
+    for (Int i = 0; i < 2; i += 1) {
+        for (Int j = 0; j < 3; j += 1) { m[i][j] = i * 3 + j + 1; }
+    }
+    io.println(grid(m));
+    io.println(grid(m));
+    io.println(row(m[1]));
+    io.println(m[1][0]);
+    gg[1][2] = 4;
+    io.println(grid(gg));
+    io.println(gg[1][2]);
+
+    P[2] ps;
+    ps[0].x = 1; ps[0].y = 2; ps[1].x = 3; ps[1].y = 4;
+    io.println(pts(ps));
+    io.println(ps[0].x);
+
+    S s;
+    s.v[1] = 2;
+    s.ps[1].y = 3;
+    io.println(inside(s));
+    io.println(s.v[1] + s.ps[1].y);
+    io.println(row(s.v));
+    io.println(pts(s.ps));
+    io.println(s.v[0] + s.ps[0].x);
+
+    Char[2] c; c[0] = 'o'; c[1] = 'k';
+    Bool[2] b; b[1] = true;
+    String[2] st; st[0] = "ab"; st[1] = "cd";
+    chars(c, b, st);
+}
