@@ -38,6 +38,7 @@ global diag_show
 global diag_lookup
 global diag_set_tail
 global diag_write
+global dg_ice_node
 
 section .data
 align 8
@@ -64,6 +65,7 @@ msg_prev1:      db " previous error", 0
 msg_prev_many:  db "s", 0
 msg_ok:         db "compiled successfully", 10, 0
 msg_ice:        db "astra: internal compiler error: unknown diagnostic code ", 0
+msg_ice_node:   db "astra: internal compiler error: unhandled node kind ", 0
 msg_warn_sum:   db "warning: ", 0
 msg_warn_many:  db " warnings emitted", 10, 0
 msg_warn_one:   db " warning emitted", 10, 0
@@ -126,9 +128,11 @@ codetab:
         dq cs_aggval,   ct_aggval
         dd E_FRAME,     1
         dq cs_frame,    ct_frame
+        dd E_LIMIT,     1
+        dq cs_limit,    ct_limit
         dd E_UNUSED,    2
         dq cs_unused,   ct_unused
-%define CODE_COUNT 28
+%define CODE_COUNT 29
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -157,6 +161,7 @@ cs_recursive: db "E0118", 0
 cs_frame:     db "E0201", 0
 cs_aggop:     db "E0119", 0
 cs_aggval:    db "E0202", 0
+cs_limit:     db "E0203", 0
 cs_unused:    db "W0001", 0
 
 ct_char:      db "unexpected character", 0
@@ -186,6 +191,7 @@ ct_recursive: db "recursive struct type", 0
 ct_frame:     db "too many local bytes in one function", 0
 ct_aggop:     db "operation not defined for this type", 0
 ct_aggval:    db "unsupported: struct used by value", 0
+ct_limit:     db "compiler limit exceeded", 0
 ct_unused:    db "unused variable", 0
 
 section .text
@@ -413,6 +419,28 @@ dg_ice:
         mov     [rbp-8], ecx
         call    sb_reset
         lea     rcx, [rel msg_ice]
+        call    sb_cstr
+        mov     ecx, [rbp-8]
+        call    sb_i64
+        mov     ecx, 10
+        call    sb_putc
+        mov     rcx, [sb_ptr]
+        mov     rdx, [sb_len]
+        call    diag_write
+        mov     ecx, 3
+        call    ExitProcess
+
+; ---------------------------------------------------------------------------
+; dg_ice_node(ecx = node kind, 0 for a missing node) -- a pass met a node it
+;   has no case for. Carrying on would compile it to nothing, so stop: exit 3.
+; ---------------------------------------------------------------------------
+dg_ice_node:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        call    sb_reset
+        lea     rcx, [rel msg_ice_node]
         call    sb_cstr
         mov     ecx, [rbp-8]
         call    sb_i64

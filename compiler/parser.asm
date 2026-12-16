@@ -41,6 +41,9 @@ t_expected_rparen: db "expected ')'", 0
 t_expected_lbrace: db "expected '{'", 0
 t_expected_lbracket: db "expected '['", 0
 t_expected_rbracket: db "expected ']'", 0
+t_many_names: db "more than 64 distinct type names", 0
+t_table_full: db "too many distinct types (the type table holds 256)", 0
+t_type_big: db "a type cannot be larger than 16 MiB", 0
 t_array_len: db "array length must be an integer literal from 1 to 65536", 0
 t_empty_struct: db "a struct needs at least one field", 0
 t_expected_rbrace: db "expected '}'", 0
@@ -505,7 +508,16 @@ parse_type_at:
         mov     rdx, [rcx+TK_PTR]            ; name text
         mov     rcx, rdx
         mov     edx, r8d
-        call    ps_name_id                   ; eax = name id
+        call    ps_name_id                   ; eax = name id, -1 when full
+        cmp     eax, -1
+        jne     .name_ok
+        mov     ecx, E_LIMIT
+        lea     rdx, [rel t_many_names]
+        call    ps_err
+        mov     dword [rbp-16], TY_ERROR
+        call    ps_adv
+        jmp     .suffix
+.name_ok:
         mov     ecx, eax
         call    ty_named
         mov     [rbp-16], eax
@@ -567,6 +579,25 @@ parse_type_at:
         ret
 
 .ok:
+        ; limits that type.asm can only flag are reported here, at the type
+        cmp     dword [ty_overflow], 1
+        jne     .ok_table
+        mov     dword [ty_overflow], 2
+        lea     rcx, [rel t_table_full]
+        jmp     .limit
+.ok_table:
+        mov     ecx, [rbp-16]
+        call    ty_size
+        cmp     eax, TY_MAX_BYTES
+        jle     .ok_done
+        lea     rcx, [rel t_type_big]
+.limit:
+        call    tail_cstr
+        mov     rcx, [rbp-8]
+        mov     edx, E_LIMIT
+        call    diag_error_tok
+        inc     qword [ps_errs]
+.ok_done:
         mov     eax, [rbp-16]
         leave
         ret
@@ -596,9 +627,8 @@ ps_name_id:
         jae     .add
         mov     rax, rbx
         shl     rax, 4
-        mov     rsi, [r12+rax]
-        test    rsi, rsi
-        jz      .next
+        cmp     qword [r12+rax], 0
+        je      .next
         ; intern by TEXT, not by token pointer: the lexer does not intern
         ; identifiers, so every use of `P` has its own TK_PTR and pointer
         ; identity would mint a fresh type id per use site.
@@ -631,7 +661,7 @@ ps_name_id:
         inc     dword [ps_nnames]
         jmp     .out
 .full:
-        xor     eax, eax
+        mov     eax, -1                    ; never alias another name's id
 .out:
         mov     rbx, [rbp-24]
         mov     r12, [rbp-32]

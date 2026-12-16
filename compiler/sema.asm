@@ -65,6 +65,7 @@ sm_globals: dq 0
 sm_nglobal: dq 0
 sm_loopdepth: dd 0
 sm_maxlocal: dq 0
+sm_fields_full: dd 0
 sm_paramcount: dd 0
 sm_structs:  dq 0
 sm_nstruct:  dq 0
@@ -106,6 +107,13 @@ t_ret: db "returned value does not match the declared return type", 0
 t_cond:         db "conditions must be Bool", 0
 t_nomain:       db "every program needs 'process main()'", 0
 t_break_out:    db "move it inside a while or for loop", 0
+t_many_structs: db "more than 64 structs", 0
+t_many_fields:  db "more than 256 struct fields in total", 0
+t_type_big:     db "a type cannot be larger than 16 MiB", 0
+t_table_full:   db "too many distinct types (the type table holds 256)", 0
+t_body_decl:    db "a declaration needs a { } block here", 0
+t_not_callable: db "only a function name or io.print can be called", 0
+t_not_lvalue:   db "this expression cannot be assigned", 0
 t_frame:        db "this function needs more than 3904 bytes of locals", 0
 t_dup_struct:   db "a struct with this name already exists", 0
 t_dup_field:    db "a field with this name already exists", 0
@@ -541,6 +549,7 @@ sema_run:
         mov     [sm_n2s], rax
         mov     qword [sm_nstruct], 0
         mov     qword [sm_nfield], 0
+        mov     dword [sm_fields_full], 0
         mov     rcx, [rbp-32]
         mov     rcx, [rcx+NA_A]
         call    sm_collect_structs
@@ -693,6 +702,19 @@ sema_run:
         mov     r12, [r12+NA_NEXT]
         jmp     .pass2
 .pass2_done:
+        ; a type created during checking must not be lost silently either
+        cmp     dword [ty_overflow], 1
+        jne     .types_ok
+        mov     dword [ty_overflow], 2
+        lea     rcx, [rel t_table_full]
+        call    tail_str
+        mov     ecx, E_LIMIT
+        mov     edx, 1
+        mov     r8d, 1
+        mov     r9d, 1
+        call    diag_error
+        inc     qword [sm_errs]
+.types_ok:
         mov     rax, [sm_errs]
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
@@ -791,7 +813,7 @@ sm_collect_structs:
         jne     .dup
         mov     rax, [sm_nstruct]
         cmp     rax, MAX_STRUCT
-        jae     .done
+        jae     .too_many_structs
         mov     ecx, eax
         call    sm_struct_at
         mov     r13, rax
@@ -826,7 +848,7 @@ sm_collect_structs:
 .fld_store:
         mov     eax, [sm_nfield]
         cmp     eax, MAX_FIELDS
-        jae     .fld_done
+        jae     .too_many_fields
         mov     ecx, eax
         call    sm_field_at
         mov     [rbp-48], rax
@@ -845,6 +867,23 @@ sm_collect_structs:
 .fld_done:
         inc     qword [sm_nstruct]
         jmp     .next
+.too_many_fields:
+        cmp     dword [sm_fields_full], 0
+        jne     .fld_done
+        mov     dword [sm_fields_full], 1
+        lea     rcx, [rel t_many_fields]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_LIMIT
+        call    err_node
+        jmp     .fld_done
+.too_many_structs:
+        lea     rcx, [rel t_many_structs]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_LIMIT
+        call    err_node
+        jmp     .done
 .dup:
         lea     rcx, [rel t_dup_struct]
         call    tail_str
@@ -905,9 +944,9 @@ sm_pending_size:
         mov     ecx, [rbp-8]
         call    ty_len
         imul    rax, [rbp-16]
-        cmp     rax, 0x1000000
+        cmp     rax, TY_MAX_BYTES
         jbe     .done
-        mov     eax, 0x1000000
+        mov     eax, TY_MAX_BYTES+8
 .done:
         leave
         ret
@@ -999,6 +1038,10 @@ sm_resolve_structs:
         jnz     .store_size
         mov     r13, 8
 .store_size:
+        cmp     r13, TY_MAX_BYTES
+        jbe     .size_fits
+        mov     r13, TY_MAX_BYTES+8        ; reported by sm_check_structs
+.size_fits:
         mov     [r12+16], r13
         mov     dword [rbp-36], 1
 .st_next:
@@ -1206,10 +1249,31 @@ sm_check_structs:
         mov     rcx, rbx                  ; caret on the field name
         mov     edx, E_TYPE_NAME
         call    err_node
+        jmp     .uf_step
 .uf_next:
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_too_big
+        test    eax, eax
+        jz      .uf_step
+        lea     rcx, [rel t_type_big]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_LIMIT
+        call    err_node
+.uf_step:
         mov     rbx, [rbx+NA_NEXT]
         jmp     .uf
 .uf_done:
+        mov     ecx, [rbp-48]
+        call    sm_struct_at
+        cmp     qword [rax+16], TY_MAX_BYTES  ; signed: -1 means unsized
+        jle     .size_checked
+        lea     rcx, [rel t_type_big]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_LIMIT
+        call    err_struct_name
+.size_checked:
         ; --- recursion: walk the inline type graph for a path back to this
         ; struct. Not gated on size == -1: an array of the enclosing type can
         ; be sized from a stale element size, but it still contains itself.
@@ -1494,6 +1558,17 @@ sm_check_global:
         mov     [rbp-8], rbx
         mov     [rbp-16], r12
         mov     r12, rcx
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_too_big
+        test    eax, eax
+        jz      .size_fits
+        lea     rcx, [rel t_type_big]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_LIMIT
+        call    err_node
+        jmp     .done
+.size_fits:
         mov     ecx, [r12+NA_TTYPE]
         xor     r8d, r8d
         call    ty_has_unknown
@@ -1791,7 +1866,8 @@ check_stmt:
         je      .st_break
         cmp     eax, N_CONTINUE
         je      .st_cont
-        jmp     .done
+        mov     ecx, eax
+        call    dg_ice_node
 .block:
         mov     rcx, [rbp-24]
         call    check_block
@@ -1865,13 +1941,13 @@ check_stmt:
         mov     rcx, [rcx+NA_B]
         test    rcx, rcx
         jz      .if_else
-        call    check_stmt
+        call    sm_check_body
 .if_else:
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_C]
         test    rcx, rcx
         jz      .done
-        call    check_stmt
+        call    sm_check_body
         jmp     .done
 .while:
         mov     rcx, [rbp-24]
@@ -1880,7 +1956,7 @@ check_stmt:
         inc     dword [sm_loopdepth]
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_B]
-        call    check_stmt
+        call    sm_check_body
         dec     dword [sm_loopdepth]
         jmp     .done
 .for:
@@ -1913,7 +1989,7 @@ check_stmt:
         test    rcx, rcx
         jz      .for_end
         inc     dword [sm_loopdepth]
-        call    check_stmt
+        call    sm_check_body
         dec     dword [sm_loopdepth]
 .for_end:
         mov     [sm_nlocal], r12
@@ -1941,6 +2017,32 @@ check_stmt:
 .done:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_check_body(rcx = body of if / else / while / for)
+;   A bare declaration there has no scope of its own: when the body does not
+;   run, the variable stays visible but uninitialised.
+; ---------------------------------------------------------------------------
+sm_check_body:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        test    rcx, rcx
+        jz      .done
+        cmp     dword [rcx+NA_KIND], N_VARDECL
+        jne     .check
+        lea     rcx, [rel t_body_decl]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_SYNTAX
+        call    err_node
+.check:
+        mov     rcx, [rbp-8]
+        call    check_stmt
+.done:
         leave
         ret
 
@@ -1993,6 +2095,17 @@ check_vardecl:
         mov     rdi, [rbp-40]
         jmp     .done
 .notdup:
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_too_big
+        test    eax, eax
+        jz      .size_fits
+        lea     rcx, [rel t_type_big]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_LIMIT
+        call    err_node
+        mov     dword [r12+NA_TTYPE], TY_ERROR  ; no follow-on frame error
+.size_fits:
         mov     eax, [r12+NA_TTYPE]
         cmp     eax, TY_ANY
         jne     .no_any
@@ -2187,7 +2300,7 @@ check_expr:
         mov     [rbp-24], r13
         mov     [rbp-32], rcx
         test    rcx, rcx
-        jz      .err
+        jz      .no_node
         mov     eax, [rcx+NA_KIND]
         cmp     eax, N_INTLIT
         je      .lit_int
@@ -2215,9 +2328,11 @@ check_expr:
         je      .incdec
         cmp     eax, N_CALL
         je      .call
-        cmp     eax, N_EMPTY
-        je      .err
-        jmp     .err
+        mov     ecx, eax
+        call    dg_ice_node
+.no_node:
+        xor     ecx, ecx
+        call    dg_ice_node
 .lit_int:
         mov     eax, TY_INT
         jmp     .store_self
@@ -2346,7 +2461,8 @@ check_expr:
         je      .compare
         cmp     eax, TT_LE
         je      .compare
-        jmp     .bin_err
+        mov     ecx, N_BINOP               ; an operator with no typing rule
+        call    dg_ice_node
 .arith:
         cmp     dword [rbp-56], TT_PERCENT
         jne     .arith_ok
@@ -2546,6 +2662,8 @@ check_expr:
         mov     rcx, [r12+NA_A]
         call    sm_check_writable
         mov     eax, [rbp-40]
+        cmp     eax, TY_ERROR              ; already reported
+        je      .bin_err
         cmp     eax, TY_INT
         je      .inc_ok
         cmp     eax, TY_FLOAT
@@ -2645,6 +2763,11 @@ check_expr:
         mov     eax, TY_ERROR
         jmp     .fin
 .call_bad:
+        lea     rcx, [rel t_not_callable]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNDEF_FN
+        call    err_node
         mov     eax, TY_ERROR
         jmp     .fin
 .call_member:
@@ -2657,6 +2780,8 @@ check_expr:
         mov     [rbp-48], rcx
         mov     rax, [r12+NA_A]
         mov     rax, [rax+NA_A]           ; base ident node
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .call_bad
         mov     rax, [rax+NA_A]           ; base token
         cmp     dword [rax+TK_LEN], 2
         jne     .call_ns_bad
@@ -2932,7 +3057,7 @@ check_lvalue:
         cmp     dword [rcx+NA_KIND], N_INDEX
         je      .index
         cmp     dword [rcx+NA_KIND], N_IDENT
-        jne     .bad
+        jne     .not_ident
         mov     r12, rcx
         mov     rcx, r12
         call    node_name
@@ -2974,6 +3099,39 @@ check_lvalue:
 .index:
         mov     rcx, [rbp-24]
         call    sm_index
+        jmp     .out
+.not_ident:
+        ; `++1`, `f()++`: a real expression that has no address
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_BINOP
+        je      .not_place
+        cmp     eax, N_UNOP
+        je      .not_place
+        cmp     eax, N_INTLIT
+        je      .not_place
+        cmp     eax, N_FLOATLIT
+        je      .not_place
+        cmp     eax, N_STRLIT
+        je      .not_place
+        cmp     eax, N_BOOLLIT
+        je      .not_place
+        cmp     eax, N_CHARLIT
+        je      .not_place
+        cmp     eax, N_CALL
+        je      .not_place
+        cmp     eax, N_ASSIGN
+        je      .not_place
+        cmp     eax, N_INCDEC
+        je      .not_place
+        mov     ecx, eax
+        call    dg_ice_node
+.not_place:
+        lea     rcx, [rel t_not_lvalue]
+        call    tail_str
+        mov     rcx, [rbp-24]
+        mov     edx, E_SYNTAX
+        call    err_node
+        mov     eax, TY_ERROR
         jmp     .out
 .bad:
         lea     rcx, [rel t_undef]

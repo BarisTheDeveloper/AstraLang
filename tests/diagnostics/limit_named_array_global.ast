@@ -1,0 +1,4 @@
+struct Row { Int[512] d; }
+global Row[65536] rows;
+process main() {
+}

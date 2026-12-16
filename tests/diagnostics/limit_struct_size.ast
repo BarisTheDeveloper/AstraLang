@@ -1,0 +1,6 @@
+struct Big {
+    Int[65536][20] a;
+    Int[65536][20] b;
+}
+process main() {
+}

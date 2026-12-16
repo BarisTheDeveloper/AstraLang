@@ -38,9 +38,13 @@ global ty_named
 global ty_fixup_named
 global ty_recount_arrays
 global ty_total
+global ty_overflow
+global ty_too_big
 
 section .data
 ty_count:   dq 0
+; 0 = fine, 1 = the table filled up and nobody has reported it yet, 2 = reported
+ty_overflow: dd 0
 
 ; primitives, registered in id order so index == TY_*
 ty_prims:
@@ -54,7 +58,6 @@ ty_prims:
         dd TY_ANY,     0
         dd TY_ERROR,   0
 %define TY_PRIM_COUNT 9
-%define TY_MAX_BYTES  0x1000000
 
 section .bss
 ty_tab:     resb TY_MAX * 32
@@ -116,6 +119,7 @@ ty_add:
         cmp     rax, TY_MAX
         jae     .full
 
+        mov     [rbp-40], rdi
         mov     r10, rax
         shl     rax, 5
         lea     rdi, [rel ty_tab]
@@ -133,9 +137,14 @@ ty_add:
 
         inc     qword [ty_count]
         mov     eax, r10d
+        mov     rdi, [rbp-40]
         leave
         ret
 .full:
+        cmp     dword [ty_overflow], 0
+        jne     .full_out
+        mov     dword [ty_overflow], 1
+.full_out:
         mov     eax, TY_ERROR
         leave
         ret
@@ -373,7 +382,7 @@ ty_array:
         imul    rax, [rbp-16]
         cmp     rax, TY_MAX_BYTES
         jbe     .size_ok
-        mov     eax, TY_MAX_BYTES
+        mov     eax, TY_MAX_BYTES+8
 .size_ok:
         mov     [rbp-24], eax
         mov     ecx, TY_ARRAY
@@ -536,7 +545,7 @@ ty_recount_arrays:
         imul    rax, rcx
         cmp     rax, TY_MAX_BYTES
         jbe     .size_ok
-        mov     eax, TY_MAX_BYTES
+        mov     eax, TY_MAX_BYTES+8
 .size_ok:
         mov     [r12+12], eax
 .next:
@@ -546,6 +555,40 @@ ty_recount_arrays:
 .done:
         mov     rbx, [rbp-32]
         mov     r12, [rbp-40]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ty_too_big(ecx = type index) -> eax = 1 when the type, or anything it is an
+;   array of or points to, is over TY_MAX_BYTES.
+; ---------------------------------------------------------------------------
+ty_too_big:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+.walk:
+        mov     ecx, [rbp-8]
+        call    ty_size
+        cmp     eax, TY_MAX_BYTES
+        jg      .yes
+        mov     ecx, [rbp-8]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        je      .down
+        cmp     eax, TY_PTR
+        jne     .no
+.down:
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     [rbp-8], eax
+        jmp     .walk
+.yes:
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
         leave
         ret
 

@@ -199,6 +199,9 @@
 %define TY_PTR          11
 %define TY_NAMED        12
 %define TY_MAX          256
+; largest type in bytes; a bigger one is stored as TY_MAX_BYTES+8 so that every
+; later size check can still see that it was too big
+%define TY_MAX_BYTES    0x1000000
 
 ; stack frame: locals live at [rbp-8] .. [rbp-FRAME_LOCAL_MAX]; the argument
 ; staging area starts at ARGBASE (4096) below rbp.
@@ -232,6 +235,7 @@
 %define E_RECURSIVE     118  ; E0118 (recursive struct type)
 %define E_AGGOP         119  ; E0119 (operation not defined for a struct)
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
+%define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
 %define E_UNUSED        901  ; W0001
 
 ; ------------------------------------------------------------ globals -----
@@ -336,6 +340,9 @@ extern ty_named
 extern ty_fixup_named
 extern ty_recount_arrays
 extern ty_total
+extern ty_overflow
+extern ty_too_big
+extern dg_ice_node
 
 extern sm_lookup_fn
 extern sm_lookup_local
