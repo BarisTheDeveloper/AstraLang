@@ -1,6 +1,6 @@
 # Astra Language Specification (implemented subset)
 
-Status: **stage 2**. This document describes exactly what the current compiler
+Status: **stage 3 (structs, fixed arrays)**. This document describes exactly what the current compiler
 accepts and rejects. Anything not listed here is not implemented, and the
 compiler reports `E0300` rather than silently ignoring it.
 
@@ -29,6 +29,8 @@ compiler reports `E0300` rather than silently ignoring it.
 | `Char` | single byte (ASCII range today) | rax |
 | `Void` | no value | – |
 
+A `String` that was never assigned reads as `""`.
+
 `AnyType` is reserved but **not implemented**; declaring one reports `E0300`.
 
 ### Implicit conversions
@@ -55,9 +57,46 @@ global Int counter = 0;           // module-level storage
 * Explicitly typed declarations are the only form. `let` is **not** a keyword.
 * A declaration without an initialiser zero-initialises the storage.
 * `const` is enforced by the type checker (`E0104`).
-* `global` allocates static storage; the initialiser must be a literal.
+* `global` allocates static storage, as does any top-level declaration. The
+  initialiser must be a literal, optionally negated. Struct and array globals
+  take no initialiser.
 * Access modifiers `priv`, `pub`, `prot` are parsed and accepted; without
   modules they have no effect yet.
+
+---
+
+## 3a. Structs
+
+```astra
+struct Point { Int x; Int y; }
+
+Point a;
+a.x = 1;
+Point b = a;          // copies the value
+b = a;                // so does assignment
+```
+
+Fields may be primitives, other structs or arrays. A struct cannot contain
+itself (`E0118`). Structs cannot be passed to or returned from functions
+(`E0202`), printed or compared.
+
+## 3b. Fixed-size arrays
+
+```astra
+Int[4] xs;
+Int[2][3] grid;       // 2 rows of 3: grid[1][2] is the last element
+Point[8] points;
+xs[0] = 7;
+```
+
+* The length is an integer literal from 1 to 65536 and is part of the type.
+  Storage is inline and zero-initialised. A function has 3904 bytes for locals
+  (`E0201`); globals are not limited by this.
+* A literal index outside the array is a compile-time error (`E0114`). Any
+  other bad index, negative ones included, stops the program with
+  `astra: index out of bounds` and exit code 101.
+* No array literals, whole-array assignment, comparison, parameters or returns.
+  An array inside a struct is copied with the struct.
 
 ---
 
@@ -76,7 +115,8 @@ process main() -> Void {
 * Keyword: `process` (not `fn`, not `function`).
 * Return type is introduced by `->`. Omitted means `Void`.
 * Parameter passing: up to **4** parameters. More reports `E0200`.
-* Recursion is supported.
+* Recursion is supported; the stack reserve is 64 MiB (about 8000 frames).
+  Running out of it crashes without a message.
 * Calls use the Microsoft x64 convention internally: integer-class arguments
   in `rcx, rdx, r8, r9`, float-class arguments in `xmm0..xmm3`, return value in
   `rax` (integer class) or `xmm0` (float class).
@@ -124,7 +164,7 @@ Precedence, lowest to highest:
 | 10 | `+` `-` |
 | 11 | `*` `/` `%` |
 | 12 | unary `!` `-` `~` `++` `--` |
-| 13 | postfix `()` `.` `++` `--` |
+| 13 | postfix `()` `.` `[]` `++` `--` |
 
 * Integer division truncates toward zero (`idiv`); `%` takes the sign of the
   dividend.
@@ -138,8 +178,12 @@ Precedence, lowest to highest:
 * `&&` and `||` short-circuit through generated labels.
 * `==` / `!=` on `String` compare bytes through `astra_str_eq`. Other string
   comparisons (`<`, `>`, …) are rejected (`E0101`).
-* Compound assignment is **Int only**. On `Float` it reports `E0300`.
-* `++` / `--` are Int only; Float reports `E0300`.
+* Compound assignment works on `Int` (all operators) and `Float`
+  (`+=` `-=` `*=` `/=`). Anything else is `E0101`.
+* `++` / `--` work on `Int` and `Float`.
+* In an assignment the right-hand side is evaluated first, then the target's
+  index: in `a[k] += k++` the element written is `a[k]` with the new `k`. The
+  target's index is evaluated once.
 
 ---
 
@@ -203,7 +247,16 @@ Codes implemented:
 | `E0108` | return type mismatch |
 | `E0109` | wrong argument count |
 | `E0110` | `break`/`continue` outside a loop |
+| `E0111` | unknown type name |
+| `E0112` | no such field |
+| `E0113` | wrong kind of value for field or index access |
+| `E0114` | invalid array length or index |
+| `E0117` | duplicate struct or field name |
+| `E0118` | recursive struct type |
+| `E0119` | operation not defined for this type |
 | `E0200` | unsupported: more than 4 parameters |
+| `E0201` | too many local bytes in one function |
+| `E0202` | unsupported: struct or array used by value |
 | `E0300` | not implemented in this build |
 | `W0001` | unused variable (warning) |
 
@@ -228,10 +281,9 @@ Compilation stops after 20 errors.
 
 Rejected with `E0300` (never silently accepted):
 
-classes, structs, enums, generics (`type(T)`), `AnyType`, namespaces, module
+classes, enums, generics (`type(T)`), `AnyType`, namespaces, module
 blocks, macros, `switch`, `each` loops, `async`/`await`, `unsafe`, `asm`
-blocks, function type declarations, operator overloading, user-defined types
-in annotations, member access on user values.
+blocks, function type declarations, operator overloading.
 
 Also absent, and documented separately in `ROADMAP.md`: pointers, references,
 closures/lambdas, exceptions, threads, the standard library beyond `std.io`,

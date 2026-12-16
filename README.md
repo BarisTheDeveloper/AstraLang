@@ -15,37 +15,33 @@ Hello, Astra!
 
 ## Status
 
-Stage 3.2 — structs work end to end; arrays, heap and pointers are next.
+Stage 3.3: structs and fixed-size arrays work end to end; heap and pointers are
+next.
 
 Working today:
 
 * `Int`, `Float`, `Bool`, `Char`, `String`, `Void`
-* typed variable declarations, `const`, `global` (scalars and structs)
+* typed variable declarations, `const`, `global` (scalars, structs, arrays)
 * `process` functions with up to 4 parameters, return values, recursion
 * `if`/`else`, `while`, `for`, `break`, `continue`
 * full operator set with correct precedence, short-circuit `&&`/`||`
-* **structs**: declarations, field read/write, nested structs (depth 2–3),
-  value semantics (copy on init and on assignment, independent copies),
-  global structs, duplicate-field / unknown-type / recursive-layout validation
-* `io.print` / `io.println` for every supported type, plus `io.eprint` /
-  `io.eprintln` writing to stderr
-* `break`/`continue` are rejected outside a loop (`E0110`)
-* integer `/` and `%` are guarded: division by zero prints to stderr and exits
-  101 instead of faulting
-* diagnostics `E0001`–`E0300` with source excerpts and carets
+* **structs**: declarations, field read/write, nested structs, value semantics
+  (copy on init and on assignment)
+* **fixed-size arrays**: `Int[4] xs;`, multi-dimensional, arrays of structs and
+  inside structs, bounds checked at compile time and at run time
+* `io.print` / `io.println` / `io.eprint` / `io.eprintln`
+* integer `/` and `%` by zero, and out-of-bounds indexes, exit 101 with a
+  message on stderr
+* diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 37 automated tests (`bash tests/run_tests.sh`): run, runtime, warning and
-  diagnostics suites
+* 74 automated tests (`bash tests/run_tests.sh`)
 
-Not implemented: **arrays**, **heap allocation**, **pointers**, classes,
-methods, enums, generics, `AnyType`, namespaces, modules, macros, `switch`,
-async, threads, exceptions, IR and optimisation. Struct **parameters and
-return values are unsupported and currently silent** — they must become a
-diagnostic before anything relies on them.
+Not implemented: **heap allocation**, **pointers**, classes, methods, enums,
+generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
+exceptions, IR and optimisation. Structs and arrays cannot be passed to or
+returned from functions (`E0202`).
 
-Known defects are listed in `docs/STAGE3_PROGRESS.md` and at the bottom of
-`docs/REVIEW_STRUCT_SAFETY.md`; the three P0s are array-of-struct field
-sizing, non-lvalue struct copy, and struct parameter/return handling.
+Known limitations are listed in `CLAUDE.md`.
 
 ## Layout
 
@@ -78,10 +74,10 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Every function reserves a fixed 8 KiB frame; that is a deliberate
   simplification, documented in `docs/COMPILER_ARCHITECTURE.md`.
 * Float printing is 6 fractional digits, not shortest round-trip.
-* Runtime failures (integer division by zero, panic) print to stderr and exit
+* Runtime failures (division by zero, index out of bounds, panic) print to stderr and exit
   with code 101. There is no unwinding.
-* The compiler is not self-hosting. Self-hosting is stage 10 and needs arrays
-  and heap allocation first.
+* The compiler is not self-hosting. Self-hosting is stage 10 and needs heap
+  allocation first.
 
 ## Documentation
 
