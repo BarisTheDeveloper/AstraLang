@@ -1,0 +1,5 @@
+process main() {
+    Int x;
+    Ptr[Int] p = &x;
+    p = p + 1;
+}

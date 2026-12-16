@@ -1,0 +1,3 @@
+process f() -> Ptr[Nope] { return null; }
+process main() {
+}

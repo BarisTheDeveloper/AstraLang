@@ -1,0 +1,7 @@
+struct P { Int a; Int[8] v; }
+process main() {
+    Ptr[P] p = null;
+    io.println("before");
+    (*p).v[5] = 1;
+    io.println("after");
+}

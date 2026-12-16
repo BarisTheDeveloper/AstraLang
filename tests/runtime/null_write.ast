@@ -1,0 +1,6 @@
+process main() {
+    Ptr[Int] p = null;
+    io.println("before");
+    *p = 1;
+    io.println("after");
+}

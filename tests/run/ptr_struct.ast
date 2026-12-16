@@ -1,0 +1,44 @@
+struct Node { Int val; Ptr[Node] next; }
+struct P { Int x; Int y; }
+
+process main() {
+    Node[5] store;
+    Ptr[Node] head = null;
+    for (Int i = 1; i <= 5; i++) {
+        Ptr[Node] n = &store[i - 1];
+        (*n).val = i;
+        (*n).next = head;
+        head = n;
+    }
+    io.println((*(*head).next).val);
+    Int sum = 0;
+    while (head != null) {
+        io.println((*head).val);
+        sum += (*head).val;
+        head = (*head).next;
+    }
+    io.println(sum);
+
+    P a;
+    Ptr[P] pa = &a;
+    (*pa).x = 3;
+    P b = *pa;
+    (*pa).x = 4;
+    io.println(b.x);
+    P first;
+    P second;
+    Ptr[P] hp = &first;
+    *hp = a;
+    io.println((*hp).x);
+    Ptr[P] hq = &second;
+    *hq = *hp;
+    (*hp).x = 5;
+    io.println((*hq).x);
+    (*pa).x++;
+    (*pa).y += 10;
+    io.println(a.x);
+    io.println(a.y);
+    a = *hp;
+    io.println(a.x);
+    io.println(a.y);
+}

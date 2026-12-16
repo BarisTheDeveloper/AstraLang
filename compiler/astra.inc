@@ -58,6 +58,7 @@
 %define TT_TYPES        51
 %define TT_OPERATOR     52
 %define TT_IMPORT       53
+%define TT_NULL         54
 
 %define TT_LPAREN       60
 %define TT_RPAREN       61
@@ -154,6 +155,7 @@
 %define N_DEREF         30
 %define N_NEW           31
 %define N_DELETE        32
+%define N_NULL          33
 
 ; node record (80 bytes)
 %define NA_KIND         0
@@ -194,10 +196,11 @@
 %define TY_VOID         6
 %define TY_ANY          7
 %define TY_ERROR        8
-%define TY_STRUCT       9
-%define TY_ARRAY        10
-%define TY_PTR          11
-%define TY_NAMED        12
+%define TY_NULL         9    ; the type of `null`; assignable to any Ptr[T]
+%define TY_STRUCT       10
+%define TY_ARRAY        11
+%define TY_PTR          12
+%define TY_NAMED        13
 %define TY_MAX          256
 ; largest type in bytes; a bigger one is stored as TY_MAX_BYTES+8 so that every
 ; later size check can still see that it was too big
@@ -234,6 +237,10 @@
 %define E_REDEF_STRUCT  117  ; E0117 (duplicate struct/field)
 %define E_RECURSIVE     118  ; E0118 (recursive struct type)
 %define E_AGGOP         119  ; E0119 (operation not defined for a struct)
+%define E_ADDR          120  ; E0120 (invalid address-of)
+%define E_ALLOC         121  ; E0121 (invalid allocation or pointee type)
+%define E_NULL          122  ; E0122 (invalid use of null)
+%define E_PTROP         123  ; E0123 (unsupported pointer operation)
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
 %define E_UNUSED        901  ; W0001

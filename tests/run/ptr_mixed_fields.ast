@@ -1,0 +1,48 @@
+struct Mixed { Bool a; Char b; Float c; Char d; Int e; Bool f; String g; }
+
+global Int g1;
+global Int g2;
+global Int g3;
+global Int g4;
+
+process mkv(Int v) -> Ptr[Int] {
+    Ptr[Int] p = &g1;
+    if (v == 2) { p = &g2; }
+    if (v == 3) { p = &g3; }
+    if (v == 4) { p = &g4; }
+    *p = v;
+    return p;
+}
+
+process digits(Ptr[Int] a, Ptr[Int] b, Ptr[Int] c, Ptr[Int] d) -> Int {
+    return *a * 1000 + *b * 100 + *c * 10 + *d;
+}
+
+process main() {
+    Mixed store;
+    Ptr[Mixed] m = &store;
+    Ptr[Bool] pa = &(*m).a;
+    Ptr[Char] pb = &(*m).b;
+    Ptr[Float] pc = &(*m).c;
+    Ptr[Char] pd = &(*m).d;
+    Ptr[Int] pe = &(*m).e;
+    Ptr[Bool] pf = &(*m).f;
+    Ptr[String] pg = &(*m).g;
+    *pg = "g";
+    *pf = true;
+    *pe = -7;
+    *pd = 'D';
+    *pc = 1.25;
+    *pb = 'B';
+    *pa = true;
+    io.println((*m).a);
+    io.println((*m).b);
+    io.println((*m).c);
+    io.println((*m).d);
+    io.println((*m).e);
+    io.println((*m).f);
+    io.println((*m).g);
+
+    io.println(digits(mkv(1), mkv(2), mkv(3), mkv(4)));
+    io.println(1 + *mkv(2) * *mkv(3));
+}

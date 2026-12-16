@@ -1,0 +1,4 @@
+process main() {
+    Int x = 0;
+    Ptr[Float] p = &x;
+}

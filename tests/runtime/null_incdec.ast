@@ -1,0 +1,6 @@
+process main() {
+    Ptr[Float] p = null;
+    io.println("before");
+    (*p)++;
+    io.println("after");
+}

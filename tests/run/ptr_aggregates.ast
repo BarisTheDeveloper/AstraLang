@@ -1,0 +1,73 @@
+struct Point { Int x; Int y; }
+struct Holder { Ptr[Point] p; Ptr[Int][3] tab; Ptr[Ptr[Int]] pp; }
+
+global Int gv = 3;
+global Ptr[Int] gp = null;
+global Point gpt;
+
+process glob() -> Ptr[Int] { return &gv; }
+process xof(Ptr[Point] p) -> Ptr[Int] { return &(*p).x; }
+process pick(Ptr[Int] a, Ptr[Int] b) -> Ptr[Int] {
+    if (a == null) { return b; }
+    return a;
+}
+process half(Ptr[Float] p) -> Float { return *p / 2.0; }
+process take(Float f, Int n) -> Float { return f + n; }
+
+process main() {
+    Int one = 1;
+    Int two = 2;
+    Holder h;
+    io.println(h.p == null);
+    Point[3] pts;
+    h.p = &pts[1];
+    (*h.p).y = 9;
+    io.println(pts[1].y);
+    h.tab[2] = &two;
+    *h.tab[2] += 40;
+    io.println(two);
+    Ptr[Int] q = &one;
+    h.pp = &q;
+    **h.pp = 17;
+    io.println(one);
+
+    Ptr[Point[3]] pa = &pts;
+    (*pa)[2] = (*pa)[1];
+    io.println(pts[2].y);
+    Point copy = (*pa)[2];
+    (*pa)[2].y = 1;
+    io.println(copy.y);
+    gpt = *h.p;
+    io.println(gpt.y);
+    Ptr[Point] pg = &gpt;
+    (*pg).x = 6;
+    io.println(*xof(pg));
+
+    gp = glob();
+    *gp += 4;
+    io.println(gv);
+    io.println(*pick(null, gp));
+    io.println(*pick(&two, gp));
+    io.println(*pick(pick(null, null), &one));
+
+    Float f = 5.0;
+    Ptr[Float] pf = &f;
+    io.println(half(pf));
+    io.println(take(*pf, *gp));
+    io.println(*pf + *gp);
+    io.println(*gp + *pf);
+    io.println(-*pf);
+    io.println(-*gp);
+    Int k = *gp;
+    Float w = *glob();
+    io.println(k);
+    io.println(w);
+
+    String s = "abc";
+    Ptr[String] ps = &s;
+    io.println(*ps == "abc");
+    Bool flag = false;
+    Ptr[Bool] pb = &flag;
+    if (!*pb) { *pb = true; }
+    io.println(flag);
+}

@@ -1,0 +1,3 @@
+struct S { Ptr[Ptr[Nope]] p; }
+process main() {
+}

@@ -66,6 +66,7 @@ sm_nglobal: dq 0
 sm_loopdepth: dd 0
 sm_maxlocal: dq 0
 sm_fields_full: dd 0
+tn_len:     dd 0
 sm_paramcount: dd 0
 sm_structs:  dq 0
 sm_nstruct:  dq 0
@@ -76,6 +77,8 @@ sm_nnameid:  dq 0
 
 section .bss
 sm_locals:  resb 64*512
+%define TN_CAP 200
+tn_buf:     resb TN_CAP + 8
 
 section .rdata
 tn_int:     db "Int", 0
@@ -86,8 +89,10 @@ tn_char:    db "Char", 0
 tn_void:    db "Void", 0
 tn_any:     db "AnyType", 0
 tn_err:     db "error", 0
-tn_struct:  db "struct", 0
-tn_array:   db "array", 0
+tn_null:    db "null", 0
+tn_ptr:     db "Ptr[", 0
+tn_lbr:     db "[", 0
+tn_rbr:     db "]", 0
 tn_unknown: db "unknown", 0
 
 tx_expected:    db " expected ", 0
@@ -114,6 +119,17 @@ t_table_full:   db "too many distinct types (the type table holds 256)", 0
 t_body_decl:    db "a declaration needs a { } block here", 0
 t_not_callable: db "only a function name or io.print can be called", 0
 t_not_lvalue:   db "this expression cannot be assigned", 0
+t_bad_pointee:  db "a pointer cannot point to Void or AnyType", 0
+t_many_fns:     db "more than 256 functions", 0
+t_many_globals: db "more than 256 globals", 0
+t_addr_place:   db "only a variable, field, element or *p has an address", 0
+t_addr_const:   db "there is no pointer to a constant", 0
+t_addr_escape:  db "the address of a local would outlive it", 0
+t_null_use:     db "null is only usable where a pointer is expected", 0
+t_ptr_op:       db "pointers support only == and !=; there is no pointer arithmetic", 0
+t_ptr_index:    db "a pointer cannot be indexed; use *p", 0
+t_ptr_member:   db "use (*p).name to reach a field through a pointer", 0
+t_deref:        db "only a Ptr[T] can be dereferenced", 0
 t_frame:        db "this function needs more than 3904 bytes of locals", 0
 t_dup_struct:   db "a struct with this name already exists", 0
 t_dup_field:    db "a field with this name already exists", 0
@@ -141,74 +157,181 @@ section .text
 
 ; ---------------------------------------------------------------------------
 ; type_name(eax = type) -> rax = ptr, rdx = length
+;   The text lives in one shared buffer: consume it before the next call.
 ; ---------------------------------------------------------------------------
 type_name:
-        cmp     eax, TY_INT
-        je      .int
-        cmp     eax, TY_FLOAT
-        je      .float
-        cmp     eax, TY_BOOL
-        je      .bool
-        cmp     eax, TY_STRING
-        je      .string
-        cmp     eax, TY_CHAR
-        je      .char
-        cmp     eax, TY_VOID
-        je      .void
-        cmp     eax, TY_ANY
-        je      .any
-        cmp     eax, TY_ERROR
-        je      .err
-        sub     rsp, 40
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     dword [tn_len], 0
         mov     ecx, eax
+        call    tn_render
+        lea     rax, [rel tn_buf]
+        mov     edx, [tn_len]
+        mov     byte [rax+rdx], 0
+        leave
+        ret
+
+; tn_put(rcx = ptr, rdx = len) -- append, truncating at TN_CAP
+tn_put:
+        mov     r8d, [tn_len]
+        lea     r9, [rel tn_buf]
+.l:
+        test    rdx, rdx
+        jz      .done
+        cmp     r8d, TN_CAP
+        jae     .done
+        mov     al, [rcx]
+        mov     [r9+r8], al
+        inc     rcx
+        inc     r8d
+        dec     rdx
+        jmp     .l
+.done:
+        mov     [tn_len], r8d
+        ret
+
+; tn_puts(rcx = NUL-terminated)
+tn_puts:
+        xor     edx, edx
+.l:
+        cmp     byte [rcx+rdx], 0
+        je      tn_put
+        inc     rdx
+        jmp     .l
+
+; tn_putn(ecx = non-negative number)
+tn_putn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     eax, ecx
+        lea     r8, [rbp-1]
+        mov     ecx, 10
+.l:
+        xor     edx, edx
+        div     ecx
+        add     dl, '0'
+        mov     [r8], dl
+        dec     r8
+        test    eax, eax
+        jnz     .l
+        lea     rcx, [r8+1]
+        mov     rdx, rbp
+        sub     rdx, rcx
+        call    tn_put
+        leave
+        ret
+
+; tn_render(ecx = type)
+tn_render:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        lea     rax, [rel tn_int]
+        cmp     ecx, TY_INT
+        je      .static
+        lea     rax, [rel tn_float]
+        cmp     ecx, TY_FLOAT
+        je      .static
+        lea     rax, [rel tn_bool]
+        cmp     ecx, TY_BOOL
+        je      .static
+        lea     rax, [rel tn_string]
+        cmp     ecx, TY_STRING
+        je      .static
+        lea     rax, [rel tn_char]
+        cmp     ecx, TY_CHAR
+        je      .static
+        lea     rax, [rel tn_void]
+        cmp     ecx, TY_VOID
+        je      .static
+        lea     rax, [rel tn_any]
+        cmp     ecx, TY_ANY
+        je      .static
+        lea     rax, [rel tn_err]
+        cmp     ecx, TY_ERROR
+        je      .static
+        lea     rax, [rel tn_null]
+        cmp     ecx, TY_NULL
+        je      .static
         call    ty_kind
-        add     rsp, 40
-        cmp     eax, TY_STRUCT
-        je      .struct
+        cmp     eax, TY_PTR
+        je      .ptr
         cmp     eax, TY_ARRAY
         je      .array
+        cmp     eax, TY_STRUCT
+        je      .struct
+        cmp     eax, TY_NAMED
+        je      .named
         lea     rax, [rel tn_unknown]
-        mov     rdx, 7
-        ret
-.int:
-        lea     rax, [rel tn_int]
-        mov     rdx, 3
-        ret
-.float:
-        lea     rax, [rel tn_float]
-        mov     rdx, 5
-        ret
-.bool:
-        lea     rax, [rel tn_bool]
-        mov     rdx, 4
-        ret
-.string:
-        lea     rax, [rel tn_string]
-        mov     rdx, 6
-        ret
-.char:
-        lea     rax, [rel tn_char]
-        mov     rdx, 4
-        ret
-.void:
-        lea     rax, [rel tn_void]
-        mov     rdx, 4
-        ret
-.any:
-        lea     rax, [rel tn_any]
-        mov     rdx, 7
-        ret
-.struct:
-        lea     rax, [rel tn_struct]
-        mov     rdx, 6
-        ret
+.static:
+        mov     rcx, rax
+        call    tn_puts
+        jmp     .out
+.ptr:
+        lea     rcx, [rel tn_ptr]
+        call    tn_puts
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     ecx, eax
+        call    tn_render
+        lea     rcx, [rel tn_rbr]
+        call    tn_puts
+        jmp     .out
 .array:
-        lea     rax, [rel tn_array]
-        mov     rdx, 5
-        ret
-.err:
-        lea     rax, [rel tn_err]
-        mov     rdx, 5
+        ; element first, then the dimensions outermost first: Int[2][3]
+        mov     eax, [rbp-8]
+.base:
+        mov     [rbp-12], eax
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .base_found
+        mov     ecx, [rbp-12]
+        call    ty_elem
+        jmp     .base
+.base_found:
+        mov     ecx, [rbp-12]
+        call    tn_render
+.dim:
+        mov     ecx, [rbp-8]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .out
+        lea     rcx, [rel tn_lbr]
+        call    tn_puts
+        mov     ecx, [rbp-8]
+        call    ty_len
+        mov     ecx, eax
+        call    tn_putn
+        lea     rcx, [rel tn_rbr]
+        call    tn_puts
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     [rbp-8], eax
+        jmp     .dim
+.struct:
+        mov     ecx, [rbp-8]
+        call    ty_sid
+        mov     ecx, eax
+        call    sm_struct_at
+        mov     rcx, [rax]
+        mov     rdx, [rax+8]
+        call    tn_put
+        jmp     .out
+.named:
+        mov     ecx, [rbp-8]
+        call    ty_sid
+        shl     rax, 4
+        lea     rcx, [rel ps_names]
+        add     rax, rcx
+        mov     rcx, [rax]
+        mov     rdx, [rax+8]
+        call    tn_put
+.out:
+        leave
         ret
 
 ; ---------------------------------------------------------------------------
@@ -584,6 +707,8 @@ sema_run:
         mov     rdi, [rbp-40]
         jmp     .p1_next
 .p1_fn_new:
+        cmp     qword [sm_nfunc], 256
+        jae     .too_many_fns
         mov     rax, [sm_nfunc]
         imul    rax, FN_SIZE
         add     rax, [sm_fns]
@@ -657,6 +782,8 @@ sema_run:
         call    err_node
         jmp     .p1_next
 .p1_glob_new:
+        cmp     qword [sm_nglobal], 256
+        jae     .too_many_globals
         mov     rcx, r12
         call    sm_check_global
         mov     rax, [sm_nglobal]
@@ -701,6 +828,17 @@ sema_run:
 .p2_next:
         mov     r12, [r12+NA_NEXT]
         jmp     .pass2
+        jmp     .pass2_done
+.too_many_fns:
+        lea     rcx, [rel t_many_fns]
+        jmp     .too_many_decls
+.too_many_globals:
+        lea     rcx, [rel t_many_globals]
+.too_many_decls:
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_LIMIT
+        call    err_node
 .pass2_done:
         ; a type created during checking must not be lost silently either
         cmp     dword [ty_overflow], 1
@@ -1261,6 +1399,9 @@ sm_check_structs:
         mov     edx, E_LIMIT
         call    err_node
 .uf_step:
+        mov     rcx, rbx
+        mov     edx, [rbx+NA_TTYPE]
+        call    sm_check_pointee
         mov     rbx, [rbx+NA_NEXT]
         jmp     .uf
 .uf_done:
@@ -1327,13 +1468,16 @@ ty_has_unknown:
         sub     rsp, 48
         mov     [rbp-8], ecx
         mov     [rbp-12], r8d
-        cmp     r8d, 64
+        cmp     r8d, TY_MAX                 ; no type chain is longer
         jae     .no
         call    ty_kind
         cmp     eax, TY_NAMED
         je      .yes
+        cmp     eax, TY_PTR
+        je      .inner
         cmp     eax, TY_ARRAY
         jne     .no
+.inner:
         mov     ecx, [rbp-8]
         call    ty_elem
         mov     ecx, eax
@@ -1434,8 +1578,11 @@ tail_unknown_type:
 .descend:
         mov     ecx, [rbp-8]
         call    ty_kind
+        cmp     eax, TY_PTR
+        je      .down
         cmp     eax, TY_ARRAY
         jne     .named
+.down:
         mov     ecx, [rbp-8]
         call    ty_elem
         mov     [rbp-8], eax
@@ -1505,6 +1652,8 @@ sm_require_place:
         je      .done
         cmp     dword [rcx+NA_KIND], N_CALL
         je      .done
+        cmp     dword [rcx+NA_KIND], N_DEREF
+        je      .done
         lea     rcx, [rel t_agg_temp]
         call    tail_str
         mov     rcx, [rbp-8]
@@ -1516,7 +1665,8 @@ sm_require_place:
 
 ; ---------------------------------------------------------------------------
 ; sm_check_writable(rcx = assignment / ++ / -- target)
-;   A constant stays constant through its fields.
+;   A constant stays constant through its fields. The walk ends at a `*p`:
+;   `const` covers a pointer, not what it points to.
 ; ---------------------------------------------------------------------------
 sm_check_writable:
         push    rbp
@@ -1574,6 +1724,9 @@ sm_check_global:
         call    ty_has_unknown
         test    eax, eax
         jnz     .unknown
+        mov     rcx, r12
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_pointee
         mov     ecx, [r12+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_ANY
@@ -1608,6 +1761,8 @@ sm_check_global:
         cmp     eax, N_CHARLIT
         je      .typed
         cmp     eax, N_STRLIT
+        je      .typed
+        cmp     eax, N_NULL
         je      .typed
         jmp     .not_lit
 .typed:
@@ -1665,8 +1820,12 @@ sm_check_global:
         mov     ecx, [r12+NA_TTYPE]
         mov     edx, [rbx+NA_TTYPE]
         call    tail_type
+        mov     ecx, [r12+NA_TTYPE]
+        mov     edx, [rbx+NA_TTYPE]
+        mov     r8d, E_TYPE
+        call    sm_mismatch_code
+        mov     edx, eax
         mov     rcx, r12
-        mov     edx, E_TYPE
         call    err_node
 .done:
         mov     rbx, [rbp-8]
@@ -1720,6 +1879,9 @@ check_fn:
         call    err_node
         mov     rdi, [rbp-40]
 .type_ok:
+        mov     rcx, r12
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_pointee
         mov     ecx, [r12+NA_TTYPE]
         call    sm_is_agg
         test    eax, eax
@@ -1750,15 +1912,19 @@ check_fn:
         ; --- return type: must exist, and must not be an aggregate
         mov     rax, [rbp-32]
         mov     ecx, [rax+NA_D]
-        call    ty_kind
-        cmp     eax, TY_NAMED
-        jne     .ret_known
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jz      .ret_known
         lea     rcx, [rel t_unknown_type]
         call    tail_str
         mov     rcx, [rbp-32]
         mov     edx, E_TYPE_NAME
         call    err_node
 .ret_known:
+        mov     rcx, [rbp-32]
+        mov     edx, [rcx+NA_D]
+        call    sm_check_pointee
         mov     rax, [rbp-32]
         mov     ecx, [rax+NA_D]
         call    sm_is_agg
@@ -1901,17 +2067,39 @@ check_stmt:
         call    types_assignable
         test    eax, eax
         jz      .ret_mismatch
+        mov     rcx, r12
+        call    sm_is_local_addr
+        test    eax, eax
+        jnz     .ret_escape
         cmp     dword [rbp-32], TY_FLOAT
         jne     .done
         cmp     dword [rbp-40], TY_INT
         jne     .done
         or      dword [r12+NA_FLAGS], FL_TOFLOAT
         jmp     .done
+.ret_escape:
+        lea     rcx, [rel t_addr_escape]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_ADDR
+        call    err_node
+        jmp     .done
 .ret_mismatch:
         lea     rcx, [rel t_ret]
         call    tail_str
+        mov     ecx, [rbp-32]
+        mov     edx, [rbp-40]
+        mov     r8d, E_RETTYPE
+        call    sm_mismatch_code
+        mov     [rbp-44], eax
+        cmp     eax, E_RETTYPE
+        je      .ret_report
+        mov     ecx, [rbp-32]
+        mov     edx, [rbp-40]
+        call    tail_type
+.ret_report:
         mov     rcx, r12
-        mov     edx, E_RETTYPE
+        mov     edx, [rbp-44]
         call    err_node
         mov     rdi, [rbp-40]
         jmp     .done
@@ -2106,6 +2294,9 @@ check_vardecl:
         call    err_node
         mov     dword [r12+NA_TTYPE], TY_ERROR  ; no follow-on frame error
 .size_fits:
+        mov     rcx, r12
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_pointee
         mov     eax, [r12+NA_TTYPE]
         cmp     eax, TY_ANY
         jne     .no_any
@@ -2150,8 +2341,12 @@ check_vardecl:
         mov     ecx, [r12+NA_TTYPE]
         mov     edx, [rbp-32]
         call    tail_type
+        mov     ecx, [r12+NA_TTYPE]
+        mov     edx, [rbp-32]
+        mov     r8d, E_TYPE
+        call    sm_mismatch_code
+        mov     edx, eax
         mov     rcx, [r12+NA_C]           ; report at the initialiser, not the name
-        mov     edx, E_TYPE
         call    err_node
         mov     rdi, [rbp-40]
 .register:
@@ -2233,6 +2428,14 @@ types_assignable:
         mov     [rbp-8], ecx
         mov     [rbp-16], edx
         call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .not_ptr
+        cmp     dword [rbp-16], TY_NULL
+        jne     .no_f
+        mov     eax, 1
+        leave
+        ret
+.not_ptr:
         cmp     eax, TY_STRUCT
         jne     .no_f
         mov     ecx, [rbp-16]
@@ -2328,11 +2531,28 @@ check_expr:
         je      .incdec
         cmp     eax, N_CALL
         je      .call
+        cmp     eax, N_ADDR
+        je      .addr
+        cmp     eax, N_DEREF
+        je      .deref
+        cmp     eax, N_NULL
+        je      .lit_null
         mov     ecx, eax
         call    dg_ice_node
 .no_node:
         xor     ecx, ecx
         call    dg_ice_node
+.addr:
+        mov     rcx, [rbp-32]
+        call    sm_addr
+        jmp     .fin
+.deref:
+        mov     rcx, [rbp-32]
+        call    sm_deref
+        jmp     .fin
+.lit_null:
+        mov     eax, TY_NULL
+        jmp     .store_self
 .lit_int:
         mov     eax, TY_INT
         jmp     .store_self
@@ -2420,6 +2640,20 @@ check_expr:
         je      .bin_err
         cmp     dword [rbp-48], TY_ERROR
         je      .bin_err
+        mov     ecx, [rbp-40]
+        call    ty_kind
+        mov     [rbp-68], eax               ; left kind
+        mov     ecx, [rbp-48]
+        call    ty_kind
+        mov     [rbp-72], eax               ; right kind
+        cmp     dword [rbp-68], TY_PTR
+        je      .ptr_binop
+        cmp     eax, TY_PTR
+        je      .ptr_binop
+        cmp     dword [rbp-68], TY_NULL
+        je      .ptr_binop
+        cmp     eax, TY_NULL
+        je      .ptr_binop
         mov     eax, [rbp-56]
         cmp     eax, TT_PLUS
         je      .arith
@@ -2463,6 +2697,56 @@ check_expr:
         je      .compare
         mov     ecx, N_BINOP               ; an operator with no typing rule
         call    dg_ice_node
+; only ==, !=, ===, !== : same pointer type, or a pointer and null
+.ptr_binop:
+        mov     eax, [rbp-56]
+        cmp     eax, TT_EQ
+        je      .ptr_eq
+        cmp     eax, TT_NE
+        je      .ptr_eq
+        cmp     eax, TT_SEQ
+        je      .ptr_eq
+        cmp     eax, TT_SNE
+        je      .ptr_eq
+        cmp     dword [rbp-68], TY_PTR
+        je      .ptr_bad_op
+        cmp     dword [rbp-72], TY_PTR
+        je      .ptr_bad_op
+        jmp     .ptr_bad_null
+.ptr_eq:
+        cmp     dword [rbp-68], TY_NULL
+        jne     .ptr_left
+        cmp     dword [rbp-72], TY_PTR
+        je      .cmp_ok
+        jmp     .ptr_bad_null
+.ptr_left:
+        cmp     dword [rbp-72], TY_NULL
+        jne     .ptr_both
+        cmp     dword [rbp-68], TY_PTR
+        je      .cmp_ok
+        jmp     .ptr_bad_null
+.ptr_both:
+        mov     eax, [rbp-40]
+        cmp     eax, [rbp-48]
+        je      .cmp_ok
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-48]
+        call    tail_type
+        mov     edx, E_PTRTYPE
+        jmp     .ptr_report
+.ptr_bad_op:
+        lea     rcx, [rel t_ptr_op]
+        call    tail_str
+        mov     edx, E_PTROP
+        jmp     .ptr_report
+.ptr_bad_null:
+        lea     rcx, [rel t_null_use]
+        call    tail_str
+        mov     edx, E_NULL
+.ptr_report:
+        mov     rcx, [rbp-32]
+        call    err_node
+        jmp     .bin_err
 .arith:
         cmp     dword [rbp-56], TT_PERCENT
         jne     .arith_ok
@@ -2542,6 +2826,12 @@ check_expr:
         mov     [rbp-40], eax
         cmp     eax, TY_ERROR
         je      .bin_err
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .un_ptr
+        cmp     eax, TY_NULL
+        je      .un_null
         mov     eax, [r12+NA_OP]
         cmp     eax, TT_BANG
         jne     .un_not
@@ -2563,6 +2853,19 @@ check_expr:
         cmp     eax, TY_FLOAT
         je      .un_store
         jmp     .un_bad
+.un_ptr:
+        lea     rcx, [rel t_ptr_op]
+        call    tail_str
+        mov     edx, E_PTROP
+        jmp     .un_report
+.un_null:
+        lea     rcx, [rel t_null_use]
+        call    tail_str
+        mov     edx, E_NULL
+.un_report:
+        mov     rcx, r12
+        call    err_node
+        jmp     .bin_err
 .un_bad:
         mov     ecx, [rbp-40]
         mov     edx, [rbp-40]
@@ -2591,6 +2894,33 @@ check_expr:
         je      .as_err
         cmp     dword [rbp-48], TY_ERROR
         je      .as_err
+        cmp     dword [r12+NA_OP], TT_ASSIGN
+        je      .as_compat
+        ; no compound operator involves a pointer or null
+        mov     ecx, [rbp-40]
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .as_ptr_op
+        mov     ecx, [rbp-48]
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .as_ptr_op
+        cmp     eax, TY_NULL
+        jne     .as_compat
+        lea     rcx, [rel t_null_use]
+        call    tail_str
+        mov     rcx, [r12+NA_B]
+        mov     edx, E_NULL
+        call    err_node
+        jmp     .as_err
+.as_ptr_op:
+        lea     rcx, [rel t_ptr_op]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_PTROP
+        call    err_node
+        jmp     .as_err
+.as_compat:
         mov     ecx, [rbp-40]
         mov     edx, [rbp-48]
         call    types_assignable
@@ -2599,12 +2929,34 @@ check_expr:
         mov     ecx, [rbp-40]
         mov     edx, [rbp-48]
         call    tail_type
+        mov     ecx, [rbp-40]
+        mov     edx, [rbp-48]
+        mov     r8d, E_TYPE
+        call    sm_mismatch_code
+        mov     edx, eax
         mov     rcx, [r12+NA_B]           ; underline the offending value
-        mov     edx, E_TYPE
         call    err_node
         mov     rdi, [rbp-40]
         jmp     .as_err
 .as_typed:
+        ; `global = &local` would dangle as soon as the function returns
+        mov     rcx, [r12+NA_B]
+        call    sm_is_local_addr
+        test    eax, eax
+        jz      .as_no_escape
+        mov     rcx, [r12+NA_A]
+        call    sm_place_root
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .as_no_escape
+        test    dword [rax+NA_FLAGS], FL_GLOBAL
+        jz      .as_no_escape
+        lea     rcx, [rel t_addr_escape]
+        call    tail_str
+        mov     rcx, [r12+NA_B]
+        mov     edx, E_ADDR
+        call    err_node
+        jmp     .as_err
+.as_no_escape:
         mov     ecx, [rbp-40]
         call    ty_kind
         cmp     eax, TY_ARRAY
@@ -2667,7 +3019,20 @@ check_expr:
         cmp     eax, TY_INT
         je      .inc_ok
         cmp     eax, TY_FLOAT
-        jne     .inc_bad
+        je      .inc_ok
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .inc_not_ptr
+        lea     rcx, [rel t_ptr_op]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_PTROP
+        call    err_node
+        jmp     .bin_err
+.inc_not_ptr:
+        mov     eax, [rbp-40]
+        jmp     .inc_bad
 .inc_ok:
         mov     ecx, eax
         mov     [r12+NA_TTYPE], ecx
@@ -2732,8 +3097,13 @@ check_expr:
         mov     ecx, [rdx+F_PTYPES+r13*4]
         mov     edx, [rbp-40]
         call    tail_type
+        mov     rdx, [r12+NA_E]
+        mov     ecx, [rdx+F_PTYPES+r13*4]
+        mov     edx, [rbp-40]
+        mov     r8d, E_TYPE
+        call    sm_mismatch_code
+        mov     edx, eax
         mov     rcx, rbx
-        mov     edx, E_TYPE
         call    err_node
         mov     rdi, [rbp-40]
 .argc_next:
@@ -2846,6 +3216,12 @@ check_expr:
         cmp     eax, TY_VOID
         je      .bi_unprintable
         mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .bi_unprintable
+        cmp     eax, TY_NULL
+        je      .bi_unprintable
+        mov     ecx, [rbp-40]
         call    sm_is_agg
         test    eax, eax
         jz      .bi_printable
@@ -2935,10 +3311,22 @@ sm_member:
         mov     eax, [rcx+NA_TTYPE]
         jmp     .out
 .not_struct:
+        mov     ecx, [rbp-32]
+        call    ty_kind
         lea     rcx, [rel t_not_struct]
+        mov     r12d, E_NOTAGG
+        cmp     eax, TY_PTR
+        jne     .ns_null
+        lea     rcx, [rel t_ptr_member]
+.ns_null:
+        cmp     eax, TY_NULL
+        jne     .ns_report
+        lea     rcx, [rel t_null_use]
+        mov     r12d, E_NULL
+.ns_report:
         call    tail_str
         mov     rcx, [rbp-24]
-        mov     edx, E_NOTAGG
+        mov     edx, r12d
         call    err_node
         mov     rdi, [rbp-40]
         mov     eax, TY_ERROR
@@ -3016,10 +3404,23 @@ sm_index:
         mov     [r12+NA_TTYPE], eax
         jmp     .out
 .not_array:
+        mov     ecx, [rbp-24]
+        call    ty_kind
         lea     rcx, [rel t_not_array]
+        mov     ebx, E_NOTAGG
+        cmp     eax, TY_PTR
+        jne     .na_null
+        lea     rcx, [rel t_ptr_index]
+        mov     ebx, E_PTROP
+.na_null:
+        cmp     eax, TY_NULL
+        jne     .na_report
+        lea     rcx, [rel t_null_use]
+        mov     ebx, E_NULL
+.na_report:
         call    tail_str
         mov     rcx, r12
-        mov     edx, E_NOTAGG
+        mov     edx, ebx
         call    err_node
         jmp     .err
 .bad_index:
@@ -3043,6 +3444,197 @@ sm_index:
         leave
         ret
 
+; ---------------------------------------------------------------------------
+; sm_addr(rcx = N_ADDR node) -> eax = Ptr[operand type]
+; ---------------------------------------------------------------------------
+sm_addr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        call    check_expr
+        mov     [rbp-12], eax
+        cmp     eax, TY_ERROR
+        je      .err
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        call    sm_place_root
+        cmp     dword [rax+NA_KIND], N_DEREF
+        je      .ok
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .not_place
+        test    dword [rax+NA_FLAGS], FL_CONST
+        jnz     .const
+.ok:
+        mov     ecx, [rbp-12]
+        call    ty_ptr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_TTYPE], eax
+        leave
+        ret
+.not_place:
+        lea     rcx, [rel t_addr_place]
+        jmp     .report
+.const:
+        lea     rcx, [rel t_addr_const]
+.report:
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_ADDR
+        call    err_node
+.err:
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_deref(rcx = N_DEREF node) -> eax = pointee type
+; ---------------------------------------------------------------------------
+sm_deref:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        call    check_expr
+        mov     [rbp-12], eax
+        cmp     eax, TY_ERROR
+        je      .err
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .not_ptr
+        mov     ecx, [rbp-12]
+        call    ty_elem
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_TTYPE], eax
+        leave
+        ret
+.not_ptr:
+        cmp     eax, TY_NULL
+        je      .null
+        lea     rcx, [rel t_deref]
+        call    tail_str
+        mov     edx, E_NODEREF
+        jmp     .report
+.null:
+        lea     rcx, [rel t_null_use]
+        call    tail_str
+        mov     edx, E_NULL
+.report:
+        mov     rcx, [rbp-8]
+        call    err_node
+.err:
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+; sm_place_root(rcx = expression) -> rax = what its field/index chain starts at
+sm_place_root:
+        mov     rax, rcx
+.walk:
+        cmp     dword [rax+NA_KIND], N_INDEX
+        je      .up
+        cmp     dword [rax+NA_KIND], N_MEMBER
+        jne     .done
+.up:
+        mov     rax, [rax+NA_A]
+        jmp     .walk
+.done:
+        ret
+
+; sm_is_local_addr(rcx = checked expression) -> eax = 1 for `&local...`
+sm_is_local_addr:
+        xor     eax, eax
+        cmp     dword [rcx+NA_KIND], N_ADDR
+        jne     .done
+        mov     rcx, [rcx+NA_A]
+        sub     rsp, 40
+        call    sm_place_root
+        add     rsp, 40
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .no
+        test    dword [rax+NA_FLAGS], FL_GLOBAL
+        jnz     .no
+        mov     eax, 1
+        ret
+.no:
+        xor     eax, eax
+.done:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_mismatch_code(ecx = target, edx = source, r8d = otherwise) -> eax
+;   null where a non-pointer is needed is E0122; any other mismatch that
+;   involves a pointer is E0115.
+; ---------------------------------------------------------------------------
+sm_mismatch_code:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-4], ecx
+        mov     [rbp-8], edx
+        mov     [rbp-12], r8d
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .ptr
+        cmp     dword [rbp-8], TY_NULL
+        je      .null
+        mov     ecx, [rbp-8]
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .ptr
+        mov     eax, [rbp-12]
+        leave
+        ret
+.null:
+        mov     eax, E_NULL
+        leave
+        ret
+.ptr:
+        mov     eax, E_PTRTYPE
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_check_pointee(rcx = declaration node, edx = its written type)
+;   Rejects Ptr[Void] and Ptr[AnyType] at any depth.
+; ---------------------------------------------------------------------------
+sm_check_pointee:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-12], edx
+.walk:
+        mov     ecx, [rbp-12]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        je      .down
+        cmp     eax, TY_PTR
+        jne     .done
+        mov     ecx, [rbp-12]
+        call    ty_elem
+        cmp     eax, TY_VOID
+        je      .bad
+        cmp     eax, TY_ANY
+        je      .bad
+.down:
+        mov     ecx, [rbp-12]
+        call    ty_elem
+        mov     [rbp-12], eax
+        jmp     .walk
+.bad:
+        lea     rcx, [rel t_bad_pointee]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_ALLOC
+        call    err_node
+.done:
+        leave
+        ret
+
 check_lvalue:
         push    rbp
         mov     rbp, rsp
@@ -3056,6 +3648,8 @@ check_lvalue:
         je      .member
         cmp     dword [rcx+NA_KIND], N_INDEX
         je      .index
+        cmp     dword [rcx+NA_KIND], N_DEREF
+        je      .deref
         cmp     dword [rcx+NA_KIND], N_IDENT
         jne     .not_ident
         mov     r12, rcx
@@ -3100,6 +3694,10 @@ check_lvalue:
         mov     rcx, [rbp-24]
         call    sm_index
         jmp     .out
+.deref:
+        mov     rcx, [rbp-24]
+        call    sm_deref
+        jmp     .out
 .not_ident:
         ; `++1`, `f()++`: a real expression that has no address
         mov     eax, [rcx+NA_KIND]
@@ -3122,6 +3720,10 @@ check_lvalue:
         cmp     eax, N_ASSIGN
         je      .not_place
         cmp     eax, N_INCDEC
+        je      .not_place
+        cmp     eax, N_NULL
+        je      .not_place
+        cmp     eax, N_ADDR
         je      .not_place
         mov     ecx, eax
         call    dg_ice_node

@@ -1,0 +1,4 @@
+global Int g;
+process f() -> Ptr[Bool] { return &g; }
+process main() {
+}

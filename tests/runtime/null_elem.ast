@@ -1,0 +1,10 @@
+process index() -> Int {
+    io.println("index");
+    return 1;
+}
+process main() {
+    Ptr[Int[4]] p = null;
+    io.println("before");
+    (*p)[index()] = 1;
+    io.println("after");
+}

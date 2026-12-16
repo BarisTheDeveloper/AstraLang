@@ -1,0 +1,49 @@
+process next() -> Int {
+    io.println("next");
+    return 1;
+}
+
+process pick(Ptr[Int] p) -> Ptr[Int] {
+    io.println("pick");
+    return p;
+}
+
+process main() {
+    Int x = 10;
+    Ptr[Int] p = &x;
+    *p += 5;   io.println(x);
+    *p -= 3;   io.println(x);
+    *p *= 4;   io.println(x);
+    *p /= 5;   io.println(x);
+    *p <<= 4;  io.println(x);
+    *p >>= 2;  io.println(x);
+    *p |= 1;   io.println(x);
+    *p &= 6;   io.println(x);
+    *p ^= 13;  io.println(x);
+    io.println((*p)++);
+    io.println(x);
+    io.println(++*p);
+    io.println((*p)--);
+    io.println(--*p);
+    io.println(x);
+
+    Float f = 1.5;
+    Ptr[Float] pf = &f;
+    (*pf)++;
+    io.println(f);
+    *pf *= 2.0;
+    io.println(f);
+    *pf -= 0.5;
+    io.println(f);
+    *pf /= 2.0;
+    io.println(f);
+
+    Int[3] a;
+    Ptr[Int] q = &a[next()];
+    *q += 4;
+    io.println(a[1]);
+    *pick(q) += 1;
+    io.println(a[1]);
+    (*pick(q))++;
+    io.println(a[1]);
+}

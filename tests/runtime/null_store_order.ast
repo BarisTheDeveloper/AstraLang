@@ -1,0 +1,9 @@
+process rhs() -> Int {
+    io.println("rhs");
+    return 1;
+}
+process nil() -> Ptr[Int] { return null; }
+process main() {
+    *nil() = rhs();
+    io.println("after");
+}

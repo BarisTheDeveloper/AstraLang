@@ -1,0 +1,65 @@
+struct Node { Int v; Ptr[Node] next; }
+struct Holder { Ptr[Point] p; Ptr[Int][3] tab; Ptr[Ptr[Int]] pp; }
+struct Point { Int x; Int y; }
+global Ptr[Int] gp = null;
+global Ptr[Point] gq;
+global Int gv = 3;
+process pick(Ptr[Int] a, Ptr[Int] b) -> Ptr[Int] {
+    if (a == null) { return b; }
+    return a;
+}
+process glob() -> Ptr[Int] { return &gv; }
+process same(Ptr[Point] p) -> Ptr[Int] { return &(*p).x; }
+process nil() -> Ptr[Node] { return null; }
+process main() {
+    Int x = 1;
+    Int y = 2;
+    Ptr[Int] p = &x;
+    Ptr[Ptr[Int]] pp = &p;
+    *p = 10;
+    **pp = 11;
+    *pp = &y;
+    *p += 2;
+    ++*p;
+    (*p)++;
+    Int z = *p + **pp * 2;
+    Int bits = z & *p;
+    p = pick(p, null);
+    p = null;
+    gp = &gv;
+    Point a;
+    Point b;
+    Ptr[Point] q = &a;
+    (*q).x = 5;
+    b = *q;
+    *q = b;
+    Point c = *q;
+    Ptr[Int] fx = &(*q).y;
+    Ptr[Int] ax = &a.x;
+    Int[3] arr;
+    Ptr[Int[3]] pa = &arr;
+    (*pa)[1] = 4;
+    Ptr[Int] e = &(*pa)[2];
+    const Ptr[Int] cp = &x;
+    *cp = 1;
+    Ptr[Int] through = &*cp;
+    Float f = 1.0;
+    Ptr[Float] pf = &f;
+    *pf = 2;
+    Node n;
+    n.next = &n;
+    (*n.next).v = 3;
+    Bool t = p != null && null == fx && ax === e && through !== p && n.next == nil();
+    io.println(t);
+    io.println(through !== p);
+    io.println(x);
+    io.println(y);
+    io.println(z);
+    io.println(bits);
+    io.println(c.x);
+    io.println(*glob() + *same(q) + *e);
+    io.println(arr[1]);
+    io.println(*gp);
+    io.println(f);
+    io.println(n.v);
+}

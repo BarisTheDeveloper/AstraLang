@@ -1,0 +1,27 @@
+struct Big { Int head; Int[450] data; Float[10] fs; Int tail; }
+global Big one;
+global Big two;
+
+process main() {
+    Ptr[Big] p = &one;
+    (*p).head = 1;
+    (*p).tail = 2;
+    for (Int i = 0; i < 450; i++) { (*p).data[i] = i; }
+    Int sum = 0;
+    for (Int i = 0; i < 450; i++) { sum += (*p).data[i]; }
+    io.println(sum);
+    io.println((*p).head);
+    io.println((*p).tail);
+    Ptr[Int] last = &(*p).data[449];
+    *last = 1000;
+    io.println((*p).data[449]);
+    (*p).fs[9] = 2.5;
+    Ptr[Big] q = &two;
+    *q = *p;
+    (*p).data[0] = 5;
+    io.println((*q).data[0]);
+    io.println((*q).data[449]);
+    io.println((*q).fs[9]);
+    io.println((*q).head);
+    io.println((*q).tail);
+}

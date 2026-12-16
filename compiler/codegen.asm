@@ -59,6 +59,7 @@ hdr2:       db "global astra_main", 10
             db "extern astra_str_eq", 10
             db "extern astra_set_target", 10
             db "extern astra_div_zero", 10
+            db "extern astra_null_deref", 10
             db "extern astra_bounds_fail", 10, 10, 0
 hdr_rdata:  db "section .rdata", 10, 0
 s_c_empty:  db "astra_str_empty: dq 0", 10, 0
@@ -334,7 +335,8 @@ slot_off:
 
 ; ---------------------------------------------------------------------------
 ; cg_addr(rcx = node) -- leaves the address of an lvalue in rax
-;   supports N_IDENT (local/global), N_MEMBER chains; Ptr deref comes later
+;   N_IDENT (local/global), N_MEMBER, N_INDEX, N_DEREF. Any other node is an
+;   internal error: emitting nothing would leave a stale rax as the address.
 ; ---------------------------------------------------------------------------
 cg_addr:
         push    rbp
@@ -342,6 +344,8 @@ cg_addr:
         sub     rsp, 96
         mov     [rbp-8], r12
         mov     [rbp-16], rcx
+        test    rcx, rcx
+        jz      .no_node
         cmp     rcx, [cg_pin_node]
         je      .pinned
         mov     eax, [rcx+NA_KIND]
@@ -353,7 +357,31 @@ cg_addr:
         je      .ident
         cmp     eax, N_VARDECL             ; destination of `P b = a;`
         je      .ident
-        xor     eax, eax
+        cmp     eax, N_DEREF
+        je      .deref
+        mov     ecx, eax
+        call    dg_ice_node
+.no_node:
+        xor     ecx, ecx
+        call    dg_ice_node
+.deref:
+        ;   the pointer value is the address; it is null-checked here, before
+        ;   any field or element offset is added to it
+        mov     rax, [rbp-16]
+        mov     rcx, [rax+NA_A]
+        call    cg_expr
+        call    newlabel
+        mov     [rbp-24], ecx
+        lea     rcx, [rel t_test]
+        call    E
+        lea     rcx, [rel t_jnz]
+        mov     edx, [rbp-24]
+        call    emit_jl
+        lea     rcx, [rel t_call_null]
+        call    E
+        mov     ecx, [rbp-24]
+        call    emit_lab
+        mov     rax, [rbp-16]
         jmp     .done
 .pinned:
         lea     rcx, [rel t_ld_i]
@@ -538,6 +566,15 @@ store_to:
         je      .mem
         cmp     dword [rcx+NA_KIND], N_INDEX
         je      .mem
+        cmp     dword [rcx+NA_KIND], N_DEREF
+        je      .mem
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        je      .variable
+        cmp     dword [rcx+NA_KIND], N_VARDECL
+        je      .variable
+        mov     ecx, [rcx+NA_KIND]
+        call    dg_ice_node
+.variable:
         mov     eax, [rcx+NA_FLAGS]
         test    eax, FL_GLOBAL
         jnz     .global
@@ -692,7 +729,7 @@ cg_expr:
         mov     [rbp-24], r13
         mov     [rbp-32], rcx
         test    rcx, rcx
-        jz      .zero
+        jz      .no_node
         mov     eax, [rcx+NA_KIND]
         cmp     eax, N_INTLIT
         je      .intlit
@@ -720,8 +757,24 @@ cg_expr:
         je      .member
         cmp     eax, N_INDEX
         je      .member
-        jmp     .zero
-; ---- member access -------------------------------------------------------
+        cmp     eax, N_DEREF
+        je      .member
+        cmp     eax, N_ADDR
+        je      .addr
+        cmp     eax, N_NULL
+        je      .zero
+        mov     ecx, eax
+        call    dg_ice_node
+.no_node:
+        xor     ecx, ecx
+        call    dg_ice_node
+; ---- address-of: the address of the operand is the value --------------------
+.addr:
+        mov     rcx, [rbp-32]
+        mov     rcx, [rcx+NA_A]
+        call    cg_addr
+        jmp     .done
+; ---- member, element, dereference ----------------------------------------
 .member:
         mov     rcx, [rbp-32]
         call    cg_addr
@@ -776,6 +829,14 @@ cg_expr:
         call    E
         jmp     .done
 .ident:
+        ; the value of a struct or array is its address, never its first word
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        je      .addr_self
+        cmp     eax, TY_ARRAY
+        je      .addr_self
         mov     rax, [rbp-32]
         mov     ecx, [rax+NA_FLAGS]
         test    ecx, FL_GLOBAL
@@ -829,6 +890,11 @@ cg_expr:
         call    b2_puts
         lea     rcx, [rel t_closeb2]
         call    E
+        jmp     .done
+
+.addr_self:
+        mov     rcx, [rbp-32]
+        call    cg_addr
         jmp     .done
 
 ; ---- binary ---------------------------------------------------------------
@@ -1563,6 +1629,7 @@ t_jmp_lbl:   db "    jmp .L", 0
 t_do_idiv:   db "    cqo", 10, "    idiv rcx", 10, 0
 t_negdiv:    db "    neg rax", 10, "    xor edx, edx", 10, 0
 t_call_dz:   db "    call astra_div_zero", 10, 0
+t_call_null: db "    call astra_null_deref", 10, 0
 t_set_err:   db "    mov ecx, 2", 10, "    call astra_set_target", 10, 0
 t_ld_rax_ptr: db "    mov rax, [rax]", 10, 0
 t_ld_f_ptr:  db "    movsd xmm0, [rax]", 10, 0
@@ -1957,7 +2024,8 @@ cg_stmt:
         je      .break
         cmp     eax, N_CONTINUE
         je      .continue
-        jmp     .done
+        mov     ecx, eax
+        call    dg_ice_node
 .block:
         mov     r12, [rcx+NA_A]
         mov     [rbp-64], r12
@@ -2464,7 +2532,10 @@ emit_globals:
         je      .glit
         cmp     eax, N_STRLIT
         je      .gstr
-        jmp     .gzero
+        cmp     eax, N_NULL
+        je      .gzero
+        mov     ecx, eax
+        call    dg_ice_node
 .gstr:
         mov     edx, [rcx+NA_LEN]
         mov     rcx, [rcx+NA_A]

@@ -1,0 +1,31 @@
+struct P { Int x; Int y; }
+
+global Int g = 5;
+global Float gf = 1.5;
+global Ptr[Int] gp;
+global Int[3] ga;
+global P gs;
+
+process bump() { *gp += 100; }
+
+process main() {
+    Ptr[Int] p = &g;
+    *p = *p * 2;
+    io.println(g);
+    gp = &g;
+    *gp += 1;
+    io.println(g);
+    Ptr[Float] pf = &gf;
+    *pf *= 4.0;
+    io.println(gf);
+    Ptr[Int] pe = &ga[2];
+    *pe = 7;
+    io.println(ga[2]);
+    io.println(ga[1]);
+    Ptr[Int] py = &gs.y;
+    *py = 4;
+    io.println(gs.y);
+    io.println(gs.x);
+    bump();
+    io.println(*p);
+}

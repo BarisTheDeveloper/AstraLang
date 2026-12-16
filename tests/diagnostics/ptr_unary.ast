@@ -1,0 +1,4 @@
+process main() {
+    Ptr[Int] p;
+    Bool b = !p;
+}

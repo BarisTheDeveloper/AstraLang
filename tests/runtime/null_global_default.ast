@@ -1,0 +1,5 @@
+global Ptr[Int] gp;
+process main() {
+    io.println("before");
+    io.println(*gp);
+}

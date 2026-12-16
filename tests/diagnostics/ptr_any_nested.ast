@@ -1,0 +1,3 @@
+struct S { Ptr[Ptr[AnyType]] p; }
+process main() {
+}

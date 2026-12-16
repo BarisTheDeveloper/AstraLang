@@ -1,0 +1,4 @@
+process main() {
+    const Int c = 1;
+    Ptr[Int] p = &c;
+}

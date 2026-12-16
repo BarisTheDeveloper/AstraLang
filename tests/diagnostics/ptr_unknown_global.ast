@@ -1,0 +1,3 @@
+global Ptr[Nope] g;
+process main() {
+}

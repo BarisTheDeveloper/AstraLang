@@ -1,0 +1,6 @@
+process none() -> Ptr[Int] { return null; }
+process main() {
+    io.println("before");
+    *none() = 3;
+    io.println("after");
+}

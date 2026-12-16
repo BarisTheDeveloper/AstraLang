@@ -1,0 +1,7 @@
+struct P { Int x; }
+process f(Int a) -> Ptr[Int] {
+    P p;
+    return &p.x;
+}
+process main() {
+}

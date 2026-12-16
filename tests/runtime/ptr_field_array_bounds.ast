@@ -1,0 +1,9 @@
+struct A { Int[4] v; Int tail; }
+process main() {
+    A a;
+    Ptr[A] p = &a;
+    Int i = 4;
+    io.println("before");
+    (*p).v[i] = 1;
+    io.println("after");
+}

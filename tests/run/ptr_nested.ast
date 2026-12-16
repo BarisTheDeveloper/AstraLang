@@ -1,0 +1,24 @@
+process set(Ptr[Ptr[Int]] out, Ptr[Int] v) { *out = v; }
+
+process main() {
+    Int x = 1;
+    Int y = 2;
+    Ptr[Int] p = &x;
+    Ptr[Ptr[Int]] pp = &p;
+    io.println(**pp);
+    **pp = 10;
+    io.println(x);
+    *pp = &y;
+    io.println(*p);
+    **pp += 5;
+    io.println(y);
+    io.println(x);
+    Ptr[Ptr[Ptr[Int]]] ppp = &pp;
+    ***ppp = 100;
+    io.println(y);
+    io.println(*pp == &y);
+    io.println(p == &x);
+    set(&p, &x);
+    io.println(*p);
+    io.println(**pp);
+}

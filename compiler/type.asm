@@ -57,7 +57,8 @@ ty_prims:
         dd TY_VOID,    0
         dd TY_ANY,     0
         dd TY_ERROR,   0
-%define TY_PRIM_COUNT 9
+        dd TY_NULL,    8
+%define TY_PRIM_COUNT 10
 
 section .bss
 ty_tab:     resb TY_MAX * 32
@@ -65,7 +66,7 @@ ty_tab:     resb TY_MAX * 32
 section .text
 
 ; ---------------------------------------------------------------------------
-; ty_init() -- wipe the table and register the nine primitives.
+; ty_init() -- wipe the table and register the ten primitives.
 ; ---------------------------------------------------------------------------
 ty_init:
         push    rbp

@@ -1,0 +1,49 @@
+struct P { Int x; Int y; }
+
+process rhs() -> Int {
+    io.println("rhs");
+    return 5;
+}
+
+process target(Ptr[Int] p) -> Ptr[Int] {
+    io.println("target");
+    return p;
+}
+
+process src(Ptr[P] p) -> Ptr[P] {
+    io.println("src");
+    return p;
+}
+
+process dst(Ptr[P] p) -> Ptr[P] {
+    io.println("dst");
+    return p;
+}
+
+process main() {
+    Int x = 1;
+    *target(&x) = rhs();
+    io.println(x);
+    *target(&x) += rhs();
+    io.println(x);
+    io.println((*target(&x))--);
+    io.println(x);
+
+    P a;
+    P b;
+    a.x = 7;
+    a.y = 8;
+    *dst(&b) = *src(&a);
+    io.println(b.x * 10 + b.y);
+    (*dst(&b)).y += rhs();
+    io.println(b.y);
+
+    Int[3] xs;
+    Ptr[Int[3]] pa = &xs;
+    Int i = 0;
+    (*pa)[i++] += 4;
+    (*pa)[i++] = 6;
+    io.println(xs[0] * 100 + xs[1] * 10 + i);
+    (*pa)[*target(&i)]++;
+    io.println(xs[2]);
+}

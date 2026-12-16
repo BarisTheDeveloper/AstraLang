@@ -1695,6 +1695,8 @@ parse_expr:
         je      .ok_target
         cmp     ecx, N_INDEX
         je      .ok_target
+        cmp     ecx, N_DEREF
+        je      .ok_target
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_assign_target]
         call    ps_err
@@ -1801,6 +1803,10 @@ parse_unary:
         je      .un
         cmp     eax, TT_TILDE
         je      .un
+        cmp     eax, TT_AMP
+        je      .addr
+        cmp     eax, TT_STAR
+        je      .deref
         cmp     eax, TT_PLUSPLUS
         je      .incdec
         cmp     eax, TT_MINUSMINUS
@@ -1819,6 +1825,44 @@ parse_unary:
         mov     [rax+NA_OP], ecx
         mov     rcx, [rbp-16]
         mov     [rax+NA_A], rcx
+        leave
+        ret
+; `&x` / `*p`: the node is positioned at the operator, not at what follows
+.addr:
+        mov     dword [rbp-8], N_ADDR
+        jmp     .prefix
+.deref:
+        mov     dword [rbp-8], N_DEREF
+.prefix:
+        call    ps_cur
+        mov     edx, [rax+TK_LINE]
+        mov     [rbp-24], edx
+        mov     edx, [rax+TK_COL]
+        mov     [rbp-28], edx
+        call    ps_adv
+        call    parse_unary
+        mov     [rbp-16], rax
+        mov     ecx, [rbp-8]
+        call    ast_new
+        mov     rcx, [rbp-16]
+        mov     [rax+NA_A], rcx
+        mov     edx, [rbp-24]
+        mov     [rax+NA_LINE], edx
+        mov     r8d, [rbp-28]
+        mov     [rax+NA_COL], r8d
+        mov     r9d, 1                     ; span: operator .. end of operand
+        test    rcx, rcx
+        jz      .prefix_span
+        cmp     [rcx+NA_LINE], edx
+        jne     .prefix_span
+        mov     edx, [rcx+NA_COL]
+        add     edx, [rcx+NA_SPAN]
+        sub     edx, r8d
+        cmp     edx, 1
+        jl      .prefix_span
+        mov     r9d, edx
+.prefix_span:
+        mov     [rax+NA_SPAN], r9d
         leave
         ret
 .incdec:
@@ -1981,7 +2025,16 @@ parse_primary:
         je      .ident
         cmp     eax, TT_LPAREN
         je      .paren
+        cmp     eax, TT_NULL
+        je      .null
         jmp     .bad
+.null:
+        mov     ecx, N_NULL
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     dword [rax+NA_TTYPE], TY_NULL
+        call    ps_adv
+        jmp     .ret
 .intlit:
         mov     ecx, N_INTLIT
         call    ast_new

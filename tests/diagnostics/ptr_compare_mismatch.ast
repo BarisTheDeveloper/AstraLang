@@ -1,0 +1,6 @@
+struct Point { Int x; }
+process main() {
+    Point a;
+    Int x = 0;
+    Bool b = &a == &x;
+}

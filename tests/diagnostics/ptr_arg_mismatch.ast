@@ -1,0 +1,5 @@
+process f(Ptr[Int] p) { }
+process main() {
+    Bool b = true;
+    f(&b);
+}

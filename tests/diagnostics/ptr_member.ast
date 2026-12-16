@@ -1,0 +1,5 @@
+struct P { Int x; }
+process main() {
+    Ptr[P] p;
+    Int x = p.x;
+}

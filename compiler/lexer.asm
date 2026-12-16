@@ -89,8 +89,10 @@ kwtab:
         dq k_override,8,  TT_OVERRIDE
         dq k_types,   5,  TT_TYPES
         dq k_operator,8,  TT_OPERATOR
-%define KW_COUNT 43
+        dq k_null,    4,  TT_NULL
+%define KW_COUNT 44
 
+k_null:      db "null"
 k_process:   db "process"
 k_type:      db "type"
 k_int:       db "Int"

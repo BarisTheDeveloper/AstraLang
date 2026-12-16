@@ -1,0 +1,43 @@
+struct Inner { Int a; Int b; }
+struct Outer { Int pre; Inner mid; Int[3] arr; Int post; }
+
+process main() {
+    Outer o;
+    o.pre = 1;
+    o.post = 9;
+    Ptr[Int] p = &o.mid.b;
+    *p = 5;
+    Ptr[Int] pa = &o.arr[1];
+    *pa = 6;
+    Ptr[Inner] pm = &o.mid;
+    (*pm).a = 4;
+    io.println(o.pre);
+    io.println(o.mid.a);
+    io.println(o.mid.b);
+    io.println(o.arr[0]);
+    io.println(o.arr[1]);
+    io.println(o.arr[2]);
+    io.println(o.post);
+
+    Int[4] xs;
+    Int i = 1;
+    Ptr[Int] pe = &xs[i + 1];
+    *pe = 8;
+    i = 3;
+    *pe += 1;
+    io.println(xs[2]);
+    io.println(xs[1]);
+    io.println(xs[i]);
+
+    Inner[3] items;
+    Ptr[Int] pb = &items[2].b;
+    *pb = 12;
+    io.println(items[2].b);
+    io.println(items[2].a);
+
+    Int[2][3] grid;
+    Ptr[Int] pg = &grid[1][2];
+    *pg = 3;
+    io.println(grid[1][2]);
+    io.println(grid[1][1]);
+}

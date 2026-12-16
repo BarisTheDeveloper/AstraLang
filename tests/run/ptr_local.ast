@@ -1,0 +1,34 @@
+process main() {
+    Int x = 10;
+    Ptr[Int] p = &x;
+    io.println(*p);
+    *p = 20;
+    io.println(x);
+    x = 30;
+    io.println(*p);
+    *p = *p + 1;
+    io.println(x);
+
+    Bool b = false;
+    Ptr[Bool] pb = &b;
+    *pb = true;
+    io.println(b);
+
+    Char c = 'a';
+    Ptr[Char] pc = &c;
+    *pc = 'z';
+    io.println(c);
+    io.println(*pc);
+
+    Float f = 1.5;
+    Ptr[Float] pf = &f;
+    *pf = 2;
+    io.println(f);
+    *pf += 0.25;
+    io.println(*pf);
+
+    String s = "hi";
+    Ptr[String] ps = &s;
+    *ps = "bye";
+    io.println(s);
+}

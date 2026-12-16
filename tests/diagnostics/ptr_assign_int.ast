@@ -1,0 +1,4 @@
+process main() {
+    Ptr[Int] p;
+    p = 5;
+}

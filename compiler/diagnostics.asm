@@ -124,6 +124,14 @@ codetab:
         dq cs_recursive, ct_recursive
         dd E_AGGOP,     1
         dq cs_aggop,    ct_aggop
+        dd E_ADDR,      1
+        dq cs_addr,     ct_addr
+        dd E_ALLOC,     1
+        dq cs_alloc,    ct_alloc
+        dd E_NULL,      1
+        dq cs_null,     ct_null
+        dd E_PTROP,     1
+        dq cs_ptrop,    ct_ptrop
         dd E_AGGVAL,    1
         dq cs_aggval,   ct_aggval
         dd E_FRAME,     1
@@ -132,7 +140,7 @@ codetab:
         dq cs_limit,    ct_limit
         dd E_UNUSED,    2
         dq cs_unused,   ct_unused
-%define CODE_COUNT 29
+%define CODE_COUNT 33
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -160,6 +168,10 @@ cs_redef_st:  db "E0117", 0
 cs_recursive: db "E0118", 0
 cs_frame:     db "E0201", 0
 cs_aggop:     db "E0119", 0
+cs_addr:      db "E0120", 0
+cs_alloc:     db "E0121", 0
+cs_null:      db "E0122", 0
+cs_ptrop:     db "E0123", 0
 cs_aggval:    db "E0202", 0
 cs_limit:     db "E0203", 0
 cs_unused:    db "W0001", 0
@@ -190,6 +202,10 @@ ct_redef_st:  db "duplicate struct or field name", 0
 ct_recursive: db "recursive struct type", 0
 ct_frame:     db "too many local bytes in one function", 0
 ct_aggop:     db "operation not defined for this type", 0
+ct_addr:      db "invalid address-of", 0
+ct_alloc:     db "invalid allocation or pointee type", 0
+ct_null:      db "invalid use of null", 0
+ct_ptrop:     db "unsupported pointer operation", 0
 ct_aggval:    db "unsupported: struct used by value", 0
 ct_limit:     db "compiler limit exceeded", 0
 ct_unused:    db "unused variable", 0

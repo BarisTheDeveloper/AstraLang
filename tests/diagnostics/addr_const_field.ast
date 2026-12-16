@@ -1,0 +1,6 @@
+struct P { Int x; }
+global P src;
+process main() {
+    const P c = src;
+    Ptr[Int] p = &c.x;
+}
