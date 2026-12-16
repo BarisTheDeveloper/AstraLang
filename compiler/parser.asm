@@ -954,6 +954,13 @@ parse_struct:
         mov     edx, [rcx+TK_LEN]
         mov     [rax+NA_LEN], edx
         mov     [rax+NA_A], rcx
+        ; diagnostics point at the name, not at the token after '}'
+        mov     edx, [rcx+TK_LINE]
+        mov     [rax+NA_LINE], edx
+        mov     edx, [rcx+TK_COL]
+        mov     [rax+NA_COL], edx
+        mov     edx, [rcx+TK_SLEN]
+        mov     [rax+NA_SPAN], edx
         mov     rdx, [rbp-80]
         mov     [rax+NA_C], rdx
         mov     rax, [rbp-56]

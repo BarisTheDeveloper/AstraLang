@@ -1,0 +1,4 @@
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/dup_field.ast:4:9
+   |
+ 4 |     Int x;
