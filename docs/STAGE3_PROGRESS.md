@@ -58,3 +58,22 @@ _(pending)_
 ## Implementation log
 
 _(pending)_
+
+---
+
+# Stage 3.3: typed pointers and heap
+
+Design: `POINTER_DESIGN.md` (replaces sections 5 and 6 of
+`STAGE3_CONTRACTS.md`: no auto-deref, no heap arrays, a side table instead of
+block headers). Tests went from 74 to 206.
+
+| Commit | Change |
+|--------|--------|
+| `d8a30ed` | design |
+| `2c8b961` | limits and unknown nodes fail instead of passing silently |
+| `37b01dd` | heap runtime |
+| `f64216d` | `Ptr[T]`, `null`, `&`, `*` |
+| `0ee1c28` | `new`, `delete` |
+| `5abeea9` | nested-call miscompile, escape and `for` initialiser gaps |
+
+Stage 3 is not complete.

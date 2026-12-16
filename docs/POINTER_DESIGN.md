@@ -87,10 +87,20 @@ address. `delete` looks the pointer up there and never reads memory through it,
 so a bad pointer cannot fault. Cost: average O(1) per `new`/`delete`, a few
 tens of bytes per live block. No per-dereference tracking.
 
+If the table of blocks has collected too many deleted addresses it drops them,
+and a later double delete of one reports `invalid delete` instead. The 1 GiB
+cap counts requested bytes only, not heap or table overhead.
+
+## Known gap
+
+In `*f() = *g()` with struct values, `g`'s address is taken first but the bytes
+are copied after `f()` has run. If `f` changes `*g()`, the new bytes are copied.
+
 ## Limits enforced at compile time
 
 Full type table, more than 64 type names or structs, more than 256 fields and
-types over 16 MiB are errors. A declaration cannot be the unbraced body of
+types over 16 MiB are errors, as are more than 256 functions or globals, calls
+nested more than 64 deep and expressions that need too many temporaries. A declaration cannot be the unbraced body of
 `if`, `while` or `for` (its storage would be skipped, leaving garbage).
 
 ## What is NOT safe

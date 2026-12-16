@@ -31,23 +31,25 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **74/74 passing** |
-| Phase | Stage 3.3 — structs and fixed-size arrays done; heap/pointers not |
+| Tests | **206/206 passing** (about 4 minutes) |
+| Phase | Stage 3.3 — structs, arrays, pointers, `new`/`delete` done; Stage 3 open |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
 full operator set, `io.print/println/eprint/eprintln`, structs (value copy,
 nesting, globals), fixed-size inline arrays (multi-dim, of structs, in structs,
-bounds checked). `docs/LANGUAGE_SPEC.md` describes the accepted language.
+bounds checked), `Ptr[T]`/`null`/`&`/`*`/`new`/`delete`
+(`docs/POINTER_DESIGN.md`). `docs/LANGUAGE_SPEC.md` describes the accepted
+language.
 
-Not implemented: **heap, pointers**, classes, methods, generics, `AnyType`
+Not implemented: heap arrays, classes, methods, generics, `AnyType`
 runtime info, modules, async, exceptions, IR, optimisation. Struct/array
 parameters and returns are rejected (`E0202`).
 
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 74/74
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 206/206
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -57,13 +59,9 @@ The build script used to skip the link step under Git Bash and report a stale
 
 One self-contained commit each; keep the suite green.
 
-1. **Heap and pointers** — `Ptr[T]`, `null`, `&`, `*`, `new`/`delete` with a
-   header and double-free detection; contract in `docs/STAGE3_CONTRACTS.md`.
-   No pointer arithmetic. (`Ptr[T]` already parses as a type but has no
-   operations.)
-2. **Struct/array parameters and returns** — hidden pointer for parameters,
+1. **Struct/array parameters and returns** — hidden pointer for parameters,
    hidden destination for returns. Needs tests in both directions.
-3. **`==`/`!=` on Bool and Char** — currently rejected with `E0101`.
+2. **`==`/`!=` on Bool and Char** — currently rejected with `E0101`.
 
 **Out of scope until explicitly asked:** classes, generics, modules, async,
 exceptions, `AnyType` runtime type info, IR, optimisation, self-hosting.
@@ -139,7 +137,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 
 ## Known defects
 
-* **P2**: more than 256 fields or 64 structs are silently dropped.
+* `build/.astra-artifacts.txt` and `runtime/runtime.obj` are tracked and change
+  on every build; restore them before committing unless the runtime changed.
+* Struct `*f() = *g()` copies after evaluating the target (see POINTER_DESIGN).
 * **P2**: `rep movsb` is emitted without `cld`, and generated code does not
   preserve `rsi`/`rdi`.
 * **P2**: block scopes never release frame slots, so arrays declared in sibling

@@ -15,8 +15,8 @@ Hello, Astra!
 
 ## Status
 
-Stage 3.3: structs and fixed-size arrays work end to end; heap and pointers are
-next.
+Stage 3.3: structs, fixed-size arrays, typed pointers and single-object heap
+allocation work end to end. Stage 3 is not finished.
 
 Working today:
 
@@ -29,14 +29,16 @@ Working today:
   (copy on init and on assignment)
 * **fixed-size arrays**: `Int[4] xs;`, multi-dimensional, arrays of structs and
   inside structs, bounds checked at compile time and at run time
+* **pointers**: `Ptr[T]`, `null`, `&`, `*`, `new T`, `delete p;` (not memory
+  safe; see `docs/POINTER_DESIGN.md`)
 * `io.print` / `io.println` / `io.eprint` / `io.eprintln`
 * integer `/` and `%` by zero, and out-of-bounds indexes, exit 101 with a
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 74 automated tests (`bash tests/run_tests.sh`)
+* 206 automated tests (`bash tests/run_tests.sh`)
 
-Not implemented: **heap allocation**, **pointers**, classes, methods, enums,
+Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
 exceptions, IR and optimisation. Structs and arrays cannot be passed to or
 returned from functions (`E0202`).
@@ -76,8 +78,7 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Float printing is 6 fractional digits, not shortest round-trip.
 * Runtime failures (division by zero, index out of bounds, panic) print to stderr and exit
   with code 101. There is no unwinding.
-* The compiler is not self-hosting. Self-hosting is stage 10 and needs heap
-  allocation first.
+* The compiler is not self-hosting. Self-hosting is stage 10.
 
 ## Documentation
 
@@ -86,6 +87,7 @@ Details and troubleshooting: `docs/BUILDING.md`.
 | `docs/LANGUAGE_SPEC.md` | exactly what the current compiler accepts |
 | `docs/COMPILER_ARCHITECTURE.md` | pipeline, data structures, ABI, frame layout |
 | `docs/MEMORY_MODEL.md` | stack/global layout, what allocation exists |
+| `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what is unsafe |
 | `docs/STANDARD_LIBRARY.md` | implemented runtime surface and gaps |
 | `docs/PLATFORM_SUPPORT.md` | supported targets, explicitly unsupported ones |
 | `docs/ROADMAP.md` | stage-by-stage plan and known gaps |

@@ -1,9 +1,8 @@
 # Memory Model
 
-Astra targets manual memory management. **Garbage collection is not part of the
-runtime and is not planned as a mandatory mechanism.** The eventual model is
-ownership-style explicit allocation with documented costs; today only the
-stack part of that model exists.
+Astra uses manual memory management. **Garbage collection is not part of the
+runtime and is not planned as a mandatory mechanism.** Allocation is explicit:
+`new` and `delete`. There are no ownership rules and it is not memory safe.
 
 ## What exists now
 
@@ -13,13 +12,24 @@ Every function reserves a fixed 8 KiB frame:
 
 | Region | Address range | Purpose |
 |--------|---------------|---------|
-| locals | `rbp-8` .. `rbp-3200` | up to 400 slots, 8 bytes each |
-| arguments | `rbp-4096` .. `rbp-4128` | staging area for call arguments |
-| temporaries | `rbp-4608` .. | expression evaluation, nested by depth |
+| locals | `rbp-8` .. `rbp-3904` | byte offsets, 8-aligned |
+| temporaries | `rbp-4608` .. `rbp-8192` | 448 slots: expression values and staged call arguments |
 
-Nothing is heap allocated by generated code. There are no hidden allocations:
-`io.println("...")` writes through `WriteFile` into a static buffer, and string
-literals live in `.rdata`.
+The frame is probed, and the program reserves 64 MiB of stack. Running out
+still crashes without a message. String literals live in `.rdata`; printing
+uses a static buffer.
+
+### Heap
+
+`new T` allocates one zeroed, 16-byte aligned object with `HeapAlloc`; `delete`
+frees it. The runtime keeps a hash table of blocks, so `delete` never reads
+through the pointer it is given. Live requested bytes are capped at 1 GiB; heap
+overhead and the table are extra, so many tiny objects use more than that.
+After very heavy churn the table forgets old deleted addresses, and a late
+double delete is then reported as `astra: invalid delete` (still fatal).
+Leaks are not detected. The runtime is single-threaded.
+
+Details and unsafe cases: `POINTER_DESIGN.md`.
 
 ### Strings
 
@@ -42,23 +52,14 @@ literal value. Globals are addressed with RIP-relative operands.
 
 ## Costs you can see
 
-* A function call copies at most four arguments into registers; there is no
-  hidden spill area and no copy of aggregates (there are no aggregates yet).
-* Assignment of `Int`/`Bool`/`Char` copies 8 bytes. `Float` copies 8 bytes.
-  `String` copies a pointer, never the bytes.
-* `Int` → `Float` conversion is the only implicit conversion and it is visible
-  in the generated assembly as `cvtsi2sd`.
+* A function call passes at most four arguments, all in registers.
+* Assigning a primitive or pointer copies 8 bytes; a `String` copies the
+  pointer. Assigning a struct copies all its bytes.
+* `Int` -> `Float` is the only numeric conversion (`cvtsi2sd`).
+* `new`/`delete` are one runtime call with an average O(1) table operation.
+  Each dereference costs one null test.
 
-## What does not exist yet
+## What does not exist
 
-* Heap allocation from source code (`astra_alloc`/`astra_free` exist in the
-  runtime and are ABI-stable, but no language construct calls them).
-* Arrays, structs, classes, and therefore aggregate copies or ownership rules.
-* A borrow checker, lifetimes, or move semantics.
-* Stack overflow protection: the 8 KiB frame is not probed, so very deep
-  recursion faults instead of producing a diagnostic.
-* Any destructor or scope-exit hook.
-
-These are tracked in `ROADMAP.md`. Nothing in this file should be read as a
-promise that GC will appear later — the intended direction is explicit
-allocation with documented cost, not a tracing collector.
+* Heap arrays, pointer arithmetic, borrow checking, lifetimes, move semantics,
+  destructors or scope-exit hooks.

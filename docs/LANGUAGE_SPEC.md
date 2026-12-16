@@ -28,6 +28,7 @@ compiler reports `E0300` rather than silently ignoring it.
 | `String` | UTF-8 byte string | pointer to `{len: i64, bytes...}` |
 | `Char` | single byte (ASCII range today) | rax |
 | `Void` | no value | – |
+| `Ptr[T]` | address of a `T`, or `null` | rax / frame slot, 8 bytes |
 
 A `String` that was never assigned reads as `""`.
 
@@ -98,6 +99,39 @@ xs[0] = 7;
 * No array literals, whole-array assignment, comparison, parameters or returns.
   An array inside a struct is copied with the struct.
 
+## 3c. Pointers and heap
+
+```astra
+struct Node { Int value; Ptr[Node] next; }
+
+process main() -> Void {
+    Int x = 1;
+    Ptr[Int] p = &x;          // address of a variable, field or element
+    *p = 2;                   // x is now 2
+    Ptr[Node] n = new Node;   // zeroed: value 0, next null
+    (*n).value = *p;          // field access through a pointer
+    delete n;
+}
+```
+
+* `T` may be a primitive, struct, array or pointer type, not `Void` or
+  `AnyType`. Pointee types match exactly; `null` converts to any `Ptr[T]`.
+* Pointers support `=`, `==`, `!=`, `===`, `!==` and being passed to and
+  returned from functions. No arithmetic, ordering, indexing or printing.
+* `&` takes a variable, field, element or `*p`; not a temporary or anything
+  rooted in a `const`. `return &local` and `global = &local` are rejected.
+* Dereferencing null stops the program: `astra: null pointer dereference`.
+* `new T` takes a primitive, pointer or struct type (no `new T[n]`). It is
+  zeroed and never null; running out (1 GiB of live data) stops the program
+  with `astra: out of memory`.
+* `delete p;` ignores null. A second delete stops with `astra: double delete`,
+  a stack, global or interior address with `astra: invalid delete`.
+* All these runtime errors go to stderr with exit code 101.
+* A top-level pointer variable needs `global`.
+
+**This is not memory safety.** Use after `delete`, reused addresses and
+dangling pointers to locals are not detected. See `POINTER_DESIGN.md`.
+
 ---
 
 ## 4. Functions
@@ -115,6 +149,7 @@ process main() -> Void {
 * Keyword: `process` (not `fn`, not `function`).
 * Return type is introduced by `->`. Omitted means `Void`.
 * Parameter passing: up to **4** parameters. More reports `E0200`.
+* Calls may be nested 64 deep in one expression (`E0203`).
 * Recursion is supported; the stack reserve is 64 MiB (about 8000 frames).
   Running out of it crashes without a message.
 * Calls use the Microsoft x64 convention internally: integer-class arguments
@@ -163,7 +198,7 @@ Precedence, lowest to highest:
 | 9 | `<<` `>>` |
 | 10 | `+` `-` |
 | 11 | `*` `/` `%` |
-| 12 | unary `!` `-` `~` `++` `--` |
+| 12 | unary `!` `-` `~` `++` `--` `&` `*` |
 | 13 | postfix `()` `.` `[]` `++` `--` |
 
 * Integer division truncates toward zero (`idiv`); `%` takes the sign of the
@@ -251,12 +286,20 @@ Codes implemented:
 | `E0112` | no such field |
 | `E0113` | wrong kind of value for field or index access |
 | `E0114` | invalid array length or index |
+| `E0115` | pointer type mismatch |
+| `E0116` | dereference of a non-pointer |
 | `E0117` | duplicate struct or field name |
 | `E0118` | recursive struct type |
 | `E0119` | operation not defined for this type |
+| `E0120` | invalid address-of |
+| `E0121` | invalid allocation or pointee type |
+| `E0122` | invalid use of `null` |
+| `E0123` | unsupported pointer operation |
+| `E0124` | invalid `delete` operand |
 | `E0200` | unsupported: more than 4 parameters |
 | `E0201` | too many local bytes in one function |
 | `E0202` | unsupported: struct or array used by value |
+| `E0203` | compiler limit exceeded |
 | `E0300` | not implemented in this build |
 | `W0001` | unused variable (warning) |
 
@@ -285,6 +328,6 @@ classes, enums, generics (`type(T)`), `AnyType`, namespaces, module
 blocks, macros, `switch`, `each` loops, `async`/`await`, `unsafe`, `asm`
 blocks, function type declarations, operator overloading.
 
-Also absent, and documented separately in `ROADMAP.md`: pointers, references,
+Also absent, and documented separately in `ROADMAP.md`: heap arrays, pointer arithmetic, references,
 closures/lambdas, exceptions, threads, the standard library beyond `std.io`,
 an IR, and any optimisation pass.
