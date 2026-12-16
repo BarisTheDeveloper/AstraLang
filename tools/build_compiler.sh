@@ -16,6 +16,9 @@ mkdir -p "$OBJ" "$ROOT/build"
 # binary behind for tests/run_tests.sh to pass against.
 rm -f "$OBJ"/*.obj "$ROOT/build/astra.exe"
 
+# Refuse to build a compiler that would abort on an unregistered diagnostic.
+bash tools/check_diag_registration.sh
+
 MODULES="mem lexer diagnostics type parser sema codegen main"
 
 for m in $MODULES; do
