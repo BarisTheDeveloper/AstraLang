@@ -1,0 +1,3 @@
+process id(Ptr[Int] p) -> Ptr[Int] { return p; }
+process f() -> Ptr[Int] { Int x = 1; return id(&x); }
+process main() { }

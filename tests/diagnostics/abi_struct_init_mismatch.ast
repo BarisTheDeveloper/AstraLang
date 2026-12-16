@@ -1,0 +1,4 @@
+struct P { Int a; }
+struct Q { Int a; }
+process f() -> Q { Q q; return q; }
+process main() { P p = f(); io.println(p.a); }

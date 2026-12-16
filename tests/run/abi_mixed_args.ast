@@ -1,0 +1,24 @@
+#use std.io
+struct V { Float x; Int n; }
+
+process mk(Float x, Int n) -> V { V v; v.x = x; v.n = n; return v; }
+process show(V v) { io.println(v.x); io.println(v.n); }
+process a(Int i, V v, Float f, Int j) -> V { return mk(v.x + f, v.n * 100 + i * 10 + j); }
+process b(Float f, Int i, Float g, V v) -> V { return mk(f * 100.0 + g * 10.0 + v.x, i * 10 + v.n); }
+process c(V v, Float f, V w, Float g) -> Float { return v.x + f * 10.0 + w.x * 100.0 + g * 1000.0; }
+process d(Float p, Float q, Float r, Float s) -> V { return mk(p + q * 10.0 + r * 100.0 + s * 1000.0, 4); }
+process e(Int p, Int q, Int r, Int s) -> V { return mk(p, p + q * 10 + r * 100 + s * 1000); }
+
+process main() -> Void {
+    V v = mk(0.5, 3);
+    show(v);
+    show(mk(2, 1));
+    show(a(1, v, 2.0, 2));
+    show(a(1, v, 4, 2));
+    show(b(1.0, 2, 3.0, v));
+    io.println(c(v, 1.0, mk(2.0, 0), 3.0));
+    io.println(c(mk(1, 0), 2, v, 3));
+    show(d(1.0, 2.0, 3.0, 4.0));
+    show(e(1, 2, 3, 4));
+    show(a(v.n, mk(v.x, v.n), v.x, v.n));
+}

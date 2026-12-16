@@ -1,0 +1,63 @@
+#use std.io
+struct Inner { Int a; Int b; }
+struct Outer { Inner l; Inner r; Int tag; }
+struct Big { Int[50] data; Int n; Inner nest; }
+struct Holder { Ptr[Int] p; Int[3] v; }
+
+process mutate(Outer o) -> Int {
+    o.l.a += 100;
+    o.r.b += 100;
+    return o.l.a + o.l.b + o.r.a + o.r.b + o.tag;
+}
+process take_inner(Inner i) -> Int { i.a *= 2; return i.a + i.b; }
+process total(Big b) -> Int {
+    Int s = 0;
+    for (Int i = 0; i < 50; i += 1) { s += b.data[i]; b.data[i] = 0; }
+    b.nest.a = 0;
+    return s + b.n;
+}
+process bump(Holder h) {
+    h.v[0] += 10;
+    *h.p += 1;
+    io.println(h.v[0] + h.v[1] + h.v[2]);
+}
+process big_inc(Big b) -> Big {
+    for (Int i = 0; i < 50; i += 1) { b.data[i] += 1; }
+    b.n += 1;
+    return b;
+}
+
+process main() -> Void {
+    Outer o;
+    o.l.a = 1; o.l.b = 2; o.r.a = 3; o.r.b = 4; o.tag = 5;
+    io.println(mutate(o));
+    io.println(o.l.a + o.r.b);
+    io.println(take_inner(o.r));
+    io.println(o.r.a);
+
+    Big b;
+    for (Int i = 0; i < 50; i += 1) { b.data[i] = i; }
+    b.n = 7;
+    b.nest.a = 9;
+    io.println(total(b));
+    io.println(total(b));
+    io.println(b.data[49]);
+    io.println(b.nest.a);
+
+    Big c = big_inc(b);
+    io.println(c.data[0]);
+    io.println(c.data[49]);
+    io.println(c.n);
+    io.println(c.nest.a);
+    io.println(b.data[0]);
+    io.println(b.n);
+
+    Int cell = 40;
+    Holder h;
+    h.p = &cell;
+    h.v[0] = 1; h.v[1] = 2; h.v[2] = 3;
+    bump(h);
+    bump(h);
+    io.println(h.v[0]);
+    io.println(cell);
+}

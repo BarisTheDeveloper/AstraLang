@@ -352,11 +352,19 @@ cg_addr:
         je      .ident
         cmp     eax, N_DEREF
         je      .deref
+        cmp     eax, N_CALL
+        je      .result
         mov     ecx, eax
         call    dg_ice_node
 .no_node:
         xor     ecx, ecx
         call    dg_ice_node
+.result:
+        ;   a struct-valued call leaves the address of its temporary in rax
+        mov     rcx, [rbp-16]
+        call    cg_expr
+        mov     rax, [rbp-16]
+        jmp     .done
 .deref:
         ;   the pointer value is the address; it is null-checked here, before
         ;   any field or element offset is added to it
@@ -1442,6 +1450,22 @@ cg_expr:
         add     qword [cg_temp], 4
         mov     eax, [r12+NA_SLOT]
         mov     [rbp-88], eax             ; where the next struct copy goes
+        mov     dword [rbp-100], 0        ; size of a struct result, else 0
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .argloop_start
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_size
+        cmp     eax, 8
+        jge     .res_round
+        mov     eax, 8
+.res_round:
+        add     eax, 7
+        and     eax, -8
+        mov     [rbp-100], eax
+        sub     [rbp-88], eax             ; the copies follow the result
+.argloop_start:
 .argloop:
         test    rbx, rbx
         jz      .argdone
@@ -1600,6 +1624,15 @@ cg_expr:
         jmp     .regloop
 .regdone:
         sub     qword [cg_temp], 4
+        cmp     dword [rbp-100], 0
+        je      .do_call
+        lea     rcx, [rel t_lea_r10]
+        call    E
+        mov     ecx, [r12+NA_SLOT]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+.do_call:
         lea     rcx, [rel t_call_f]
         call    E
         mov     rax, [r12+NA_A]
@@ -1609,6 +1642,14 @@ cg_expr:
         mov     rcx, rsi
         call    b2_puts
         call    EN
+        cmp     dword [rbp-100], 0
+        je      .done
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     ecx, [r12+NA_SLOT]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
         jmp     .done
 .builtin:
         ; eprint switches the target only after the argument has been evaluated,
@@ -1750,6 +1791,11 @@ t_set_err:   db "    mov ecx, 2", 10, "    call astra_set_target", 10, 0
 t_ld_rax_ptr: db "    mov rax, [rax]", 10, 0
 t_ld_f_ptr:  db "    movsd xmm0, [rax]", 10, 0
 t_lea_local: db "    lea rax, [rbp-", 0
+t_lea_r10:   db "    lea r10, [rbp-", 0
+t_save_r10:  db "    mov [rbp-4000], r10", 10, 0
+t_ret_copy:  db "    mov rsi, rax", 10, "    mov rdi, [rbp-4000]", 10, "    mov ecx, ", 0
+t_ret_zero:  db "    mov rdi, [rbp-4000]", 10, "    xor eax, eax", 10, "    mov ecx, ", 0
+t_stos:      db "    rep stosb", 10, 0
 t_lea_global: db "    lea rax, [rel astra_g_", 0
 t_leag_end: db "]", 10, 0
 t_add_rax:   db "    add rax, ", 0
@@ -2225,6 +2271,26 @@ cg_stmt:
         call    cg_expr
         mov     r12, [rbp-32]
         mov     rax, [r12+NA_A]
+        mov     ecx, [rax+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .ret_scalar
+        mov     rax, [r12+NA_A]
+        mov     ecx, [rax+NA_TTYPE]
+        call    ty_size
+        test    eax, eax
+        jle     .ret_jump                 ; never rep movsb with size <= 0
+        mov     [rbp-40], eax
+        lea     rcx, [rel t_ret_copy]
+        call    E
+        mov     ecx, [rbp-40]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_rep]
+        call    E
+        jmp     .ret_jump
+.ret_scalar:
+        mov     rax, [r12+NA_A]
         test    dword [rax+NA_FLAGS], FL_TOFLOAT
         jz      .ret_jump
         lea     rcx, [rel t_cvtsi]
@@ -2430,6 +2496,16 @@ emit_fn:
         lea     rcx, [rel t_prol2]
         call    E
 
+        ; a struct result goes where the caller's r10 points
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_D]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .no_dest
+        lea     rcx, [rel t_save_r10]
+        call    E
+.no_dest:
+
         ; parameters -> slots
         xor     r12d, r12d
         xor     r13d, r13d
@@ -2503,7 +2579,27 @@ emit_fn:
         jz      .body_done
         call    cg_stmt
 .body_done:
-        ; falling off the end returns zero, in xmm0 for a Float function
+        ; falling off the end returns zero, in xmm0 for a Float function and
+        ; in the caller's destination for a struct
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_D]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .scalar_zero
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_D]
+        call    ty_size
+        test    eax, eax
+        jle     .scalar_zero
+        mov     [rbp-56], eax
+        lea     rcx, [rel t_ret_zero]
+        call    E
+        mov     ecx, [rbp-56]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_stos]
+        call    E
+.scalar_zero:
         mov     rax, [rbp-32]
         lea     rcx, [rel t_epi_zero]
         cmp     dword [rax+NA_D], TY_FLOAT

@@ -1,0 +1,24 @@
+#use std.io
+struct P { Int a; Int b; }
+global Int k;
+
+process make() -> P { k += 1; P p; p.a = k; p.b = k * 2; return p; }
+process mk(Int a, Int b) -> P { P p; p.a = a; p.b = b; return p; }
+process join(P x, P y) -> P { return mk(x.a * 10 + y.a, x.b * 10 + y.b); }
+process join4(P w, P x, P y, P z) -> Int { return w.a * 1000 + x.a * 100 + y.a * 10 + z.a; }
+process val(P p) -> Int { return p.a + p.b; }
+process show(P p) { io.println(p.a); io.println(p.b); }
+
+process main() -> Void {
+    P r = join(mk(1, 2), mk(3, 4));
+    show(r);
+    r = join(join(mk(1, 1), mk(2, 2)), join(mk(3, 3), mk(4, 4)));
+    show(r);
+    io.println(join4(mk(1, 0), mk(2, 0), mk(3, 0), mk(4, 0)));
+    io.println(val(mk(1, 2)) * 100 + val(mk(3, 4)));
+    r = mk(val(mk(5, 6)), val(join(mk(1, 1), mk(1, 1))));
+    show(r);
+    P s = join(make(), make());
+    io.println((s.a == 12) || (s.a == 21));
+    io.println(s.b == s.a * 2);
+}

@@ -1,0 +1,4 @@
+struct H { Ptr[Int] p; Int n; }
+process get(H h) -> Ptr[Int] { return h.p; }
+process f() -> Ptr[Int] { Int x = 1; H h; h.p = &x; return get(h); }
+process main() { }

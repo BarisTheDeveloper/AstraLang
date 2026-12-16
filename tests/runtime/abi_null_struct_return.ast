@@ -1,0 +1,8 @@
+#use std.io
+struct P { Int a; }
+process f(Ptr[P] p) -> P { return *p; }
+process main() {
+    io.println("before");
+    P x = f(null);
+    io.println(x.a);
+}

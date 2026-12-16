@@ -1,0 +1,70 @@
+#use std.io
+struct P { Int x; Int y; }
+struct W { P a; Float f; Int[3] v; }
+global P gp;
+
+process make(Int x, Int y) -> P { P p; p.x = x; p.y = y; return p; }
+process zero() -> P { P p; return p; }
+process pick(Int k) -> P {
+    P a = make(1, 2);
+    if (k == 0) { return a; }
+    if (k == 1) { return make(3, 4); }
+    for (Int i = 0; i < 10; i += 1) {
+        if (i == k) { P b; b.x = i; b.y = i * i; return b; }
+    }
+    while (true) { return gp; }
+    return a;
+}
+process get_global() -> P { return gp; }
+process identity(P p) -> P { return p; }
+process swap(P p) -> P { P r; r.x = p.y; r.y = p.x; return r; }
+process combine(P a, P b) -> P { return make(a.x * 10 + b.x, a.y * 10 + b.y); }
+process from_ptr(Ptr[P] p) -> P { P r; r.x = 100; r.y = 200; r.x += (*p).y; r.y += (*p).x; return r; }
+process wide() -> W { W w; w.a = make(8, 9); w.f = 1.5; w.v[2] = 3; return w; }
+process show(P p) { io.println(p.x * 100 + p.y); }
+
+process main() -> Void {
+    P a = make(1, 2);
+    show(a);
+    show(zero());
+    gp.x = 70;
+    gp.y = 71;
+    show(pick(0));
+    show(pick(1));
+    show(pick(5));
+    show(pick(20));
+    P g = get_global();
+    g.x = 1;
+    show(gp);
+    show(g);
+    P c = identity(a);
+    c.x = 9;
+    show(a);
+    show(c);
+    a = swap(a);
+    show(a);
+    a = swap(a);
+    a = identity(a);
+    show(a);
+    show(combine(make(1, 2), make(3, 4)));
+    show(combine(a, a));
+    a = combine(a, swap(a));
+    show(a);
+    a = from_ptr(&a);
+    show(a);
+    gp = swap(gp);
+    show(gp);
+    gp = make(5, 6);
+    show(get_global());
+    P arr0 = make(2, 3);
+    arr0 = make(arr0.y, arr0.x);
+    show(arr0);
+    show(swap(swap(identity(make(4, 5)))));
+    W w = wide();
+    io.println(w.a.x + w.a.y);
+    io.println(w.f);
+    io.println(w.v[0] + w.v[1] + w.v[2]);
+    w.a = swap(w.a);
+    show(w.a);
+    make(1, 1);
+}

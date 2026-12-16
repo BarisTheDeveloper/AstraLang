@@ -1,0 +1,39 @@
+#use std.io
+struct H { Ptr[Int] p; Int n; }
+global Int g;
+global Ptr[Int] gp;
+global H gh;
+
+process same(Ptr[Int] p) -> Ptr[Int] { return p; }
+process fresh() -> Ptr[Int] { Ptr[Int] p = new Int; *p = 2; return p; }
+process global_addr() -> Ptr[Int] { Ptr[Int] p = &g; return p; }
+process holder() -> H { H h; h.p = new Int; *h.p = 4; h.n = 1; return h; }
+process wrap(Ptr[Int] p) -> H { H h; h.p = p; return h; }
+process lookup(Ptr[Int] p) -> Int { return *p; }
+process count() -> Int { Int x = 7; return lookup(&x); }
+process field() -> Int { Int x = 8; H h; h.p = &x; h.n = *h.p; return h.n; }
+process through() -> Ptr[Int] { H h = holder(); return &*h.p; }
+process keep(Ptr[Int] a) -> H {
+    Int x = 1;
+    Ptr[Int] local = &x;
+    *local += 1;
+    H h = wrap(a);
+    h.n = *local;
+    gp = a;
+    gh = h;
+    return h;
+}
+
+process main() -> Void {
+    g = 3;
+    io.println(*same(&g));
+    io.println(*fresh());
+    io.println(*global_addr());
+    io.println(*holder().p);
+    io.println(count());
+    io.println(field());
+    io.println(*through());
+    H k = keep(&g);
+    io.println(k.n * 10 + *k.p);
+    io.println(*gp + *gh.p);
+}

@@ -1,0 +1,37 @@
+#use std.io
+struct P { Int x; Int y; }
+struct W { P[2] a; }
+global P g;
+
+process mk(Int x) -> P { P p; p.x = x; p.y = x + 1; return p; }
+process bump(P v) -> P { v.x += g.x; return v; }
+process drop(Ptr[P] p) -> P { P r = *p; delete p; return r; }
+process show(P p) { io.println(p.x * 100 + p.y); }
+process next(Ptr[Int] i) -> Int { *i += 1; return *i; }
+
+process main() -> Void {
+    Ptr[P] h = new P;
+    *h = mk(1);
+    show(*h);
+    *h = bump(*h);
+    show(*h);
+    P[3] arr;
+    Int i = 0;
+    arr[next(&i)] = mk(7);
+    show(arr[1]);
+    W w;
+    w.a[1] = mk(3);
+    w.a[next(&i) - 1] = bump(w.a[1]);
+    show(w.a[1]);
+    g = mk(10);
+    g = bump(g);
+    show(g);
+    io.println(mk(5).x + mk(6).y);
+    io.println(*mkp().x_ref);
+    *h = drop(new P);
+    show(*h);
+    delete h;
+}
+
+struct R { Ptr[Int] x_ref; }
+process mkp() -> R { R r; r.x_ref = new Int; *r.x_ref = 42; return r; }

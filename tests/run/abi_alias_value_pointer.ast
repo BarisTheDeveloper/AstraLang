@@ -1,0 +1,21 @@
+#use std.io
+struct P { Int x; Int y; }
+global P g;
+
+process f(P v, Ptr[P] p) -> Int { (*p).x = 50; return v.x * 100 + (*p).x; }
+process h(Ptr[P] p, P v) -> P { (*p).x = 60; (*p).y = 61; return v; }
+process show(P p) { io.println(p.x * 100 + p.y); }
+
+process main() -> Void {
+    P a;
+    a.x = 1; a.y = 2;
+    io.println(f(a, &a));
+    show(a);
+    a.x = 3;
+    a = h(&a, a);
+    show(a);
+    g.x = 4; g.y = 5;
+    P b = h(&g, g);
+    show(b);
+    show(g);
+}

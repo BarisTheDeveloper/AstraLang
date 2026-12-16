@@ -1,0 +1,32 @@
+#use std.io
+struct F { Int a; Int b; Int depth; }
+
+process fib(Int n) -> F {
+    if (n == 0) { F z; z.a = 0; z.b = 1; return z; }
+    F p = fib(n - 1);
+    F r;
+    r.a = p.b;
+    r.b = p.a + p.b;
+    r.depth = p.depth + 1;
+    return r;
+}
+process down(F f, Int n) -> F {
+    if (n == 0) { return f; }
+    F mine = f;
+    f.a += 1;
+    F res = down(f, n - 1);
+    res.b += mine.a;
+    return res;
+}
+process main() -> Void {
+    F r = fib(20);
+    io.println(r.a);
+    io.println(r.b);
+    io.println(r.depth);
+    F s;
+    s = down(s, 5);
+    io.println(s.a);
+    io.println(s.b);
+    F deep = fib(500);
+    io.println(deep.depth);
+}

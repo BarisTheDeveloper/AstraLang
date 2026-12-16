@@ -1,0 +1,16 @@
+#use std.io
+struct P { Int x; Float f; Bool b; String s; Ptr[Int] p; Int[3] v; }
+
+process maybe(Int k) -> P {
+    if (k == 1) { P p; p.x = 5; p.f = 2.5; p.b = true; p.s = "set"; p.p = new Int; p.v[2] = 9; return p; }
+}
+process show(P p) {
+    io.println(p.x); io.println(p.f); io.println(p.b); io.println(p.s);
+    io.println(p.p == null); io.println(p.v[2]);
+}
+process main() -> Void {
+    for (Int i = 1; i >= 0; i -= 1) { show(maybe(i)); }
+    P q = maybe(1);
+    q = maybe(0);
+    show(q);
+}

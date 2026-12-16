@@ -1,0 +1,2 @@
+struct P { Int x; }
+process main() -> P { P p; return p; }

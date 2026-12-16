@@ -79,6 +79,10 @@ sm_nnameid:  dq 0
 section .bss
 sm_calldepth: resq 1
 sm_locals:  resb 64*512
+sm_taint:   resb 512
+sm_taint_changed: resd 1
+sm_taint_report:  resd 1
+sm_ret_has_ptr:   resd 1
 %define TN_CAP 200
 tn_buf:     resb TN_CAP + 8
 
@@ -143,7 +147,8 @@ t_unknown_type: db "unknown type name", 0
 t_no_field:     db "this struct has no such field", 0
 t_not_struct:   db "field access needs a struct value", 0
 t_agg_param:    db "array parameters are not supported yet", 0
-t_agg_ret:      db "struct and array return types are not supported yet", 0
+t_agg_ret:      db "array return types are not supported yet", 0
+t_main_ret:     db "'main' cannot return a struct", 0
 t_agg_temp:     db "a struct value must be read from a variable or field", 0
 t_op_type:      db "this operator is not defined for this type", 0
 t_glob_lit:     db "a global initialiser must be a literal", 0
@@ -772,6 +777,17 @@ sema_run:
         cmp     byte [rax+3], 'n'
         jne     .p1_next
         mov     [sm_main], r12
+        ; the entry stub passes no result destination
+        mov     ecx, [r12+NA_D]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .main_ret_ok
+        lea     rcx, [rel t_main_ret]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_AGGVAL
+        call    err_node
+.main_ret_ok:
         cmp     qword [r12+NA_B], 0
         je      .p1_next
         lea     rcx, [rel t_main_params]
@@ -1659,8 +1675,8 @@ sm_check_frame:
 
 ; ---------------------------------------------------------------------------
 ; sm_call_block(rcx = checked N_CALL of a user function)
-;   Reserves the locals that hold this call site's copies of its struct
-;   arguments, in argument order, and records the base offset in NA_SLOT.
+;   Reserves the locals that hold this call site's struct result, then its
+;   copies of struct arguments in argument order; the base goes in NA_SLOT.
 ;   Codegen walks the block with the same per-argument rounding.
 ; ---------------------------------------------------------------------------
 sm_call_block:
@@ -1670,6 +1686,22 @@ sm_call_block:
         mov     [rbp-8], rbx
         mov     [rbp-16], rcx
         mov     dword [rbp-20], 0          ; bytes needed
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .no_result
+        mov     rcx, [rbp-16]
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_size
+        cmp     eax, 8
+        jge     .round_result
+        mov     eax, 8
+.round_result:
+        add     eax, 7
+        and     eax, -8
+        mov     [rbp-20], eax
+.no_result:
+        mov     rcx, [rbp-16]
         mov     rbx, [rcx+NA_B]
 .arg:
         test    rbx, rbx
@@ -1708,8 +1740,7 @@ sm_call_block:
 ;   The backend copies structs by address, so the source must have one: a
 ;   variable, or a field chain rooted at a variable. Anything else (e.g. the
 ;   result of an assignment) has no address and would copy from a wild pointer.
-;   N_CALL is let through: a struct return type is already E0202 at the
-;   declaration, so a second error here would only be noise.
+;   N_CALL has one: its result temporary in the caller's frame.
 ; ---------------------------------------------------------------------------
 sm_require_place:
         push    rbp
@@ -2016,9 +2047,9 @@ check_fn:
         call    sm_check_pointee
         mov     rax, [rbp-32]
         mov     ecx, [rax+NA_D]
-        call    sm_is_agg
-        test    eax, eax
-        jz      .ret_type_ok
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .ret_type_ok
         lea     rcx, [rel t_agg_ret]
         call    tail_str
         mov     rcx, [rbp-32]
@@ -2031,6 +2062,8 @@ check_fn:
         jz      .body_done
         call    check_block
 .body_done:
+        mov     rcx, [rbp-32]
+        call    sm_check_escape
         xor     r12, r12
         mov     r13, [sm_maxlocal]
 .warn_loop:
@@ -2162,22 +2195,19 @@ check_stmt:
         call    types_assignable
         test    eax, eax
         jz      .ret_mismatch
+        mov     ecx, [rbp-40]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .ret_scalar
         mov     rcx, r12
-        call    sm_is_local_addr
-        test    eax, eax
-        jnz     .ret_escape
+        call    sm_require_place
+        jmp     .done
+.ret_scalar:
         cmp     dword [rbp-32], TY_FLOAT
         jne     .done
         cmp     dword [rbp-40], TY_INT
         jne     .done
         or      dword [r12+NA_FLAGS], FL_TOFLOAT
-        jmp     .done
-.ret_escape:
-        lea     rcx, [rel t_addr_escape]
-        call    tail_str
-        mov     rcx, r12
-        mov     edx, E_ADDR
-        call    err_node
         jmp     .done
 .ret_mismatch:
         lea     rcx, [rel t_ret]
@@ -3065,24 +3095,6 @@ check_expr:
         mov     rdi, [rbp-40]
         jmp     .as_err
 .as_typed:
-        ; `global = &local` would dangle as soon as the function returns
-        mov     rcx, [r12+NA_B]
-        call    sm_is_local_addr
-        test    eax, eax
-        jz      .as_no_escape
-        mov     rcx, [r12+NA_A]
-        call    sm_place_root
-        cmp     dword [rax+NA_KIND], N_IDENT
-        jne     .as_no_escape
-        test    dword [rax+NA_FLAGS], FL_GLOBAL
-        jz      .as_no_escape
-        lea     rcx, [rel t_addr_escape]
-        call    tail_str
-        mov     rcx, [r12+NA_B]
-        mov     edx, E_ADDR
-        call    err_node
-        jmp     .as_err
-.as_no_escape:
         mov     ecx, [rbp-40]
         call    ty_kind
         cmp     eax, TY_ARRAY
@@ -3763,32 +3775,401 @@ sm_place_root:
 .done:
         ret
 
-; sm_is_local_addr(rcx = checked expression) -> eax = 1 for `&local...`
-sm_is_local_addr:
+; ===========================================================================
+; escape check (E0120): a value that may hold a local's address must not be
+; returned or stored directly in a global. Flow-insensitive: one mark per
+; local, keyed by its frame offset (unique per variable), propagated to a fixed
+; point before the sinks are reported. Stores through pointers are not
+; tracked, so this is not memory safety.
+; ===========================================================================
+%define TAINT_SLOTS 512                 ; FRAME_LOCAL_MAX / 8, rounded up
+
+; ---------------------------------------------------------------------------
+; sm_check_escape(rcx = checked function node)
+; ---------------------------------------------------------------------------
+sm_check_escape:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
         xor     eax, eax
-        cmp     dword [rcx+NA_KIND], N_ADDR
-        jne     .done
-.place:
-        mov     rcx, [rcx+NA_A]
+        lea     rdx, [rel sm_taint]
+.clear:
+        mov     byte [rdx+rax], 0
+        inc     eax
+        cmp     eax, TAINT_SLOTS
+        jb      .clear
+        mov     ecx, [rcx+NA_D]
+        xor     edx, edx
+        call    sm_has_ptr
+        mov     [sm_ret_has_ptr], eax
+        mov     dword [sm_taint_report], 0
+.again:
+        mov     dword [sm_taint_changed], 0
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_C]
+        call    sm_taint_walk
+        cmp     dword [sm_taint_changed], 0
+        jne     .again                    ; marks only get added: this ends
+        mov     dword [sm_taint_report], 1
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_C]
+        call    sm_taint_walk
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_has_ptr(ecx = type, edx = depth) -> eax = 1 if a value of it holds a
+;   pointer anywhere inside
+; ---------------------------------------------------------------------------
+sm_has_ptr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        mov     [rbp-12], edx
+        cmp     edx, 64                   ; recursive structs are already errors
+        ja      .no
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .yes
+        cmp     eax, TY_ARRAY
+        je      .array
+        cmp     eax, TY_STRUCT
+        jne     .no
+        mov     ecx, [rbp-8]
+        call    ty_sid
+        mov     ecx, eax
+        call    sm_struct_at
+        mov     ecx, [rax+24]
+        mov     [rbp-16], ecx             ; field cursor
+        mov     ecx, [rax+28]
+        mov     [rbp-20], ecx             ; fields left
+.field:
+        cmp     dword [rbp-20], 0
+        jle     .no
+        mov     ecx, [rbp-16]
+        call    sm_field_at
+        mov     ecx, [rax+16]
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_has_ptr
+        test    eax, eax
+        jnz     .yes
+        inc     dword [rbp-16]
+        dec     dword [rbp-20]
+        jmp     .field
+.array:
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     ecx, eax
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_has_ptr
+        leave
+        ret
+.yes:
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_taint_root(rcx = place) -> rax = the variable or `*p` it lives in,
+;   seeing through `*&x`
+; ---------------------------------------------------------------------------
+sm_taint_root:
         sub     rsp, 40
+.again:
         call    sm_place_root
-        add     rsp, 40
-        cmp     dword [rax+NA_KIND], N_DEREF     ; `*&x` is x
-        jne     .root
+        cmp     dword [rax+NA_KIND], N_DEREF
+        jne     .done
         mov     rcx, [rax+NA_A]
         cmp     dword [rcx+NA_KIND], N_ADDR
-        je      .place
-        jmp     .no
-.root:
+        jne     .done
+        mov     rcx, [rcx+NA_A]
+        jmp     .again
+.done:
+        add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_taint_of(rcx = expression) -> eax = 1 if it may hold a local's address
+; ---------------------------------------------------------------------------
+sm_taint_of:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        test    rcx, rcx
+        jz      .no
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_ADDR
+        je      .addr
+        cmp     eax, N_ASSIGN
+        je      .assign
+        ; anything else can only carry an address inside a pointer
+        mov     ecx, [rcx+NA_TTYPE]
+        xor     edx, edx
+        call    sm_has_ptr
+        test    eax, eax
+        jz      .no
+        mov     rcx, [rbp-8]
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_IDENT
+        je      .ident
+        cmp     eax, N_MEMBER
+        je      .base
+        cmp     eax, N_INDEX
+        je      .base
+        cmp     eax, N_DEREF
+        je      .deref
+        cmp     eax, N_CALL
+        je      .call
+        jmp     .no                       ; new, null
+.addr:
+        cmp     dword [rcx+NA_TTYPE], TY_UNKNOWN
+        je      .no                       ; rejected `&`
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_root
+        cmp     dword [rax+NA_KIND], N_DEREF
+        je      .through                  ; &(*p).f points where p does
         cmp     dword [rax+NA_KIND], N_IDENT
         jne     .no
         test    dword [rax+NA_FLAGS], FL_GLOBAL
         jnz     .no
+        jmp     .yes
+.through:
+        mov     rcx, [rax+NA_A]
+        call    sm_taint_of
+        leave
+        ret
+.assign:
+        mov     rcx, [rcx+NA_B]
+        call    sm_taint_of
+        leave
+        ret
+.ident:
+        test    dword [rcx+NA_FLAGS], FL_GLOBAL
+        jnz     .no
+        mov     eax, [rcx+NA_SLOT]
+        shr     eax, 3
+        cmp     eax, TAINT_SLOTS
+        jae     .no
+        lea     rdx, [rel sm_taint]
+        movzx   eax, byte [rdx+rax]
+        leave
+        ret
+.base:
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_of
+        leave
+        ret
+.deref:
+        ; only `*&x` is followed; reading through other pointers is not tracked
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_ADDR
+        jne     .no
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_of
+        leave
+        ret
+.call:
+        mov     rax, [rcx+NA_B]
+        mov     [rbp-16], rax
+.arg:
+        mov     rcx, [rbp-16]
+        test    rcx, rcx
+        jz      .no
+        call    sm_taint_of
+        test    eax, eax
+        jnz     .yes
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-16], rax
+        jmp     .arg
+.yes:
         mov     eax, 1
+        leave
         ret
 .no:
         xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_taint_mark(rcx = variable node: N_VARDECL or local N_IDENT)
+; ---------------------------------------------------------------------------
+sm_taint_mark:
+        mov     eax, [rcx+NA_SLOT]
+        shr     eax, 3
+        cmp     eax, TAINT_SLOTS
+        jae     .done
+        lea     rdx, [rel sm_taint]
+        cmp     byte [rdx+rax], 0
+        jne     .done
+        mov     byte [rdx+rax], 1
+        mov     dword [sm_taint_changed], 1
 .done:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_escape_report(rcx = the offending value)
+; ---------------------------------------------------------------------------
+sm_escape_report:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        lea     rcx, [rel t_addr_escape]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_ADDR
+        call    err_node
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_taint_walk(rcx = node) -- visit every statement and expression under it,
+;   applying each store and, on the last pass, checking the two sinks
+; ---------------------------------------------------------------------------
+sm_taint_walk:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        test    rcx, rcx
+        jz      .done
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_BLOCK
+        je      .list_a
+        cmp     eax, N_CALL
+        je      .list_b
+        cmp     eax, N_VARDECL
+        je      .vardecl
+        cmp     eax, N_RETURN
+        je      .ret
+        cmp     eax, N_ASSIGN
+        je      .assign
+        cmp     eax, N_EXPRSTMT
+        je      .one
+        cmp     eax, N_DELETE
+        je      .one
+        cmp     eax, N_UNOP
+        je      .one
+        cmp     eax, N_INCDEC
+        je      .one
+        cmp     eax, N_MEMBER
+        je      .one
+        cmp     eax, N_ADDR
+        je      .one
+        cmp     eax, N_DEREF
+        je      .one
+        cmp     eax, N_BINOP
+        je      .two
+        cmp     eax, N_INDEX
+        je      .two
+        cmp     eax, N_WHILE
+        je      .two
+        cmp     eax, N_IF
+        je      .three
+        cmp     eax, N_FOR
+        je      .four
+        jmp     .done                     ; leaves
+.four:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_D]
+        call    sm_taint_walk
+.three:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_C]
+        call    sm_taint_walk
+.two:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        call    sm_taint_walk
+.one:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_walk
+        jmp     .done
+.list_a:
+        mov     rax, [rcx+NA_A]
+        jmp     .list
+.list_b:
+        mov     rax, [rcx+NA_B]
+.list:
+        mov     [rbp-16], rax
+.item:
+        mov     rcx, [rbp-16]
+        test    rcx, rcx
+        jz      .done
+        call    sm_taint_walk
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-16], rax
+        jmp     .item
+.vardecl:
+        mov     rcx, [rcx+NA_C]
+        call    sm_taint_walk
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_C]
+        call    sm_taint_of
+        test    eax, eax
+        jz      .done
+        mov     rcx, [rbp-8]
+        call    sm_taint_mark
+        jmp     .done
+.ret:
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_walk
+        cmp     dword [sm_taint_report], 0
+        je      .done
+        cmp     dword [sm_ret_has_ptr], 0
+        je      .done
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_of
+        test    eax, eax
+        jz      .done
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        call    sm_escape_report
+        jmp     .done
+.assign:
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_walk
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        call    sm_taint_walk
+        mov     rcx, [rbp-8]
+        cmp     dword [rcx+NA_OP], TT_ASSIGN
+        jne     .done
+        mov     rcx, [rcx+NA_B]
+        call    sm_taint_of
+        test    eax, eax
+        jz      .done
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_root
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .done                     ; through a pointer: not tracked
+        test    dword [rax+NA_FLAGS], FL_GLOBAL
+        jnz     .global
+        mov     rcx, rax
+        call    sm_taint_mark
+        jmp     .done
+.global:
+        cmp     dword [sm_taint_report], 0
+        je      .done
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        call    sm_escape_report
+.done:
+        leave
         ret
 
 ; ---------------------------------------------------------------------------
@@ -3916,10 +4297,20 @@ check_lvalue:
 .member:
         mov     rcx, [rbp-24]
         call    sm_member
-        jmp     .out
+        jmp     .temp_check
 .index:
         mov     rcx, [rbp-24]
         call    sm_index
+.temp_check:
+        ; a field or element of a returned value is not a place to write
+        cmp     eax, TY_ERROR
+        je      .out
+        mov     ebx, eax
+        mov     rcx, [rbp-24]
+        call    sm_place_root
+        cmp     dword [rax+NA_KIND], N_CALL
+        je      .not_place
+        mov     eax, ebx
         jmp     .out
 .deref:
         mov     rcx, [rbp-24]

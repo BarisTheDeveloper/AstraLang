@@ -1,0 +1,3 @@
+struct P { Int x; }
+process mk() -> P { P p; return p; }
+process main() { mk().x = 1; }

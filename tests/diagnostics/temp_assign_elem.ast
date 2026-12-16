@@ -1,0 +1,3 @@
+struct P { Int[2] a; }
+process mk() -> P { P p; return p; }
+process main() { mk().a[0]++; }

@@ -1,0 +1,11 @@
+#use std.io
+struct P { Int a; Int b; }
+process make() -> P { P p; p.b = 3; return p; }
+process f(P p) -> P { p.a += 1; return p; }
+process n(Int x) -> Int { return x + 1; }
+process main() -> Void {
+    P r = f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(make())))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+    io.println(r.a);
+    io.println(r.b);
+    io.println(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(n(0)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+}

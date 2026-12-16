@@ -1,0 +1,4 @@
+struct P { Int a; }
+process make() -> P { P p; return p; }
+process f(P p) -> P { return p; }
+process main() { P r = f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(make())))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))); io.println(r.a); }
