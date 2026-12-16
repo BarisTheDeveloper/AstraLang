@@ -1,0 +1,5 @@
+struct P { Int a; Int b; }
+
+process f(P p) { io.println(p.a); }
+
+process main() { P x; f(x); }

@@ -1,0 +1,5 @@
+struct P { Int a; Int b; }
+
+process mk() -> P { P p; return p; }
+
+process main() { P q = mk(); io.println(q.a); }

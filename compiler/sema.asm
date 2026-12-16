@@ -111,6 +111,10 @@ t_rec_struct:   db "this struct would contain itself", 0
 t_unknown_type: db "unknown type name", 0
 t_no_field:     db "this struct has no such field", 0
 t_not_struct:   db "field access needs a struct value", 0
+t_agg_param:    db "struct and array parameters are not supported yet", 0
+t_agg_ret:      db "struct and array return types are not supported yet", 0
+t_agg_temp:     db "a struct value must be read from a variable or field", 0
+t_agg_print:    db "this value cannot be printed", 0
 
 extern ps_names
 extern ps_nnames
@@ -1319,6 +1323,56 @@ tail_unknown_type:
         ret
 
 ; ---------------------------------------------------------------------------
+; sm_is_agg(ecx = type index) -> eax = 1 for a struct or array
+; ---------------------------------------------------------------------------
+sm_is_agg:
+        sub     rsp, 40
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        je      .yes
+        cmp     eax, TY_ARRAY
+        je      .yes
+        xor     eax, eax
+        add     rsp, 40
+        ret
+.yes:
+        mov     eax, 1
+        add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_require_place(rcx = struct-valued expression)
+;   The backend copies structs by address, so the source must have one: a
+;   variable, or a field chain rooted at a variable. Anything else (e.g. the
+;   result of an assignment) has no address and would copy from a wild pointer.
+;   N_CALL is let through: a struct return type is already E0202 at the
+;   declaration, so a second error here would only be noise.
+; ---------------------------------------------------------------------------
+sm_require_place:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+.walk:
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        jne     .root
+        mov     rcx, [rcx+NA_A]
+        jmp     .walk
+.root:
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        je      .done
+        cmp     dword [rcx+NA_KIND], N_CALL
+        je      .done
+        lea     rcx, [rel t_agg_temp]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_AGGVAL
+        call    err_node
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; check_fn(rcx = fn node)
 ; ---------------------------------------------------------------------------
 check_fn:
@@ -1363,6 +1417,17 @@ check_fn:
         call    err_node
         mov     rdi, [rbp-40]
 .type_ok:
+        mov     ecx, [r12+NA_TTYPE]
+        call    sm_is_agg
+        test    eax, eax
+        jz      .by_value_ok
+        lea     rcx, [rel t_agg_param]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_AGGVAL
+        call    err_node
+.by_value_ok:
+        mov     rdi, [rbp-40]
         mov     eax, [r12+NA_TTYPE]
         mov     [rdi+L_TYPE], eax
         mov     ecx, eax
@@ -1379,6 +1444,29 @@ check_fn:
         mov     r12, [r12+NA_NEXT]
         jmp     .param
 .params_done:
+        ; --- return type: must exist, and must not be an aggregate
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_D]
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        jne     .ret_known
+        lea     rcx, [rel t_unknown_type]
+        call    tail_str
+        mov     rcx, [rbp-32]
+        mov     edx, E_TYPE_NAME
+        call    err_node
+.ret_known:
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_D]
+        call    sm_is_agg
+        test    eax, eax
+        jz      .ret_type_ok
+        lea     rcx, [rel t_agg_ret]
+        call    tail_str
+        mov     rcx, [rbp-32]
+        mov     edx, E_AGGVAL
+        call    err_node
+.ret_type_ok:
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_C]
         test    rcx, rcx
@@ -1690,7 +1778,15 @@ check_vardecl:
         mov     edx, [rbp-32]
         call    types_assignable
         test    eax, eax
-        jnz     .register
+        jz      .bad_init
+        mov     ecx, [rbp-32]
+        call    sm_is_agg
+        test    eax, eax
+        jz      .register
+        mov     rcx, [r12+NA_C]
+        call    sm_require_place
+        jmp     .register
+.bad_init:
         mov     ecx, [r12+NA_TTYPE]
         mov     edx, [rbp-32]
         call    tail_type
@@ -2142,6 +2238,13 @@ check_expr:
         mov     rdi, [rbp-40]
         jmp     .as_err
 .as_ok:
+        mov     ecx, [rbp-48]
+        call    sm_is_agg
+        test    eax, eax
+        jz      .as_done
+        mov     rcx, [r12+NA_B]
+        call    sm_require_place
+.as_done:
         mov     ecx, [rbp-40]
         mov     [r12+NA_TTYPE], ecx
         mov     eax, ecx
@@ -2317,6 +2420,19 @@ check_expr:
         mov     rcx, rbx
         call    check_expr
         mov     [rbp-40], eax
+        cmp     eax, TY_VOID
+        je      .bi_unprintable
+        mov     ecx, eax
+        call    sm_is_agg
+        test    eax, eax
+        jz      .bi_printable
+.bi_unprintable:
+        lea     rcx, [rel t_agg_print]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_AGGOP
+        call    err_node
+.bi_printable:
         mov     rbx, [rbx+NA_NEXT]
         cmp     rbx, 0
         je      .bi_done
@@ -2373,6 +2489,9 @@ sm_member:
         call    ty_kind
         cmp     eax, TY_STRUCT
         jne     .not_struct
+        mov     rcx, [rbp-24]
+        mov     rcx, [rcx+NA_A]
+        call    sm_require_place
         mov     ecx, [rbp-32]
         call    ty_sid
         mov     [rbp-36], eax

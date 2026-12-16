@@ -1,0 +1,8 @@
+struct P { Int a; Int b; }
+
+process main() {
+    P x;
+    P y;
+    P z = (x = y);
+    io.println(z.a);
+}

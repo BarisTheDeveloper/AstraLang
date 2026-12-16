@@ -229,6 +229,8 @@
 %define E_NODEREF       116  ; E0116 (dereference of a non-pointer)
 %define E_REDEF_STRUCT  117  ; E0117 (duplicate struct/field)
 %define E_RECURSIVE     118  ; E0118 (recursive struct type)
+%define E_AGGOP         119  ; E0119 (operation not defined for a struct)
+%define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_UNUSED        901  ; W0001
 
 ; ------------------------------------------------------------ globals -----

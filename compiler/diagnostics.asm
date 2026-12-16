@@ -120,11 +120,15 @@ codetab:
         dq cs_redef_st, ct_redef_st
         dd E_RECURSIVE, 1
         dq cs_recursive, ct_recursive
+        dd E_AGGOP,     1
+        dq cs_aggop,    ct_aggop
+        dd E_AGGVAL,    1
+        dq cs_aggval,   ct_aggval
         dd E_FRAME,     1
         dq cs_frame,    ct_frame
         dd E_UNUSED,    2
         dq cs_unused,   ct_unused
-%define CODE_COUNT 26
+%define CODE_COUNT 28
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -151,6 +155,8 @@ cs_noderef:   db "E0116", 0
 cs_redef_st:  db "E0117", 0
 cs_recursive: db "E0118", 0
 cs_frame:     db "E0201", 0
+cs_aggop:     db "E0119", 0
+cs_aggval:    db "E0202", 0
 cs_unused:    db "W0001", 0
 
 ct_char:      db "unexpected character", 0
@@ -178,6 +184,8 @@ ct_noderef:   db "dereference of a non-pointer", 0
 ct_redef_st:  db "duplicate struct or field name", 0
 ct_recursive: db "recursive struct type", 0
 ct_frame:     db "too many local bytes in one function", 0
+ct_aggop:     db "operation not defined for this type", 0
+ct_aggval:    db "unsupported: struct used by value", 0
 ct_unused:    db "unused variable", 0
 
 section .text
