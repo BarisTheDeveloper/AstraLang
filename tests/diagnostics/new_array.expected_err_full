@@ -1,0 +1,4 @@
+error[E0121]: invalid allocation or pointee type
+  --> tests/diagnostics/new_array.ast:2:25
+   |
+ 2 |     Ptr[Int] p = new Int[4];

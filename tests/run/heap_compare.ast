@@ -1,0 +1,29 @@
+struct N { Int v; Ptr[Int] link; }
+
+process main() {
+    Ptr[Int] p;
+    io.println(p == null);
+    io.println(p != null);
+    Int x = 0;
+    Int y = 0;
+    Ptr[Int] a = &x;
+    Ptr[Int] b = &x;
+    Ptr[Int] c = &y;
+    io.println(a == b);
+    io.println(a == c);
+    io.println(a != c);
+    io.println(null == c);
+    Ptr[Int] h1 = new Int;
+    Ptr[Int] h2 = new Int;
+    Ptr[Int] h3 = h1;
+    io.println(h1 == h2);
+    io.println(h1 == h3);
+    Ptr[N] n = new N;
+    io.println((*n).link == null);
+    (*n).link = a;
+    io.println((*n).link == b);
+    if (a == b) { io.println("same"); }
+    delete h1;
+    delete h2;
+    delete n;
+}

@@ -1,0 +1,38 @@
+struct Node { Int val; Ptr[Node] next; }
+
+process main() {
+    Ptr[Node] head = null;
+    for (Int i = 1; i <= 10000; i++) {
+        Ptr[Node] n = new Node;
+        (*n).val = i;
+        (*n).next = head;
+        head = n;
+    }
+    Int sum = 0;
+    Ptr[Node] it = head;
+    while (it != null) {
+        sum += (*it).val;
+        it = (*it).next;
+    }
+    io.println(sum);
+    Int freed = 0;
+    while (head != null) {
+        Ptr[Node] dead = head;
+        head = (*head).next;
+        delete dead;
+        freed++;
+    }
+    io.println(freed);
+
+    Ptr[Int][100] tab;
+    for (Int i = 0; i < 100; i++) {
+        tab[i] = new Int;
+        *tab[i] = i * i;
+    }
+    Int squares = 0;
+    for (Int i = 0; i < 100; i++) {
+        squares += *tab[i];
+        delete tab[i];
+    }
+    io.println(squares);
+}

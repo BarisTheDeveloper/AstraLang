@@ -1,0 +1,7 @@
+global Int g = 1;
+process main() {
+    Ptr[Int] p = &g;
+    io.println("before");
+    delete p;
+    io.println("after");
+}

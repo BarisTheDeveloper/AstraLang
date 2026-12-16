@@ -1,0 +1,10 @@
+struct P { Int a; Int b; }
+process drop(Ptr[P] p) { delete p; }
+process main() {
+    Ptr[P] p = new P;
+    Ptr[P] q = p;
+    drop(p);
+    io.println("before");
+    drop(q);
+    io.println("after");
+}

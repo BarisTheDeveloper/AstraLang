@@ -1,0 +1,4 @@
+process main() {
+    Ptr[Int] p = new Int;
+    io.println(p < p);
+}

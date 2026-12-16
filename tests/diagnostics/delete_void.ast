@@ -1,0 +1,4 @@
+process f() { }
+process main() {
+    delete f();
+}

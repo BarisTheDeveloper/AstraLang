@@ -1,0 +1,3 @@
+process main() {
+    Ptr[Int] p = delete null;
+}

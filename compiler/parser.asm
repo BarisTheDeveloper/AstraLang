@@ -32,6 +32,7 @@ ps_panic:   dd 0
 
 section .rdata
 kw_use: db "use", 0
+t_heap_array: db "heap arrays are not supported; new allocates one value", 0
 t_expected_type: db "expected a type name", 0
 t_expected_ident: db "expected an identifier", 0
 t_expected_expr: db "expected an expression", 0
@@ -431,9 +432,10 @@ append_node:
         ret
 
 ; ---------------------------------------------------------------------------
-; parse_type_at() -> eax = TY_*  (consumes the type token)
+; parse_base_type() -> eax = TY_* of a type without `[N]` suffixes, or -1
+;   when the current token does not name a type (already reported).
 ; ---------------------------------------------------------------------------
-parse_type_at:
+parse_base_type:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 96
@@ -474,7 +476,7 @@ parse_type_at:
         jmp     .prim_take
 .prim_take:
         call    ps_adv
-        jmp     .suffix
+        jmp     .done
 
 .ident:
         ; `Ptr[Type]` or a user-defined (struct) type name
@@ -501,7 +503,7 @@ parse_type_at:
         mov     ecx, [rbp-20]
         call    ty_ptr
         mov     [rbp-16], eax
-        jmp     .suffix
+        jmp     .done
 .named:
         mov     rcx, [rbp-8]
         mov     r8d, [rcx+TK_LEN]            ; name length
@@ -516,15 +518,37 @@ parse_type_at:
         call    ps_err
         mov     dword [rbp-16], TY_ERROR
         call    ps_adv
-        jmp     .suffix
+        jmp     .done
 .name_ok:
         mov     ecx, eax
         call    ty_named
         mov     [rbp-16], eax
         call    ps_adv
-        jmp     .suffix
+.done:
+        mov     eax, [rbp-16]
+        leave
+        ret
+.bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_type]
+        call    ps_err
+        mov     eax, -1
+        leave
+        ret
 
-.suffix:
+; ---------------------------------------------------------------------------
+; parse_type_at() -> eax = TY_*  (consumes the type and its `[N]` suffixes)
+; ---------------------------------------------------------------------------
+parse_type_at:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        call    ps_cur
+        mov     [rbp-8], rax
+        call    parse_base_type
+        mov     [rbp-16], eax
+        cmp     eax, -1
+        je      .bad
         ; zero or more `[N]` suffixes; collect first, then build inside-out so
         ; that in `Int[2][3] g` the leftmost bracket is the outermost dimension
         mov     dword [rbp-28], 0             ; number of dimensions
@@ -579,7 +603,27 @@ parse_type_at:
         ret
 
 .ok:
-        ; limits that type.asm can only flag are reported here, at the type
+        mov     rcx, [rbp-8]
+        mov     edx, [rbp-16]
+        call    ps_type_limits
+        mov     eax, [rbp-16]
+        leave
+        ret
+.bad:
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_type_limits(rcx = first token of the type, edx = type)
+;   Limits that type.asm can only flag are reported here, at the type.
+; ---------------------------------------------------------------------------
+ps_type_limits:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-16], edx
         cmp     dword [ty_overflow], 1
         jne     .ok_table
         mov     dword [ty_overflow], 2
@@ -598,14 +642,6 @@ parse_type_at:
         call    diag_error_tok
         inc     qword [ps_errs]
 .ok_done:
-        mov     eax, [rbp-16]
-        leave
-        ret
-.bad:
-        mov     ecx, E_SYNTAX
-        lea     rdx, [rel t_expected_type]
-        call    ps_err
-        mov     eax, TY_ERROR
         leave
         ret
 
@@ -1323,6 +1359,8 @@ parse_stmt:
         je      .break
         cmp     eax, TT_CONTINUE
         je      .continue
+        cmp     eax, TT_DELETE
+        je      .delete
         cmp     eax, TT_SWITCH
         je      .switch
         cmp     eax, TT_ASYNC
@@ -1348,6 +1386,20 @@ parse_stmt:
         test    rax, rax
         jz      .ret
         or      dword [rax+NA_FLAGS], FL_CONST
+        leave
+        ret
+.delete:
+        mov     ecx, N_DELETE
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv                    ; 'delete'
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+        mov     ecx, TT_SEMI
+        lea     rdx, [rel t_expected_semi]
+        call    ps_expect
+        mov     rax, [rbp-8]
         leave
         ret
 .ret:
@@ -2027,7 +2079,80 @@ parse_primary:
         je      .paren
         cmp     eax, TT_NULL
         je      .null
+        cmp     eax, TT_NEW
+        je      .new
         jmp     .bad
+; `new T`: NA_C = T, NA_TTYPE = Ptr[T]. T takes no `[N]` suffix.
+.new:
+        mov     ecx, N_NEW
+        call    ast_new
+        mov     [rbp-16], rax
+        call    ps_adv                    ; 'new'
+        call    ps_cur
+        mov     [rbp-24], rax             ; first token of T
+        call    parse_base_type
+        cmp     eax, -1
+        je      .new_bad
+        mov     rcx, [rbp-16]
+        mov     [rcx+NA_C], rax
+        cmp     eax, TY_ERROR
+        je      .new_error
+        mov     ecx, eax
+        call    ty_ptr
+        mov     rcx, [rbp-16]
+        mov     [rcx+NA_TTYPE], eax
+        mov     edx, eax
+        mov     rcx, [rbp-24]
+        call    ps_type_limits
+        jmp     .new_span
+.new_error:
+        mov     dword [rcx+NA_TTYPE], TY_ERROR
+.new_span:
+        ; the node covers `new` .. the last token of T
+        mov     rax, [ps_i]
+        dec     rax
+        imul    rax, TK_SIZE
+        add     rax, [ps_tok]
+        mov     rcx, [rbp-16]
+        mov     edx, [rax+TK_LINE]
+        cmp     edx, [rcx+NA_LINE]
+        jne     .new_suffix
+        mov     edx, [rax+TK_COL]
+        add     edx, [rax+TK_SLEN]
+        sub     edx, [rcx+NA_COL]
+        mov     [rcx+NA_SPAN], edx
+.new_suffix:
+        call    ps_type
+        cmp     eax, TT_LBRACKET
+        jne     .ret
+        mov     ecx, E_ALLOC
+        lea     rdx, [rel t_heap_array]
+        call    ps_err
+        ; skip the brackets so that one mistake is one diagnostic
+        mov     dword [rbp-32], 0
+.new_skip:
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .ret
+        cmp     eax, TT_SEMI
+        je      .ret
+        cmp     eax, TT_LBRACKET
+        jne     .new_not_open
+        inc     dword [rbp-32]
+.new_not_open:
+        cmp     eax, TT_RBRACKET
+        jne     .new_step
+        dec     dword [rbp-32]
+.new_step:
+        call    ps_adv
+        cmp     dword [rbp-32], 0
+        jne     .new_skip
+        jmp     .new_suffix
+.new_bad:
+        mov     rcx, [rbp-16]
+        mov     dword [rcx+NA_TTYPE], TY_ERROR
+        mov     qword [rcx+NA_C], TY_ERROR
+        jmp     .ret
 .null:
         mov     ecx, N_NULL
         call    ast_new

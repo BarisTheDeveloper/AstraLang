@@ -1,0 +1,34 @@
+struct Big { Int head; Int[1000] body; Int tail; }
+struct Link { Int id; Ptr[Link] next; }
+
+
+process main() {
+    // reuse: far more than the 1 GiB cap in total, little of it live
+    Int total = 0;
+    for (Int i = 0; i < 200000; i++) {
+        Ptr[Big] b = new Big;
+        total += (*b).head + (*b).body[999] + (*b).tail;
+        (*b).body[999] = 7;
+        (*b).head = 1;
+        total += 1;
+        delete b;
+    }
+    io.println(total);
+
+    // many live objects at once
+    Ptr[Link] head = null;
+    for (Int i = 0; i < 100000; i++) {
+        Ptr[Link] n = new Link;
+        (*n).id = i;
+        (*n).next = head;
+        head = n;
+    }
+    Int sum = 0;
+    while (head != null) {
+        Ptr[Link] dead = head;
+        sum += (*head).id;
+        head = (*head).next;
+        delete dead;
+    }
+    io.println(sum);
+}

@@ -59,6 +59,8 @@
 %define TT_OPERATOR     52
 %define TT_IMPORT       53
 %define TT_NULL         54
+%define TT_NEW          55
+%define TT_DELETE       56
 
 %define TT_LPAREN       60
 %define TT_RPAREN       61
@@ -241,6 +243,7 @@
 %define E_ALLOC         121  ; E0121 (invalid allocation or pointee type)
 %define E_NULL          122  ; E0122 (invalid use of null)
 %define E_PTROP         123  ; E0123 (unsupported pointer operation)
+%define E_DELETE        124  ; E0124 (delete of a non-pointer)
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
 %define E_UNUSED        901  ; W0001

@@ -1,0 +1,45 @@
+struct R { Int x; Float w; Bool ok; Char c; String s; }
+
+process main() {
+    Ptr[Int] i = new Int;
+    io.println(*i);
+    *i = 42;
+    io.println(*i);
+    Ptr[Float] f = new Float;
+    io.println(*f);
+    *f = 3.5;
+    io.println(*f);
+    Ptr[Bool] b = new Bool;
+    io.println(*b);
+    *b = true;
+    io.println(*b);
+    Ptr[Char] c = new Char;
+    *c = 'Q';
+    io.println(*c);
+    Ptr[String] s = new String;
+    io.println(*s);
+    *s = "heap";
+    io.println(*s);
+    Ptr[R] r = new R;
+    io.println((*r).x);
+    io.println((*r).w);
+    io.println((*r).ok);
+    io.println((*r).s);
+    (*r).x = 5;
+    (*r).w = 0.5;
+    (*r).ok = true;
+    (*r).c = 'k';
+    (*r).s = "rec";
+    io.println((*r).x);
+    io.println((*r).w);
+    io.println((*r).ok);
+    io.println((*r).c);
+    io.println((*r).s);
+    delete i;
+    delete f;
+    delete b;
+    delete c;
+    delete s;
+    delete r;
+    io.println("done");
+}

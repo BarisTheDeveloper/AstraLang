@@ -1,0 +1,75 @@
+struct Cell { Int n; Float f; Bool b; Char c; String s; Ptr[Int] link; Int[3] tail; }
+struct Box { Ptr[Int] a; Ptr[Int][3] many; Ptr[Cell] cell; }
+
+global Ptr[Int] gp;
+
+process use(Ptr[Int] p, Ptr[Cell] c) -> Int {
+    *p += 1;
+    return *p * 10 + (*c).n;
+}
+
+process take4(Ptr[Int] a, Ptr[Float] b, Ptr[Bool] c, Ptr[String] d) -> Int {
+    return *a + 1;
+}
+
+process main() {
+    io.println(use(new Int, new Cell));
+    io.println(take4(new Int, new Float, new Bool, new String));
+
+    Box box;
+    box.a = new Int;
+    for (Int i = 0; i < 3; i++) {
+        box.many[i] = new Int;
+        *box.many[i] = i + 5;
+    }
+    box.cell = new Cell;
+    io.println(*box.a);
+    io.println(*box.many[0] + *box.many[1] + *box.many[2]);
+
+    Ptr[Cell] c = box.cell;
+    io.println((*c).n);
+    io.println((*c).f);
+    io.println((*c).b);
+    io.println((*c).s);
+    io.println((*c).s == "");
+    io.println((*c).link == null);
+    io.println((*c).tail[0] + (*c).tail[1] + (*c).tail[2]);
+    String s = *new String;
+    io.println(s == "");
+
+    Cell copy = *new Cell;
+    io.println(copy.n);
+    copy.n = 4;
+    copy.tail[2] = 9;
+    *c = copy;
+    Ptr[Cell] d = new Cell;
+    *d = *c;
+    (*c).n = 100;
+    io.println((*d).n);
+    io.println((*d).tail[2]);
+    *d = *new Cell;
+    io.println((*d).n + (*d).tail[2]);
+
+    Ptr[Ptr[Int]] pp = new Ptr[Int];
+    io.println(*pp == null);
+    *pp = new Int;
+    **pp = 8;
+    io.println(**pp);
+    Ptr[Ptr[Int[3]]] pa = new Ptr[Int[3]];
+    io.println(*pa == null);
+    Int[3] local;
+    *pa = &local;
+    (**pa)[1] = 6;
+    io.println(local[1]);
+    gp = new Int;
+    *gp = 12;
+    io.println(*gp);
+    io.println(*new Int + 2);
+    new Cell;
+    delete new Int;
+    delete box.many[2];
+    delete *pp;
+    delete pp;
+    delete gp;
+    io.println("done");
+}

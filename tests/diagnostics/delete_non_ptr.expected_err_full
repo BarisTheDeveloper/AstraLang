@@ -1,0 +1,4 @@
+error[E0124]: delete needs a pointer
+  --> tests/diagnostics/delete_non_ptr.ast:3:12
+   |
+ 3 |     delete x;

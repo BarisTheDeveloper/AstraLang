@@ -1,0 +1,77 @@
+struct Point { Int x; Int y; }
+
+process swap(Ptr[Int] a, Ptr[Int] b) {
+    Int t = *a;
+    *a = *b;
+    *b = t;
+}
+
+process inc(Ptr[Int] p) { (*p)++; }
+
+process mk(Int v) -> Ptr[Int] {
+    Ptr[Int] p = new Int;
+    *p = v;
+    return p;
+}
+
+process larger(Ptr[Int] a, Ptr[Int] b) -> Ptr[Int] {
+    if (*a > *b) { return a; }
+    return b;
+}
+
+process none() -> Ptr[Int] { return null; }
+
+process four(Ptr[Int] a, Ptr[Float] b, Ptr[Bool] c, Ptr[String] d) {
+    *a = 7;
+    *b = 2.5;
+    *c = true;
+    *d = "four";
+}
+
+process setup(Ptr[Point] p, Int x, Int y) {
+    (*p).x = x;
+    (*p).y = y;
+}
+
+process fill(Ptr[Int] acc, Int n) {
+    if (n > 0) {
+        *acc += n;
+        fill(acc, n - 1);
+    }
+}
+
+process main() {
+    Int x = 1;
+    Int y = 2;
+    swap(&x, &y);
+    io.println(x);
+    io.println(y);
+    inc(&x);
+    io.println(x);
+    Ptr[Int] q = mk(5);
+    io.println(*q);
+    delete q;
+    *larger(&x, &y) = 99;
+    io.println(x);
+    io.println(y);
+    io.println(none() == null);
+
+    Int a = 0;
+    Float b = 0.0;
+    Bool c = false;
+    String d = "";
+    four(&a, &b, &c, &d);
+    io.println(a);
+    io.println(b);
+    io.println(c);
+    io.println(d);
+
+    Point pt;
+    setup(&pt, 3, 4);
+    io.println(pt.x);
+    io.println(pt.y);
+
+    Int total = 0;
+    fill(&total, 10);
+    io.println(total);
+}

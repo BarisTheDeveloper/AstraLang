@@ -129,6 +129,7 @@ t_null_use:     db "null is only usable where a pointer is expected", 0
 t_ptr_op:       db "pointers support only == and !=; there is no pointer arithmetic", 0
 t_ptr_index:    db "a pointer cannot be indexed; use *p", 0
 t_ptr_member:   db "use (*p).name to reach a field through a pointer", 0
+t_delete:       db "only a Ptr[T] or null can be deleted", 0
 t_deref:        db "only a Ptr[T] can be dereferenced", 0
 t_frame:        db "this function needs more than 3904 bytes of locals", 0
 t_dup_struct:   db "a struct with this name already exists", 0
@@ -2032,8 +2033,14 @@ check_stmt:
         je      .st_break
         cmp     eax, N_CONTINUE
         je      .st_cont
+        cmp     eax, N_DELETE
+        je      .delete
         mov     ecx, eax
         call    dg_ice_node
+.delete:
+        mov     rcx, [rbp-24]
+        call    sm_delete
+        jmp     .done
 .block:
         mov     rcx, [rbp-24]
         call    check_block
@@ -2537,8 +2544,14 @@ check_expr:
         je      .deref
         cmp     eax, N_NULL
         je      .lit_null
+        cmp     eax, N_NEW
+        je      .new
         mov     ecx, eax
         call    dg_ice_node
+.new:
+        mov     rcx, [rbp-32]
+        call    sm_new
+        jmp     .fin
 .no_node:
         xor     ecx, ecx
         call    dg_ice_node
@@ -3530,6 +3543,76 @@ sm_deref:
         leave
         ret
 
+; sm_new(rcx = N_NEW node) -> eax = Ptr[T]
+;   The parser set NA_C = T and NA_TTYPE = Ptr[T]; only T is validated here.
+; ---------------------------------------------------------------------------
+sm_new:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        cmp     dword [rcx+NA_TTYPE], TY_ERROR
+        je      .err
+        mov     ecx, [rcx+NA_C]
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jz      .known
+        mov     rcx, [rbp-8]
+        mov     ecx, [rcx+NA_C]
+        call    tail_unknown_type
+        mov     rcx, [rbp-8]
+        mov     edx, E_TYPE_NAME
+        call    err_node
+        jmp     .err
+.known:
+        ; rejects Void and AnyType, directly or behind further pointers
+        mov     rax, [sm_errs]
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        mov     edx, [rcx+NA_TTYPE]
+        call    sm_check_pointee
+        mov     rax, [sm_errs]
+        cmp     rax, [rbp-16]
+        jne     .err
+        mov     rcx, [rbp-8]
+        mov     eax, [rcx+NA_TTYPE]
+        leave
+        ret
+.err:
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_delete(rcx = N_DELETE node) -- the operand must be a pointer or null
+; ---------------------------------------------------------------------------
+sm_delete:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        call    check_expr
+        cmp     eax, TY_ERROR
+        je      .done
+        cmp     eax, TY_NULL
+        je      .done
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .done
+        lea     rcx, [rel t_delete]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        mov     edx, E_DELETE
+        call    err_node
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; sm_place_root(rcx = expression) -> rax = what its field/index chain starts at
 sm_place_root:
         mov     rax, rcx
@@ -3724,6 +3807,8 @@ check_lvalue:
         cmp     eax, N_NULL
         je      .not_place
         cmp     eax, N_ADDR
+        je      .not_place
+        cmp     eax, N_NEW
         je      .not_place
         mov     ecx, eax
         call    dg_ice_node

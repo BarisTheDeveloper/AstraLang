@@ -1,0 +1,5 @@
+struct P { Int x; }
+process main() {
+    P v;
+    delete v;
+}

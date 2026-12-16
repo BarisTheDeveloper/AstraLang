@@ -1,0 +1,21 @@
+struct Chunk { Int id; Int[400] body; }
+
+process main() {
+    Int total = 0;
+    for (Int i = 0; i < 1000000; i++) {
+        Ptr[Int] p = new Int;
+        *p += i;
+        total += *p;
+        delete p;
+    }
+    io.println(total);
+
+    Int sum = 0;
+    for (Int i = 0; i < 100000; i++) {
+        Ptr[Chunk] c = new Chunk;
+        (*c).body[399] += i;
+        sum += (*c).body[399];
+        delete c;
+    }
+    io.println(sum);
+}

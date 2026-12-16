@@ -1,0 +1,7 @@
+process main() {
+    Int x = 1;
+    Ptr[Int] p = &x;
+    io.println("before");
+    delete p;
+    io.println("after");
+}

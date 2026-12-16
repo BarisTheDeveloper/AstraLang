@@ -1,0 +1,12 @@
+struct Huge { Int[65536] a; Int[65536] b; }
+
+process main() {
+    // each Huge is exactly 1 MiB, so the 1 GiB cap holds 1024 of them
+    Int count = 0;
+    while (true) {
+        Ptr[Huge] h = new Huge;
+        (*h).b[65535] = count;
+        count++;
+        if (count % 256 == 0) { io.println(count); }
+    }
+}

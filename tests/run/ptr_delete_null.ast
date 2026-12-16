@@ -1,0 +1,11 @@
+process main() {
+    delete null;
+    Ptr[Int] p = null;
+    delete p;
+    delete p;
+    Ptr[Int] q = new Int;
+    delete q;
+    q = null;
+    delete q;
+    io.println("ok");
+}

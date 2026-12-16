@@ -60,6 +60,8 @@ hdr2:       db "global astra_main", 10
             db "extern astra_set_target", 10
             db "extern astra_div_zero", 10
             db "extern astra_null_deref", 10
+            db "extern astra_halloc", 10
+            db "extern astra_hfree", 10
             db "extern astra_bounds_fail", 10, 10, 0
 hdr_rdata:  db "section .rdata", 10, 0
 s_c_empty:  db "astra_str_empty: dq 0", 10, 0
@@ -763,11 +765,27 @@ cg_expr:
         je      .addr
         cmp     eax, N_NULL
         je      .zero
+        cmp     eax, N_NEW
+        je      .new
         mov     ecx, eax
         call    dg_ice_node
 .no_node:
         xor     ecx, ecx
         call    dg_ice_node
+; ---- new T: a zeroed heap block; the runtime never returns null -------------
+.new:
+        mov     rcx, [rbp-32]
+        mov     ecx, [rcx+NA_C]
+        call    ty_size
+        mov     [rbp-40], eax
+        lea     rcx, [rel t_mov_rcx_imm]
+        call    E
+        mov     ecx, [rbp-40]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_call_halloc]
+        call    E
+        jmp     .done
 ; ---- address-of: the address of the operand is the value --------------------
 .addr:
         mov     rcx, [rbp-32]
@@ -1630,6 +1648,9 @@ t_do_idiv:   db "    cqo", 10, "    idiv rcx", 10, 0
 t_negdiv:    db "    neg rax", 10, "    xor edx, edx", 10, 0
 t_call_dz:   db "    call astra_div_zero", 10, 0
 t_call_null: db "    call astra_null_deref", 10, 0
+t_mov_rcx_imm: db "    mov rcx, ", 0
+t_call_halloc: db "    call astra_halloc", 10, 0
+t_hfree:     db "    mov rcx, rax", 10, "    call astra_hfree", 10, 0
 t_set_err:   db "    mov ecx, 2", 10, "    call astra_set_target", 10, 0
 t_ld_rax_ptr: db "    mov rax, [rax]", 10, 0
 t_ld_f_ptr:  db "    movsd xmm0, [rax]", 10, 0
@@ -2024,8 +2045,16 @@ cg_stmt:
         je      .break
         cmp     eax, N_CONTINUE
         je      .continue
+        cmp     eax, N_DELETE
+        je      .delete
         mov     ecx, eax
         call    dg_ice_node
+.delete:
+        mov     rcx, [rcx+NA_A]
+        call    cg_expr
+        lea     rcx, [rel t_hfree]
+        call    E
+        jmp     .done
 .block:
         mov     r12, [rcx+NA_A]
         mov     [rbp-64], r12

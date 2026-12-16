@@ -90,9 +90,13 @@ kwtab:
         dq k_types,   5,  TT_TYPES
         dq k_operator,8,  TT_OPERATOR
         dq k_null,    4,  TT_NULL
-%define KW_COUNT 44
+        dq k_new,     3,  TT_NEW
+        dq k_delete,  6,  TT_DELETE
+%define KW_COUNT 46
 
 k_null:      db "null"
+k_new:       db "new"
+k_delete:    db "delete"
 k_process:   db "process"
 k_type:      db "type"
 k_int:       db "Int"
