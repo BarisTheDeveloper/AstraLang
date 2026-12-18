@@ -1,0 +1,6 @@
+global Ptr[Ptr[Int]] gpp;
+global Ptr[Int] slot;
+process getg() -> Ptr[Ptr[Int]] { return gpp; }
+process setp(Ptr[Ptr[Int]] d, Ptr[Int] s) { *d = s; }
+process setup() { Int x = 42; setp(getg(), &x); }
+process main() { gpp = &slot; setup(); }

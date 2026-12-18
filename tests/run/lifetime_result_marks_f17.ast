@@ -1,0 +1,4 @@
+global Ptr[Int] gdef;
+process pick(Ptr[Int] p) -> Ptr[Int] { if (p == null) { return gdef; } return gdef; }
+process f() -> Ptr[Int] { Int k = 1; return pick(&k); }
+process main() { gdef = new Int; *gdef = 6; Ptr[Int] q = f(); io.println(*q); delete gdef; }

@@ -1,0 +1,20 @@
+struct Node { Int v; Ptr[Node] next; }
+process find(Ptr[Node] head, Ptr[Int] key) -> Ptr[Node] {
+    Ptr[Node] c = head;
+    while (c != null) { if ((*c).v == *key) { return c; } c = (*c).next; }
+    return null;
+}
+process look(Ptr[Node] head) -> Ptr[Node] { Int k = 2; return find(head, &k); }
+process main() {
+    Ptr[Node] a = new Node;
+    (*a).v = 1;
+    (*a).next = null;
+    Ptr[Node] b = new Node;
+    (*b).v = 2;
+    (*b).next = a;
+    Ptr[Node] r = look(b);
+    io.println((*r).v);
+    io.println(r == b);
+    delete a;
+    delete b;
+}

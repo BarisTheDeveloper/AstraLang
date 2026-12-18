@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/lifetime_d1_store_via_global_getter.ast:4:41
+   |
+ 4 | process setup() { Int x = 42; *getg() = &x; }

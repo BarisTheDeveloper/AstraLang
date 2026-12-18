@@ -1,0 +1,25 @@
+global Ptr[Ptr[Int]] gpp;
+global Ptr[Int] slot;
+global Int gval = 7;
+process getg() -> Ptr[Ptr[Int]] { return gpp; }
+process setp(Ptr[Ptr[Int]] d, Ptr[Int] s) { *d = s; }
+process put(Ptr[Ptr[Ptr[Int]]] b) { *b = gpp; }
+process get(Ptr[Ptr[Ptr[Int]]] b) -> Ptr[Ptr[Int]] { return *b; }
+process main() {
+    gpp = &slot;
+    setp(getg(), &gval);
+    io.println(*slot);
+    Ptr[Int] h = new Int;
+    *h = 11;
+    *getg() = h;
+    io.println(*slot);
+    Ptr[Ptr[Ptr[Int]]] box = new Ptr[Ptr[Int]];
+    put(box);
+    Ptr[Ptr[Int]] t = get(box);
+    *t = &gval;
+    io.println(*slot);
+    *t = h;
+    io.println(**t + *slot);
+    delete h;
+    delete box;
+}

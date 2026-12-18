@@ -54,6 +54,7 @@ global types_assignable
 %define F_PTYPES    32
 %define F_FLAGS     48
 %define F_SUM       56   ; summary: bits 0-3 param i reaches a global, bit 8+4i+j param i stored through param j
+%define F_SUM2      52   ; bits 0-3 param i may flow into the result, bit 4 result may be OUT/GLB, bit 8+j a global-derived value may be stored through param j
 %define F_NVAR      60   ; variable ids used in the body
 
 section .data
@@ -4183,6 +4184,23 @@ sm_sum_or:
 .done:
         ret
 
+; -------------------------------------------------------------------------
+; sm_sum2_or(ecx = result/store bits) -- like sm_sum_or, for F_SUM2
+; -------------------------------------------------------------------------
+sm_sum2_or:
+        mov     rax, [sm_curF]
+        test    rax, rax
+        jz      .done
+        mov     edx, [rax+F_SUM2]
+        mov     r8d, edx
+        or      edx, ecx
+        cmp     edx, r8d
+        je      .done
+        mov     [rax+F_SUM2], edx
+        mov     dword [sm_sum_changed], 1
+.done:
+        ret
+
 ; ---------------------------------------------------------------------------
 ; sm_escape_all -- summaries to a fixed point over every function (recursion
 ;   included), then one reporting pass per function
@@ -4200,6 +4218,7 @@ sm_escape_all:
         imul    rax, rbx, FN_SIZE
         add     rax, [sm_fns]
         mov     dword [rax+F_SUM], 0
+        mov     dword [rax+F_SUM2], 0
         inc     rbx
         jmp     .zero
 .rounds:
@@ -4480,7 +4499,44 @@ sm_taint_of:
         leave
         ret
 .call:
-        mov     rax, [rcx+NA_B]
+        mov     rax, [rcx+NA_A]
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .call_all
+        mov     rax, [rcx+NA_E]
+        test    rax, rax
+        jz      .call_all
+        mov     eax, [rax+F_SUM2]         ; the result carries only what the callee returns
+        mov     [rbp-36], eax
+        mov     dword [rbp-20], 0
+        test    eax, 16
+        jz      .c_args
+        mov     dword [rbp-20], TM_OUT | TM_GLB
+.c_args:
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
+        mov     [rbp-16], rax
+        mov     dword [rbp-24], 0
+.c_arg:
+        mov     rcx, [rbp-16]
+        test    rcx, rcx
+        jz      .args_done
+        cmp     dword [rbp-24], 4
+        jae     .args_done
+        mov     ecx, [rbp-24]
+        bt      dword [rbp-36], ecx
+        jnc     .c_next
+        mov     rcx, [rbp-16]
+        call    sm_taint_of
+        or      [rbp-20], eax
+.c_next:
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-16], rax
+        inc     dword [rbp-24]
+        jmp     .c_arg
+.call_all:
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
         mov     [rbp-16], rax
         mov     dword [rbp-20], 0
 .arg:
@@ -4658,14 +4714,23 @@ sm_taint_walk:
 .ret:
         mov     rcx, [rcx+NA_A]
         call    sm_taint_walk
-        cmp     dword [sm_taint_report], 0
-        je      .done
         cmp     dword [sm_ret_has_ptr], 0
         je      .done
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_A]
         call    sm_taint_of
-        test    eax, TM_LOCAL
+        mov     [rbp-20], eax
+        mov     ecx, eax
+        shr     ecx, 4
+        and     ecx, 15                   ; parameters that flow into the result
+        test    dword [rbp-20], TM_GLB
+        jz      .ret_sum
+        or      ecx, 16                   ; the result may be global memory
+.ret_sum:
+        call    sm_sum2_or
+        cmp     dword [sm_taint_report], 0
+        je      .done
+        test    dword [rbp-20], TM_LOCAL
         jz      .done
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_A]
@@ -4814,6 +4879,28 @@ sm_taint_store:
         inc     edx
         jmp     .sum_m
 .sum_done:
+        test    dword [rbp-20], TM_GLB
+        jz      .so_done
+        xor     r10d, r10d                ; k: a global value stored into param k's referent
+.so_k:
+        cmp     r10d, 4
+        jae     .so_done
+        lea     ecx, [r10+4]
+        mov     eax, 1
+        shl     eax, cl
+        test    [rbp-24], eax
+        jz      .so_next
+        mov     [rbp-36], r10d
+        lea     ecx, [r10+8]
+        mov     eax, 1
+        shl     eax, cl
+        mov     ecx, eax
+        call    sm_sum2_or
+        mov     r10d, [rbp-36]
+.so_next:
+        inc     r10d
+        jmp     .so_k
+.so_done:
         mov     eax, [rbp-24]
         test    eax, TM_OUT
         jz      .inside
@@ -4892,10 +4979,13 @@ sm_taint_call:
         mov     rax, [rcx+NA_E]
         test    rax, rax
         jz      .done
+        mov     edx, [rax+F_SUM2]
+        and     edx, 0F00h                ; stores of global values
+        mov     [rbp-88], edx
         mov     eax, [rax+F_SUM]
-        test    eax, eax
-        jz      .done                     ; the callee stores nothing
         mov     [rbp-84], eax
+        or      eax, edx
+        jz      .done                     ; the callee stores nothing
         ; the first four arguments and their marks
         mov     rax, [rbp-8]
         mov     rax, [rax+NA_B]
@@ -4954,7 +5044,7 @@ sm_taint_call:
         xor     eax, eax                  ; i
 .s_i:
         cmp     eax, 4
-        jae     .done
+        jae     .storeout
         mov     [rbp-28], eax
         xor     ecx, ecx                  ; j
 .s_j:
@@ -4988,6 +5078,26 @@ sm_taint_call:
         mov     eax, [rbp-28]
         inc     eax
         jmp     .s_i
+.storeout:
+        xor     eax, eax                  ; j
+.so_j:
+        cmp     eax, 4
+        jae     .done
+        mov     [rbp-28], eax
+        lea     ecx, [rax+8]
+        bt      dword [rbp-88], ecx
+        jnc     .so_jnext
+        mov     rcx, [rbp-64+rax*8]
+        test    rcx, rcx
+        jz      .so_jnext
+        mov     rdx, rcx
+        mov     r8d, TM_OUT | TM_GLB
+        lea     r9, [rel t_esc_callee_t]
+        call    sm_taint_store
+.so_jnext:
+        mov     eax, [rbp-28]
+        inc     eax
+        jmp     .so_j
 .done:
         leave
         ret

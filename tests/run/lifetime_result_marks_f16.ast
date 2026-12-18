@@ -1,0 +1,5 @@
+struct Ctx { Int n; }
+struct Node { Int v; }
+process make(Ptr[Ctx] c) -> Ptr[Node] { Ptr[Node] n = new Node; (*n).v = (*c).n; return n; }
+process build() -> Ptr[Node] { Ctx c; c.n = 3; return make(&c); }
+process main() { Ptr[Node] p = build(); io.println((*p).v); delete p; }
