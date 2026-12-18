@@ -38,6 +38,7 @@ global astra_bounds_fail
 global astra_halloc
 global astra_hfree
 global astra_null_deref
+global astra_chkstk
 
 %define HEAP_CAP      0x40000000          ; live bytes: 1 GiB
 %define HEAP_DEAD_MAX 32768               ; freed addresses kept over a rehash
@@ -48,6 +49,8 @@ extern ExitProcess
 extern GetProcessHeap
 extern HeapAlloc
 extern HeapFree
+extern AddVectoredExceptionHandler
+extern SetThreadStackGuarantee
 
 extern astra_main
 
@@ -70,6 +73,8 @@ rt_oom:       db "astra: out of memory", 10, 0
 rt_dfree:     db "astra: double delete", 10, 0
 rt_ifree:     db "astra: invalid delete", 10, 0
 rt_nullptr:   db "astra: null pointer dereference", 10, 0
+rt_stackovf:  db "astra: stack overflow", 10
+RT_STACKOVF_LEN equ $ - rt_stackovf
 
 align 8
 c_ten:        dq 10.0
@@ -83,6 +88,7 @@ rt_stdout:    resq 1
 rt_stderr:    resq 1
 rt_target:    resq 1                    ; 1 = stdout, 2 = stderr
 rt_itoa_buf:  resb 32
+rt_guarantee: resd 1
 ; Heap table: open addressing, linear probing, 16-byte slots
 ;   +0 address (0 = empty)   +8 size in bytes, or -1 once deleted
 rt_htab:      resq 1
@@ -114,13 +120,63 @@ astra_rt_init:
 ; astra_entry -- PE entry point.  Calls astra_main, exits with its code.
 ; ---------------------------------------------------------------------------
 astra_entry:
+        cld                               ; DF must be clear for every rep movs/stos
         mov     rbp, rsp
         and     rsp, -16
         sub     rsp, 32
         call    astra_rt_init
+        lea     rcx, [rel rt_guarantee]   ; reserve stack for the overflow handler
+        mov     dword [rcx], 32768
+        call    SetThreadStackGuarantee
+        mov     ecx, 1                    ; first handler
+        lea     rdx, [rel astra_veh]
+        call    AddVectoredExceptionHandler
         call    astra_main
         mov     ecx, eax
         call    ExitProcess
+
+; ---------------------------------------------------------------------------
+; astra_veh(rcx = EXCEPTION_POINTERS*) -- vectored exception handler.
+; EXCEPTION_STACK_OVERFLOW: message on stderr, exit 101, using almost no
+; stack (two direct kernel32 calls).  Anything else: continue the search, so
+; access violations behave exactly as before.
+; ---------------------------------------------------------------------------
+astra_veh:
+        mov     rax, [rcx]                ; EXCEPTION_RECORD*
+        cmp     dword [rax], 0xC00000FD
+        jne     .other
+        sub     rsp, 56
+        mov     rcx, [rel rt_stderr]
+        lea     rdx, [rel rt_stackovf]
+        mov     r8d, RT_STACKOVF_LEN
+        lea     r9, [rsp+40]
+        mov     qword [rsp+32], 0
+        call    WriteFile
+        mov     ecx, 101
+        call    ExitProcess
+.other:
+        xor     eax, eax                  ; EXCEPTION_CONTINUE_SEARCH
+        ret
+
+; ---------------------------------------------------------------------------
+; astra_chkstk(eax = frame bytes) -- probe every 4 KiB page below rsp, in
+; order, so the guard page is hit one page at a time.  Clobbers only rax,
+; r11 and flags; rsp is unchanged.
+; ---------------------------------------------------------------------------
+astra_chkstk:
+        mov     eax, eax
+        mov     r11, rsp
+.page:
+        cmp     rax, 4096
+        jbe     .last
+        sub     r11, 4096
+        test    [r11], eax
+        sub     rax, 4096
+        jmp     .page
+.last:
+        sub     r11, rax
+        test    [r11], eax
+        ret
 
 ; ---------------------------------------------------------------------------
 ; astra_print_str(rcx = ptr, rdx = len)
@@ -336,27 +392,40 @@ astra_print_float:
         dec     ebx
         jmp     .sci_hi_done
 .sci_norm_done:
+        ; a mantissa that rounds up to 10.0 becomes 1.0 with the next exponent
+        movsd   xmm1, xmm0
+        addsd   xmm1, [rel c_round6]
+        comisd  xmm1, [rel c_ten]
+        jb      .sci_keep
+        divsd   xmm0, [rel c_ten]
+        inc     ebx
+.sci_keep:
+        mov     [rbp-72], ebx             ; .fixed uses rbx; keep the exponent here
         call    .fixed
         lea     rcx, [rel rt_e]
         mov     rdx, 1
         call    astra_print_str
+        mov     ebx, [rbp-72]
         test    ebx, ebx
         js      .sci_neg
         lea     rcx, [rel rt_plus]
         mov     rdx, 1
         call    astra_print_str
+        mov     ebx, [rbp-72]
         jmp     .sci_exp
 .sci_neg:
-        mov     eax, ebx
-        neg     eax
-        mov     ebx, eax
+        lea     rcx, [rel rt_minus]
+        mov     rdx, 1
+        call    astra_print_str
+        mov     ebx, [rbp-72]
+        neg     ebx
 .sci_exp:
         movsxd  rcx, ebx
         call    astra_print_int
         jmp     .done
-
 ; ---- internal: print xmm0 (non-negative) in fixed notation ---------------
 .fixed:
+        sub     rsp, 8                    ; call pushed 8: keep rsp 16-aligned for calls
         addsd   xmm0, [rel c_round6]
         cvttsd2si rax, xmm0
         mov     [rbp-32], rax
@@ -402,12 +471,14 @@ astra_print_float:
         mov     rdx, [rbp-56]
         mov     rcx, rsi
         call    astra_print_str
+        add     rsp, 8
         ret
 .fixed_dotzero:
         lea     rcx, [rel rt_zero_dot]
         mov     rdx, 2
         call    astra_print_str
 .fixed_ret:
+        add     rsp, 8
         ret
 
 .done:

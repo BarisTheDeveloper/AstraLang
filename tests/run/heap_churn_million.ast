@@ -1,0 +1,13 @@
+process main() {
+    Int zeros = 0;
+    Int sum = 0;
+    for (Int i = 0; i < 1000000; i++) {
+        Ptr[Int] p = new Int;
+        zeros += *p;
+        *p = i + 1;
+        sum += *p;
+        delete p;
+    }
+    io.println(zeros);
+    io.println(sum);
+}

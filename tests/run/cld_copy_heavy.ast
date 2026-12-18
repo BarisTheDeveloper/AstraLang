@@ -1,0 +1,27 @@
+struct P { Int[8] a; Int s; }
+process fill(Int seed) -> P {
+    P p;
+    Int i = 0;
+    while (i < 8) { p.a[i] = seed + i; i = i + 1; }
+    p.s = seed;
+    return p;
+}
+process sum(P p) -> Int {
+    Int t = p.s;
+    Int i = 0;
+    while (i < 8) { t = t + p.a[i]; i = i + 1; }
+    return t;
+}
+process main() -> Int {
+    Int total = 0;
+    Int i = 0;
+    P q;
+    while (i < 20000) {
+        P r = fill(i);
+        q = r;
+        total = total + sum(q);
+        i = i + 1;
+    }
+    io.println(total);
+    return 0;
+}

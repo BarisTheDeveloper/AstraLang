@@ -7,6 +7,8 @@ bits 64
 %include "astra.inc"
 
 extern VirtualAlloc
+extern ExitProcess
+extern diag_write
 extern CreateFileA
 extern ReadFile
 extern WriteFile
@@ -93,6 +95,10 @@ sys_runbuf:     resb 8192
 arg_ptrs:       resq 64
 arg_lens:       resq 64
 
+section .data
+msg_arena_limit: db "error[E0203]: compiler limit exceeded: program is too large for the compiler's 128 MB working memory", 10, "error: could not compile due to 1 previous error", 10
+MSG_ARENA_LIMIT_LEN equ $ - msg_arena_limit
+
 section .text
 
 ; ---------------------------------------------------------------------------
@@ -136,7 +142,9 @@ arena_alloc:
         mov     [rbp-16], rax             ; aligned offset
         mov     rdx, rax
         add     rdx, [rbp-8]
+        jc      .oom                      ; request so large the sum wraps
         add     rdx, 16
+        jc      .oom
         cmp     rdx, [arena_cap]
         ja      .oom
         mov     [arena_used], rdx
@@ -153,9 +161,12 @@ arena_alloc:
         leave
         ret
 .oom:
-        xor     eax, eax
-        leave
-        ret
+        ; exhaustion is a clean diagnostic, never a null result for callers
+        lea     rcx, [rel msg_arena_limit]
+        mov     edx, MSG_ARENA_LIMIT_LEN
+        call    diag_write
+        mov     ecx, 1
+        call    ExitProcess
 
 ; ---------------------------------------------------------------------------
 ; buff_grow(rcx = buf, rdx = needed capacity) -> eax = 1/0

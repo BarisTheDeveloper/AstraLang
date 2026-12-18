@@ -114,6 +114,7 @@ codes:  dd 1,2,3,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115
 section .text
 
 astra_compiler_entry:
+        cld                               ; DF must be clear for every rep movs/stos
         mov     rbp, rsp
         and     rsp, -16
         sub     rsp, 32

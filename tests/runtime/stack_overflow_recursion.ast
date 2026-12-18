@@ -1,0 +1,7 @@
+process down(Int n) -> Int {
+    return down(n + 1) + 1;
+}
+process main() -> Int {
+    io.println("start");
+    return down(0);
+}

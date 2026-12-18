@@ -1,0 +1,31 @@
+process pow10(Int n) -> Float {
+    Float p = 1.0;
+    Int i = 0;
+    while (i < n) { p = p * 10.0; i = i + 1; }
+    return p;
+}
+process inv10(Int n) -> Float {
+    Float p = 1.0;
+    Int i = 0;
+    while (i < n) { p = p / 10.0; i = i + 1; }
+    return p;
+}
+process main() -> Int {
+    io.println(pow10(15));
+    io.println(inv10(5));
+    io.println(123456789012345678.0);
+    io.println(1.5 * pow10(300));
+    io.println(2.5 * inv10(300));
+    io.println(0.0 - pow10(15));
+    io.println(0.0 - inv10(5));
+    io.println(0.0 - 1.5 * pow10(300));
+    io.println(0.0 - 2.5 * inv10(300));
+    io.println(inv10(4));
+    io.println(pow10(15) - 1.0);
+    io.println(pow10(16) - 1.0);
+    io.println(0.000099999999);
+    io.println(12345.678);
+    io.println(pow10(20) * 9.9999996);
+    io.println(1.0);
+    return 0;
+}

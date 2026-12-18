@@ -1,0 +1,31 @@
+struct Link { Int id; Ptr[Link] next; }
+
+process build(Int n) -> Ptr[Link] {
+    Ptr[Link] head = null;
+    for (Int i = 0; i < n; i++) {
+        Ptr[Link] x = new Link;
+        (*x).id = i;
+        (*x).next = head;
+        head = x;
+    }
+    return head;
+}
+
+process drain(Ptr[Link] h) -> Int {
+    Int sum = 0;
+    while (h != null) {
+        Ptr[Link] dead = h;
+        sum += (*h).id;
+        h = (*h).next;
+        delete dead;
+    }
+    return sum;
+}
+
+process main() {
+    Ptr[Link] a = build(200000);
+    io.println((*a).id);
+    io.println(drain(a));
+    Ptr[Link] b = build(200000);
+    io.println(drain(b));
+}

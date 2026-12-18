@@ -1,0 +1,20 @@
+struct Big { Int[400] a; }
+process leaf(Int n) -> Int {
+    Big b;
+    b.a[n % 400] = n;
+    return b.a[n % 400] + 1;
+}
+process mid(Int n) -> Int {
+    Int[200] pad;
+    pad[n % 200] = n;
+    return leaf(n) + pad[n % 200];
+}
+process down(Int n) -> Int {
+    Int x = mid(n);
+    if (n < 0) { return x; }
+    return down(n + 1) + x;
+}
+process main() -> Int {
+    io.println("start");
+    return down(0);
+}
