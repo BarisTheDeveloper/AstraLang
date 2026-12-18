@@ -1364,6 +1364,10 @@ comp_main:
         call    analyze
         test    eax, eax
         jnz     .check_bad
+        ; run the code generator too (output discarded) so that `check` reports every
+        ; limit `build` would hit, never accepting a program that build rejects
+        mov     rcx, [ps_prog]
+        call    codegen_run
         lea     rcx, [rel msg_ok]
         call    out_c
         mov     rcx, [dg_filename]

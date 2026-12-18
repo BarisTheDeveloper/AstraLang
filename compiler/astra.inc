@@ -362,6 +362,7 @@ extern ty_overflow
 extern ty_too_big
 extern dg_ice_node
 extern dg_too_deep
+extern dg_limit_at
 
 extern sm_lookup_fn
 extern sm_lookup_local

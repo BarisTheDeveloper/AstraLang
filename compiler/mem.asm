@@ -161,7 +161,11 @@ arena_alloc:
         leave
         ret
 .oom:
-        ; exhaustion is a clean diagnostic, never a null result for callers
+        ; exhaustion is a clean diagnostic, never a null result for callers.
+        ; Callers (sb_/b2_ grow, codegen) reach here with either stack parity, so
+        ; re-align before the Win32 calls (ExitProcess faults on a misaligned rsp).
+        and     rsp, -16
+        sub     rsp, 32
         lea     rcx, [rel msg_arena_limit]
         mov     edx, MSG_ARENA_LIMIT_LEN
         call    diag_write

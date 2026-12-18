@@ -219,6 +219,82 @@ for src in tests/lifetime/neg/*.ast; do
   diag_one "$src" "$exp"
 done
 
+# ---------------------------------------------------------------------------
+# Generated limit tests: sources are built at test time (never committed) so
+# that chains of hundreds of operators and ~1 MB inputs stay out of the repo.
+# ---------------------------------------------------------------------------
+gen_flat() {   # gen_flat N -> `Int r = a + a + ... + a;` (N terms), a = 3
+  local n="$1" e
+  e="$(yes a | head -n "$n" | paste -sd+ - | sed 's/+/ + /g')"
+  printf '#use std.io\nprocess main() -> Void { Int a = 3; Int r = %s; io.println(r); }\n' "$e"
+}
+gen_nest() {   # gen_nest CALLS INDEXES -> 64-deep calls inside index chains (4*calls + 2*indexes temps)
+  local c="$1" x="$2" e="a" i
+  for ((i=0;i<c;i++)); do e="f(a, v[a + $e])"; done
+  for ((i=0;i<x;i++)); do e="v[a + $e]"; done
+  printf '#use std.io\nprocess f(Int a, Int b) -> Int { return a + b; }\nprocess main() -> Void { Int[4] v; Int a = 0; Int r = %s; io.println(r); }\n' "$e"
+}
+gen_stmts() {  # gen_stmts N -> N statements `a = a + 1;` (a starts at 1)
+  printf '#use std.io\nprocess main() -> Void {\n Int a = 1;\n'
+  yes ' a = a + 1;' | head -n "$1"
+  printf ' io.println(a);\n}\n'
+}
+
+gen_run() {    # gen_run NAME EXPECTED_STDOUT -- source on stdin; must build + run to that output
+  local name="gen_$1" want="$2" src out
+  src="build/$name.ast"; cat > "$src"
+  out="$(timeout 120 "$ASTRA" run "$src" 2>"$tmp_err")"; local rc=$?
+  out="$(strip_cr "$(printf '%s\n' "$out" | tail -n +2)")"
+  if [ $rc -eq 0 ] && [ "$out" = "$want" ] && [ ! -s "$tmp_err" ]; then
+    pass=$((pass+1)); note "gen/$name"
+  else
+    echo "FAIL gen/$name (exit $rc, got '$out', expected '$want')"; fail=$((fail+1))
+  fi
+  rm -f "build/$name".*
+}
+
+gen_reject() { # gen_reject NAME WANT_SUBSTRING SPANNED(1/0) -- source on stdin; check AND build must reject it
+  local name="gen_$1" want="$2" spanned="$3" src out rc
+  src="build/$name.ast"; cat > "$src"
+  for mode in check build; do
+    rm -f "build/$name.exe"
+    out="$(timeout 120 "$ASTRA" $mode "$src" 2>&1)"; rc=$?
+    if [ $rc -ne 1 ] || ! printf '%s\n' "$out" | grep -qF "$want"; then
+      echo "FAIL gen/$name ($mode: exit $rc, expected 1 with '$want')"
+      printf '%s\n' "$out" | head -3 | cut -c1-120; fail=$((fail+1)); rm -f "build/$name".*; return
+    fi
+    if [ "$spanned" = 1 ] && ! printf '%s\n' "$out" | grep -qF -- '-->'; then
+      echo "FAIL gen/$name ($mode: diagnostic has no source location)"; fail=$((fail+1)); rm -f "build/$name".*; return
+    fi
+    if [ -f "build/$name.exe" ]; then
+      echo "FAIL gen/$name ($mode left an executable)"; fail=$((fail+1)); rm -f "build/$name".*; return
+    fi
+  done
+  pass=$((pass+1)); note "gen/$name"
+  rm -f "build/$name".*
+}
+
+gen_accept() { # gen_accept NAME -- source on stdin; check AND build must both succeed
+  local name="gen_$1" src rc1 rc2
+  src="build/$name.ast"; cat > "$src"
+  timeout 120 "$ASTRA" check "$src" >/dev/null 2>&1; rc1=$?
+  timeout 120 "$ASTRA" build "$src" >/dev/null 2>&1; rc2=$?
+  if [ $rc1 -eq 0 ] && [ $rc2 -eq 0 ]; then pass=$((pass+1)); note "gen/$name"
+  else echo "FAIL gen/$name (check exit $rc1, build exit $rc2)"; fail=$((fail+1)); fi
+  rm -f "build/$name".*
+}
+
+echo "== generated limit tests =="
+# flat left-deep chains need O(1) temporaries; the limit is the 1000-level tree depth
+for n in 100 256 444 445 446 512 997; do gen_run "flat_$n" "$((3*n))" < <(gen_flat $n); done
+gen_reject flat_998 "compiler limit exceeded" 1 < <(gen_flat 998)
+# pending operands (calls x4, indexes x2 ...) are bounded by the 444 frame temporaries
+gen_accept nest_ok < <(gen_nest 40 40)
+gen_reject nest_over "compiler limit exceeded" 1 < <(gen_nest 64 40)
+# arena: ~50k statements fit and run; ~1.1 MB of source exhausts the 128 MB arena
+gen_run stmts_50000 "50001" < <(gen_stmts 50000)
+gen_reject stmts_100000 "128 MB working memory" 0 < <(gen_stmts 100000)
+
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || exit 1

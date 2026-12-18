@@ -40,6 +40,7 @@ global diag_set_tail
 global diag_write
 global dg_ice_node
 global dg_too_deep
+global dg_limit_at
 
 section .data
 align 8
@@ -68,6 +69,8 @@ msg_ok:         db "compiled successfully", 10, 0
 msg_ice:        db "astra: internal compiler error: unknown diagnostic code ", 0
 msg_ice_node:   db "astra: internal compiler error: unhandled node kind ", 0
 msg_too_deep:  db "error[E0203]: compiler limit exceeded: expression or call nesting is too deep", 0
+t_limit_temps: db "expression needs more than 444 temporary values at once (limit: about 444 pending operands, e.g. deeply nested calls, indexes and parenthesised operands)", 0
+T_LIMIT_TEMPS_LEN equ $ - t_limit_temps - 1
 msg_warn_sum:   db "warning: ", 0
 msg_warn_many:  db " warnings emitted", 10, 0
 msg_warn_one:   db " warning emitted", 10, 0
@@ -493,6 +496,34 @@ dg_too_deep:
         mov     rcx, [sb_ptr]
         mov     rdx, [sb_len]
         call    diag_write
+        mov     ecx, 1
+        call    ExitProcess
+
+; ---------------------------------------------------------------------------
+; dg_limit_at(rcx = node) -- codegen ran out of temporaries: spanned E0203 on the
+; node, summary, exit 1 (an unspanned fallback when there is no node)
+; ---------------------------------------------------------------------------
+dg_limit_at:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        test    rcx, rcx
+        jz      dg_too_deep
+        mov     [rbp-8], rcx
+        lea     rcx, [rel t_limit_temps]
+        mov     edx, T_LIMIT_TEMPS_LEN
+        call    diag_set_tail
+        mov     rax, [rbp-8]
+        mov     edx, [rax+NA_LINE]
+        mov     r8d, [rax+NA_COL]
+        mov     r9d, [rax+NA_SPAN]
+        test    r9d, r9d
+        jnz     .sp
+        mov     r9d, 1
+.sp:
+        mov     ecx, E_LIMIT
+        call    diag_error
+        call    diag_summary
         mov     ecx, 1
         call    ExitProcess
 

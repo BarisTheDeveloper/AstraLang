@@ -35,6 +35,7 @@ cg_label:   dq 0
 cg_temp:    dq 0
 cg_framel:  dq 0               ; bytes of locals (r10 save included), 16-aligned
 cg_maxtemp: dq 0               ; temporaries used by the current function
+cg_cur_node: dq 0              ; innermost node being generated (span for limit errors)
 cg_loop:    dq 0
 cg_retlab:  dq 0
 cg_curret:  dq 0
@@ -334,7 +335,8 @@ temp_off:
 .too_deep:
         and     rsp, -16
         sub     rsp, 32
-        call    dg_too_deep
+        mov     rcx, [cg_cur_node]
+        call    dg_limit_at
 
 ; ---------------------------------------------------------------------------
 ; slot_off(ecx = slot) -> eax = byte offset from rbp
@@ -355,6 +357,10 @@ cg_addr:
         sub     rsp, 96
         mov     [rbp-8], r12
         mov     [rbp-16], rcx
+        test    rcx, rcx
+        jz      .cur_skip
+        mov     [cg_cur_node], rcx
+.cur_skip:
         test    rcx, rcx
         jz      .no_node
         cmp     rcx, [cg_pin_node]
@@ -798,6 +804,10 @@ cg_expr:
         mov     [rbp-24], r13
         mov     [rbp-32], rcx
         test    rcx, rcx
+        jz      .cur_skip
+        mov     [cg_cur_node], rcx
+.cur_skip:
+        test    rcx, rcx
         jz      .no_node
         mov     eax, [rcx+NA_KIND]
         cmp     eax, N_INTLIT
@@ -998,7 +1008,7 @@ cg_expr:
         ; reserve one frame temporary for this nesting level
         mov     rax, [cg_temp]
         mov     [rbp-72], rax
-        inc     qword [cg_temp]
+        ; the temp is claimed only after the left operand is evaluated (see below)
         mov     rax, [r12+NA_A]
         mov     eax, [rax+NA_TTYPE]
         cmp     eax, TY_FLOAT
@@ -1029,6 +1039,7 @@ cg_expr:
 .int_int:
         mov     rcx, [r12+NA_A]
         call    cg_expr
+        inc     qword [cg_temp]           ; claim the temp now: the left operand is done
         mov     ecx, [rbp-72]
         call    temp_off
         mov     [rbp-80], rax
@@ -1066,6 +1077,7 @@ cg_expr:
 .float_float:
         mov     rcx, [r12+NA_A]
         call    cg_expr
+        inc     qword [cg_temp]
         mov     ecx, [rbp-72]
         call    temp_off
         mov     [rbp-80], rax
@@ -1094,6 +1106,7 @@ cg_expr:
 .mixed:
         mov     rcx, [r12+NA_A]
         call    cg_expr
+        inc     qword [cg_temp]
         mov     ecx, [rbp-72]
         call    temp_off
         mov     [rbp-80], rax
@@ -1154,9 +1167,9 @@ cg_expr:
 .streq:
         mov     rax, [cg_temp]
         mov     [rbp-72], rax
-        inc     qword [cg_temp]
         mov     rcx, [r12+NA_A]
         call    cg_expr
+        inc     qword [cg_temp]
         mov     ecx, [rbp-72]
         call    temp_off
         mov     [rbp-80], rax
