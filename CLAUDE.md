@@ -109,6 +109,9 @@ compiler/main.asm       CLI, toolchain config, build/run/check/clean
 runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic
 tests/run_tests.sh      runner (see below)
 docs/                   spec, architecture, memory model, roadmap, stage logs
+  FUNCTION_ABI.md       calling convention, frame layout, registers
+  LIFETIME_ANALYSIS.md  the E0120 pointer-escape analysis and its limits
+  ABI_HARDENING.md      compiler limits; every known limitation, classified
 ```
 
 ## Invariants that will bite you
@@ -123,9 +126,16 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
    Copying is an explicit byte move (`emit_agg_copy` -> `rep movsb`), never a
    pointer alias.
 3. **Locals are byte offsets**, not slot indices (`sm_slot_bytes`), 8-aligned,
-   counting down from `rbp`. `FRAME_LOCAL_MAX 3904`, saved `r10` at `rbp-4000`,
-   temporaries at `TEMPBASE 4608` (`TEMP_MAX 444`). Call arguments are staged in
+   counting down from `rbp`. Frames are **variable-size**: `[rbp-8]` is the
+   saved `r10`, locals/call blocks/snapshots run down to `rbp-L`
+   (`L = align16(max slot)`, `FRAME_LOCAL_MAX 0x2000008` = 32 MiB, `E0201`
+   beyond; `MAX_VARS 8192`), temporaries sit below (`TEMP_MAX 444`, an
+   unspanned "expression or call nesting is too deep" build error), then 32
+   bytes of shadow space. The prologue is `mov eax, astra_frame_X` /
+   `call astra_chkstk` / `sub rsp, astra_frame_X`. Sibling blocks reuse slots;
+   call blocks die with their statement. Call arguments are staged in
    temporaries; aggregate copies and results live in per-call blocks of locals.
+   Layout and limits: `docs/FUNCTION_ABI.md` (Frame), `docs/ABI_HARDENING.md`.
 4. **Diagnostic codes live in five places**: `%define E_*` in `astra.inc`,
    `codetab` in `diagnostics.asm`, the `cs_*` code strings, the `ct_*` titles
    (+ `CODE_COUNT`), and the `codes:` list in `main.asm` for `astra explain`.
@@ -147,14 +157,21 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   never cleared, a value read through a parameter carries its mark) and does
   not detect use of a pointer after its block ends, heap aliasing or use after
   `delete`. See `docs/LIFETIME_ANALYSIS.md`.
-* Each call site keeps its own aggregate copy space (no slot reuse), so many
-  calls with big aggregates exhaust the 3904 bytes; `E0201` repeats per site.
-* **P2**: `rep movsb` is emitted without `cld`, and generated code does not
-  preserve `rsi`/`rdi`.
+* Call blocks (aggregate copies and results) are released at the end of their
+  statement, so only the call sites of one statement add up against the 32 MiB
+  frame limit.
+* **P2**: generated code does not preserve `rsi`/`rdi` (`rep movsb`), so a
+  generated function must never be a Win64 callback. `cld` is now the first
+  instruction of both entry points and nothing executes `std`.
 * **P2**: a block whose locals have their address taken keeps its frame slots
   (so a stale pointer never aliases another variable); such arrays in sibling
-  blocks add up against the 3904-byte limit. Other blocks reuse slots.
-* Stack overflow (about 8000 frames) crashes without a message.
+  blocks add up against the 32 MiB limit. Other blocks reuse slots.
+* Stack overflow (64 MiB stack) prints `astra: stack overflow` and exits 101.
+  Deep recursion is otherwise unchecked: a one-parameter function worked
+  100000 deep and overflowed at 1000000.
+* Not memory safe, and documented as such: use after `delete`, stale pointers,
+  integer overflow (wraps), shift counts (masked by hardware: `1 << 64` is 1).
+  Every known limitation is classified in `docs/ABI_HARDENING.md`.
 
 ## Test runner contract
 
@@ -163,6 +180,12 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 * `tests/runtime/*.ast` — needs `.exit` (exact exit code) and optional
   `.expected` / `.expected_stderr`.
 * `tests/warnings/*.ast` — needs `.expected_warn`; must exit 0.
+* `tests/lifetime/pos/*.ast` — run tests: needs `.expected` (stdout), same as
+  `tests/run`. `tests/lifetime/neg/*.ast` — diagnostics: needs `.expected_err`
+  (and optionally `.expected_err_full`, the exact first error block); must exit
+  1 and `astra build` must leave no `.exe`.
+* `tests/diagnostics` may also carry `.expected_err_full`: when present the
+  first four lines of output must match it exactly.
 * `tests/diagnostics/*.ast` — needs `.expected_err`; must exit 1, emit that
   line, **and** `astra build` must fail leaving no `.exe`.
 * A fixture missing its marker file is a **failure**, not a skip.

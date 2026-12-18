@@ -117,3 +117,27 @@ use of a pointer after its block ends, heap aliasing and use after `delete` are
 not detected. This is not memory safety.
 
 Stage 3 is not complete.
+
+---
+
+# Stage 3.5: compiler hardening
+
+Design and classification of what is still open: `ABI_HARDENING.md`. Tests
+went to 426 together with the pointer lifetime work above.
+
+| Commit | Change |
+|--------|--------|
+| `0f2b4d8` | `cld` at both entry points; stack-overflow handler and `astra_chkstk` probing; heap runtime hardened (side table, 1 GiB cap, double/invalid delete); scientific Float format |
+| `1d28886` | variable-size frames (32 MiB of locals, 8192 variables), block slot reuse, per-variable escape ids |
+| `09fac6c` | `Void`/`AnyType` rejected as value types (`E0121`/`E0300`); recursive array structs (`E0118`); fixed compiler limits report `E0201`/`E0203` |
+| `825c4c2` | blocks whose locals have their address taken keep their slots |
+
+The old fixed 8 KiB frame (`FRAME_LOCAL_MAX 3904`, `ARGBASE 4096`, saved `r10`
+at `rbp-4000`, 444 temporaries at `TEMPBASE 4608`) in the "Architecture
+decisions" list above is historical: see `FUNCTION_ABI.md` (Frame).
+
+Documented, not fixed: shift counts are masked by the hardware, integer
+overflow wraps, use after `delete` and stale pointers are not detected,
+`rsi`/`rdi` are not preserved by generated code. This is not memory safety.
+
+Stage 3 is not complete.

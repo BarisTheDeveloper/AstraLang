@@ -61,5 +61,5 @@ one.
   (Int); this is not diagnosed.
 * `break`/`continue` are validated, but unreachable-code analysis does not
   exist, so `return` followed by statements is silent.
-* Very deep recursion overflows the fixed 8 KiB frame without a guard page
-  check.
+* Very deep recursion exhausts the 64 MiB stack; this now prints
+  `astra: stack overflow` and exits 101 (see `docs/ABI_HARDENING.md`).

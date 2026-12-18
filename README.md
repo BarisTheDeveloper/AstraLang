@@ -15,7 +15,7 @@ Hello, Astra!
 
 ## Status
 
-Stage 3.4: structs, fixed-size arrays, typed pointers, single-object heap
+Stage 3.5 (hardening): structs, fixed-size arrays, typed pointers, single-object heap
 allocation and aggregate function parameters and returns work end to end.
 Stage 3 is not finished.
 
@@ -75,10 +75,14 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Windows x86-64 only. There is no ARM64 backend and none is claimed.
 * No optimisation passes: `--release` and `--ultra` currently only drop debug
   information. `--ultra` does not optimise anything.
-* Every function reserves a fixed 8 KiB frame; that is a deliberate
-  simplification, documented in `docs/COMPILER_ARCHITECTURE.md`.
+* Frames are sized per function (up to 32 MiB of locals, 64 MiB of stack).
+  Running out of stack prints `astra: stack overflow` and exits 101.
+  See `docs/COMPILER_ARCHITECTURE.md` and `docs/ABI_HARDENING.md`.
+* Astra is **not memory safe**: use after `delete`, dangling pointers, integer
+  overflow (wraps) and shift counts (masked by the hardware) are not checked.
+  `docs/ABI_HARDENING.md` classifies every known limitation.
 * Float printing is 6 fractional digits, not shortest round-trip.
-* Runtime failures (division by zero, index out of bounds, panic) print to stderr and exit
+* Runtime failures (division by zero, index out of bounds, null dereference, bad `delete`, out of memory, stack overflow) print to stderr and exit
   with code 101. There is no unwinding.
 * The compiler is not self-hosting. Self-hosting is stage 10.
 
@@ -88,7 +92,9 @@ Details and troubleshooting: `docs/BUILDING.md`.
 |------|----------|
 | `docs/LANGUAGE_SPEC.md` | exactly what the current compiler accepts |
 | `docs/COMPILER_ARCHITECTURE.md` | pipeline, data structures, ABI, frame layout |
-| `docs/FUNCTION_ABI.md` | calling convention, aggregates by value, frame layout |
+| `docs/FUNCTION_ABI.md` | calling convention, aggregates by value, frame layout, registers |
+| `docs/ABI_HARDENING.md` | compiler limits and a classification of every known limitation |
+| `docs/LIFETIME_ANALYSIS.md` | the `E0120` pointer-escape analysis and its limits |
 | `docs/MEMORY_MODEL.md` | stack/global layout, what allocation exists |
 | `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what is unsafe |
 | `docs/STANDARD_LIBRARY.md` | implemented runtime surface and gaps |

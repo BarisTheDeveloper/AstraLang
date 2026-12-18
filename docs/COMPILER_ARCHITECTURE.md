@@ -101,17 +101,18 @@ freeing, which is fine for a batch compiler.
 
 ## Backend notes
 
-Generated functions all use a **fixed 8 KiB frame**:
+Each generated function has a **frame sized for that function** (see
+`docs/FUNCTION_ABI.md` and `docs/ABI_HARDENING.md` for the exact layout):
 
 ```
-[rbp-8 .. rbp-3200]      locals (400 slots)
-[rbp-4096 .. rbp-4128]   call argument slots (4)
-[rbp-4608 .. ]           expression temporaries (nested by depth)
+[rbp-8]                  saved r10 (aggregate result address)
+[rbp-16 .. rbp-L]        locals, call blocks and snapshots (L = 16-aligned)
+[rbp-(L+8) .. ]         expression temporaries (nested by depth)
 ```
 
-A fixed frame keeps `rsp` 16-byte aligned at every call and lets the backend
-emit a function body in a single pass (no "learn the frame size, then re-emit"
-cycle). The cost is stack, not correctness.
+The frame size is computed by sema and emitted as `astra_frame_<id> equ N`;
+the prologue calls `astra_chkstk` to probe the pages before `sub rsp`, which
+keeps `rsp` 16-byte aligned at every call. Locals are limited to 32 MiB.
 
 Temporary slots are allocated by incrementing a depth counter before
 evaluating a binary operator's operands and decrementing afterwards, so nested

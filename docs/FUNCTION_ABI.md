@@ -1,4 +1,4 @@
-# Function ABI (Stage 3.4)
+# Function ABI (Stage 3.4, frame and registers updated in Stage 3.5)
 
 Implemented in Stage 3.4 and covered by the `abi_*` tests. The convention is
 internal to Astra: it resembles Microsoft x64 but is not compatible with it.
@@ -40,7 +40,7 @@ the call returns. There is no copy elision.
 An assignment of a struct or array evaluates the source first. If evaluating the
 target could change the source (it contains a call, an assignment or `++`), the
 source bytes are first copied into a frame local, so `arr[bump(&s)] = s;`
-stores the old `s`. That local counts against the 3904 bytes.
+stores the old `s`. That local lives until the end of the statement.
 
 A function that falls off its end returns zero: `0`, `false`, `null`, Float
 `0.0`, or a zero-filled aggregate. An empty `String` is the zero value.
@@ -86,32 +86,102 @@ The callee:
 
 ## Frame
 
-Every function has a fixed 8192-byte frame. `rsp` is 16-byte aligned at every
-call and frame objects are 8-byte aligned. The existing prologue probes suffice.
+Frames are **variable-size**, one size per function, fixed at compile time.
+`rsp` is 16-byte aligned at every call and frame objects are 8-byte aligned.
+Let `L` be the bytes of locals, rounded up to 16 (includes the 8-byte `r10`
+save); `T` the number of temporaries the body used.
 
 | Range | Use |
 |---|---|
-| `rbp-8` .. `rbp-3904` | locals, parameter slots, call blocks |
-| `rbp-4000` | saved `r10` |
-| `rbp-4608` .. `rbp-8160` | 444 temporaries (`TEMP_MAX`), 8 bytes each |
-| `rbp-8192` .. `rbp-8161` | shadow space (`rsp` = `rbp-8192`) |
+| `rbp-8` | saved `r10` (reserved in every frame; written only by a function that returns a struct or array) |
+| `rbp-8` .. `rbp-L` | parameter slots, locals, call blocks, snapshots |
+| `rbp-L-8*(i+1)` | temporary `i`, 8 bytes each |
+| `rsp` .. `rsp+31` | shadow space; `rsp` = `rbp - align16(L + 8*T + 32)` |
 
-`TEMP_MAX` drops from 448 to 444 so temporaries stay out of the shadow space.
+The prologue is
+
+```
+push rbp
+mov  rbp, rsp
+mov  eax, astra_frame_<id>      ; frame size, defined after the body with equ
+call astra_chkstk
+sub  rsp, astra_frame_<id>
+```
+
+`astra_chkstk` (runtime) touches every 4 KiB page below `rsp` in order, so the
+stack guard page is hit one page at a time even for a frame of many MiB. It
+clobbers only `rax`, `r11` and the flags and leaves `rsp` unchanged.
+
+Limits (all verified by `tests/diagnostics/frame_*`, `limit_*`, `tests/run/hard_*`):
+
+| Limit | Value | Result |
+|---|---|---|
+| locals of one function (`FRAME_LOCAL_MAX`) | `0x2000008` = 32 MiB + the `r10` save | `E0201` |
+| variables declared in one function (`MAX_VARS`) | 8192 | `E0201` |
+| temporaries per function (`TEMP_MAX`) | 444 | build stops: `error[E0203]: ... expression or call nesting is too deep`, no source span (see `ABI_HARDENING.md`) |
+| stack reserve | 64 MiB (`/STACK:67108864`) | `astra: stack overflow`, exit 101 |
+
+**Slot reuse.** Locals of a block are released when the block ends, so sibling
+blocks share frame space and the frame is sized by the deepest path, not the
+sum. A declaration keeps its variable; the call blocks and snapshots of any
+other statement are released when that statement ends. Exception: a block in
+which the address of a local is taken (or that nests one) keeps its slots, so
+a stale pointer to such a local never aliases another variable. Such arrays in
+sibling blocks add up against the 32 MiB limit. Escape marks are keyed by a
+per-function variable id, not by frame offset, so reuse cannot confuse them.
+
+**Stack overflow.** Running out of the 64 MiB stack raises
+`EXCEPTION_STACK_OVERFLOW`. The runtime installs a vectored handler (after
+`SetThreadStackGuarantee` reserves 32 KiB) that writes `astra: stack overflow`
+to stderr and exits with code 101. Other exceptions are passed on unchanged.
+Tests: `tests/runtime/stack_overflow_{recursion,nested_frames,huge_frames}`.
+Probe: a one-parameter recursive function completed 100000 calls deep and
+overflowed at 1000000.
 
 ## Registers
 
-Only `rbp` and `rsp` are preserved across a call. Live values are kept in the
-frame, so generated code needs no register saves. `rsi` and `rdi` are clobbered
-by aggregate copies and are not preserved; this is fine between Astra functions
-but would not be for a Win64 callback. The direction flag is assumed clear.
+Verified by reading `codegen.asm` (the text it emits) and `runtime.asm`.
+
+* **Generated code** keeps no live value in a register across a call. It
+  writes `rax`, `rcx`, `rdx`, `r8`, `r9`, `r10`, `r11` (only inside
+  `astra_chkstk`), `rsi`, `rdi`, `xmm0`..`xmm3` and the flags. It never uses
+  `rbx` or `r12`..`r15`. `rbp` is the frame pointer and `rsp` is restored by
+  `leave`; those two are the only registers an Astra function preserves.
+* `rsi` and `rdi` are **not preserved** by generated code (aggregate copies
+  use `rep movsb` / `rep stosb` with `rsi`/`rdi`/`rcx`). Between Astra
+  functions this is harmless because nothing keeps a value in them across a
+  call, but it breaks the Win64 rule that they are callee-saved, so a generated
+  function must never be called as a Win64 callback. Documented defect.
+* **Runtime helpers** are called with the Win64 convention (arguments in
+  `rcx rdx r8 r9`, 32 bytes of shadow space, `rsp` 16-byte aligned). The
+  helpers that use `rbx`, `rsi` or `rdi` save and restore them
+  (`astra_print_int`, `astra_print_float`, `astra_str_eq`, the table rebuild in
+  the heap). Helpers that end the process (`astra_bounds_fail`,
+  `astra_div_zero`, `astra_null_deref`, the heap error paths) pass a message
+  pointer in `rsi` and never return, so they preserve nothing.
+  `astra_chkstk` clobbers only `rax`, `r11` and the flags.
+* **Stack alignment.** After `push rbp; mov rbp, rsp` the stack is 16-byte
+  aligned and every frame size is a multiple of 16, so `rsp` is aligned at
+  every call. `astra_main` (the wrapper the runtime calls) reserves 40 bytes
+  around its call to the program's `main`.
+* **`r10`** carries the destination address of a struct or array result into
+  the callee. It is loaded just before the call and saved by the callee at
+  `[rbp-8]` as its first action; nothing relies on it after that.
+* **Direction flag.** `cld` is the first instruction of the runtime entry
+  (`astra_entry`) and of the compiler entry (`astra_compiler_entry`); the code
+  base never executes `std`, so every `rep movsb` / `rep stosb` runs forward.
+  (This replaces the earlier note that `cld` was missing.) The flag is not
+  restored by anything because nothing changes it. Code reached from outside
+  (a Win64 callback) is not covered by this guarantee.
 
 ## Nesting and recursion
 
 Calls may be nested 64 deep in one expression (`E0203`). Each pending call
 holds four temporaries. Separate call sites have separate blocks, so
 `f(make(), make())` and nested calls do not overwrite each other. Blocks and
-temporaries are per frame, so recursion is safe. The 64 MiB stack gives about
-8000 frames; overflow still crashes without a message.
+temporaries are per frame, so recursion is safe. Depth of recursion is bounded
+only by the 64 MiB stack and the size of each function's frame; overflow ends
+the program with `astra: stack overflow` and exit code 101 (see Frame).
 
 ## Ownership and lifetime
 
@@ -145,8 +215,11 @@ pointer to such a local never aliases another variable.
 ## Errors and limits
 
 By-value copies, result temporaries and parameter slots all count against the
-3904 bytes (`E0201`). Call blocks are not reused, so many call sites add up.
-Pass larger data by pointer.
+function's locals (32 MiB, `E0201`). Each call site owns its own copy space,
+but it is released when its statement ends, so only the call sites of one
+statement add up (an earlier version kept them for the whole function, against
+a 3904-byte limit; that is gone). Pass larger data by pointer anyway: every
+argument copy is a `rep movsb`.
 
 `main` takes no parameters (`E0109`) and returns no aggregate (`E0202`). Duplicate
 parameter names are `E0105`; `Void` parameters are `E0121`.

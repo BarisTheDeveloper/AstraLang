@@ -32,7 +32,13 @@ compiler reports `E0300` rather than silently ignoring it.
 
 A `String` that was never assigned reads as `""`.
 
-`AnyType` is reserved but **not implemented**; declaring one reports `E0300`.
+`AnyType` is reserved but **not implemented**; using it as the type of a
+variable, parameter, return value, struct field or array element reports
+`E0300`. `Void` is not a value type: as a parameter type, struct field, global
+or pointee it reports `E0121`; a local declared `Void x;` is a syntax error
+(`E0100`). A function can still return `Void`. A struct that contains itself,
+directly or through an array, is `E0118`. A type larger than 16 MiB is
+rejected. Limits and the classification of known gaps: `ABI_HARDENING.md`.
 
 ### Implicit conversions
 
@@ -91,8 +97,9 @@ xs[0] = 7;
 ```
 
 * The length is an integer literal from 1 to 65536 and is part of the type.
-  Storage is inline and zero-initialised. A function has 3904 bytes for locals
-  (`E0201`); globals are not limited by this.
+  Storage is inline and zero-initialised. One array or struct type may be at
+  most 16 MiB. The locals of one function may take up to 32 MiB of frame, and
+  at most 8192 variables (`E0201`); globals are not limited by this.
 * A literal index outside the array is a compile-time error (`E0114`). Any
   other bad index, negative ones included, stops the program with
   `astra: index out of bounds` and exit code 101.
@@ -152,8 +159,10 @@ process main() -> Void {
 * Return type is introduced by `->`. Omitted means `Void`.
 * Parameter passing: up to **4** parameters. More reports `E0200`.
 * Calls may be nested 64 deep in one expression (`E0203`).
-* Recursion is supported; the stack reserve is 64 MiB (about 8000 frames).
-  Running out of it crashes without a message.
+* Recursion is supported; the stack reserve is 64 MiB and frames are sized per
+  function. Running out of stack prints `astra: stack overflow` to stderr and
+  exits with code 101 (`FUNCTION_ABI.md`). A one-parameter function recursed
+  100000 deep in a probe; 1000000 deep overflowed.
 * Structs and arrays are passed and returned **by value**. The caller copies
   each one when the argument is evaluated, so the callee changing its parameter
   never affects the caller, and `f(x, change_x())` sees the old `x`. An aggregate
@@ -221,6 +230,20 @@ Precedence, lowest to highest:
   to `INT64_MIN` instead of raising a hardware overflow fault.
 * Float division follows IEEE-754: `x / 0.0` yields `inf`, `-inf` or `nan`
   (printed as such) and never faults.
+* `Int` arithmetic wraps on overflow: `9223372036854775807 + 1` is
+  `-9223372036854775808`, and negating `-9223372036854775808` (as `-m`, or
+  `- -9223372036854775808`) gives `-9223372036854775808` again. No overflow
+  check exists.
+* **Shift counts are not checked.** `<<` and `>>` use the hardware, which masks
+  the count to 6 bits: `1 << 64` is `1`, `1 << 65` is `2`, `1 >> 64` is `1`.
+  Behaviour for negative counts is not verified. This is a documented defect,
+  not a feature.
+* An integer literal must fit in 64 bits; `9223372036854775807` is the largest.
+  `-9223372036854775808` is accepted as a negated literal; `9223372036854775808`
+  alone, `5 - 9223372036854775808` and `-(9223372036854775808)` are `E0203`. A
+  Float literal with more than 64 bits of digits (`99999999999999999999.5`) is
+  `E0203`. There is no exponent syntax in source (`1.5e3` is a syntax error);
+  exponents appear only in printed output.
 * `&&` and `||` short-circuit through generated labels.
 * `==`, `!=`, `===` and `!==` also work on two `Bool`s or two `Char`s; mixed
   types and ordering are `E0101`.
@@ -247,6 +270,21 @@ static type of the argument.
 Float printing uses 6 fractional digits with trailing zeros trimmed, switching
 to scientific notation outside `[1e-4, 1e15)`. Non-finite values print as
 `inf`, `-inf` and `nan`. It is **not** a shortest round-trip formatter.
+
+Verified outputs:
+
+| Value | Printed |
+|-------|---------|
+| `999999999999999.0` | `999999999999999.0` |
+| `1000000000000000.0` | `1.0e+15` |
+| `0.0001` | `0.0001` |
+| `0.00009` | `9.0e-5` |
+| `0.00001` | `1.0e-5` |
+| `1000000000000000.0 * 1000.0` | `1.0e+18` |
+| `123456.789`, `100000.0` | `123456.789`, `100000.0` |
+
+The mantissa always has at least one fractional digit and the exponent has a
+sign.
 
 ---
 
@@ -310,9 +348,9 @@ Codes implemented:
 | `E0123` | unsupported pointer operation |
 | `E0124` | invalid `delete` operand |
 | `E0200` | unsupported: more than 4 parameters |
-| `E0201` | too many local bytes in one function |
+| `E0201` | too many local bytes (over 32 MiB) or variables (over 8192) in one function |
 | `E0202` | unsupported: `main` returning a struct or array |
-| `E0203` | compiler limit exceeded |
+| `E0203` | compiler limit exceeded (table in `ABI_HARDENING.md`) |
 | `E0300` | not implemented in this build |
 | `W0001` | unused variable (warning) |
 
