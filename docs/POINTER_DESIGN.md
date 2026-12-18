@@ -107,8 +107,12 @@ This is not memory safety. These are the programmer's responsibility:
 * **Address reuse.** After `delete p; q = new T;`, `q` may have `p`'s address:
   `delete p` then frees `q`, and `p` reads `q`'s data.
 * **Aliases.** Every copy of a pointer dangles after one `delete`.
-* **Dangling stack pointers.** `E0120` rejects returning or storing in a global a
-  value that may hold a local's address (see `FUNCTION_ABI.md`); stores through
-  pointers are not tracked. A pointer to a block local is invalid after the block.
+* **Dangling stack pointers.** `E0120` rejects a value that may hold a local's
+  address when it is returned, stored in a global, stored through a pointer
+  into outside memory, or handed to a callee that stores it there
+  (`LIFETIME_ANALYSIS.md`). It is conservative, flow-insensitive and per
+  variable, so it also rejects some safe code. Not detected: use of a pointer
+  after its block ends (the slot stays unshared when the block's address is
+  taken, but the pointer is still stale), and heap aliasing.
 * **First member.** `delete &(*p).first` is `delete p`.
 * **Leaks** are not detected. The runtime is single-threaded.

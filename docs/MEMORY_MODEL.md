@@ -66,5 +66,7 @@ literal value. Globals are addressed with RIP-relative operands.
 
 ## What does not exist
 
-* Heap arrays, pointer arithmetic, borrow checking, lifetimes, move semantics,
+* Heap arrays, pointer arithmetic, borrow checking, a lifetime type system
+  (a conservative check, `LIFETIME_ANALYSIS.md`, rejects some dangling local
+  addresses), move semantics,
   destructors or scope-exit hooks.

@@ -99,3 +99,21 @@ output.
 | `521ba84` | copy order, escape through `*`, parameter checks |
 
 Stage 3 is not complete.
+
+---
+
+# Stage 3.5-B: pointer lifetime analysis
+
+Design and verified behaviour: `LIFETIME_ANALYSIS.md`. Marks are a word per
+variable (LOCAL, OUT, ADDRTAKEN, GLB, PARAM0-3). `E0120` now covers return,
+global stores, stores through pointers into outside memory, and calls whose
+callee stores a parameter in a global or through another parameter (function
+summaries, fixed point over all functions, recursion included). Blocks whose
+locals have their address taken keep their frame slots. `tests/lifetime/pos`
+(17 run tests) and `tests/lifetime/neg` (31 diagnostic tests) were added.
+
+Known limits: flow-insensitive and per variable (documented false positives);
+use of a pointer after its block ends, heap aliasing and use after `delete` are
+not detected. This is not memory safety.
+
+Stage 3 is not complete.

@@ -159,7 +159,8 @@ process main() -> Void {
   never affects the caller, and `f(x, change_x())` sees the old `x`. An aggregate
   result is written to caller storage whose address is passed in `r10`.
   Array types must match exactly, length included. Returning a value that may
-  hold the address of a local is `E0120`. `main` takes no parameters and returns
+  hold the address of a local is `E0120`, as is storing it in a global or
+  through a pointer into outside memory (`LIFETIME_ANALYSIS.md`). `main` takes no parameters and returns
   a scalar. Details and limits: `FUNCTION_ABI.md`.
 * Calls use an internal convention close to Microsoft x64: integer-class
   arguments in `rcx, rdx, r8, r9`, float-class arguments in `xmm0..xmm3`
@@ -303,7 +304,7 @@ Codes implemented:
 | `E0117` | duplicate struct or field name |
 | `E0118` | recursive struct type |
 | `E0119` | operation not defined for this type |
-| `E0120` | invalid address-of, or returning a possible local address |
+| `E0120` | invalid address-of, or a possible local address that is returned, stored in a global or through a pointer into outside memory |
 | `E0121` | invalid allocation or pointee type |
 | `E0122` | invalid use of `null` |
 | `E0123` | unsupported pointer operation |

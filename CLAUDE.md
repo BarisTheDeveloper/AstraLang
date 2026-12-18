@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **311/311 passing** (about 5 minutes) |
-| Phase | Stage 3.4 — aggregate params/returns, pointers, `new`/`delete`, Bool/Char `==` done; Stage 3 open |
+| Tests | **426/426 passing** (over 10 minutes) |
+| Phase | Stage 3.5-B — pointer lifetime analysis (`E0120`) implemented with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -43,7 +43,10 @@ bounds checked), `Ptr[T]`/`null`/`&`/`*`/`new`/`delete`
 language.
 
 Functions pass and return structs and arrays by value (`docs/FUNCTION_ABI.md`;
-caller copies, result address in `r10`). Escape rule `E0120` is best effort.
+caller copies, result address in `r10`). Escape rule `E0120` is a conservative, flow-insensitive lifetime analysis
+(`docs/LIFETIME_ANALYSIS.md`): it rejects returning, storing in a global or
+storing through outside pointers a possible local address, with function
+summaries. It is not memory safety.
 
 Not implemented: heap arrays, classes, methods, generics, `AnyType`
 runtime info, modules, async, exceptions, IR, optimisation.
@@ -51,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 311/311
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 426/426
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -140,13 +143,17 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 
 * `build/.astra-artifacts.txt` and `runtime/runtime.obj` are tracked and change
   on every build; restore them before committing unless the runtime changed.
-* `E0120` does not follow stores through pointers and rejects some safe code.
+* `E0120` is conservative: it rejects some safe code (marks are per variable and
+  never cleared, a value read through a parameter carries its mark) and does
+  not detect use of a pointer after its block ends, heap aliasing or use after
+  `delete`. See `docs/LIFETIME_ANALYSIS.md`.
 * Each call site keeps its own aggregate copy space (no slot reuse), so many
   calls with big aggregates exhaust the 3904 bytes; `E0201` repeats per site.
 * **P2**: `rep movsb` is emitted without `cld`, and generated code does not
   preserve `rsi`/`rdi`.
-* **P2**: block scopes never release frame slots, so arrays declared in sibling
-  blocks add up against the 3904-byte limit.
+* **P2**: a block whose locals have their address taken keeps its frame slots
+  (so a stale pointer never aliases another variable); such arrays in sibling
+  blocks add up against the 3904-byte limit. Other blocks reuse slots.
 * Stack overflow (about 8000 frames) crashes without a message.
 
 ## Test runner contract

@@ -125,16 +125,22 @@ Copying is shallow. Passing or returning a pointer transfers no ownership;
 
 ### Escape rule (`E0120`)
 
-A value that may hold a local's address cannot be returned or stored directly
-in a global. The check is flow-insensitive, per local, and by-value parameters
-count as locals. A dereference of such a value is treated the same way when the
-result type contains a pointer. The result of a call given such a value is treated the same
-way if the result type contains a pointer.
+A value that may hold a local's address cannot be returned, stored in a global,
+or stored through a pointer into memory that outlives the frame (a pointer
+parameter or global pointer). Passing such a value to a parameter the callee
+stores in a global or through another parameter is rejected at the call, using
+per-function summaries computed over the whole program (recursion included).
+The check is flow-insensitive and per variable; by-value parameters count as
+locals. Full model: `LIFETIME_ANALYSIS.md`.
 
-**Not tracked:** stores through pointers (`*pp = &x`, or `fill(&h)` writing a
-local's address into `h`), and a callee storing its parameter somewhere that
-outlives the call. It also rejects some safe code: marks are per variable, so
-`h.p = &x; h.p = null; return h;` is an error. This is not memory safety.
+It rejects some safe code: marks are never cleared, so
+`h.p = &x; h.p = null; return h;` is an error. Not detected: use of a pointer
+after its block ends, heap aliasing and use after `delete`. This is not memory
+safety.
+
+Block scopes release their frame slots at the end, except a block in which the
+address of a local is taken (or that nests one): it keeps its slots, so a stale
+pointer to such a local never aliases another variable.
 
 ## Errors and limits
 
