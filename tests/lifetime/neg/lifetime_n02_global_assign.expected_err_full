@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_n02_global_assign.ast:2:30
+   |
+ 2 | process f() { Int x = 1; g = &x; }

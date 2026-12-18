@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_d4_setter_with_getter_arg.ast:5:44
+   |
+ 5 | process setup() { Int x = 42; setp(getg(), &x); }

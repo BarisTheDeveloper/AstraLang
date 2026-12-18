@@ -6,6 +6,7 @@
 #   tests/runtime/*.ast      compile + run; exit code compared with *.exit,
 #                            stdout with *.expected, stderr with *.expected_stderr
 #   tests/warnings/*.ast     `check` must exit 0 and emit *.expected_warn
+#   tests/lifetime/pos|neg   pointer lifetime: run tests / diagnostics
 #   tests/diagnostics/*.ast  `check` must exit 1 and emit the code in *.expected_err
 #
 # A .ast file without its marker file is a FAILURE, not a silent skip: a
@@ -191,6 +192,28 @@ for src in tests/diagnostics/*.ast; do
   exp="${src%.ast}.expected_err"
   if [ ! -f "$exp" ]; then
     echo "FAIL diag/$(basename "$src" .ast) (missing .expected_err marker)"
+    fail=$((fail+1)); continue
+  fi
+  diag_one "$src" "$exp"
+done
+
+echo "== lifetime (positive: build, run, compare) =="
+for src in tests/lifetime/pos/*.ast; do
+  [ -e "$src" ] || continue
+  exp="${src%.ast}.expected"
+  if [ ! -f "$exp" ]; then
+    echo "FAIL lifetime/pos/$(basename "$src" .ast) (missing .expected)"
+    fail=$((fail+1)); continue
+  fi
+  run_one "$src" "$exp"
+done
+
+echo "== lifetime (negative: diagnostic, location, exit 1, no exe) =="
+for src in tests/lifetime/neg/*.ast; do
+  [ -e "$src" ] || continue
+  exp="${src%.ast}.expected_err"
+  if [ ! -f "$exp" ]; then
+    echo "FAIL lifetime/neg/$(basename "$src" .ast) (missing .expected_err marker)"
     fail=$((fail+1)); continue
   fi
   diag_one "$src" "$exp"

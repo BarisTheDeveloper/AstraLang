@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_n12c_recursion.ast:3:30
+   |
+ 3 | process f() { Int x = 1; rec(&x, 3); }

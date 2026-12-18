@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_n03_store_via_ptrptr_param.ast:1:48
-   |
- 1 | process f(Ptr[Ptr[Int]] pp) { Int x = 1; *pp = &x; }

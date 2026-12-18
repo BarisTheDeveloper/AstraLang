@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_n10_alias_struct_copy.ast:2:66
+   |
+ 2 | process f() -> H { Int x = 1; H h1; h1.p = &x; H h2 = h1; return h2; }

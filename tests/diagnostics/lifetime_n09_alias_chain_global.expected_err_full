@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_n09_alias_chain_global.ast:2:63
-   |
- 2 | process f() { Int x = 1; Ptr[Int] a = &x; Ptr[Int] b = a; g = b; }

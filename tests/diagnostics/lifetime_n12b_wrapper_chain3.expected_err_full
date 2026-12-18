@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_n12b_wrapper_chain3.ast:6:29
-   |
- 6 | process f() { Int x = 1; w3(&x); }

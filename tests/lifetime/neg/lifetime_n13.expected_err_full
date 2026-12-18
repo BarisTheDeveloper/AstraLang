@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_n13.ast:2:70
+   |
+ 2 | process f() -> Ptr[Int] { Int x = 1; Ptr[Int] q; put(&q, &x); return q; }

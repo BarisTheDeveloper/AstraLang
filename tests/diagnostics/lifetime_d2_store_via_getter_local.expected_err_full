@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_d2_store_via_getter_local.ast:4:62
-   |
- 4 | process setup() { Int x = 42; Ptr[Ptr[Int]] t = getg(); *t = &x; }

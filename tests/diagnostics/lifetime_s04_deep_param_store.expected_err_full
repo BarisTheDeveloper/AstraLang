@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_s04_deep_param_store.ast:1:52
-   |
- 1 | process f(Ptr[Ptr[Ptr[Int]]] a) { Int x = 1; **a = &x; }

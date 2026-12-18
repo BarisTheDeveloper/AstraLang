@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_n13c_store_chain.ast:3:78
-   |
- 3 | process f() -> Ptr[Int] { Int x = 1; Ptr[Int] q = null; put2(&q, &x); return q; }

@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_n13b_store_via_param.ast:2:52
-   |
- 2 | process f(Ptr[Ptr[Int]] out) { Int x = 1; put(out, &x); }

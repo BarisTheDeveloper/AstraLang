@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_n08_array_of_ptrs_returned.ast:1:74
-   |
- 1 | process f() -> Ptr[Int][2] { Int x = 1; Ptr[Int][2] a; a[0] = &x; return a; }

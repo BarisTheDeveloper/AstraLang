@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_n12.ast:3:31
+   |
+ 3 | process f() { Int x = 1; save(&x); }

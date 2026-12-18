@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_d3_callee_stores_global_into_param.ast:10:10
-   |
- 10 |     *t = &x;

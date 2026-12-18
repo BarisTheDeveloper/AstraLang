@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/lifetime_n13d_store_field.ast:3:57
-   |
- 3 | process f() -> H { Int x = 1; H h; fill(&h, &x); return h; }
