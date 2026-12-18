@@ -1,0 +1,30 @@
+// 16392-byte struct by value: far above the 3904-byte local limit.
+struct Big { Int[2048] d; Int tag; }
+global Big gb;
+
+process fill(Int k) -> Big {
+    Big b;
+    for (Int i = 0; i < 2048; i += 1) { b.d[i] = i * k; }
+    b.tag = k;
+    return b;
+}
+process total(Big b) -> Int {
+    Int s = 0;
+    for (Int i = 0; i < 2048; i += 1) { s += b.d[i]; }
+    b.d[0] = -1;
+    return s + b.tag;
+}
+
+process main() {
+    Big x = fill(2);
+    Big y = fill(3);
+    io.println(total(x));
+    io.println(total(y));
+    io.println(total(x) + total(y));
+    io.println(x.d[0]);
+    io.println(total(fill(1)));
+    x = fill(5);
+    io.println(x.d[2047]);
+    gb = x;
+    io.println(total(gb));
+}

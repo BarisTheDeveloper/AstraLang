@@ -176,6 +176,8 @@
 %define NA_LEN          76
 %define NA_SPAN         80
 %define NA_TLEN         88
+%define NA_VID          96   ; per-function variable id (escape analysis), dword
+%define NA_FRAME        100  ; N_FN: bytes of locals, r10 save included, 16-aligned
 %define NA_SIZE         112
 
 %define FL_CONST        1
@@ -209,9 +211,13 @@
 ; later size check can still see that it was too big
 %define TY_MAX_BYTES    0x1000000
 
-; stack frame: locals live at [rbp-8] .. [rbp-FRAME_LOCAL_MAX]; the argument
-; staging area starts at ARGBASE (4096) below rbp.
-%define FRAME_LOCAL_MAX 3904
+; Stack frame (sema.asm sm_slot_bytes, codegen.asm emit_fn):
+;   [rbp-8]            saved r10 (hidden aggregate-result destination)
+;   rbp-8 .. rbp-L     parameters, locals, call blocks, snapshots (L <= FRAME_LOCAL_MAX)
+;   [rbp-L-8*(i+1)]    temporary i
+;   [rsp .. rsp+31]    shadow space; rsp = rbp - align16(L + 8*temps + 32)
+%define FRAME_LOCAL_MAX 0x2000008   ; 32 MiB of locals + the 8-byte r10 save (E0201)
+%define MAX_VARS        8192        ; variables per function (taint bitmap, E0201)
 
 ; ------------------------------------------------------- error codes ------
 %define E_CHAR          1    ; E0001

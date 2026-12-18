@@ -37,6 +37,7 @@ global types_assignable
 %define L_LINE      28
 %define L_NODE      32
 %define L_USED      40
+%define L_VID       44
 
 %define G_NAME      0
 %define G_NLEN      8
@@ -66,6 +67,8 @@ sm_globals: dq 0
 sm_nglobal: dq 0
 sm_loopdepth: dd 0
 sm_maxlocal: dq 0
+sm_maxslot: dq 0
+sm_nvar:    dd 0
 sm_fields_full: dd 0
 tn_len:     dd 0
 sm_paramcount: dd 0
@@ -79,7 +82,7 @@ sm_nnameid:  dq 0
 section .bss
 sm_calldepth: resq 1
 sm_locals:  resb 64*512
-sm_taint:   resb 512
+sm_taint:   resb MAX_VARS
 sm_taint_changed: resd 1
 sm_taint_report:  resd 1
 sm_ret_has_ptr:   resd 1
@@ -140,7 +143,8 @@ t_ptr_index:    db "a pointer cannot be indexed; use *p", 0
 t_ptr_member:   db "use (*p).name to reach a field through a pointer", 0
 t_delete:       db "only a Ptr[T] or null can be deleted", 0
 t_deref:        db "only a Ptr[T] can be dereferenced", 0
-t_frame:        db "this function needs more than 3904 bytes of locals", 0
+t_frame:        db "this function needs more than 32 MiB of locals", 0
+t_nvars:        db "this function declares too many variables", 0
 t_dup_struct:   db "a struct with this name already exists", 0
 t_dup_field:    db "a field with this name already exists", 0
 t_rec_struct:   db "this struct would contain itself", 0
@@ -383,24 +387,27 @@ slen:
 ;   Every object is 8-byte aligned. At least 8 bytes are always reserved.
 ; ---------------------------------------------------------------------------
 sm_slot_bytes:
-        push    rbp
-        mov     rbp, rsp
-        sub     rsp, 32
         ; SIGNED compare: an unresolved size is -1, and unsigned 'jae' would
         ; treat it as 0xFFFFFFFF, round it to zero bytes and hand out a
-        ; [rbp-0] slot that overwrites the saved frame pointer.
+        ; [rbp-0] slot that overwrites the saved r10.
         cmp     eax, 8
         jge     .have
         mov     eax, 8
 .have:
-        add     eax, 7
+        add     eax, 7                    ; <= TY_MAX_BYTES+8+7, cannot wrap
         and     eax, -8
-        mov     [rbp-8], eax
-        mov     ecx, [sm_nslot]
-        add     ecx, eax
-        mov     [sm_nslot], ecx
-        mov     eax, [sm_nslot]
-        leave
+        mov     ecx, eax                  ; zero-extends
+        mov     rax, [sm_nslot]
+        cmp     rax, FRAME_LOCAL_MAX
+        ja      .over                     ; already an error: stop growing, no wrap
+        add     rax, rcx
+        mov     [sm_nslot], rax
+        cmp     rax, [sm_maxslot]
+        jbe     .done
+        mov     [sm_maxslot], rax
+.done:
+        ret
+.over:
         ret
 
 ; ---------------------------------------------------------------------------
@@ -658,7 +665,8 @@ sema_run:
         mov     qword [sm_errs], 0
         mov     qword [sm_nfunc], 0
         mov     qword [sm_nlocal], 0
-        mov     qword [sm_nslot], 0
+        mov     qword [sm_nslot], 8
+        mov     qword [sm_maxslot], 8
         mov     qword [sm_main], 0
         mov     qword [sm_nglobal], 0
         mov     [rbp-32], rcx
@@ -1678,6 +1686,32 @@ sm_void_base:
         ret
 
 ; ---------------------------------------------------------------------------
+; sm_new_vid(rcx = variable node) -> eax = id unique within the function
+;   The escape analysis keys its bitmap by this id, not by frame offset: slots
+;   are reused by sibling blocks and the frame can be 32 MiB.
+; ---------------------------------------------------------------------------
+sm_new_vid:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     eax, [sm_nvar]
+        cmp     eax, MAX_VARS
+        jae     .many
+        inc     dword [sm_nvar]
+        leave
+        ret
+.many:
+        lea     rcx, [rel t_nvars]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_FRAME
+        call    err_node
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; sm_check_frame(rcx = node) -- E0201 once the locals no longer fit
 ; ---------------------------------------------------------------------------
 sm_check_frame:
@@ -1685,7 +1719,7 @@ sm_check_frame:
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], rcx
-        cmp     dword [sm_nslot], FRAME_LOCAL_MAX
+        cmp     qword [sm_nslot], FRAME_LOCAL_MAX
         jbe     .done
         lea     rcx, [rel t_frame]
         call    tail_str
@@ -2060,7 +2094,9 @@ check_fn:
         mov     [rbp-32], rcx
         mov     [sm_curfn], rcx
         mov     qword [sm_nlocal], 0
-        mov     qword [sm_nslot], 0
+        mov     qword [sm_nslot], 8           ; [rbp-8] is the saved r10
+        mov     qword [sm_maxslot], 8
+        mov     dword [sm_nvar], 0
         mov     qword [sm_maxlocal], 0
         mov     dword [sm_loopdepth], 0
         mov     r12, [rcx+NA_B]
@@ -2135,6 +2171,11 @@ check_fn:
         call    sm_slot_bytes
         mov     [rdi+L_SLOT], eax
         mov     [r12+NA_SLOT], eax
+        mov     rcx, r12
+        call    sm_new_vid
+        mov     rdi, [rbp-40]
+        mov     [rdi+L_VID], eax
+        mov     [r12+NA_VID], eax
         mov     eax, [r12+NA_FLAGS]
         mov     [rdi+L_FLAGS], eax
         mov     [rdi+L_NODE], r12
@@ -2185,7 +2226,11 @@ check_fn:
         jz      .body_done
         call    check_block
 .body_done:
+        mov     rax, [sm_maxslot]
+        add     rax, 15
+        and     rax, -16
         mov     rcx, [rbp-32]
+        mov     [rcx+NA_FRAME], eax       ; locals incl. the r10 save, 16-aligned
         call    sm_check_escape
         xor     r12, r12
         mov     r13, [sm_maxlocal]
@@ -2230,17 +2275,30 @@ check_block:
         mov     [rbp-24], rcx
         mov     r12, [sm_nlocal]
         mov     [rbp-32], r12
+        mov     rax, [sm_nslot]
+        mov     [rbp-40], rax             ; slots are released with the block
         mov     r12, [rcx+NA_A]
 .stmt:
         test    r12, r12
         jz      .done
+        mov     rax, [sm_nslot]
+        mov     [rbp-48], rax
         mov     rcx, r12
         call    check_stmt
+        ; call blocks and snapshots die with their statement; a declaration
+        ; keeps its own variable (check_vardecl releases the rest)
+        cmp     dword [r12+NA_KIND], N_VARDECL
+        je      .keep
+        mov     rax, [rbp-48]
+        mov     [sm_nslot], rax
+.keep:
         mov     r12, [r12+NA_NEXT]
         jmp     .stmt
 .done:
         mov     rax, [rbp-32]
         mov     [sm_nlocal], rax
+        mov     rax, [rbp-40]
+        mov     [sm_nslot], rax
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         leave
@@ -2396,6 +2454,8 @@ check_stmt:
         dec     dword [sm_loopdepth]
         jmp     .done
 .for:
+        mov     rax, [sm_nslot]
+        mov     [rbp-64], rax
         mov     r12, [sm_nlocal]
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_A]
@@ -2429,6 +2489,8 @@ check_stmt:
         dec     dword [sm_loopdepth]
 .for_end:
         mov     [sm_nlocal], r12
+        mov     rax, [rbp-64]
+        mov     [sm_nslot], rax
         jmp     .done
 .st_break:
         cmp     dword [sm_loopdepth], 0
@@ -2517,6 +2579,8 @@ check_vardecl:
         mov     [rbp-16], r12
         mov     [rbp-24], rcx
         mov     r12, rcx
+        mov     rax, [sm_nslot]
+        mov     [rbp-72], rax             ; nslot to keep when the declaration ends
         mov     rcx, r12
         call    node_name
         mov     rcx, rax
@@ -2556,6 +2620,14 @@ check_vardecl:
         mov     rdi, [rbp-40]
         jmp     .done
 .no_any:
+        ; reserve the variable first, so the call blocks of its initialiser lie
+        ; above it and can be released when the declaration ends
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_size
+        call    sm_slot_bytes
+        mov     [rbp-64], eax             ; the variable's slot
+        mov     rax, [sm_nslot]
+        mov     [rbp-72], rax             ; nslot to keep after the declaration
         mov     rcx, [r12+NA_C]
         test    rcx, rcx
         jz      .register
@@ -2628,9 +2700,7 @@ check_vardecl:
 .type_ok:
         mov     eax, [r12+NA_TTYPE]
         mov     [rdi+L_TYPE], eax
-        mov     ecx, eax
-        call    ty_size
-        call    sm_slot_bytes
+        mov     eax, [rbp-64]
         mov     [rdi+L_SLOT], eax
         mov     eax, [r12+NA_FLAGS]
         mov     [rdi+L_FLAGS], eax
@@ -2638,7 +2708,12 @@ check_vardecl:
         mov     dword [rdi+L_USED], 0
         mov     eax, [rdi+L_SLOT]
         mov     [r12+NA_SLOT], eax
-        cmp     dword [sm_nslot], FRAME_LOCAL_MAX
+        mov     rcx, r12
+        call    sm_new_vid
+        mov     rdi, [rbp-40]
+        mov     [rdi+L_VID], eax
+        mov     [r12+NA_VID], eax
+        cmp     qword [rbp-72], FRAME_LOCAL_MAX
         jbe     .frame_ok
         lea     rcx, [rel t_frame]
         call    tail_str
@@ -2650,6 +2725,8 @@ check_vardecl:
         inc     qword [sm_nlocal]
         call    sm_track_max
 .done:
+        mov     rax, [rbp-72]             ; release the initialiser's call blocks
+        mov     [sm_nslot], rax
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         leave
@@ -2845,6 +2922,8 @@ check_expr:
         mov     [r12+NA_TTYPE], ecx
         mov     ecx, [rax+L_SLOT]
         mov     [r12+NA_SLOT], ecx
+        mov     ecx, [rax+L_VID]
+        mov     [r12+NA_VID], ecx
         mov     ecx, [rax+L_FLAGS]
         and     ecx, FL_CONST | FL_BYREF
         or      [r12+NA_FLAGS], ecx
@@ -3917,7 +3996,7 @@ sm_place_root:
 ; point before the sinks are reported. Stores through pointers are not
 ; tracked, so this is not memory safety.
 ; ===========================================================================
-%define TAINT_SLOTS 512                 ; FRAME_LOCAL_MAX / 8, rounded up
+%define TAINT_SLOTS MAX_VARS            ; indexed by NA_VID
 
 ; ---------------------------------------------------------------------------
 ; sm_check_escape(rcx = checked function node)
@@ -4090,8 +4169,7 @@ sm_taint_of:
 .ident:
         test    dword [rcx+NA_FLAGS], FL_GLOBAL
         jnz     .no
-        mov     eax, [rcx+NA_SLOT]
-        shr     eax, 3
+        mov     eax, [rcx+NA_VID]
         cmp     eax, TAINT_SLOTS
         jae     .no
         lea     rdx, [rel sm_taint]
@@ -4140,8 +4218,7 @@ sm_taint_of:
 ; sm_taint_mark(rcx = variable node: N_VARDECL or local N_IDENT)
 ; ---------------------------------------------------------------------------
 sm_taint_mark:
-        mov     eax, [rcx+NA_SLOT]
-        shr     eax, 3
+        mov     eax, [rcx+NA_VID]
         cmp     eax, TAINT_SLOTS
         jae     .done
         lea     rdx, [rel sm_taint]
@@ -4409,6 +4486,8 @@ check_lvalue:
         mov     [r12+NA_TTYPE], ecx
         mov     ecx, [rax+L_SLOT]
         mov     [r12+NA_SLOT], ecx
+        mov     ecx, [rax+L_VID]
+        mov     [r12+NA_VID], ecx
         mov     ecx, [rax+L_FLAGS]
         and     ecx, FL_CONST | FL_BYREF
         or      [r12+NA_FLAGS], ecx

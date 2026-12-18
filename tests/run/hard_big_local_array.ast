@@ -1,0 +1,16 @@
+// 400 KB local arrays.
+process main() {
+    Int[50000] a;
+    Int[50000] b;
+    for (Int i = 0; i < 50000; i += 1) { a[i] = i; }
+    Int s = 0;
+    for (Int i = 0; i < 50000; i += 1) { s += a[i]; }
+    io.println(s);
+    for (Int i = 0; i < 50000; i += 1) { b[i] = a[49999 - i]; }
+    io.println(b[0]);
+    io.println(b[49999]);
+    for (Int i = 0; i < 50000; i += 1) { b[i] = a[i] % 1000; }
+    Int t = 0;
+    for (Int i = 0; i < 50000; i += 1) { t += b[i]; }
+    io.println(t);
+}

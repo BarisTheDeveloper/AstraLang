@@ -1,0 +1,14 @@
+// 4 KiB array parameter (Int[512]) copied at every level of recursion.
+process rec(Int[512] a, Int n) -> Int {
+    if (n == 0) { return a[0]; }
+    a[0] += 1;
+    return rec(a, n - 1) + a[511];
+}
+
+process main() {
+    Int[512] a;
+    a[511] = 7;
+    io.println(rec(a, 50));
+    io.println(a[0]);
+    io.println(rec(a, 500));
+}

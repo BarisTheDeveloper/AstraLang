@@ -1,0 +1,13 @@
+// Each frame holds a 16 MiB array: a handful of them exceed the 64 MiB stack.
+// The prologue must probe page by page, so this ends in the clean message and
+// not in an access violation.
+process big(Int n) -> Int {
+    Int[65536][32] a;
+    a[0][0] = n;
+    if (n < 10) { return big(n + 1) + a[0][0]; }
+    return a[0][0];
+}
+process main() -> Int {
+    io.println("start");
+    return big(0);
+}

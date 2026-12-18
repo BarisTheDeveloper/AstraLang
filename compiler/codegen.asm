@@ -22,12 +22,9 @@ bits 64
 global cg_errs
 global codegen_run
 
-%define FRAME       8192
-%define TEMPBASE    4608
-; 8-byte temporaries; the last one ends above the shadow space at the bottom
-; of the 8192-byte frame
+; 8-byte temporaries live below the sema-sized locals (cg_framel); the frame
+; size is only known after the body, so it is emitted as an equ
 %define TEMP_MAX    444
-%define MAXSLOT     400
 
 section .data
 align 8
@@ -35,6 +32,8 @@ cg_errs:    dq 0
 cg_nstr:    dq 0
 cg_label:   dq 0
 cg_temp:    dq 0
+cg_framel:  dq 0               ; bytes of locals (r10 save included), 16-aligned
+cg_maxtemp: dq 0               ; temporaries used by the current function
 cg_loop:    dq 0
 cg_retlab:  dq 0
 cg_curret:  dq 0
@@ -63,6 +62,7 @@ hdr2:       db "global astra_main", 10
             db "extern astra_null_deref", 10
             db "extern astra_halloc", 10
             db "extern astra_hfree", 10
+            db "extern astra_chkstk", 10
             db "extern astra_bounds_fail", 10, 10, 0
 hdr_rdata:  db "section .rdata", 10, 0
 s_c_empty:  db "astra_str_empty: dq 0", 10, 0
@@ -93,8 +93,11 @@ t_retlab:   db ".Lret", 0
 
 t_fn:       db 10, "astra_fn_", 0
 ; the frame is larger than a guard page: touch each page in order first
-t_prol1:    db "    push rbp", 10, "    mov rbp, rsp", 10, "    test [rsp-4096], eax", 10, "    test [rsp-8192], eax", 10, "    sub rsp, ", 0
-t_prol2:    db 10, 0
+t_prol1:    db "    push rbp", 10, "    mov rbp, rsp", 10, "    mov eax, astra_frame_", 0
+t_prol2:    db 10, "    call astra_chkstk", 10, "    sub rsp, astra_frame_", 0
+t_prol3:    db 10, 0
+t_frame_a:  db "astra_frame_", 0
+t_frame_b:  db " equ ", 0
 t_epi_zero: db "    xor eax, eax", 10, 0
 t_epi_zero_f: db "    xorpd xmm0, xmm0", 10, 0
 t_epi:      db "    leave", 10, "    ret", 10, 0
@@ -104,6 +107,8 @@ t_call_f:   db "    call astra_fn_", 0
 t_st_i:     db "    mov [rbp-", 0
 t_st_f:     db "    movsd [rbp-", 0
 t_st_z:     db "    mov qword [rbp-", 0
+t_zfill:    db "    lea rdi, [rbp-", 0
+t_zfill2:   db "]", 10, "    xor eax, eax", 10, "    mov ecx, ", 0
 t_st_end:   db "], rax", 10, 0
 t_st_end_f: db "], xmm0", 10, 0
 t_st_end_z: db "], 0", 10, 0
@@ -310,8 +315,13 @@ temp_off:
         cmp     ecx, TEMP_MAX
         jae     .too_deep
         mov     eax, ecx
+        inc     eax                       ; temporaries used so far
+        cmp     rax, [cg_maxtemp]
+        jbe     .known
+        mov     [cg_maxtemp], rax
+.known:
         shl     eax, 3
-        add     eax, TEMPBASE
+        add     eax, [cg_framel]          ; temp i sits at rbp-(locals + 8*(i+1))
         ret
 .too_deep:
         and     rsp, -16
@@ -1838,9 +1848,9 @@ t_ld_rax_ptr: db "    mov rax, [rax]", 10, 0
 t_ld_f_ptr:  db "    movsd xmm0, [rax]", 10, 0
 t_lea_local: db "    lea rax, [rbp-", 0
 t_lea_r10:   db "    lea r10, [rbp-", 0
-t_save_r10:  db "    mov [rbp-4000], r10", 10, 0
-t_ret_copy:  db "    mov rsi, rax", 10, "    mov rdi, [rbp-4000]", 10, "    mov ecx, ", 0
-t_ret_zero:  db "    mov rdi, [rbp-4000]", 10, "    xor eax, eax", 10, "    mov ecx, ", 0
+t_save_r10:  db "    mov [rbp-8], r10", 10, 0
+t_ret_copy:  db "    mov rsi, rax", 10, "    mov rdi, [rbp-8]", 10, "    mov ecx, ", 0
+t_ret_zero:  db "    mov rdi, [rbp-8]", 10, "    xor eax, eax", 10, "    mov ecx, ", 0
 t_stos:      db "    rep stosb", 10, 0
 t_lea_global: db "    lea rax, [rel astra_g_", 0
 t_leag_end: db "]", 10, 0
@@ -2181,6 +2191,26 @@ zero_var:
         add     eax, 7
         and     eax, -8
         mov     [rbp-24], eax              ; bytes to zero
+        cmp     eax, 256
+        jbe     .z_unrolled
+        ; a large object is cleared with one rep stosb (an unrolled store per
+        ; word would make a 16 MiB array 50 MB of assembly text)
+        lea     rcx, [rel t_zfill]
+        call    E
+        mov     rax, [rbp-8]
+        mov     ecx, [rax+NA_SLOT]
+        call    slot_off
+        mov     rcx, rax
+        call    EI
+        lea     rcx, [rel t_zfill2]
+        call    E
+        mov     ecx, [rbp-24]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_stos]
+        call    E
+        jmp     .z_done
+.z_unrolled:
         xor     ebx, ebx                   ; bytes done
 .z_loop:
         mov     eax, [rbp-24]
@@ -2542,11 +2572,19 @@ emit_fn:
         call    EN
 
         ; prologue
+        mov     rax, [rbp-32]
+        mov     eax, [rax+NA_FRAME]
+        mov     [cg_framel], rax
+        mov     qword [cg_maxtemp], 0
         lea     rcx, [rel t_prol1]
         call    E
-        mov     rcx, FRAME
+        mov     rcx, [cg_curret]
         call    EI
         lea     rcx, [rel t_prol2]
+        call    E
+        mov     rcx, [cg_curret]
+        call    EI
+        lea     rcx, [rel t_prol3]
         call    E
 
         ; a struct result goes where the caller's r10 points
@@ -2676,6 +2714,19 @@ emit_fn:
         call    EN
         lea     rcx, [rel t_epi]
         call    E
+        ; astra_frame_<id> equ align16(locals + 8*temporaries + 32 shadow)
+        lea     rcx, [rel t_frame_a]
+        call    E
+        mov     rcx, [cg_curret]
+        call    EI
+        lea     rcx, [rel t_frame_b]
+        call    E
+        mov     rcx, [cg_maxtemp]
+        lea     rcx, [rcx*8+32+15]
+        add     rcx, [cg_framel]
+        and     rcx, -16
+        call    EI
+        call    EN
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         mov     r13, [rbp-24]

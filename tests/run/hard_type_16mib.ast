@@ -1,0 +1,7 @@
+// Exactly 16 MiB is allowed (TY_MAX_BYTES); globals are not frame-limited.
+global Int[65536][32] g;
+process main() {
+    g[65535][31] = 7;
+    g[0][0] = 1;
+    io.println(g[65535][31] + g[0][0] + g[1][1]);
+}

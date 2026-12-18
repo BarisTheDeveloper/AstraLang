@@ -1,0 +1,12 @@
+// A pointer held by a variable in a finished block must not taint the unrelated
+// variable that later reuses its frame slot.
+process make() -> Ptr[Int] {
+    { Int a = 1; Ptr[Int] pa = &a; *pa = 2; }
+    Int _dummy = 0;
+    Ptr[Int] q = null;
+    return q;
+}
+process main() {
+    Ptr[Int] r = make();
+    io.println(r == null);
+}

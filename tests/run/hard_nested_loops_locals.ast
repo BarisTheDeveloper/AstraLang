@@ -1,0 +1,17 @@
+process main() {
+    Int s = 0;
+    for (Int i = 0; i < 10; i += 1) {
+        Int a = i * 2;
+        for (Int j = 0; j < 10; j += 1) {
+            Int b = a + j;
+            if (b % 3 == 0) { continue; }
+            s += b;
+            if (j == 8) { break; }
+        }
+    }
+    io.println(s);
+    Int s2 = 0;
+    for (Int i = 0; i < 3; i += 1) { Int t = i; s2 += t - t; }
+    for (Int i = 0; i < 3; i += 1) { Int t = i * 10; s2 += t; }
+    io.println(s2);
+}

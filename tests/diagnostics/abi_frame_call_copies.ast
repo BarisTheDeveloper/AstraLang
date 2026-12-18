@@ -1,7 +1,6 @@
-struct Big { Int[200] d; }
-process f(Big b) -> Int { return b.d[0]; }
+struct Big { Int[65536][32] d; }
+process f(Big b) -> Int { return b.d[0][0]; }
 process main() {
     Big b;
-    io.println(f(b));
-    io.println(f(b));
+    io.println(f(b) + f(b));
 }

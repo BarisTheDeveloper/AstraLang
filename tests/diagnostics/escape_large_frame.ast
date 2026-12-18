@@ -1,0 +1,10 @@
+// The local lives far below rbp (beyond any fixed bitmap offset): the escape
+// check must still see it.
+process leak() -> Ptr[Int] {
+    Int[65536][32] big;
+    Int x = 1;
+    Ptr[Int] p = &x;
+    big[0][0] = 1;
+    return p;
+}
+process main() { leak(); }

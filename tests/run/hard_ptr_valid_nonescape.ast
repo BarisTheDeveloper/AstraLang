@@ -1,0 +1,21 @@
+// Valid programs that must still compile: nothing here outlives its frame.
+struct H { Ptr[Int] p; Int n; }
+process get(Ptr[Int] p) -> Int { return *p; }
+process pick(Ptr[Int] a, Ptr[Int] b, Bool c) -> Ptr[Int] { if (c) { return a; } return b; }
+process main() {
+    Int x = 3;
+    Int y = 4;
+    Ptr[Int] p = &x;
+    Ptr[Ptr[Int]] pp = &p;
+    *pp = &y;
+    io.println(*p);
+    H h;
+    h.p = &x;
+    h.n = 2;
+    *h.p += h.n;
+    io.println(x);
+    Ptr[Int] r = pick(&x, &y, false);
+    *r = 40;
+    io.println(y);
+    io.println(get(pick(&x, &y, true)) + get(*pp));
+}

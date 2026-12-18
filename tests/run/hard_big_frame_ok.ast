@@ -1,0 +1,11 @@
+// Two 16 MiB locals in one frame (32 MiB, the documented maximum) still fit
+// the 64 MiB stack, are zero-filled, and are addressable at both ends.
+process main() {
+    Int[65536][32] a;
+    Int[65536][32] b;
+    io.println(a[65535][31] + b[0][0]);
+    a[65535][31] = 4;
+    b[0][0] = 5;
+    b[65535][31] = 6;
+    io.println(a[65535][31] + b[0][0] + b[65535][31] + a[0][0]);
+}

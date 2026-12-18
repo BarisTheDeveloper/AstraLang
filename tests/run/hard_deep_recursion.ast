@@ -1,0 +1,12 @@
+process depth(Int n) -> Int {
+    if (n == 0) { return 0; }
+    return 1 + depth(n - 1);
+}
+process sumto(Int n) -> Int {
+    if (n == 0) { return 0; }
+    return n + sumto(n - 1);
+}
+process main() {
+    io.println(depth(100000));
+    io.println(sumto(100000));
+}

@@ -1,0 +1,10 @@
+struct P { Int a; Int b; }
+process bump(Ptr[Int] p) { *p += 1; }
+process main() {
+    Int total = 0;
+    { Int x = 10; Ptr[Int] p = &x; bump(p); bump(&x); *p *= 2; total += x; }
+    { Int y = 1; Ptr[Int] q = &y; *q = *q + 5; total += y; }
+    { P s; s.a = 1; Ptr[Int] pa = &s.a; *pa = 9; Ptr[P] ps = &s; (*ps).b = 4; total += s.a * 100 + s.b; }
+    for (Int i = 0; i < 3; i += 1) { Int k = i; Ptr[Int] pk = &k; bump(pk); total += k; }
+    io.println(total);
+}

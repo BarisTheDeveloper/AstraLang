@@ -1,7 +1,5 @@
-struct Big { Int[200] d; }
+struct Big { Int[65536][32] d; }
 process mk() -> Big { Big b; return b; }
 process main() {
-    mk();
-    mk();
-    mk();
+    io.println(mk().d[0][0] + mk().d[0][0] + mk().d[0][0]);
 }

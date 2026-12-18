@@ -1,0 +1,23 @@
+struct V { Int a; Int b; Int c; }
+process mk(Int a, Int b, Int c) -> V { V v; v.a = a; v.b = b; v.c = c; return v; }
+process add(V x, V y) -> V { V r; r.a = x.a + y.a; r.b = x.b + y.b; r.c = x.c + y.c; return r; }
+process scale(V x, Int k) -> V { x.a *= k; x.b *= k; x.c *= k; return x; }
+process sum(V x) -> Int { return x.a + x.b + x.c; }
+process rev(Int[4] x) -> Int[4] { Int[4] r; for (Int i = 0; i < 4; i += 1) { r[i] = x[3 - i]; } return r; }
+
+process main() {
+    V a = mk(1, 2, 3);
+    V b = add(scale(a, 2), add(a, mk(10, 20, 30)));
+    io.println(sum(b));
+    io.println(sum(scale(add(b, a), -1)));
+    io.println(a.a);
+    a = add(a, a);
+    io.println(a.c);
+    a = add(a, scale(a, 3));
+    io.println(a.a + a.b + a.c);
+    Int[4] q;
+    for (Int i = 0; i < 4; i += 1) { q[i] = i + 1; }
+    Int[4] w = rev(rev(rev(q)));
+    io.println(w[0] * 1000 + w[1] * 100 + w[2] * 10 + w[3]);
+    io.println(rev(q)[0]);
+}

@@ -1,0 +1,20 @@
+// Sibling blocks must reuse frame space and every block array starts zeroed.
+struct P { Int a; Int b; }
+process main() {
+    Int total = 0;
+    { Int[100] a; for (Int i = 0; i < 100; i += 1) { a[i] = i; } total += a[99]; }
+    { Int[100] b; total += b[50]; b[50] = 3; total += b[50]; }
+    { Int x = 5; { Int y = x * 2; total += y; } { Int y = 100; total += y; } }
+    io.println(total);
+    Int t2 = 0;
+    { Int[100] c; t2 += c[0]; c[0] = 10; t2 += c[0]; }
+    { Int[100] c; t2 += c[0]; c[0] = 10; t2 += c[0]; }
+    { Int[100] c; t2 += c[0]; c[0] = 10; t2 += c[0]; }
+    { Int[100] c; t2 += c[0]; c[0] = 10; t2 += c[0]; }
+    { Int[100] c; t2 += c[0]; c[0] = 10; t2 += c[0]; }
+    { Int[100] c; t2 += c[0]; c[0] = 10; t2 += c[0]; }
+    io.println(t2);
+    Int t3 = 0;
+    for (Int i = 0; i < 3; i += 1) { Int[100] c; t3 += c[0]; c[0] = i + 1; }
+    io.println(t3);
+}
