@@ -1,0 +1,13 @@
+#use std.io
+process main() -> Void {
+    Int x = 1;
+    Int y = 2;
+    Ptr[Int] p = &x;
+    Ptr[Ptr[Int]] pp = &p;
+    *(*pp) = 7;
+    *pp = &y;
+    *p = 30;
+    io.println(x);
+    io.println(y);
+    io.println(*p);
+}

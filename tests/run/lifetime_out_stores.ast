@@ -1,0 +1,49 @@
+// Stores of OUT values (pointers that came from outside the frame) must stay
+// accepted: wrap, retarget, push and friends only move the caller's pointers.
+struct Node { Int v; Ptr[Node] next; }
+struct H { Ptr[Int] p; }
+global Ptr[Int] gp;
+global Int gv = 0;
+process wrap(Ptr[Int] p) -> Ptr[Ptr[Int]] {
+    Ptr[Ptr[Int]] pp = new Ptr[Int];
+    *pp = p;
+    return pp;
+}
+process retarget(Ptr[Ptr[Int]] pp, Ptr[Int] n) { *pp = n; }
+process push(Ptr[Node] head, Int v) -> Ptr[Node] {
+    Ptr[Node] n = new Node;
+    (*n).v = v;
+    (*n).next = head;
+    return n;
+}
+process keep(Ptr[H] h, Ptr[Int] p) { (*h).p = p; }
+process setg(Ptr[Int] p) { gp = p; *gp = 5; }
+process main() {
+    Int x = 1;
+    Int y = 2;
+    Ptr[Ptr[Int]] w = wrap(&x);
+    **w = 10;
+    io.println(x);
+    Ptr[Int] cur = &x;
+    retarget(&cur, &y);
+    *cur = 20;
+    io.println(y);
+    Ptr[Node] list = push(null, 1);
+    list = push(list, 2);
+    io.println((*list).v + (*(*list).next).v);
+    H h;
+    keep(&h, &x);
+    *h.p = 11;
+    io.println(x);
+    setg(&gv);
+    io.println(gv);
+    Ptr[Ptr[Int]] box = new Ptr[Int];
+    *box = &x;
+    **box = 3;
+    io.println(x);
+    Ptr[Node] second = (*list).next;
+    delete second;
+    delete list;
+    delete box;
+    delete w;
+}

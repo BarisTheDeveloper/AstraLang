@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/lifetime_s03_heap_handle_return.ast:2:74
+   |
+ 2 | process f() -> Ptr[H] { Int x = 1; Ptr[H] h = new H; (*h).p = &x; return h; }

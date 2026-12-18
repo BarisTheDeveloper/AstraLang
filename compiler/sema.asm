@@ -84,7 +84,7 @@ sm_nnameid:  dq 0
 section .bss
 sm_calldepth: resq 1
 sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
-sm_taint:   resb MAX_VARS
+sm_taint:   resw MAX_VARS                   ; mark bits per vid: TM_LOCAL|TM_OUT|TM_ADDR
 sm_taint_changed: resd 1
 sm_taint_report:  resd 1
 sm_ret_has_ptr:   resd 1
@@ -138,7 +138,9 @@ t_many_fns:     db "more than 256 functions", 0
 t_many_globals: db "more than 256 globals", 0
 t_addr_place:   db "only a variable, field, element or *p has an address", 0
 t_addr_const:   db "there is no pointer to a constant", 0
-t_addr_escape:  db "the address of a local would outlive it", 0
+t_esc_ret:      db "the address of a local would outlive it: it is returned", 0
+t_esc_glob:     db "the address of a local would outlive it: it is stored in a global", 0
+t_esc_thru:     db "the address of a local would outlive it: it is stored through a pointer into outside memory", 0
 t_null_use:     db "null is only usable where a pointer is expected", 0
 t_ptr_op:       db "pointers support only == and !=; there is no pointer arithmetic", 0
 t_ptr_index:    db "a pointer cannot be indexed; use *p", 0
@@ -4119,6 +4121,9 @@ sm_place_root:
 ; tracked, so this is not memory safety.
 ; ===========================================================================
 %define TAINT_SLOTS MAX_VARS            ; indexed by NA_VID
+%define TM_LOCAL 1                      ; may hold, or lead to, a local's address
+%define TM_OUT   2                      ; may point into memory that outlives the frame
+%define TM_ADDR  4                      ; a pointer-bearing local whose address is taken
 
 ; ---------------------------------------------------------------------------
 ; sm_check_escape(rcx = checked function node)
@@ -4131,10 +4136,34 @@ sm_check_escape:
         xor     eax, eax
         lea     rdx, [rel sm_taint]
 .clear:
-        mov     byte [rdx+rax], 0
+        mov     word [rdx+rax*2], 0
         inc     eax
         cmp     eax, TAINT_SLOTS
         jb      .clear
+        ; a pointer parameter leads into the caller's memory: OUT
+        mov     rcx, [rbp-8]
+        mov     rax, [rcx+NA_B]
+        mov     [rbp-16], rax
+.seed:
+        mov     rax, [rbp-16]
+        test    rax, rax
+        jz      .seeded
+        mov     ecx, [rax+NA_TTYPE]
+        xor     edx, edx
+        call    sm_has_ptr
+        test    eax, eax
+        jz      .seed_next
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_VID]
+        mov     edx, TM_OUT
+        call    sm_taint_or
+.seed_next:
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-16], rax
+        jmp     .seed
+.seeded:
+        mov     rcx, [rbp-8]
         mov     ecx, [rcx+NA_D]
         xor     edx, edx
         call    sm_has_ptr
@@ -4276,8 +4305,12 @@ sm_taint_of:
         cmp     dword [rax+NA_KIND], N_IDENT
         jne     .no
         test    dword [rax+NA_FLAGS], FL_GLOBAL
-        jnz     .no
+        jnz     .addr_global
         jmp     .yes
+.addr_global:
+        mov     eax, TM_OUT               ; &global outlives every frame
+        leave
+        ret
 .through:
         mov     rcx, [rax+NA_A]
         call    sm_taint_of
@@ -4290,12 +4323,17 @@ sm_taint_of:
         ret
 .ident:
         test    dword [rcx+NA_FLAGS], FL_GLOBAL
-        jnz     .no
+        jnz     .global_value
         mov     eax, [rcx+NA_VID]
         cmp     eax, TAINT_SLOTS
         jae     .no
         lea     rdx, [rel sm_taint]
-        movzx   eax, byte [rdx+rax]
+        movzx   eax, word [rdx+rax*2]
+        and     eax, TM_LOCAL | TM_OUT
+        leave
+        ret
+.global_value:
+        mov     eax, TM_OUT               ; a global pointer leads outside the frame
         leave
         ret
 .base:
@@ -4316,19 +4354,23 @@ sm_taint_of:
 .call:
         mov     rax, [rcx+NA_B]
         mov     [rbp-16], rax
+        mov     dword [rbp-20], 0
 .arg:
         mov     rcx, [rbp-16]
         test    rcx, rcx
-        jz      .no
+        jz      .args_done
         call    sm_taint_of
-        test    eax, eax
-        jnz     .yes
+        or      [rbp-20], eax
         mov     rax, [rbp-16]
         mov     rax, [rax+NA_NEXT]
         mov     [rbp-16], rax
         jmp     .arg
+.args_done:
+        mov     eax, [rbp-20]
+        leave
+        ret
 .yes:
-        mov     eax, 1
+        mov     eax, TM_LOCAL
         leave
         ret
 .no:
@@ -4337,29 +4379,39 @@ sm_taint_of:
         ret
 
 ; ---------------------------------------------------------------------------
-; sm_taint_mark(rcx = variable node: N_VARDECL or local N_IDENT)
+; sm_taint_or(ecx = variable id, edx = mark bits) -- add bits, note a change
 ; ---------------------------------------------------------------------------
-sm_taint_mark:
-        mov     eax, [rcx+NA_VID]
-        cmp     eax, TAINT_SLOTS
+sm_taint_or:
+        mov     ecx, ecx
+        cmp     ecx, TAINT_SLOTS
         jae     .done
-        lea     rdx, [rel sm_taint]
-        cmp     byte [rdx+rax], 0
-        jne     .done
-        mov     byte [rdx+rax], 1
+        lea     rax, [rel sm_taint]
+        movzx   r8d, word [rax+rcx*2]
+        mov     r9d, r8d
+        or      r9d, edx
+        cmp     r9d, r8d
+        je      .done
+        mov     [rax+rcx*2], r9w
         mov     dword [sm_taint_changed], 1
 .done:
         ret
 
 ; ---------------------------------------------------------------------------
-; sm_escape_report(rcx = the offending value)
+; sm_taint_mark(rcx = variable node: N_VARDECL or local N_IDENT, edx = bits)
+; ---------------------------------------------------------------------------
+sm_taint_mark:
+        mov     ecx, [rcx+NA_VID]
+        jmp     sm_taint_or
+
+; ---------------------------------------------------------------------------
+; sm_escape_report(rcx = the offending value, rdx = message)
 ; ---------------------------------------------------------------------------
 sm_escape_report:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], rcx
-        lea     rcx, [rel t_addr_escape]
+        mov     rcx, rdx
         call    tail_str
         mov     rcx, [rbp-8]
         mov     edx, E_ADDR
@@ -4400,7 +4452,7 @@ sm_taint_walk:
         cmp     eax, N_MEMBER
         je      .one
         cmp     eax, N_ADDR
-        je      .one
+        je      .addrn
         cmp     eax, N_DEREF
         je      .one
         cmp     eax, N_BINOP
@@ -4455,6 +4507,7 @@ sm_taint_walk:
         call    sm_taint_of
         test    eax, eax
         jz      .done
+        mov     edx, eax
         mov     rcx, [rbp-8]
         call    sm_taint_mark
         jmp     .done
@@ -4468,11 +4521,36 @@ sm_taint_walk:
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_A]
         call    sm_taint_of
-        test    eax, eax
+        test    eax, TM_LOCAL
         jz      .done
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_A]
+        lea     rdx, [rel t_esc_ret]
         call    sm_escape_report
+        jmp     .done
+.addrn:
+        ; `&v` of a pointer-bearing local: a store through a pointer may reach it
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_walk
+        mov     rcx, [rbp-8]
+        cmp     dword [rcx+NA_TTYPE], TY_UNKNOWN
+        je      .done
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_root
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .done
+        test    dword [rax+NA_FLAGS], FL_GLOBAL
+        jnz     .done
+        mov     [rbp-16], rax
+        mov     ecx, [rax+NA_TTYPE]
+        xor     edx, edx
+        call    sm_has_ptr
+        test    eax, eax
+        jz      .done
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_VID]
+        mov     edx, TM_ADDR
+        call    sm_taint_or
         jmp     .done
 .assign:
         mov     rcx, [rcx+NA_A]
@@ -4487,26 +4565,111 @@ sm_taint_walk:
         call    sm_taint_of
         test    eax, eax
         jz      .done
+        mov     [rbp-20], eax             ; the value's marks
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_A]
         call    sm_taint_root
         cmp     dword [rax+NA_KIND], N_IDENT
-        jne     .done                     ; through a pointer: not tracked
+        jne     .through                  ; `*E = v`, `(*E).f = v`
         test    dword [rax+NA_FLAGS], FL_GLOBAL
         jnz     .global
         mov     rcx, rax
+        mov     edx, [rbp-20]
         call    sm_taint_mark
+        jmp     .done
+.through:
+        mov     rcx, [rbp-8]
+        mov     rdx, rax
+        mov     r8d, [rbp-20]
+        call    sm_taint_store
         jmp     .done
 .global:
         cmp     dword [sm_taint_report], 0
         je      .done
+        test    dword [rbp-20], TM_LOCAL
+        jz      .done
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_B]
+        lea     rdx, [rel t_esc_glob]
         call    sm_escape_report
 .done:
         leave
         ret
 
+; ---------------------------------------------------------------------------
+; sm_taint_store(rcx = assignment, rdx = N_DEREF the target lives in,
+;   r8d = the stored value's marks)
+;   A store through the pointer E:
+;   * E may point outside the frame and the value is a local's address: E0120
+;   * E may point to a local: every ADDRTAKEN variable may have been written
+;   * the variable E is read from (a heap handle too) now leads to the value
+; ---------------------------------------------------------------------------
+sm_taint_store:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        mov     [rbp-20], r8d
+        mov     rcx, [rdx+NA_A]
+        call    sm_taint_of
+        mov     [rbp-24], eax             ; marks of the pointer E
+        test    eax, TM_OUT
+        jz      .inside
+        test    dword [rbp-20], TM_LOCAL
+        jz      .inside
+        cmp     dword [sm_taint_report], 0
+        je      .done                     ; an error: no marks to cascade
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        lea     rdx, [rel t_esc_thru]
+        call    sm_escape_report
+        jmp     .done
+.inside:
+        test    dword [rbp-24], TM_LOCAL
+        jz      .handle
+        xor     eax, eax
+.each:
+        cmp     eax, [sm_nvar]
+        jae     .handle
+        cmp     eax, TAINT_SLOTS
+        jae     .handle
+        lea     rdx, [rel sm_taint]
+        test    word [rdx+rax*2], TM_ADDR
+        jz      .next
+        mov     [rbp-28], eax
+        mov     ecx, eax
+        mov     edx, [rbp-20]
+        call    sm_taint_or
+        mov     eax, [rbp-28]
+.next:
+        inc     eax
+        jmp     .each
+.handle:
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_A]
+.strip:
+        mov     ecx, [rax+NA_KIND]
+        cmp     ecx, N_MEMBER
+        je      .up
+        cmp     ecx, N_INDEX
+        je      .up
+        cmp     ecx, N_DEREF
+        jne     .root
+.up:
+        mov     rax, [rax+NA_A]
+        jmp     .strip
+.root:
+        cmp     ecx, N_IDENT
+        jne     .done                     ; a call or `new`: no variable to mark
+        test    dword [rax+NA_FLAGS], FL_GLOBAL
+        jnz     .done
+        mov     rcx, rax
+        mov     edx, [rbp-20]
+        call    sm_taint_mark
+.done:
+        leave
+        ret
 ; ===========================================================================
 ; AST depth check (E0203): left-deep chains (a+b+c+...) and deep nesting cost
 ; one recursion level per node in sema and codegen, so a tree deeper than

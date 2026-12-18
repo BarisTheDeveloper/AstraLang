@@ -1,0 +1,3 @@
+struct H { Ptr[Int] p; }
+process f() -> Ptr[H] { Int x = 1; Ptr[H] h = new H; (*h).p = &x; return h; }
+process main() { }

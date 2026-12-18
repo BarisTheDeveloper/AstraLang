@@ -1,0 +1,9 @@
+#use std.io
+process main() -> Void {
+    Int x = 4;
+    Ptr[Int] p = &x;
+    Ptr[Int] q = p;
+    *q = 9;
+    io.println(x);
+    io.println(*p + *q);
+}

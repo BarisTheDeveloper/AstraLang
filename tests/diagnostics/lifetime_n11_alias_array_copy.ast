@@ -1,0 +1,4 @@
+global Ptr[Int] g;
+struct B { Ptr[Int][2] t; }
+process f() { Int x = 1; B b1; b1.t[0] = &x; B b2 = b1; g = b2.t[0]; }
+process main() { }

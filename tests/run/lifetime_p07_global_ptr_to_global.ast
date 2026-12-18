@@ -1,0 +1,9 @@
+#use std.io
+global Int g;
+global Ptr[Int] gp;
+process main() -> Void {
+    g = 11;
+    gp = &g;
+    *gp += 1;
+    io.println(g);
+}

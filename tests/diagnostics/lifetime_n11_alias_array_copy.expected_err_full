@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/lifetime_n11_alias_array_copy.ast:3:64
+   |
+ 3 | process f() { Int x = 1; B b1; b1.t[0] = &x; B b2 = b1; g = b2.t[0]; }

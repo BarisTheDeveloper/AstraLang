@@ -1,0 +1,24 @@
+#use std.io
+struct Node { Int v; Ptr[Node] next; }
+process mk(Int v) -> Ptr[Int] { Ptr[Int] p = new Int; *p = v; Ptr[Int] q = p; return q; }
+process push(Ptr[Node] head, Int v) -> Ptr[Node] {
+    Ptr[Node] n = new Node;
+    (*n).v = v;
+    (*n).next = head;
+    return n;
+}
+process main() -> Void {
+    Ptr[Int] h = mk(41);
+    io.println(*h + 1);
+    delete h;
+    Ptr[Node] list = null;
+    for (Int i = 1; i <= 3; i += 1) { list = push(list, i); }
+    Int sum = 0;
+    Int len = 0;
+    Ptr[Node] c = list;
+    while (c != null) { sum += (*c).v; len += 1; c = (*c).next; }
+    io.println(sum);
+    io.println(len);
+    io.println((*list).v);
+    while (list != null) { Ptr[Node] nx = (*list).next; delete list; list = nx; }
+}

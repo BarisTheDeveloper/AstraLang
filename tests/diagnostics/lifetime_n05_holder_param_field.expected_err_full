@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/lifetime_n05_holder_param_field.ast:2:48
+   |
+ 2 | process f(Ptr[Holder] h) { Int x = 1; (*h).p = &x; }

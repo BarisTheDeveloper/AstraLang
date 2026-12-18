@@ -1,0 +1,10 @@
+#use std.io
+struct S { Int a; Int b; }
+process main() -> Void {
+    S s;
+    s.a = 1;
+    s.b = 2;
+    Ptr[Int] p = &s.b;
+    *p = 20;
+    io.println(s.a + s.b);
+}

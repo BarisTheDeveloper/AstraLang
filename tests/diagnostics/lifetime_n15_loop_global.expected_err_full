@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/lifetime_n15_loop_global.ast:2:63
+   |
+ 2 | process f() { for (Int i = 0; i < 3; i += 1) { Int y = i; g = &y; } }

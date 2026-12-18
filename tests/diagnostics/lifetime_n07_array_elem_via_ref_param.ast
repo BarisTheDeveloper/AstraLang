@@ -1,0 +1,2 @@
+process f(Ptr[Ptr[Int][2]] pa) { Int x = 1; (*pa)[0] = &x; }
+process main() { }

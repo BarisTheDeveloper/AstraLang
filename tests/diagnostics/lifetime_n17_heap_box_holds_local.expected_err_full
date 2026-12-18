@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/lifetime_n17_heap_box_holds_local.ast:1:95
+   |
+ 1 | process f() -> Ptr[Ptr[Int]] { Int x = 1; Ptr[Ptr[Int]] box = new Ptr[Int]; *box = &x; return box; }

@@ -1,0 +1,3 @@
+struct Holder { Ptr[Int] p; }
+process f(Ptr[Holder] h) { Int x = 1; (*h).p = &x; }
+process main() { }

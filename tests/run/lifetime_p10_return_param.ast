@@ -1,0 +1,8 @@
+#use std.io
+process same(Ptr[Int] p) -> Ptr[Int] { return p; }
+process main() -> Void {
+    Int x = 6;
+    Ptr[Int] q = same(&x);
+    *q = *q * 2;
+    io.println(x);
+}

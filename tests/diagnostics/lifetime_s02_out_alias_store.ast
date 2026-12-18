@@ -1,0 +1,2 @@
+process f(Ptr[Ptr[Int]] pp) { Int x = 1; Ptr[Ptr[Int]] q = pp; *q = &x; }
+process main() { }

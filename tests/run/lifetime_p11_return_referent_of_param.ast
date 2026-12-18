@@ -1,0 +1,9 @@
+#use std.io
+process first(Ptr[Ptr[Int]] pp) -> Ptr[Int] { return *pp; }
+process main() -> Void {
+    Int x = 3;
+    Ptr[Int] p = &x;
+    Ptr[Int] r = first(&p);
+    *r = 4;
+    io.println(x);
+}

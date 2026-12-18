@@ -1,0 +1,9 @@
+#use std.io
+process main() -> Void {
+    Int[4] a;
+    for (Int i = 0; i < 4; i += 1) { a[i] = i * i; }
+    Ptr[Int] p = &a[2];
+    *p += 1;
+    io.println(a[2]);
+    io.println(a[3]);
+}

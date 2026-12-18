@@ -1,0 +1,3 @@
+global Ptr[Int] g;
+process f() { Int x = 1; g = &x; }
+process main() { }

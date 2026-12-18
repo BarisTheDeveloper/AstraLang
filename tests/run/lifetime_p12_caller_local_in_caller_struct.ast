@@ -1,0 +1,11 @@
+#use std.io
+struct H { Ptr[Int] p; Int n; }
+process fill(Ptr[H] h, Ptr[Int] p) -> Void { (*h).p = p; }
+process main() -> Void {
+    Int x = 8;
+    H h;
+    fill(&h, &x);
+    io.println(*h.p);
+    *h.p = 9;
+    io.println(x);
+}

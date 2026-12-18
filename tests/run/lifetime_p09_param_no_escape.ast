@@ -1,0 +1,11 @@
+#use std.io
+process inc(Ptr[Int] p) -> Void { *p += 1; }
+process swap(Ptr[Int] a, Ptr[Int] b) -> Void { Int t = *a; *a = *b; *b = t; }
+process main() -> Void {
+    Int x = 1;
+    Int y = 5;
+    inc(&x);
+    swap(&x, &y);
+    io.println(x);
+    io.println(y);
+}

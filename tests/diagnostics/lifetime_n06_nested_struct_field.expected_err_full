@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/lifetime_n06_nested_struct_field.ast:3:59
+   |
+ 3 | process f() -> Out { Int x = 1; Out o; o.i.p = &x; return o; }
