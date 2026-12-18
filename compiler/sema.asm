@@ -66,6 +66,7 @@ sm_fns:     dq 0
 sm_globals: dq 0
 sm_nglobal: dq 0
 sm_loopdepth: dd 0
+sm_nstr:     dd 0                 ; string literals seen by sm_depth_walk
 sm_maxlocal: dq 0
 sm_maxslot: dq 0
 sm_nvar:    dd 0
@@ -81,7 +82,7 @@ sm_nnameid:  dq 0
 
 section .bss
 sm_calldepth: resq 1
-sm_locals:  resb 64*512
+sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
 sm_taint:   resb MAX_VARS
 sm_taint_changed: resd 1
 sm_taint_report:  resd 1
@@ -144,6 +145,8 @@ t_ptr_member:   db "use (*p).name to reach a field through a pointer", 0
 t_delete:       db "only a Ptr[T] or null can be deleted", 0
 t_deref:        db "only a Ptr[T] can be dereferenced", 0
 t_frame:        db "this function needs more than 32 MiB of locals", 0
+t_too_deep:    db "expression or statement tree is too deep (limit: 1000 levels, e.g. a chain of about 1000 operators)", 0
+t_many_strs:   db "too many string literals (limit: 4096 in one program)", 0
 t_nvars:        db "this function declares too many variables", 0
 t_dup_struct:   db "a struct with this name already exists", 0
 t_dup_field:    db "a field with this name already exists", 0
@@ -670,6 +673,12 @@ sema_run:
         mov     qword [sm_main], 0
         mov     qword [sm_nglobal], 0
         mov     [rbp-32], rcx
+
+        ; the tree must be shallow enough for every later pass to recurse over
+        mov     rcx, [rbp-32]
+        call    sm_depth_check
+        test    eax, eax
+        jnz     .types_ok
 
         mov     rcx, FN_SIZE*256
         call    arena_alloc
@@ -1407,6 +1416,9 @@ sm_check_structs:
         cmp     rax, -1
         je      .next
         mov     [rbp-48], rax             ; struct id
+        mov     ecx, eax
+        call    sm_struct_is_rec
+        mov     [rbp-60], eax             ; 1: contains itself (E0118 below)
         ; --- unknown field types: walk the AST field nodes for their spans
         mov     rbx, [r12+NA_C]
 .uf:
@@ -1424,6 +1436,8 @@ sm_check_structs:
         call    err_node
         jmp     .uf_step
 .uf_next:
+        cmp     dword [rbp-60], 0
+        jne     .uf_step                  ; a recursive struct gets E0118 only
         mov     ecx, [rbx+NA_TTYPE]
         call    ty_too_big
         test    eax, eax
@@ -1436,10 +1450,15 @@ sm_check_structs:
 .uf_step:
         mov     rcx, rbx
         mov     edx, [rbx+NA_TTYPE]
+        call    sm_check_value_type
+        mov     rcx, rbx
+        mov     edx, [rbx+NA_TTYPE]
         call    sm_check_pointee
         mov     rbx, [rbx+NA_NEXT]
         jmp     .uf
 .uf_done:
+        cmp     dword [rbp-60], 0
+        jne     .size_checked
         mov     ecx, [rbp-48]
         call    sm_struct_at
         cmp     qword [rax+16], TY_MAX_BYTES  ; signed: -1 means unsized
@@ -1487,6 +1506,42 @@ sm_check_structs:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_struct_is_rec(ecx = struct id) -> eax = 1 when it contains itself inline
+; ---------------------------------------------------------------------------
+sm_struct_is_rec:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-4], ecx
+        call    sm_struct_at
+        mov     ecx, [rax+24]
+        mov     [rbp-8], ecx              ; field cursor
+        mov     ecx, [rax+28]
+        mov     [rbp-12], ecx             ; fields left
+.f:
+        cmp     dword [rbp-12], 0
+        jle     .no
+        mov     ecx, [rbp-8]
+        call    sm_field_at
+        mov     ecx, [rax+16]
+        mov     edx, [rbp-4]
+        xor     r8d, r8d
+        call    sm_ty_reaches
+        test    eax, eax
+        jnz     .yes
+        inc     dword [rbp-8]
+        dec     dword [rbp-12]
+        jmp     .f
+.yes:
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
         leave
         ret
 
@@ -1975,6 +2030,11 @@ sm_check_global:
         mov     rcx, r12
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_pointee
+        mov     rcx, r12
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_value_type
+        test    eax, eax
+        jnz     .done
         mov     ecx, [r12+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_ANY
@@ -2123,15 +2183,9 @@ check_fn:
         mov     edx, E_REDECL
         call    err_node
 .name_ok:
-        mov     ecx, [r12+NA_TTYPE]
-        call    sm_void_base
-        test    eax, eax
-        jz      .not_void
-        lea     rcx, [rel t_void_value]
-        call    tail_str
         mov     rcx, r12
-        mov     edx, E_ALLOC
-        call    err_node
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_value_type
 .not_void:
         mov     rdi, [rbp-40]
         mov     eax, [r12+NA_TTYPE]
@@ -2203,22 +2257,13 @@ check_fn:
         mov     rcx, [rbp-32]
         mov     edx, [rcx+NA_D]
         call    sm_check_pointee
-        ; plain `-> Void` is fine, an array of Void is not
+        ; plain `-> Void` is fine; AnyType, and arrays of Void or AnyType, are not
         mov     rax, [rbp-32]
-        mov     ecx, [rax+NA_D]
-        call    ty_kind
-        cmp     eax, TY_ARRAY
-        jne     .ret_type_ok
-        mov     rax, [rbp-32]
-        mov     ecx, [rax+NA_D]
-        call    sm_void_base
-        test    eax, eax
-        jz      .ret_type_ok
-        lea     rcx, [rel t_void_value]
-        call    tail_str
-        mov     rcx, [rbp-32]
-        mov     edx, E_ALLOC
-        call    err_node
+        mov     edx, [rax+NA_D]
+        cmp     edx, TY_VOID
+        je      .ret_type_ok
+        mov     rcx, rax
+        call    sm_check_value_type
 .ret_type_ok:
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_C]
@@ -2609,14 +2654,11 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_pointee
-        mov     eax, [r12+NA_TTYPE]
-        cmp     eax, TY_ANY
-        jne     .no_any
-        lea     rcx, [rel t_anytype]
-        call    tail_str
         mov     rcx, r12
-        mov     edx, E_UNIMPL
-        call    err_node
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_value_type
+        test    eax, eax
+        jz      .no_any
         mov     rdi, [rbp-40]
         jmp     .done
 .no_any:
@@ -2674,8 +2716,16 @@ check_vardecl:
         mov     rdi, [rbp-40]
 .register:
         mov     rax, [sm_nlocal]
-        cmp     rax, 500
-        jae     .done
+        cmp     rax, MAX_VARS
+        jb      .room
+        lea     rcx, [rel t_nvars]        ; never drop a variable silently
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_FRAME
+        call    err_node
+        mov     rdi, [rbp-40]
+        jmp     .done
+.room:
         imul    rax, LOC_SIZE
         lea     rdi, [rel sm_locals]
         add     rdi, rax
@@ -4385,6 +4435,179 @@ sm_taint_walk:
         leave
         ret
 
+; ===========================================================================
+; AST depth check (E0203): left-deep chains (a+b+c+...) and deep nesting cost
+; one recursion level per node in sema and codegen, so a tree deeper than
+; SM_DEPTH_MAX nodes could overflow the 1 MiB stack. The parser bounds its own
+; nesting (PS_NEST_MAX); this walk bounds what it cannot see.
+; ===========================================================================
+%define SM_DEPTH_MAX 1000
+%define STR_MAX 4096                    ; must match strtab in codegen.asm
+
+; sm_depth_check(rcx = program node) -> eax = errors reported
+sm_depth_check:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        xor     r12d, r12d
+        mov     dword [sm_nstr], 0
+        mov     rbx, [rcx+NA_A]
+.decl:
+        test    rbx, rbx
+        jz      .out
+        mov     rcx, rbx
+        mov     edx, 1
+        call    sm_depth_walk
+        add     r12d, eax
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .decl
+.out:
+        mov     eax, r12d
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; sm_depth_walk(rcx = node, edx = its depth) -> eax = 1 once reported
+sm_depth_walk:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-12], edx
+        mov     [rbp-24], rbx
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .out
+        cmp     edx, SM_DEPTH_MAX
+        jbe     .go
+        lea     rcx, [rel t_too_deep]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_LIMIT
+        call    err_node
+        mov     eax, 1
+        jmp     .out
+.go:
+        mov     rcx, [rbp-8]
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_BLOCK
+        je      .list_a
+        cmp     eax, N_CALL
+        je      .list_b
+        cmp     eax, N_FN
+        je      .only_c
+        cmp     eax, N_VARDECL
+        je      .only_c
+        cmp     eax, N_RETURN
+        je      .only_a
+        cmp     eax, N_EXPRSTMT
+        je      .only_a
+        cmp     eax, N_DELETE
+        je      .only_a
+        cmp     eax, N_UNOP
+        je      .only_a
+        cmp     eax, N_INCDEC
+        je      .only_a
+        cmp     eax, N_MEMBER
+        je      .only_a
+        cmp     eax, N_ADDR
+        je      .only_a
+        cmp     eax, N_DEREF
+        je      .only_a
+        cmp     eax, N_BINOP
+        je      .a_b
+        cmp     eax, N_INDEX
+        je      .a_b
+        cmp     eax, N_ASSIGN
+        je      .a_b
+        cmp     eax, N_WHILE
+        je      .a_b
+        cmp     eax, N_IF
+        je      .a_b_c
+        cmp     eax, N_FOR
+        je      .a_b_c_d
+        cmp     eax, N_STRLIT
+        jne     .leaf
+        ; the code generator keeps one table entry per literal (STR_MAX)
+        inc     dword [sm_nstr]
+        cmp     dword [sm_nstr], STR_MAX + 1
+        jne     .leaf
+        lea     rcx, [rel t_many_strs]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_LIMIT
+        call    err_node
+        mov     eax, 1
+        jmp     .out
+.leaf:
+        xor     eax, eax
+        jmp     .out
+.a_b_c_d:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_D]
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_depth_walk
+        test    eax, eax
+        jnz     .out
+.a_b_c:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_C]
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_depth_walk
+        test    eax, eax
+        jnz     .out
+.a_b:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_depth_walk
+        test    eax, eax
+        jnz     .out
+.only_a:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_depth_walk
+        jmp     .out
+.only_c:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_C]
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_depth_walk
+        jmp     .out
+.list_a:
+        mov     rcx, [rbp-8]
+        mov     rbx, [rcx+NA_A]
+        jmp     .list
+.list_b:
+        mov     rcx, [rbp-8]
+        mov     rbx, [rcx+NA_B]
+.list:
+        test    rbx, rbx
+        jz      .none
+        mov     rcx, rbx
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_depth_walk
+        test    eax, eax
+        jnz     .out
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .list
+.none:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-24]
+        leave
+        ret
+
 ; ---------------------------------------------------------------------------
 ; sm_mismatch_code(ecx = target, edx = source, r8d = otherwise) -> eax
 ;   null where a non-pointer is needed is E0122; any other mismatch that
@@ -4415,6 +4638,54 @@ sm_mismatch_code:
         ret
 .ptr:
         mov     eax, E_PTRTYPE
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_check_value_type(rcx = declaration node, edx = its written type) -> eax
+;   A stored value (field, global, parameter, local, array element) cannot be
+;   Void (E0121) or AnyType (E0300, no runtime type info yet), also as the
+;   element of an array. Returns 1 when it reported.
+; ---------------------------------------------------------------------------
+sm_check_value_type:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-12], edx
+.walk:
+        mov     ecx, [rbp-12]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .base
+        mov     ecx, [rbp-12]
+        call    ty_elem
+        mov     [rbp-12], eax
+        jmp     .walk
+.base:
+        cmp     dword [rbp-12], TY_VOID
+        je      .void
+        cmp     dword [rbp-12], TY_ANY
+        je      .any
+        xor     eax, eax
+        leave
+        ret
+.void:
+        lea     rcx, [rel t_void_value]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_ALLOC
+        call    err_node
+        mov     eax, 1
+        leave
+        ret
+.any:
+        lea     rcx, [rel t_anytype]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_UNIMPL
+        call    err_node
+        mov     eax, 1
         leave
         ret
 

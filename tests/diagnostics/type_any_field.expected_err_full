@@ -1,0 +1,4 @@
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/type_any_field.ast:1:20
+   |
+ 1 | struct A { AnyType v; }

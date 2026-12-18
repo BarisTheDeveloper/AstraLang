@@ -1,0 +1,4 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/limit_while_nest_99.ast:4:1593
+   |
+ 4 |     while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1) { while (c < 1

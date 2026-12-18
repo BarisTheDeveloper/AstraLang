@@ -1,0 +1,4 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/limit_strings_4097.ast:4099:9
+   |
+ 4099 |     s = "s4096";

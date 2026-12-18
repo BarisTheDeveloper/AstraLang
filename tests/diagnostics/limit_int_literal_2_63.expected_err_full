@@ -1,0 +1,4 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/limit_int_literal_2_63.ast:3:13
+   |
+ 3 |     Int x = 9223372036854775808;

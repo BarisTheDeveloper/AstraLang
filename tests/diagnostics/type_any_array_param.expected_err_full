@@ -1,0 +1,4 @@
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/type_any_array_param.ast:1:22
+   |
+ 1 | process f(AnyType[2] x) { }

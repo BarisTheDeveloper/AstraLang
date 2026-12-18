@@ -661,7 +661,10 @@ sys_run:
         mov     rcx, 0
         rep     movsb
         mov     rsi, [rbp-8]
+        lea     r8, [rel sys_runbuf + 8190]   ; sys_runbuf is 8192 bytes
 .cp:
+        cmp     rdi, r8
+        jae     .too_long                 ; never overrun, never run a cut command
         mov     al, [rsi]
         mov     [rdi], al
         test    al, al
@@ -669,6 +672,10 @@ sys_run:
         inc     rsi
         inc     rdi
         jmp     .cp
+.too_long:
+        mov     eax, 1
+        leave
+        ret
 .cp_done:
         ; zero STARTUPINFOA (104 bytes) at rbp-160
         lea     rdi, [rbp-160]

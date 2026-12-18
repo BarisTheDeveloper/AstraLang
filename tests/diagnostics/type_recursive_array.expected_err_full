@@ -1,0 +1,4 @@
+error[E0118]: recursive struct type
+  --> tests/diagnostics/type_recursive_array.ast:1:8
+   |
+ 1 | struct B { Int[3] a; B[2] self; }

@@ -1,0 +1,9 @@
+#use std.io
+process main() -> Void {
+    Int lo = -9223372036854775808;
+    Int hi = 9223372036854775807;
+    io.println(lo);
+    io.println(hi);
+    io.println(lo + 1);
+    io.println(-9223372036854775807 - 1 == lo);
+}

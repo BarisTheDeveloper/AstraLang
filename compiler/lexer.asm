@@ -39,10 +39,15 @@ lx_fval:    dq 0
 lx_startpos:    dq 0
 lx_tstart_line: dd 0
 lx_tstart_col:  dd 0
+lx_numovf:      dd 0                 ; a numeric literal overflowed 64 bits
 
 section .rdata
 align 8
 c_ten:      dq 10.0
+t_lit_range: db "integer literal out of range (Int holds -9223372036854775808 to 9223372036854775807)", 0
+t_lit_range_len equ $ - t_lit_range - 1
+t_flt_range: db "numeric literal has too many digits (the digits must fit in 64 bits)", 0
+t_flt_range_len equ $ - t_flt_range - 1
 
 ; keyword table: pointer, length, token id (24-byte entries)
 kwtab:
@@ -230,6 +235,21 @@ lx_emit:
         leave
         ret
 
+; lx_num_error() -- E0203 over the numeric literal being scanned
+lx_num_error:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     ecx, E_LIMIT
+        mov     edx, [lx_tstart_line]
+        mov     r8d, [lx_tstart_col]
+        mov     r9, [lx_pos]
+        sub     r9, [lx_startpos]
+        call    diag_error_at
+        inc     qword [lx_errs]
+        leave
+        ret
+
 lx_grow:
         push    rbp
         mov     rbp, rsp
@@ -387,6 +407,7 @@ lex_all:
 .number:
         xor     r12, r12
         xor     r14, r14
+        mov     dword [lx_numovf], 0
 .num_int:
         mov     rax, [lx_pos]
         cmp     rax, [lx_len]
@@ -398,8 +419,18 @@ lex_all:
         cmp     al, '9'
         ja      .num_after_int
         sub     eax, '0'
-        imul    r12, r12, 10
-        add     r12, rax
+        mov     rcx, rax
+        mov     rax, r12
+        mov     edx, 10
+        mul     rdx
+        jno     .mul_ok_1
+        mov     dword [lx_numovf], 1
+.mul_ok_1:
+        add     rax, rcx
+        jnc     .add_ok_1
+        mov     dword [lx_numovf], 1
+.add_ok_1:
+        mov     r12, rax
         inc     qword [lx_pos]
         inc     dword [lx_col]
         jmp     .num_int
@@ -429,13 +460,30 @@ lex_all:
         cmp     al, '9'
         ja      .num_frac_done
         sub     eax, '0'
-        imul    r12, r12, 10
-        add     r12, rax
+        mov     rcx, rax
+        mov     rax, r12
+        mov     edx, 10
+        mul     rdx
+        jno     .mul_ok_2
+        mov     dword [lx_numovf], 1
+.mul_ok_2:
+        add     rax, rcx
+        jnc     .add_ok_2
+        mov     dword [lx_numovf], 1
+.add_ok_2:
+        mov     r12, rax
         inc     r14
         inc     qword [lx_pos]
         inc     dword [lx_col]
         jmp     .num_frac
 .num_frac_done:
+        cmp     dword [lx_numovf], 0
+        je      .frac_in_range
+        lea     rcx, [rel t_flt_range]
+        mov     edx, t_flt_range_len
+        call    diag_set_tail
+        call    lx_num_error
+.frac_in_range:
         cvtsi2sd xmm0, r12
         test    r14, r14
         jz      .num_float_ready
@@ -451,6 +499,13 @@ lex_all:
         call    lx_emit
         jmp     .main
 .num_int_done:
+        cmp     dword [lx_numovf], 0
+        je      .int_in_range
+        lea     rcx, [rel t_lit_range]
+        mov     edx, t_lit_range_len
+        call    diag_set_tail
+        call    lx_num_error
+.int_in_range:
         mov     ecx, TT_INTLIT
         mov     rdx, r12
         call    lx_emit

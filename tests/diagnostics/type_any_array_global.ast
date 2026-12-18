@@ -1,0 +1,2 @@
+global AnyType[3] g;
+process main() { }

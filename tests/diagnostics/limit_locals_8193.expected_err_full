@@ -1,0 +1,4 @@
+error[E0201]: too many local bytes in one function
+  --> tests/diagnostics/limit_locals_8193.ast:8195:5
+   |
+ 8195 | Int _a8192 = 2;

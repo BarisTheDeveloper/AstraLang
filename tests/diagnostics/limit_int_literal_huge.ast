@@ -1,0 +1,5 @@
+#use std.io
+process main() -> Void {
+    Int x = 99999999999999999999999999999;
+    io.println(x);
+}

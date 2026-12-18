@@ -1,0 +1,692 @@
+#use std.io
+process main() -> Void {
+Int total = 0;
+Int c0 = 0;
+while (c0 < 3) {
+  c0 = c0 + 1;
+  if (c0 == 1) { continue; }
+Int c1 = 0;
+while (c1 < 3) {
+  c1 = c1 + 1;
+  if (c1 == 1) { continue; }
+Int c2 = 0;
+while (c2 < 3) {
+  c2 = c2 + 1;
+  if (c2 == 1) { continue; }
+Int c3 = 0;
+while (c3 < 3) {
+  c3 = c3 + 1;
+  if (c3 == 1) { continue; }
+Int c4 = 0;
+while (c4 < 3) {
+  c4 = c4 + 1;
+  if (c4 == 1) { continue; }
+Int c5 = 0;
+while (c5 < 3) {
+  c5 = c5 + 1;
+  if (c5 == 1) { continue; }
+Int c6 = 0;
+while (c6 < 3) {
+  c6 = c6 + 1;
+  if (c6 == 1) { continue; }
+Int c7 = 0;
+while (c7 < 3) {
+  c7 = c7 + 1;
+  if (c7 == 1) { continue; }
+Int c8 = 0;
+while (c8 < 3) {
+  c8 = c8 + 1;
+  if (c8 == 1) { continue; }
+Int c9 = 0;
+while (c9 < 3) {
+  c9 = c9 + 1;
+  if (c9 == 1) { continue; }
+Int c10 = 0;
+while (c10 < 3) {
+  c10 = c10 + 1;
+  if (c10 == 1) { continue; }
+Int c11 = 0;
+while (c11 < 3) {
+  c11 = c11 + 1;
+  if (c11 == 1) { continue; }
+Int c12 = 0;
+while (c12 < 3) {
+  c12 = c12 + 1;
+  if (c12 == 1) { continue; }
+Int c13 = 0;
+while (c13 < 3) {
+  c13 = c13 + 1;
+  if (c13 == 1) { continue; }
+Int c14 = 0;
+while (c14 < 3) {
+  c14 = c14 + 1;
+  if (c14 == 1) { continue; }
+Int c15 = 0;
+while (c15 < 3) {
+  c15 = c15 + 1;
+  if (c15 == 1) { continue; }
+Int c16 = 0;
+while (c16 < 3) {
+  c16 = c16 + 1;
+  if (c16 == 1) { continue; }
+Int c17 = 0;
+while (c17 < 3) {
+  c17 = c17 + 1;
+  if (c17 == 1) { continue; }
+Int c18 = 0;
+while (c18 < 3) {
+  c18 = c18 + 1;
+  if (c18 == 1) { continue; }
+Int c19 = 0;
+while (c19 < 3) {
+  c19 = c19 + 1;
+  if (c19 == 1) { continue; }
+Int c20 = 0;
+while (c20 < 3) {
+  c20 = c20 + 1;
+  if (c20 == 1) { continue; }
+Int c21 = 0;
+while (c21 < 3) {
+  c21 = c21 + 1;
+  if (c21 == 1) { continue; }
+Int c22 = 0;
+while (c22 < 3) {
+  c22 = c22 + 1;
+  if (c22 == 1) { continue; }
+Int c23 = 0;
+while (c23 < 3) {
+  c23 = c23 + 1;
+  if (c23 == 1) { continue; }
+Int c24 = 0;
+while (c24 < 3) {
+  c24 = c24 + 1;
+  if (c24 == 1) { continue; }
+Int c25 = 0;
+while (c25 < 3) {
+  c25 = c25 + 1;
+  if (c25 == 1) { continue; }
+Int c26 = 0;
+while (c26 < 3) {
+  c26 = c26 + 1;
+  if (c26 == 1) { continue; }
+Int c27 = 0;
+while (c27 < 3) {
+  c27 = c27 + 1;
+  if (c27 == 1) { continue; }
+Int c28 = 0;
+while (c28 < 3) {
+  c28 = c28 + 1;
+  if (c28 == 1) { continue; }
+Int c29 = 0;
+while (c29 < 3) {
+  c29 = c29 + 1;
+  if (c29 == 1) { continue; }
+Int c30 = 0;
+while (c30 < 3) {
+  c30 = c30 + 1;
+  if (c30 == 1) { continue; }
+Int c31 = 0;
+while (c31 < 3) {
+  c31 = c31 + 1;
+  if (c31 == 1) { continue; }
+Int c32 = 0;
+while (c32 < 3) {
+  c32 = c32 + 1;
+  if (c32 == 1) { continue; }
+Int c33 = 0;
+while (c33 < 3) {
+  c33 = c33 + 1;
+  if (c33 == 1) { continue; }
+Int c34 = 0;
+while (c34 < 3) {
+  c34 = c34 + 1;
+  if (c34 == 1) { continue; }
+Int c35 = 0;
+while (c35 < 3) {
+  c35 = c35 + 1;
+  if (c35 == 1) { continue; }
+Int c36 = 0;
+while (c36 < 3) {
+  c36 = c36 + 1;
+  if (c36 == 1) { continue; }
+Int c37 = 0;
+while (c37 < 3) {
+  c37 = c37 + 1;
+  if (c37 == 1) { continue; }
+Int c38 = 0;
+while (c38 < 3) {
+  c38 = c38 + 1;
+  if (c38 == 1) { continue; }
+Int c39 = 0;
+while (c39 < 3) {
+  c39 = c39 + 1;
+  if (c39 == 1) { continue; }
+Int c40 = 0;
+while (c40 < 3) {
+  c40 = c40 + 1;
+  if (c40 == 1) { continue; }
+Int c41 = 0;
+while (c41 < 3) {
+  c41 = c41 + 1;
+  if (c41 == 1) { continue; }
+Int c42 = 0;
+while (c42 < 3) {
+  c42 = c42 + 1;
+  if (c42 == 1) { continue; }
+Int c43 = 0;
+while (c43 < 3) {
+  c43 = c43 + 1;
+  if (c43 == 1) { continue; }
+Int c44 = 0;
+while (c44 < 3) {
+  c44 = c44 + 1;
+  if (c44 == 1) { continue; }
+Int c45 = 0;
+while (c45 < 3) {
+  c45 = c45 + 1;
+  if (c45 == 1) { continue; }
+Int c46 = 0;
+while (c46 < 3) {
+  c46 = c46 + 1;
+  if (c46 == 1) { continue; }
+Int c47 = 0;
+while (c47 < 3) {
+  c47 = c47 + 1;
+  if (c47 == 1) { continue; }
+Int c48 = 0;
+while (c48 < 3) {
+  c48 = c48 + 1;
+  if (c48 == 1) { continue; }
+Int c49 = 0;
+while (c49 < 3) {
+  c49 = c49 + 1;
+  if (c49 == 1) { continue; }
+Int c50 = 0;
+while (c50 < 3) {
+  c50 = c50 + 1;
+  if (c50 == 1) { continue; }
+Int c51 = 0;
+while (c51 < 3) {
+  c51 = c51 + 1;
+  if (c51 == 1) { continue; }
+Int c52 = 0;
+while (c52 < 3) {
+  c52 = c52 + 1;
+  if (c52 == 1) { continue; }
+Int c53 = 0;
+while (c53 < 3) {
+  c53 = c53 + 1;
+  if (c53 == 1) { continue; }
+Int c54 = 0;
+while (c54 < 3) {
+  c54 = c54 + 1;
+  if (c54 == 1) { continue; }
+Int c55 = 0;
+while (c55 < 3) {
+  c55 = c55 + 1;
+  if (c55 == 1) { continue; }
+Int c56 = 0;
+while (c56 < 3) {
+  c56 = c56 + 1;
+  if (c56 == 1) { continue; }
+Int c57 = 0;
+while (c57 < 3) {
+  c57 = c57 + 1;
+  if (c57 == 1) { continue; }
+Int c58 = 0;
+while (c58 < 3) {
+  c58 = c58 + 1;
+  if (c58 == 1) { continue; }
+Int c59 = 0;
+while (c59 < 3) {
+  c59 = c59 + 1;
+  if (c59 == 1) { continue; }
+Int c60 = 0;
+while (c60 < 3) {
+  c60 = c60 + 1;
+  if (c60 == 1) { continue; }
+Int c61 = 0;
+while (c61 < 3) {
+  c61 = c61 + 1;
+  if (c61 == 1) { continue; }
+Int c62 = 0;
+while (c62 < 3) {
+  c62 = c62 + 1;
+  if (c62 == 1) { continue; }
+Int c63 = 0;
+while (c63 < 3) {
+  c63 = c63 + 1;
+  if (c63 == 1) { continue; }
+Int c64 = 0;
+while (c64 < 3) {
+  c64 = c64 + 1;
+  if (c64 == 1) { continue; }
+Int c65 = 0;
+while (c65 < 3) {
+  c65 = c65 + 1;
+  if (c65 == 1) { continue; }
+Int c66 = 0;
+while (c66 < 3) {
+  c66 = c66 + 1;
+  if (c66 == 1) { continue; }
+Int c67 = 0;
+while (c67 < 3) {
+  c67 = c67 + 1;
+  if (c67 == 1) { continue; }
+Int c68 = 0;
+while (c68 < 3) {
+  c68 = c68 + 1;
+  if (c68 == 1) { continue; }
+Int c69 = 0;
+while (c69 < 3) {
+  c69 = c69 + 1;
+  if (c69 == 1) { continue; }
+Int c70 = 0;
+while (c70 < 3) {
+  c70 = c70 + 1;
+  if (c70 == 1) { continue; }
+Int c71 = 0;
+while (c71 < 3) {
+  c71 = c71 + 1;
+  if (c71 == 1) { continue; }
+Int c72 = 0;
+while (c72 < 3) {
+  c72 = c72 + 1;
+  if (c72 == 1) { continue; }
+Int c73 = 0;
+while (c73 < 3) {
+  c73 = c73 + 1;
+  if (c73 == 1) { continue; }
+Int c74 = 0;
+while (c74 < 3) {
+  c74 = c74 + 1;
+  if (c74 == 1) { continue; }
+Int c75 = 0;
+while (c75 < 3) {
+  c75 = c75 + 1;
+  if (c75 == 1) { continue; }
+Int c76 = 0;
+while (c76 < 3) {
+  c76 = c76 + 1;
+  if (c76 == 1) { continue; }
+Int c77 = 0;
+while (c77 < 3) {
+  c77 = c77 + 1;
+  if (c77 == 1) { continue; }
+Int c78 = 0;
+while (c78 < 3) {
+  c78 = c78 + 1;
+  if (c78 == 1) { continue; }
+Int c79 = 0;
+while (c79 < 3) {
+  c79 = c79 + 1;
+  if (c79 == 1) { continue; }
+Int c80 = 0;
+while (c80 < 3) {
+  c80 = c80 + 1;
+  if (c80 == 1) { continue; }
+Int c81 = 0;
+while (c81 < 3) {
+  c81 = c81 + 1;
+  if (c81 == 1) { continue; }
+Int c82 = 0;
+while (c82 < 3) {
+  c82 = c82 + 1;
+  if (c82 == 1) { continue; }
+Int c83 = 0;
+while (c83 < 3) {
+  c83 = c83 + 1;
+  if (c83 == 1) { continue; }
+Int c84 = 0;
+while (c84 < 3) {
+  c84 = c84 + 1;
+  if (c84 == 1) { continue; }
+Int c85 = 0;
+while (c85 < 3) {
+  c85 = c85 + 1;
+  if (c85 == 1) { continue; }
+Int c86 = 0;
+while (c86 < 3) {
+  c86 = c86 + 1;
+  if (c86 == 1) { continue; }
+Int c87 = 0;
+while (c87 < 3) {
+  c87 = c87 + 1;
+  if (c87 == 1) { continue; }
+Int c88 = 0;
+while (c88 < 3) {
+  c88 = c88 + 1;
+  if (c88 == 1) { continue; }
+Int c89 = 0;
+while (c89 < 3) {
+  c89 = c89 + 1;
+  if (c89 == 1) { continue; }
+Int c90 = 0;
+while (c90 < 3) {
+  c90 = c90 + 1;
+  if (c90 == 1) { continue; }
+Int c91 = 0;
+while (c91 < 3) {
+  c91 = c91 + 1;
+  if (c91 == 1) { continue; }
+Int c92 = 0;
+while (c92 < 3) {
+  c92 = c92 + 1;
+  if (c92 == 1) { continue; }
+Int c93 = 0;
+while (c93 < 3) {
+  c93 = c93 + 1;
+  if (c93 == 1) { continue; }
+Int c94 = 0;
+while (c94 < 3) {
+  c94 = c94 + 1;
+  if (c94 == 1) { continue; }
+Int c95 = 0;
+while (c95 < 3) {
+  c95 = c95 + 1;
+  if (c95 == 1) { continue; }
+Int c96 = 0;
+while (c96 < 3) {
+  c96 = c96 + 1;
+  if (c96 == 1) { continue; }
+Int c97 = 0;
+while (c97 < 3) {
+  c97 = c97 + 1;
+  if (c97 == 1) { continue; }
+total = total + 1000;
+  total = total + 1;
+  if (c97 == 2) { break; }
+}
+  total = total + 1;
+  if (c96 == 2) { break; }
+}
+  total = total + 1;
+  if (c95 == 2) { break; }
+}
+  total = total + 1;
+  if (c94 == 2) { break; }
+}
+  total = total + 1;
+  if (c93 == 2) { break; }
+}
+  total = total + 1;
+  if (c92 == 2) { break; }
+}
+  total = total + 1;
+  if (c91 == 2) { break; }
+}
+  total = total + 1;
+  if (c90 == 2) { break; }
+}
+  total = total + 1;
+  if (c89 == 2) { break; }
+}
+  total = total + 1;
+  if (c88 == 2) { break; }
+}
+  total = total + 1;
+  if (c87 == 2) { break; }
+}
+  total = total + 1;
+  if (c86 == 2) { break; }
+}
+  total = total + 1;
+  if (c85 == 2) { break; }
+}
+  total = total + 1;
+  if (c84 == 2) { break; }
+}
+  total = total + 1;
+  if (c83 == 2) { break; }
+}
+  total = total + 1;
+  if (c82 == 2) { break; }
+}
+  total = total + 1;
+  if (c81 == 2) { break; }
+}
+  total = total + 1;
+  if (c80 == 2) { break; }
+}
+  total = total + 1;
+  if (c79 == 2) { break; }
+}
+  total = total + 1;
+  if (c78 == 2) { break; }
+}
+  total = total + 1;
+  if (c77 == 2) { break; }
+}
+  total = total + 1;
+  if (c76 == 2) { break; }
+}
+  total = total + 1;
+  if (c75 == 2) { break; }
+}
+  total = total + 1;
+  if (c74 == 2) { break; }
+}
+  total = total + 1;
+  if (c73 == 2) { break; }
+}
+  total = total + 1;
+  if (c72 == 2) { break; }
+}
+  total = total + 1;
+  if (c71 == 2) { break; }
+}
+  total = total + 1;
+  if (c70 == 2) { break; }
+}
+  total = total + 1;
+  if (c69 == 2) { break; }
+}
+  total = total + 1;
+  if (c68 == 2) { break; }
+}
+  total = total + 1;
+  if (c67 == 2) { break; }
+}
+  total = total + 1;
+  if (c66 == 2) { break; }
+}
+  total = total + 1;
+  if (c65 == 2) { break; }
+}
+  total = total + 1;
+  if (c64 == 2) { break; }
+}
+  total = total + 1;
+  if (c63 == 2) { break; }
+}
+  total = total + 1;
+  if (c62 == 2) { break; }
+}
+  total = total + 1;
+  if (c61 == 2) { break; }
+}
+  total = total + 1;
+  if (c60 == 2) { break; }
+}
+  total = total + 1;
+  if (c59 == 2) { break; }
+}
+  total = total + 1;
+  if (c58 == 2) { break; }
+}
+  total = total + 1;
+  if (c57 == 2) { break; }
+}
+  total = total + 1;
+  if (c56 == 2) { break; }
+}
+  total = total + 1;
+  if (c55 == 2) { break; }
+}
+  total = total + 1;
+  if (c54 == 2) { break; }
+}
+  total = total + 1;
+  if (c53 == 2) { break; }
+}
+  total = total + 1;
+  if (c52 == 2) { break; }
+}
+  total = total + 1;
+  if (c51 == 2) { break; }
+}
+  total = total + 1;
+  if (c50 == 2) { break; }
+}
+  total = total + 1;
+  if (c49 == 2) { break; }
+}
+  total = total + 1;
+  if (c48 == 2) { break; }
+}
+  total = total + 1;
+  if (c47 == 2) { break; }
+}
+  total = total + 1;
+  if (c46 == 2) { break; }
+}
+  total = total + 1;
+  if (c45 == 2) { break; }
+}
+  total = total + 1;
+  if (c44 == 2) { break; }
+}
+  total = total + 1;
+  if (c43 == 2) { break; }
+}
+  total = total + 1;
+  if (c42 == 2) { break; }
+}
+  total = total + 1;
+  if (c41 == 2) { break; }
+}
+  total = total + 1;
+  if (c40 == 2) { break; }
+}
+  total = total + 1;
+  if (c39 == 2) { break; }
+}
+  total = total + 1;
+  if (c38 == 2) { break; }
+}
+  total = total + 1;
+  if (c37 == 2) { break; }
+}
+  total = total + 1;
+  if (c36 == 2) { break; }
+}
+  total = total + 1;
+  if (c35 == 2) { break; }
+}
+  total = total + 1;
+  if (c34 == 2) { break; }
+}
+  total = total + 1;
+  if (c33 == 2) { break; }
+}
+  total = total + 1;
+  if (c32 == 2) { break; }
+}
+  total = total + 1;
+  if (c31 == 2) { break; }
+}
+  total = total + 1;
+  if (c30 == 2) { break; }
+}
+  total = total + 1;
+  if (c29 == 2) { break; }
+}
+  total = total + 1;
+  if (c28 == 2) { break; }
+}
+  total = total + 1;
+  if (c27 == 2) { break; }
+}
+  total = total + 1;
+  if (c26 == 2) { break; }
+}
+  total = total + 1;
+  if (c25 == 2) { break; }
+}
+  total = total + 1;
+  if (c24 == 2) { break; }
+}
+  total = total + 1;
+  if (c23 == 2) { break; }
+}
+  total = total + 1;
+  if (c22 == 2) { break; }
+}
+  total = total + 1;
+  if (c21 == 2) { break; }
+}
+  total = total + 1;
+  if (c20 == 2) { break; }
+}
+  total = total + 1;
+  if (c19 == 2) { break; }
+}
+  total = total + 1;
+  if (c18 == 2) { break; }
+}
+  total = total + 1;
+  if (c17 == 2) { break; }
+}
+  total = total + 1;
+  if (c16 == 2) { break; }
+}
+  total = total + 1;
+  if (c15 == 2) { break; }
+}
+  total = total + 1;
+  if (c14 == 2) { break; }
+}
+  total = total + 1;
+  if (c13 == 2) { break; }
+}
+  total = total + 1;
+  if (c12 == 2) { break; }
+}
+  total = total + 1;
+  if (c11 == 2) { break; }
+}
+  total = total + 1;
+  if (c10 == 2) { break; }
+}
+  total = total + 1;
+  if (c9 == 2) { break; }
+}
+  total = total + 1;
+  if (c8 == 2) { break; }
+}
+  total = total + 1;
+  if (c7 == 2) { break; }
+}
+  total = total + 1;
+  if (c6 == 2) { break; }
+}
+  total = total + 1;
+  if (c5 == 2) { break; }
+}
+  total = total + 1;
+  if (c4 == 2) { break; }
+}
+  total = total + 1;
+  if (c3 == 2) { break; }
+}
+  total = total + 1;
+  if (c2 == 2) { break; }
+}
+  total = total + 1;
+  if (c1 == 2) { break; }
+}
+  total = total + 1;
+  if (c0 == 2) { break; }
+}
+io.println(total);
+}

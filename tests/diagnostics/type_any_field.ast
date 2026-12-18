@@ -1,0 +1,2 @@
+struct A { AnyType v; }
+process main() { }

@@ -1,0 +1,2 @@
+global Void g;
+process main() { }

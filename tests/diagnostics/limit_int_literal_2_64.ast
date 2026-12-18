@@ -1,0 +1,5 @@
+#use std.io
+process main() -> Void {
+    Int x = 18446744073709551616;
+    io.println(x);
+}

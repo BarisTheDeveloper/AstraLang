@@ -1,0 +1,5 @@
+#use std.io
+process main() -> Void {
+    Int x = -(9223372036854775808);
+    io.println(x);
+}

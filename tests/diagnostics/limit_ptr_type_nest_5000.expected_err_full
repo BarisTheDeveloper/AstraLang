@@ -1,0 +1,4 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/limit_ptr_type_nest_5000.ast:2:826
+   |
+ 2 | process main() -> Void { Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr[Ptr

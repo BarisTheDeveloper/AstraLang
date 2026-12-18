@@ -1,0 +1,4 @@
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/type_any_param.ast:1:26
+   |
+ 1 | process f(Int a, AnyType x) { }

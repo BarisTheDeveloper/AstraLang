@@ -1,0 +1,2 @@
+struct B { Int[3] a; B[2] self; }
+process main() { }

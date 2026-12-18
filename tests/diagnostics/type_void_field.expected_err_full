@@ -1,0 +1,4 @@
+error[E0121]: invalid allocation or pointee type
+  --> tests/diagnostics/type_void_field.ast:1:24
+   |
+ 1 | struct A { Int a; Void v; }

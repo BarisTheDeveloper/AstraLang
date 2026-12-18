@@ -1,0 +1,4 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/limit_int_literal_paren_minus.ast:3:15
+   |
+ 3 |     Int x = -(9223372036854775808);

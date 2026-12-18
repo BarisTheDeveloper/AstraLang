@@ -35,6 +35,8 @@ kw_use: db "use", 0
 t_heap_array: db "heap arrays are not supported; new allocates one value", 0
 t_expected_type: db "expected a type name", 0
 t_expected_ident: db "expected an identifier", 0
+t_lit_range: db "integer literal out of range (Int holds -9223372036854775808 to 9223372036854775807)", 0
+t_too_deep: db "nesting is too deep (limit: 200 nested statements, parentheses or prefix operators)", 0
 t_expected_expr: db "expected an expression", 0
 t_expected_semi: db "expected ';'", 0
 t_expected_lparen: db "expected '('", 0
@@ -73,6 +75,9 @@ global ps_nnames
 section .bss
 ps_names:   resb 64*16
 ps_nnames:  resd 1
+ps_nest:    resd 1                     ; live parse recursion depth
+ps_negok:   resd 1                     ; `-` directly before 9223372036854775808
+ps_fatal:   resd 1                     ; set after the depth limit: no more diagnostics
 
 section .text
 
@@ -293,6 +298,10 @@ tail_cstr:
 ; ps_err(ecx = code, rdx = NUL-terminated tail)
 ; ---------------------------------------------------------------------------
 ps_err:
+        cmp     dword [ps_fatal], 0
+        je      .live
+        ret
+.live:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 64
@@ -535,7 +544,7 @@ parse_base_type:
         mov     ecx, TT_LBRACKET
         lea     rdx, [rel t_expected_lbracket]
         call    ps_expect
-        call    parse_type_at
+        call    parse_type_nested
         mov     [rbp-20], eax
         mov     ecx, TT_RBRACKET
         lea     rdx, [rel t_expected_rbracket]
@@ -757,6 +766,9 @@ parse_program:
         mov     qword [ps_i], 0
         mov     qword [ps_errs], 0
         mov     dword [ps_panic], 0
+        mov     dword [ps_nest], 0
+        mov     dword [ps_fatal], 0
+        mov     dword [ps_negok], 0
         mov     ecx, N_PROGRAM
         call    ast_new
         mov     [ps_prog], rax
@@ -1301,6 +1313,119 @@ parse_fn:
         ret
 
 ; ---------------------------------------------------------------------------
+; Recursion guard. Statements, expressions and prefix operators nest through
+; the parser's own stack; PS_NEST_MAX of them is far below the point where the
+; 1 MiB stack runs out (parentheses crash near 500), and the AST depth check in
+; sema (SM_DEPTH_MAX) bounds what the later passes recurse over. Past the limit
+; the parser reports E0203 once, jumps to end of input and stays silent.
+; ---------------------------------------------------------------------------
+%define PS_NEST_MAX 200
+
+; ps_enter() -> eax = 1 when the limit was exceeded (caller must not recurse)
+ps_enter:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        inc     dword [ps_nest]
+        cmp     dword [ps_nest], PS_NEST_MAX
+        jbe     .ok
+        cmp     dword [ps_fatal], 0
+        jne     .deep
+        mov     ecx, E_LIMIT
+        lea     rdx, [rel t_too_deep]
+        call    ps_err
+        mov     dword [ps_fatal], 1
+        mov     rax, [ps_ntok]
+        test    rax, rax
+        jz      .deep
+        dec     rax
+        mov     [ps_i], rax
+.deep:
+        mov     eax, 1
+        leave
+        ret
+.ok:
+        xor     eax, eax
+        leave
+        ret
+
+; parse_type_nested() -- the recursive step of `Ptr[Ptr[...]]`, depth-guarded
+parse_type_nested:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    ps_enter
+        test    eax, eax
+        jnz     .deep
+        call    parse_type_at
+        dec     dword [ps_nest]
+        leave
+        ret
+.deep:
+        dec     dword [ps_nest]
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+parse_stmt:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    ps_enter
+        test    eax, eax
+        jnz     .deep
+        call    parse_stmt_inner
+        dec     dword [ps_nest]
+        leave
+        ret
+.deep:
+        dec     dword [ps_nest]
+        xor     eax, eax
+        leave
+        ret
+
+parse_expr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    ps_enter
+        test    eax, eax
+        jnz     .deep
+        call    parse_expr_inner
+        dec     dword [ps_nest]
+        leave
+        ret
+.deep:
+        dec     dword [ps_nest]
+        mov     ecx, N_EMPTY
+        call    ast_new
+        leave
+        ret
+
+parse_unary_nested:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    ps_enter
+        test    eax, eax
+        jnz     .deep
+        call    parse_unary_inner
+        dec     dword [ps_nest]
+        leave
+        ret
+.deep:
+        dec     dword [ps_nest]
+        mov     ecx, N_EMPTY
+        call    ast_new
+        leave
+        ret
+
+; parse_unary() -- the entry parse_bin uses; prefix operators nest through
+; parse_unary_nested
+parse_unary:
+        jmp     parse_unary_inner
+
+; ---------------------------------------------------------------------------
 ; parse_block() -> rax = N_BLOCK
 ; ---------------------------------------------------------------------------
 parse_block:
@@ -1352,7 +1477,7 @@ parse_block:
 ; ---------------------------------------------------------------------------
 ; parse_stmt() -> rax = node or 0
 ; ---------------------------------------------------------------------------
-parse_stmt:
+parse_stmt_inner:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 128
@@ -1741,7 +1866,7 @@ parse_for:
 ; ---------------------------------------------------------------------------
 ; expression parsing
 ; ---------------------------------------------------------------------------
-parse_expr:
+parse_expr_inner:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 96
@@ -1880,7 +2005,7 @@ parse_bin:
 ; ---------------------------------------------------------------------------
 ; parse_unary()
 ; ---------------------------------------------------------------------------
-parse_unary:
+parse_unary_inner:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 96
@@ -1905,7 +2030,19 @@ parse_unary:
 .un:
         mov     [rbp-8], eax
         call    ps_adv
-        call    parse_unary
+        cmp     dword [rbp-8], TT_MINUS
+        jne     .un_go
+        call    ps_cur
+        test    rax, rax
+        jz      .un_go
+        cmp     dword [rax+TK_TYPE], TT_INTLIT
+        jne     .un_go
+        mov     rcx, 0x8000000000000000
+        cmp     [rax+TK_VAL], rcx
+        jne     .un_go
+        mov     dword [ps_negok], 1       ; -9223372036854775808 is Int's minimum
+.un_go:
+        call    parse_unary_nested
         mov     [rbp-16], rax
         mov     ecx, N_UNOP
         call    ast_new
@@ -1928,7 +2065,7 @@ parse_unary:
         mov     edx, [rax+TK_COL]
         mov     [rbp-28], edx
         call    ps_adv
-        call    parse_unary
+        call    parse_unary_nested
         mov     [rbp-16], rax
         mov     ecx, [rbp-8]
         call    ast_new
@@ -1956,7 +2093,7 @@ parse_unary:
 .incdec:
         mov     [rbp-8], eax
         call    ps_adv
-        call    parse_unary
+        call    parse_unary_nested
         mov     [rbp-16], rax
         mov     ecx, N_INCDEC
         call    ast_new
@@ -2210,6 +2347,21 @@ parse_primary:
         call    ps_adv
         jmp     .ret
 .intlit:
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+TK_VAL]
+        test    rdx, rdx
+        jns     .lit_ok                   ; below 2^63
+        mov     rax, 0x8000000000000000
+        cmp     rdx, rax
+        jne     .lit_bad
+        cmp     dword [ps_negok], 0
+        jne     .lit_ok
+.lit_bad:
+        mov     ecx, E_LIMIT
+        lea     rdx, [rel t_lit_range]
+        call    ps_err
+.lit_ok:
+        mov     dword [ps_negok], 0
         mov     ecx, N_INTLIT
         call    ast_new
         mov     [rbp-16], rax

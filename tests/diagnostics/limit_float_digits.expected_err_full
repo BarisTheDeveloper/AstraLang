@@ -1,0 +1,4 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/limit_float_digits.ast:3:15
+   |
+ 3 |     Float f = 99999999999999999999.5;

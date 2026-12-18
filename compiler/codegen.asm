@@ -25,6 +25,7 @@ global codegen_run
 ; 8-byte temporaries live below the sema-sized locals (cg_framel); the frame
 ; size is only known after the body, so it is emitted as an equ
 %define TEMP_MAX    444
+%define STR_CAP     4096                  ; string literals (sema STR_MAX)
 
 section .data
 align 8
@@ -42,10 +43,10 @@ cg_pin_node: dq 0              ; lvalue whose address is held in a temporary
 cg_pin_off:  dq 0
 
 section .bss
-strtab:     resb 32*4096
+strtab:     resb 32*STR_CAP
 globs:      resq 1024
-cg_breaklab:    resq 32
-cg_continuelab: resq 32
+cg_breaklab:    resq 256
+cg_continuelab: resq 256
 
 section .rdata
 hdr1:       db "default rel", 10, "bits 64", 10, 10, 0
@@ -299,6 +300,8 @@ emit_jnz_id:
 ; ---------------------------------------------------------------------------
 str_register:
         mov     rax, [cg_nstr]
+        cmp     rax, STR_CAP              ; sema (STR_MAX) rejects more; never overrun
+        jae     .full
         mov     r8, rax
         shl     r8, 5
         lea     rdi, [rel strtab]
@@ -307,6 +310,10 @@ str_register:
         mov     [rdi+8], rdx
         inc     qword [cg_nstr]
         ret
+.full:
+        and     rsp, -16
+        sub     rsp, 32
+        call    dg_too_deep
 
 ; ---------------------------------------------------------------------------
 ; temp_off(ecx = temp index) -> eax = byte offset from rbp

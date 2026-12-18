@@ -1,0 +1,5 @@
+#use std.io
+process main() -> Void {
+    Float f = 99999999999999999999.5;
+    io.println(f);
+}

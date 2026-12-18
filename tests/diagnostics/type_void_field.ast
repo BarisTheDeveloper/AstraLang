@@ -1,0 +1,2 @@
+struct A { Int a; Void v; }
+process main() { }
