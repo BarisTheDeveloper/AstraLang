@@ -1,0 +1,4 @@
+error[E0109]: wrong number of arguments
+  --> tests/diagnostics/call_position.ast:3:5
+   |
+ 3 |     f();

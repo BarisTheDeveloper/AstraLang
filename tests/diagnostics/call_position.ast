@@ -1,0 +1,4 @@
+process f(Int a) { }
+process main() {
+    f();
+}

@@ -119,6 +119,7 @@ t_ret: db "returned value does not match the declared return type", 0
 t_cond:         db "conditions must be Bool", 0
 t_nomain:       db "every program needs 'process main()'", 0
 t_main_params:  db "'main' takes no parameters", 0
+t_void_value:   db "Void is not a value type", 0
 t_break_out:    db "move it inside a while or for loop", 0
 t_many_structs: db "more than 64 structs", 0
 t_many_fields:  db "more than 256 struct fields in total", 0
@@ -1653,6 +1654,30 @@ sm_is_agg:
         ret
 
 ; ---------------------------------------------------------------------------
+; sm_void_base(ecx = type) -> eax = 1 for Void or any array of Void
+; ---------------------------------------------------------------------------
+sm_void_base:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-4], ecx
+.walk:
+        mov     ecx, [rbp-4]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .base
+        mov     ecx, [rbp-4]
+        call    ty_elem
+        mov     [rbp-4], eax
+        jmp     .walk
+.base:
+        xor     eax, eax
+        cmp     dword [rbp-4], TY_VOID
+        sete    al
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; sm_check_frame(rcx = node) -- E0201 once the locals no longer fit
 ; ---------------------------------------------------------------------------
 sm_check_frame:
@@ -1730,6 +1755,89 @@ sm_call_block:
         call    sm_check_frame
 .done:
         mov     rbx, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_has_effects(rcx = expression) -> eax = 1 if evaluating it can write memory
+; ---------------------------------------------------------------------------
+sm_has_effects:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        test    rcx, rcx
+        jz      .no
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_CALL
+        je      .yes
+        cmp     eax, N_ASSIGN
+        je      .yes
+        cmp     eax, N_INCDEC
+        je      .yes
+        cmp     eax, N_MEMBER
+        je      .one
+        cmp     eax, N_ADDR
+        je      .one
+        cmp     eax, N_DEREF
+        je      .one
+        cmp     eax, N_UNOP
+        je      .one
+        cmp     eax, N_INDEX
+        je      .two
+        cmp     eax, N_BINOP
+        je      .two
+        jmp     .no
+.two:
+        mov     rcx, [rcx+NA_B]
+        call    sm_has_effects
+        test    eax, eax
+        jnz     .yes
+.one:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        call    sm_has_effects
+        leave
+        ret
+.yes:
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_snapshot_block(rcx = checked aggregate N_ASSIGN)
+;   The backend takes the source address before it evaluates the destination.
+;   If that evaluation can write (or free) the source, reserve a local to hold
+;   the source bytes first and record it in NA_SLOT. A source inside a call
+;   result is already private to this frame.
+; ---------------------------------------------------------------------------
+sm_snapshot_block:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        call    sm_has_effects
+        test    eax, eax
+        jz      .done
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        call    sm_place_root
+        cmp     dword [rax+NA_KIND], N_CALL
+        je      .done
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_size
+        call    sm_slot_bytes
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_SLOT], eax
+        call    sm_check_frame
+.done:
         leave
         ret
 
@@ -1970,6 +2078,26 @@ check_fn:
         mov     rdi, [rbp-40]
         mov     [rdi+L_NAME], rcx
         mov     [rdi+L_NLEN], rdx
+        call    sm_lookup_local            ; only the earlier parameters so far
+        test    rax, rax
+        jz      .name_ok
+        lea     rcx, [rel t_redecl]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_REDECL
+        call    err_node
+.name_ok:
+        mov     ecx, [r12+NA_TTYPE]
+        call    sm_void_base
+        test    eax, eax
+        jz      .not_void
+        lea     rcx, [rel t_void_value]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_ALLOC
+        call    err_node
+.not_void:
+        mov     rdi, [rbp-40]
         mov     eax, [r12+NA_TTYPE]
         mov     ecx, eax
         mov     eax, [r12+NA_TTYPE]
@@ -2034,6 +2162,22 @@ check_fn:
         mov     rcx, [rbp-32]
         mov     edx, [rcx+NA_D]
         call    sm_check_pointee
+        ; plain `-> Void` is fine, an array of Void is not
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_D]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .ret_type_ok
+        mov     rax, [rbp-32]
+        mov     ecx, [rax+NA_D]
+        call    sm_void_base
+        test    eax, eax
+        jz      .ret_type_ok
+        lea     rcx, [rel t_void_value]
+        call    tail_str
+        mov     rcx, [rbp-32]
+        mov     edx, E_ALLOC
+        call    err_node
 .ret_type_ok:
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_C]
@@ -3125,6 +3269,8 @@ check_expr:
         jz      .as_done
         mov     rcx, [r12+NA_B]
         call    sm_require_place
+        mov     rcx, r12
+        call    sm_snapshot_block
 .as_done:
         mov     ecx, [rbp-40]
         mov     [r12+NA_TTYPE], ecx
@@ -3958,11 +4104,12 @@ sm_taint_of:
         leave
         ret
 .deref:
-        ; only `*&x` is followed; reading through other pointers is not tracked
+        ; `*&x` is x; otherwise what a tainted pointer leads to is tainted too
         mov     rcx, [rcx+NA_A]
         cmp     dword [rcx+NA_KIND], N_ADDR
-        jne     .no
+        jne     .deref_value
         mov     rcx, [rcx+NA_A]
+.deref_value:
         call    sm_taint_of
         leave
         ret

@@ -2067,6 +2067,19 @@ parse_postfix:
         mov     [rax+NA_A], rcx
         mov     [rax+NA_B], r12
         mov     [rbp-24], rax
+        ; report the call where it starts, not at the token after ')'
+.callee_start:
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        jne     .take_pos
+        mov     rcx, [rcx+NA_A]
+        jmp     .callee_start
+.take_pos:
+        mov     edx, [rcx+NA_LINE]
+        mov     [rax+NA_LINE], edx
+        mov     edx, [rcx+NA_COL]
+        mov     [rax+NA_COL], edx
+        mov     edx, [rcx+NA_SPAN]
+        mov     [rax+NA_SPAN], edx
         jmp     .loop
 .post_inc:
         mov     [rbp-32], eax

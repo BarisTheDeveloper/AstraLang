@@ -1,0 +1,2 @@
+process f(Int a, Int a) -> Int { return a; }
+process main() { io.println(f(1, 2)); }

@@ -1,0 +1,48 @@
+#use std.io
+struct S { Int a; Int b; }
+struct W { S s; S[2] list; }
+global S gs;
+
+process bump(Ptr[S] s) -> Int { (*s).a = 99; return 0; }
+process kill(Ptr[S] p) -> Int { delete p; Ptr[S] q = new S; (*q).a = 77; return 0; }
+process same(Ptr[S] p) -> Ptr[S] { (*p).b += 1; return p; }
+process wipe(Ptr[W] w) -> Ptr[W] { (*w).s.a = 0; return w; }
+process clear_g() -> Int { gs.a = 0; return 1; }
+
+process main() -> Void {
+    S s; s.a = 1;
+    S[2] arr;
+    arr[bump(&s)] = s;
+    io.println(arr[0].a);
+    io.println(s.a);
+
+    Ptr[S] p = new S; (*p).a = 5;
+    arr[kill(p)] = *p;
+    io.println(arr[0].a);
+
+    S x; x.a = 2; x.b = 10;
+    S y; y.a = 3; y.b = 20;
+    *same(&x) = *same(&y);
+    io.println(x.a * 100 + x.b);
+
+    W w;
+    s.a = 4;
+    w.list[bump(&s)] = s;
+    io.println(w.list[0].a);
+    w.s.a = 6;
+    (*wipe(&w)).list[1] = w.s;
+    io.println(w.list[1].a);
+    gs.a = 8;
+    arr[clear_g()] = gs;
+    io.println(arr[1].a);
+
+    s.a = 12;
+    arr[(s.a = 13) - 13] = s;
+    io.println(arr[0].a);
+    Int i = 0;
+    S[2] src; src[0].a = 14; src[1].a = 15;
+    arr[i++] = src[i];
+    io.println(arr[0].a);
+    S first = *same(&y);
+    io.println(first.b);
+}

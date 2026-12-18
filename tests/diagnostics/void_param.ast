@@ -1,0 +1,2 @@
+process f(Void a) { }
+process main() { }

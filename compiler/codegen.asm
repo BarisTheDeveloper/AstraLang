@@ -517,7 +517,9 @@ cg_addr:
         ret
 
 ; ---------------------------------------------------------------------------
-; emit_agg_copy(rcx = destination node, rdx = source node)
+; emit_agg_copy(rcx = destination node, rdx = source node, r8d = snapshot)
+;   A non-zero snapshot is a local that takes the source bytes before the
+;   destination is evaluated.
 ;   Copies the whole struct by value. Both sides must be addressable; the
 ;   value convention for aggregates is "address in rax", never a pointer copy.
 ; ---------------------------------------------------------------------------
@@ -527,8 +529,42 @@ emit_agg_copy:
         sub     rsp, 96
         mov     [rbp-8], rcx
         mov     [rbp-16], rdx
+        mov     [rbp-40], r8d
         mov     rcx, [rbp-16]
         call    cg_addr                      ; rax = source address
+        cmp     dword [rbp-40], 0
+        je      .source_ready
+        mov     rcx, [rbp-8]
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_size
+        mov     [rbp-24], eax
+        lea     rcx, [rel t_mov_rsi]
+        call    E
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     ecx, [rbp-40]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        lea     rcx, [rel t_mov_rdi]
+        call    E
+        cmp     dword [rbp-24], 0
+        jle     .snap_copied
+        lea     rcx, [rel t_mov_ecx]
+        call    E
+        mov     ecx, [rbp-24]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_rep]
+        call    E
+.snap_copied:
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     ecx, [rbp-40]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+.source_ready:
         mov     ecx, [cg_temp]
         inc     qword [cg_temp]
         call    temp_off
@@ -1362,6 +1398,7 @@ cg_expr:
 .agg0:
         mov     rcx, [r12+NA_A]
         mov     rdx, [r12+NA_B]
+        mov     r8d, [r12+NA_SLOT]
         call    emit_agg_copy
         jmp     .done
 .as_scalar:
@@ -2247,6 +2284,7 @@ cg_stmt:
 .agg3:
         mov     rcx, r12
         mov     rdx, [r12+NA_C]
+        xor     r8d, r8d                  ; a new variable: nothing to protect
         call    emit_agg_copy
         jmp     .done
 .vd_expr:
