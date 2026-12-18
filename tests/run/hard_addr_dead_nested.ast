@@ -1,0 +1,17 @@
+// The keep decision propagates outward through nested blocks, member chains,
+// element chains and for scopes.
+struct S { Int a; Int[4] v; }
+process main() {
+    Ptr[Int] p = null;
+    Ptr[Int] q = null;
+    Ptr[Int] r = null;
+    {
+        Int pad = 1;
+        { { S s; s.a = 11; s.v[2] = 22; p = &s.a; q = &s.v[2]; } }
+        pad += 1;
+    }
+    for (Int i = 0; i < 1; i += 1) { Int k = 33; r = &k; }
+    { Int a1 = 1; Int a2 = 2; Int a3 = 3; Int a4 = 4; Int a5 = 5; Int a6 = 6; Int a7 = 7; Int a8 = 8;
+      *p = 100; *q = 200; *r = 300; io.println(a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8); }
+    io.println(*p + *q + *r);
+}

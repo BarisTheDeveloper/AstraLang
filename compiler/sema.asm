@@ -34,7 +34,7 @@ global types_assignable
 %define L_TYPE      16
 %define L_SLOT      20
 %define L_FLAGS     24
-%define L_LINE      28
+%define L_ADDR       28           ; the address of this local is taken somewhere
 %define L_NODE      32
 %define L_USED      40
 %define L_VID       44
@@ -70,6 +70,7 @@ sm_nstr:     dd 0                 ; string literals seen by sm_depth_walk
 sm_maxlocal: dq 0
 sm_maxslot: dq 0
 sm_nvar:    dd 0
+sm_kept:    dd 0         ; a scope under check keeps its slots (address taken)
 sm_fields_full: dd 0
 tn_len:     dd 0
 sm_paramcount: dd 0
@@ -411,6 +412,28 @@ sm_slot_bytes:
 .done:
         ret
 .over:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_scope_kept(rcx = first local index of the scope) -> eax = 1 if the address
+;   of any local from there up to sm_nlocal was taken
+; ---------------------------------------------------------------------------
+sm_scope_kept:
+        mov     rax, [sm_nlocal]
+.l:
+        cmp     rax, rcx
+        jbe     .no
+        dec     rax
+        imul    rdx, rax, LOC_SIZE
+        lea     r8, [rel sm_locals]
+        cmp     dword [r8+rdx+L_ADDR], 0
+        jne     .yes
+        jmp     .l
+.no:
+        xor     eax, eax
+        ret
+.yes:
+        mov     eax, 1
         ret
 
 ; ---------------------------------------------------------------------------
@@ -2157,6 +2180,7 @@ check_fn:
         mov     qword [sm_nslot], 8           ; [rbp-8] is the saved r10
         mov     qword [sm_maxslot], 8
         mov     dword [sm_nvar], 0
+        mov     dword [sm_kept], 0
         mov     qword [sm_maxlocal], 0
         mov     dword [sm_loopdepth], 0
         mov     r12, [rcx+NA_B]
@@ -2234,6 +2258,7 @@ check_fn:
         mov     [rdi+L_FLAGS], eax
         mov     [rdi+L_NODE], r12
         mov     dword [rdi+L_USED], 0
+        mov     dword [rdi+L_ADDR], 0
         inc     qword [sm_nlocal]
         call    sm_track_max
         mov     rcx, r12
@@ -2321,29 +2346,50 @@ check_block:
         mov     r12, [sm_nlocal]
         mov     [rbp-32], r12
         mov     rax, [sm_nslot]
-        mov     [rbp-40], rax             ; slots are released with the block
+        mov     [rbp-40], rax             ; slots are released with the block ...
+        mov     eax, [sm_kept]
+        mov     [rbp-56], eax             ; ... unless an address was taken in it
+        mov     dword [sm_kept], 0
+        mov     dword [rbp-64], 0
         mov     r12, [rcx+NA_A]
 .stmt:
         test    r12, r12
         jz      .done
         mov     rax, [sm_nslot]
         mov     [rbp-48], rax
+        mov     dword [sm_kept], 0
         mov     rcx, r12
         call    check_stmt
+        mov     eax, [sm_kept]
+        or      [rbp-64], eax             ; some nested scope kept its slots
         ; call blocks and snapshots die with their statement; a declaration
         ; keeps its own variable (check_vardecl releases the rest)
         cmp     dword [r12+NA_KIND], N_VARDECL
         je      .keep
+        cmp     dword [sm_kept], 0
+        jne     .keep
         mov     rax, [rbp-48]
         mov     [sm_nslot], rax
 .keep:
         mov     r12, [r12+NA_NEXT]
         jmp     .stmt
 .done:
-        mov     rax, [rbp-32]
-        mov     [sm_nlocal], rax
+        mov     rcx, [rbp-32]
+        call    sm_scope_kept
+        or      eax, [rbp-64]
+        mov     ecx, [rbp-56]
+        test    eax, eax
+        jz      .release
+        or      ecx, 1                    ; the enclosing scope must keep too
+        mov     [sm_kept], ecx
+        jmp     .names
+.release:
+        mov     [sm_kept], ecx
         mov     rax, [rbp-40]
         mov     [sm_nslot], rax
+.names:
+        mov     rax, [rbp-32]
+        mov     [sm_nlocal], rax
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         leave
@@ -2501,6 +2547,9 @@ check_stmt:
 .for:
         mov     rax, [sm_nslot]
         mov     [rbp-64], rax
+        mov     eax, [sm_kept]
+        mov     [rbp-72], eax
+        mov     dword [sm_kept], 0
         mov     r12, [sm_nlocal]
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_A]
@@ -2533,7 +2582,18 @@ check_stmt:
         call    sm_check_body
         dec     dword [sm_loopdepth]
 .for_end:
+        mov     rcx, r12
+        call    sm_scope_kept             ; before the names go
+        or      eax, [sm_kept]
+        mov     ecx, [rbp-72]
         mov     [sm_nlocal], r12
+        test    eax, eax
+        jz      .for_release
+        or      ecx, 1                    ; an address was taken: keep the slots
+        mov     [sm_kept], ecx
+        jmp     .done
+.for_release:
+        mov     [sm_kept], ecx
         mov     rax, [rbp-64]
         mov     [sm_nslot], rax
         jmp     .done
@@ -2756,6 +2816,7 @@ check_vardecl:
         mov     [rdi+L_FLAGS], eax
         mov     [rdi+L_NODE], r12
         mov     dword [rdi+L_USED], 0
+        mov     dword [rdi+L_ADDR], 0
         mov     eax, [rdi+L_SLOT]
         mov     [r12+NA_SLOT], eax
         mov     rcx, r12
@@ -3891,6 +3952,17 @@ sm_addr:
         jne     .not_place
         test    dword [rax+NA_FLAGS], FL_CONST
         jnz     .const
+        test    dword [rax+NA_FLAGS], FL_GLOBAL
+        jnz     .ok
+        ; the root is a local: its scope may not give the slot back, or a
+        ; stored pointer would alias whatever reuses it
+        mov     rcx, rax
+        call    node_name
+        mov     rcx, rax
+        call    sm_lookup_local
+        test    rax, rax
+        jz      .ok
+        mov     dword [rax+L_ADDR], 1
 .ok:
         mov     ecx, [rbp-12]
         call    ty_ptr

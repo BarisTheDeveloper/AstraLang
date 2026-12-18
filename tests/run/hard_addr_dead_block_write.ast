@@ -1,0 +1,7 @@
+// A pointer to a dead block local must never alias a live variable: the block
+// keeps its slots because the address was taken.
+process main() {
+    Ptr[Int] p = null;
+    { Int x = 5; p = &x; }
+    { Int y = 9; *p = 100; io.println(y); }
+}

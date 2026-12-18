@@ -1,0 +1,7 @@
+// Reading through a pointer to a dead block local sees stale storage (the old
+// value), not the next block's variable.
+process main() {
+    Ptr[Int] p = null;
+    { Int x = 5; p = &x; }
+    { Int y = 9; io.println(*p); io.println(y); }
+}

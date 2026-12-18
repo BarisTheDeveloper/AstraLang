@@ -1,0 +1,27 @@
+// Sibling blocks WITHOUT address-of share one slot range, and each starts zeroed.
+// deep() recurses 3000 levels. With reuse a frame is about 16 KB (x plus one
+// 8000-byte block), 48 MB in total; without reuse it would be about 56 KB per
+// frame, 168 MB, which overflows the 64 MiB stack. Compare hard_block_reuse.
+process work(Int n) -> Int {
+    Int t = 0;
+    { Int[1000] a; a[0] = n; t += a[0]; }
+    { Int[1000] a; a[1] = n; t += a[1] + a[0]; }
+    { Int[1000] a; t += a[999]; }
+    return t;
+}
+process deep(Int n) -> Int {
+    if (n == 0) { return 0; }
+    Int[1000] x;
+    x[0] = n;
+    { Int[1000] a; a[0] = 1; x[1] += a[0] + a[1]; a[1] = 5; }
+    { Int[1000] a; a[0] = 1; x[1] += a[0] + a[1]; a[1] = 5; }
+    { Int[1000] a; a[0] = 1; x[1] += a[0] + a[1]; a[1] = 5; }
+    { Int[1000] a; a[0] = 1; x[1] += a[0] + a[1]; a[1] = 5; }
+    { Int[1000] a; a[0] = 1; x[1] += a[0] + a[1]; a[1] = 5; }
+    { Int[1000] a; a[0] = 1; x[1] += a[0] + a[1]; a[1] = 5; }
+    return x[0] + x[1] + deep(n - 1);
+}
+process main() {
+    io.println(work(5));
+    io.println(deep(3000));
+}

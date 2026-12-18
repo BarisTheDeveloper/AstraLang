@@ -1,0 +1,13 @@
+// &x inside a loop body block, used within the block, across iterations.
+process bump(Ptr[Int] p) { *p += 1; }
+process main() {
+    Int total = 0;
+    for (Int i = 0; i < 4; i += 1) {
+        Int x = i * 10;
+        Ptr[Int] px = &x;
+        bump(px);
+        { Int inner = x; Ptr[Int] pi = &inner; *pi += 1; total += inner; }
+    }
+    { Int fresh = 7; total += fresh; }
+    io.println(total);
+}
