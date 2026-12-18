@@ -34,6 +34,7 @@ global astra_str_eq
 global astra_panic
 global astra_set_target
 global astra_div_zero
+global astra_shift_range
 global astra_bounds_fail
 global astra_halloc
 global astra_hfree
@@ -68,6 +69,7 @@ rt_minus:     db "-"
 rt_e:         db "e"
 rt_panic:     db "astra: runtime panic", 10
 rt_divzero:   db "astra: division by zero", 10, 0
+rt_shiftrange: db "astra: shift count out of range", 10, 0
 rt_bounds:    db "astra: index out of bounds", 10, 0
 rt_oom:       db "astra: out of memory", 10, 0
 rt_dfree:     db "astra: double delete", 10, 0
@@ -584,6 +586,14 @@ astra_bounds_fail:
         sub     rsp, 48
         mov     qword [rt_target], 2
         lea     rsi, [rel rt_bounds]
+        jmp     rt_fatal
+
+astra_shift_range:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     qword [rt_target], 2
+        lea     rsi, [rel rt_shiftrange]
         jmp     rt_fatal
 
 astra_div_zero:

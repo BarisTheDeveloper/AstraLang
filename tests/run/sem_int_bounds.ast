@@ -1,0 +1,30 @@
+#use std.io
+process main() {
+    Int mx = 9223372036854775807;
+    Int mn = -9223372036854775808;
+    io.println(mx);
+    io.println(mn);
+    io.println(mx - 1);
+    io.println(mn + 1);
+    io.println(mx + mn);
+    io.println(mx - mx);
+    io.println(-mx);
+    io.println(mn < mx);
+    io.println(mx > mn);
+    io.println(mn <= mn);
+    io.println(mx >= mx);
+    io.println(mn == mx);
+    io.println(mn != mx);
+    io.println(mx / 2);
+    io.println(mn / 2);
+    io.println(mx % 10);
+    io.println(mn % 10);
+    io.println(mx / mx);
+    io.println(mn / mn);
+    io.println(mn / mx);
+    io.println(mx / mn);
+    io.println(mn % mx);
+    io.println(mx % mn);
+    io.println(4611686018427387904 + 4611686018427387903);
+    io.println(0 - 9223372036854775807);
+}

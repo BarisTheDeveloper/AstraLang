@@ -1,0 +1,6 @@
+#use std.io
+process main() {
+    Int x = 1;
+    x = x >> -5;
+    io.println(x);
+}

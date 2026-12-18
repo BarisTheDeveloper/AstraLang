@@ -1,0 +1,6 @@
+#use std.io
+process main() {
+    Int x = 1;
+    x = x << -9223372036854775808;
+    io.println(x);
+}

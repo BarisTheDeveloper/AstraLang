@@ -1,0 +1,7 @@
+#use std.io
+process main() {
+    io.println("before");
+    Int z = 0;
+    io.println(-5 % z);
+    io.println("after");
+}

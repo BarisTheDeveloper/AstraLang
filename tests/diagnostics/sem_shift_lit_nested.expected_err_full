@@ -1,0 +1,4 @@
+error[E0125]: shift count out of range
+  --> tests/diagnostics/sem_shift_lit_nested.ast:4:25
+   |
+ 4 |     x = (x + 1) * (2 << 70) + 3;

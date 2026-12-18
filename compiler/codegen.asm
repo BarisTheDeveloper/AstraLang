@@ -60,6 +60,7 @@ hdr2:       db "global astra_main", 10
             db "extern astra_str_eq", 10
             db "extern astra_set_target", 10
             db "extern astra_div_zero", 10
+            db "extern astra_shift_range", 10
             db "extern astra_null_deref", 10
             db "extern astra_halloc", 10
             db "extern astra_hfree", 10
@@ -1048,6 +1049,15 @@ cg_expr:
         lea     rcx, [rel t_ld_end]
         call    E
         mov     edx, [r12+NA_OP]
+        cmp     edx, TT_SHL
+        je      .int_shchk
+        cmp     edx, TT_SHR
+        jne     .int_nosh
+.int_shchk:
+        mov     rcx, [r12+NA_B]
+        call    emit_shiftchk
+.int_nosh:
+        mov     edx, [r12+NA_OP]
         call    int_op
         dec     qword [cg_temp]
         jmp     .done
@@ -1303,6 +1313,15 @@ cg_expr:
         call    EI
         lea     rcx, [rel t_ld_end]
         call    E                          ; rcx = rhs value
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_SHLEQ
+        je      .as_shchk
+        cmp     eax, TT_SHREQ
+        jne     .as_nosh
+.as_shchk:
+        mov     rcx, [r12+NA_B]
+        call    emit_shiftchk
+.as_nosh:
         mov     eax, [r12+NA_OP]
         cmp     eax, TT_PLUSEQ
         je      .as_add
@@ -1846,6 +1865,9 @@ t_jmp_lbl:   db "    jmp .L", 0
 t_do_idiv:   db "    cqo", 10, "    idiv rcx", 10, 0
 t_negdiv:    db "    neg rax", 10, "    xor edx, edx", 10, 0
 t_call_dz:   db "    call astra_div_zero", 10, 0
+t_cmp_63:    db "    cmp rcx, 63", 10, 0
+t_jbe_lbl:   db "    jbe .L", 0
+t_call_sr:   db "    call astra_shift_range", 10, 0
 t_call_null: db "    call astra_null_deref", 10, 0
 t_mov_rcx_imm: db "    mov rcx, ", 0
 t_call_halloc: db "    call astra_halloc", 10, 0
@@ -1896,6 +1918,43 @@ emit_jl:
         mov     rcx, [rbp-16]
         call    EI
         call    EN
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; emit_shiftchk(rcx = count node) -- run-time range check of a shift count.
+;   Generated rcx holds the count. A literal count needs no check (sema has
+;   already rejected the ones outside 0..63). Anything else gets
+;       cmp rcx, 63 / jbe ok / call astra_shift_range
+;   one unsigned compare, so negative counts fail too.
+; ---------------------------------------------------------------------------
+emit_shiftchk:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     rax, rcx
+        cmp     dword [rax+NA_KIND], N_INTLIT
+        je      .none
+        cmp     dword [rax+NA_KIND], N_UNOP
+        jne     .need
+        cmp     dword [rax+NA_OP], TT_MINUS
+        jne     .need
+        mov     rax, [rax+NA_A]
+        cmp     dword [rax+NA_KIND], N_INTLIT
+        je      .none
+.need:
+        call    newlabel
+        mov     [rbp-8], ecx
+        lea     rcx, [rel t_cmp_63]
+        call    E
+        lea     rcx, [rel t_jbe_lbl]
+        mov     edx, [rbp-8]
+        call    emit_jl
+        lea     rcx, [rel t_call_sr]
+        call    E
+        mov     ecx, [rbp-8]
+        call    emit_lab
+.none:
         leave
         ret
 

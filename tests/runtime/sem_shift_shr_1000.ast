@@ -1,0 +1,9 @@
+#use std.io
+process main() {
+    io.println("before");
+    Int x = 1;
+    Int s = 1000;
+    x = x >> s;
+    io.println(x);
+    io.println("after");
+}

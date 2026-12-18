@@ -1,0 +1,24 @@
+#use std.io
+process main() {
+    Int a = 7; Int b = 2; Int c = -7; Int d = -2;
+    io.println(a / b);
+    io.println(c / b);
+    io.println(a / d);
+    io.println(c / d);
+    io.println(a % b);
+    io.println(c % b);
+    io.println(a % d);
+    io.println(c % d);
+    io.println(100 % 7);
+    io.println(0 / a);
+    io.println(0 % c);
+    io.println(a / 1);
+    io.println(c / -1);
+    io.println(a / a);
+    io.println(1 / 2);
+    io.println(-1 / 2);
+    io.println(-1 % 2);
+    io.println(9 % 3);
+    io.println(-9 % 3);
+    io.println(1000000007 * 1000000007 % 998244353);
+}

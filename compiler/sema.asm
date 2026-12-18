@@ -175,6 +175,7 @@ t_arr_assign:   db "a whole array can only be assigned from a function call", 0
 t_not_array:    db "indexing needs an array", 0
 t_index_type:   db "the index must be an Int", 0
 t_index_range:  db "index out of bounds", 0
+t_shift_range:  db "shift counts must be between 0 and 63", 0
 t_agg_print:    db "this value cannot be printed", 0
 
 extern ps_names
@@ -3233,6 +3234,16 @@ check_expr:
         jne     .bin_bad_types
         cmp     dword [rbp-48], TY_INT
         jne     .bin_bad_types
+        mov     eax, [rbp-56]
+        cmp     eax, TT_SHL
+        je      .bw_shift
+        cmp     eax, TT_SHR
+        jne     .bw_noshift
+.bw_shift:
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_B]
+        call    sm_shift_check
+.bw_noshift:
         mov     eax, TY_INT
         jmp     .bin_store
 .logical:
@@ -3471,6 +3482,15 @@ check_expr:
         call    err_node
         jmp     .as_err
 .as_ok:
+        mov     eax, [r12+NA_OP]
+        cmp     eax, TT_SHLEQ
+        je      .as_shift
+        cmp     eax, TT_SHREQ
+        jne     .as_noshift
+.as_shift:
+        mov     rcx, [r12+NA_B]
+        call    sm_shift_check
+.as_noshift:
         mov     ecx, [rbp-48]
         call    sm_is_agg
         test    eax, eax
@@ -3857,6 +3877,46 @@ sm_member:
 ;   Annotates NA_TTYPE (element type); the backend reads length and stride
 ;   from the base node's array type.
 ; ---------------------------------------------------------------------------
+; ---------------------------------------------------------------------------
+; sm_shift_check(rcx = shift count node)
+;   A literal count (an Int literal, or a negated one) outside 0..63 is E0125.
+;   Any other count is checked at run time by the generated code.
+; ---------------------------------------------------------------------------
+sm_shift_check:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rax, rcx
+        cmp     dword [rax+NA_KIND], N_INTLIT
+        jne     .try_neg
+        cmp     qword [rax+NA_A], 63          ; unsigned: 2^63 is out of range too
+        ja      .bad
+        jmp     .ok
+.try_neg:
+        cmp     dword [rax+NA_KIND], N_UNOP
+        jne     .ok
+        cmp     dword [rax+NA_OP], TT_MINUS
+        jne     .ok
+        mov     rax, [rax+NA_A]
+        cmp     dword [rax+NA_KIND], N_INTLIT
+        jne     .ok
+        mov     [rbp-8], rax                  ; report on the literal itself: the
+                                              ; unary node carries a later position
+        cmp     qword [rax+NA_A], 0           ; -0 is 0
+        jne     .bad
+.ok:
+        leave
+        ret
+.bad:
+        lea     rcx, [rel t_shift_range]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_SHIFT
+        call    err_node
+        leave
+        ret
+
 sm_index:
         push    rbp
         mov     rbp, rsp

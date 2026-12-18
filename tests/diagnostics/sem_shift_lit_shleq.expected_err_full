@@ -1,0 +1,4 @@
+error[E0125]: shift count out of range
+  --> tests/diagnostics/sem_shift_lit_shleq.ast:4:11
+   |
+ 4 |     x <<= 64;

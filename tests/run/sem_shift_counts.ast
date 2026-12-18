@@ -1,0 +1,39 @@
+#use std.io
+process main() {
+    Int one = 1; Int mn = -9223372036854775808; Int mx = 9223372036854775807; Int m1 = -1;
+    Int s0 = 0; Int s1 = 1; Int s31 = 31; Int s32 = 32; Int s62 = 62; Int s63 = 63;
+    io.println(1 << 0);
+    io.println(1 << 1);
+    io.println(1 << 31);
+    io.println(1 << 32);
+    io.println(1 << 62);
+    io.println(1 << 63);
+    io.println(one << s0);
+    io.println(one << s1);
+    io.println(one << s31);
+    io.println(one << s32);
+    io.println(one << s62);
+    io.println(one << s63);
+    io.println(m1 >> s63);
+    io.println(mn >> s63);
+    io.println(mn >> 63);
+    io.println(mn >> s1);
+    io.println(-16 >> 2);
+    io.println(mx >> s63);
+    io.println(mx >> s62);
+    io.println(1024 >> 10);
+    Int x = 1;
+    x <<= 62; io.println(x);
+    x >>= 62; io.println(x);
+    x <<= s63; io.println(x);
+    x >>= s63; io.println(x);
+    x = 1;
+    for (Int i = 0; i < 5; i += 1) { x <<= 1; io.println(x); }
+    Int acc = 0;
+    for (Int i = 0; i < 5; i += 1) { acc = acc + (one << i); }
+    io.println(acc);
+    Int t = 30;
+    io.println(one << (t + 2));
+    Int big = 70;
+    io.println(one << (big & 63));
+}

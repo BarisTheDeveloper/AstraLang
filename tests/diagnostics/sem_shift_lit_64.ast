@@ -1,0 +1,6 @@
+#use std.io
+process main() {
+    Int x = 1;
+    x = x << 64;
+    io.println(x);
+}
