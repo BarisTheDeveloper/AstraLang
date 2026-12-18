@@ -91,11 +91,6 @@ If the table of blocks has collected too many deleted addresses it drops them,
 and a later double delete of one reports `invalid delete` instead. The 1 GiB
 cap counts requested bytes only, not heap or table overhead.
 
-## Known gap
-
-In `*f() = *g()` with struct values, `g`'s address is taken first but the bytes
-are copied after `f()` has run. If `f` changes `*g()`, the new bytes are copied.
-
 ## Limits enforced at compile time
 
 Full type table, more than 64 type names or structs, more than 256 fields and
@@ -112,8 +107,8 @@ This is not memory safety. These are the programmer's responsibility:
 * **Address reuse.** After `delete p; q = new T;`, `q` may have `p`'s address:
   `delete p` then frees `q`, and `p` reads `q`'s data.
 * **Aliases.** Every copy of a pointer dangles after one `delete`.
-* **Dangling stack pointers.** Only the direct forms `return &local` and
-  `global = &local` are rejected. A copy through a variable, field or parameter
-  is not tracked. A pointer to a block local is invalid after the block.
+* **Dangling stack pointers.** `E0120` rejects returning or storing in a global a
+  value that may hold a local's address (see `FUNCTION_ABI.md`); stores through
+  pointers are not tracked. A pointer to a block local is invalid after the block.
 * **First member.** `delete &(*p).first` is `delete p`.
 * **Leaks** are not detected. The runtime is single-threaded.

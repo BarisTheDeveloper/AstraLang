@@ -1,6 +1,6 @@
 # Function ABI (Stage 3.4)
 
-The approved design, not a description of what already works. The convention is
+Implemented in Stage 3.4 and covered by the `abi_*` tests. The convention is
 internal to Astra: it resembles Microsoft x64 but is not compatible with it.
 
 ## Parameters
@@ -37,6 +37,11 @@ being assigned. So `a = f(a)`, `*p = f(*p)` and `g = f(g)` (with `f` reading
 the global `g`) are safe. The caller copies the temporary to its target after
 the call returns. There is no copy elision.
 
+An assignment of a struct or array evaluates the source first. If evaluating the
+target could change the source (it contains a call, an assignment or `++`), the
+source bytes are first copied into a frame local, so `arr[bump(&s)] = s;`
+stores the old `s`. That local counts against the 3904 bytes.
+
 A function that falls off its end returns zero: `0`, `false`, `null`, Float
 `0.0`, or a zero-filled aggregate. An empty `String` is the zero value.
 
@@ -49,9 +54,8 @@ Inside generated code, the value of an aggregate expression is its **address**
 in `rax`. A copy is an explicit byte copy of the type's size (`rep movsb`),
 never a pointer alias.
 
-Arrays may be initialised or assigned from a **call result** only,
-
-as in `Int[4] a = make();` or `a = change(a);`. `a = b` between two arrays stays
+Arrays may be initialised or assigned from a **call result** only, as in
+`Int[4] a = make();` or `a = change(a);`. `a = b` between two arrays stays
 an error (`E0119`).
 
 A field or element of a returned value can be read (`make().x`, `make()[0]`)
@@ -123,11 +127,14 @@ Copying is shallow. Passing or returning a pointer transfers no ownership;
 
 A value that may hold a local's address cannot be returned or stored directly
 in a global. The check is flow-insensitive, per local, and by-value parameters
-count as locals. The result of a call given such a value is treated the same
+count as locals. A dereference of such a value is treated the same way when the
+result type contains a pointer. The result of a call given such a value is treated the same
 way if the result type contains a pointer.
 
-**Not tracked:** stores through pointers, and a callee storing its parameter
-somewhere that outlives the call. This is not memory safety.
+**Not tracked:** stores through pointers (`*pp = &x`, or `fill(&h)` writing a
+local's address into `h`), and a callee storing its parameter somewhere that
+outlives the call. It also rejects some safe code: marks are per variable, so
+`h.p = &x; h.p = null; return h;` is an error. This is not memory safety.
 
 ## Errors and limits
 
@@ -135,7 +142,8 @@ By-value copies, result temporaries and parameter slots all count against the
 3904 bytes (`E0201`). Call blocks are not reused, so many call sites add up.
 Pass larger data by pointer.
 
-`main` takes no parameters and returns no aggregate.
+`main` takes no parameters (`E0109`) and returns no aggregate (`E0202`). Duplicate
+parameter names are `E0105`; `Void` parameters are `E0121`.
 
 ## Why this design
 

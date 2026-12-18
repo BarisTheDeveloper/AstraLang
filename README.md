@@ -15,8 +15,9 @@ Hello, Astra!
 
 ## Status
 
-Stage 3.3: structs, fixed-size arrays, typed pointers and single-object heap
-allocation work end to end. Stage 3 is not finished.
+Stage 3.4: structs, fixed-size arrays, typed pointers, single-object heap
+allocation and aggregate function parameters and returns work end to end.
+Stage 3 is not finished.
 
 Working today:
 
@@ -29,6 +30,8 @@ Working today:
   (copy on init and on assignment)
 * **fixed-size arrays**: `Int[4] xs;`, multi-dimensional, arrays of structs and
   inside structs, bounds checked at compile time and at run time
+* **functions** take and return structs and arrays by value, and pointers
+  (`docs/FUNCTION_ABI.md`); `Bool` and `Char` support `==` and `!=`
 * **pointers**: `Ptr[T]`, `null`, `&`, `*`, `new T`, `delete p;` (not memory
   safe; see `docs/POINTER_DESIGN.md`)
 * `io.print` / `io.println` / `io.eprint` / `io.eprintln`
@@ -36,12 +39,11 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 206 automated tests (`bash tests/run_tests.sh`)
+* 311 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
-exceptions, IR and optimisation. Structs and arrays cannot be passed to or
-returned from functions (`E0202`).
+exceptions, IR and optimisation.
 
 Known limitations are listed in `CLAUDE.md`.
 
@@ -86,6 +88,7 @@ Details and troubleshooting: `docs/BUILDING.md`.
 |------|----------|
 | `docs/LANGUAGE_SPEC.md` | exactly what the current compiler accepts |
 | `docs/COMPILER_ARCHITECTURE.md` | pipeline, data structures, ABI, frame layout |
+| `docs/FUNCTION_ABI.md` | calling convention, aggregates by value, frame layout |
 | `docs/MEMORY_MODEL.md` | stack/global layout, what allocation exists |
 | `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what is unsafe |
 | `docs/STANDARD_LIBRARY.md` | implemented runtime surface and gaps |

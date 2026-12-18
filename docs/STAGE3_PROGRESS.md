@@ -77,3 +77,25 @@ block headers). Tests went from 74 to 206.
 | `5abeea9` | nested-call miscompile, escape and `for` initialiser gaps |
 
 Stage 3 is not complete.
+
+---
+
+# Stage 3.4: function ABI
+
+Design: `FUNCTION_ABI.md`. Tests went from 206 to 311. Three rejection tests
+(`struct_param`, `struct_return`, `array_param`) asserted `E0202` for what is
+now supported; each was moved to `tests/run` with the same program and a checked
+output.
+
+| Commit | Change |
+|--------|--------|
+| `40a80da` | ABI design |
+| `e8ef5a3` | eprint order, Float fall-off, NaN, `'\0'` |
+| `aa5eb68` | `Bool` and `Char` equality |
+| `4e62273` | struct parameters |
+| `6f79030` | struct returns, escape rule |
+| `3f8c54d` | array parameters and returns |
+| `61c1588` | ABI tests |
+| `521ba84` | copy order, escape through `*`, parameter checks |
+
+Stage 3 is not complete.

@@ -13,7 +13,8 @@ Every function reserves a fixed 8 KiB frame:
 | Region | Address range | Purpose |
 |--------|---------------|---------|
 | locals | `rbp-8` .. `rbp-3904` | byte offsets, 8-aligned |
-| temporaries | `rbp-4608` .. `rbp-8192` | 448 slots: expression values and staged call arguments |
+| saved `r10` | `rbp-4000` | where an aggregate-returning function keeps its result address |
+| temporaries | `rbp-4608` .. `rbp-8160` | 444 slots: expression values and staged call arguments |
 
 The frame is probed, and the program reserves 64 MiB of stack. Running out
 still crashes without a message. String literals live in `.rdata`; printing
@@ -53,6 +54,10 @@ literal value. Globals are addressed with RIP-relative operands.
 ## Costs you can see
 
 * A function call passes at most four arguments, all in registers.
+* A struct or array argument is copied once into the caller's frame; a returned
+  one is written to a caller temporary and copied again to its target. Each call
+  site keeps its own copy space, so many calls with big aggregates hit the
+  3904-byte limit (`E0201`); pass big data by pointer.
 * Assigning a primitive or pointer copies 8 bytes; a `String` copies the
   pointer. Assigning a struct copies all its bytes.
 * `Int` -> `Float` is the only numeric conversion (`cvtsi2sd`).

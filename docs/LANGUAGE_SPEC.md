@@ -78,8 +78,8 @@ b = a;                // so does assignment
 ```
 
 Fields may be primitives, other structs or arrays. A struct cannot contain
-itself (`E0118`). Structs cannot be passed to or returned from functions
-(`E0202`), printed or compared.
+itself (`E0118`). Structs are passed to and returned from functions by value
+(section 4). They cannot be printed or compared.
 
 ## 3b. Fixed-size arrays
 
@@ -96,7 +96,9 @@ xs[0] = 7;
 * A literal index outside the array is a compile-time error (`E0114`). Any
   other bad index, negative ones included, stops the program with
   `astra: index out of bounds` and exit code 101.
-* No array literals, whole-array assignment, comparison, parameters or returns.
+* Arrays are passed to and returned from functions by value (section 4). An
+  array can be initialised or assigned from a function call, but not from
+  another array: `a = b` is `E0119`. No array literals or comparison.
   An array inside a struct is copied with the struct.
 
 ## 3c. Pointers and heap
@@ -152,8 +154,16 @@ process main() -> Void {
 * Calls may be nested 64 deep in one expression (`E0203`).
 * Recursion is supported; the stack reserve is 64 MiB (about 8000 frames).
   Running out of it crashes without a message.
-* Calls use the Microsoft x64 convention internally: integer-class arguments
-  in `rcx, rdx, r8, r9`, float-class arguments in `xmm0..xmm3`, return value in
+* Structs and arrays are passed and returned **by value**. The caller copies
+  each one when the argument is evaluated, so the callee changing its parameter
+  never affects the caller, and `f(x, change_x())` sees the old `x`. An aggregate
+  result is written to caller storage whose address is passed in `r10`.
+  Array types must match exactly, length included. Returning a value that may
+  hold the address of a local is `E0120`. `main` takes no parameters and returns
+  a scalar. Details and limits: `FUNCTION_ABI.md`.
+* Calls use an internal convention close to Microsoft x64: integer-class
+  arguments in `rcx, rdx, r8, r9`, float-class arguments in `xmm0..xmm3`
+  (counted per class, not by position), return value in
   `rax` (integer class) or `xmm0` (float class).
 * `test process` is parsed and marked, but no test runner exists yet.
 
@@ -211,6 +221,8 @@ Precedence, lowest to highest:
 * Float division follows IEEE-754: `x / 0.0` yields `inf`, `-inf` or `nan`
   (printed as such) and never faults.
 * `&&` and `||` short-circuit through generated labels.
+* `==`, `!=`, `===` and `!==` also work on two `Bool`s or two `Char`s; mixed
+  types and ordering are `E0101`.
 * `==` / `!=` on `String` compare bytes through `astra_str_eq`. Other string
   comparisons (`<`, `>`, …) are rejected (`E0101`).
 * Compound assignment works on `Int` (all operators) and `Float`
@@ -291,14 +303,14 @@ Codes implemented:
 | `E0117` | duplicate struct or field name |
 | `E0118` | recursive struct type |
 | `E0119` | operation not defined for this type |
-| `E0120` | invalid address-of |
+| `E0120` | invalid address-of, or returning a possible local address |
 | `E0121` | invalid allocation or pointee type |
 | `E0122` | invalid use of `null` |
 | `E0123` | unsupported pointer operation |
 | `E0124` | invalid `delete` operand |
 | `E0200` | unsupported: more than 4 parameters |
 | `E0201` | too many local bytes in one function |
-| `E0202` | unsupported: struct or array used by value |
+| `E0202` | unsupported: `main` returning a struct or array |
 | `E0203` | compiler limit exceeded |
 | `E0300` | not implemented in this build |
 | `W0001` | unused variable (warning) |

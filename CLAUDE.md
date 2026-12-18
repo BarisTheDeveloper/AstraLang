@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **206/206 passing** (about 4 minutes) |
-| Phase | Stage 3.3 — structs, arrays, pointers, `new`/`delete` done; Stage 3 open |
+| Tests | **311/311 passing** (about 5 minutes) |
+| Phase | Stage 3.4 — aggregate params/returns, pointers, `new`/`delete`, Bool/Char `==` done; Stage 3 open |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -42,14 +42,16 @@ bounds checked), `Ptr[T]`/`null`/`&`/`*`/`new`/`delete`
 (`docs/POINTER_DESIGN.md`). `docs/LANGUAGE_SPEC.md` describes the accepted
 language.
 
+Functions pass and return structs and arrays by value (`docs/FUNCTION_ABI.md`;
+caller copies, result address in `r10`). Escape rule `E0120` is best effort.
+
 Not implemented: heap arrays, classes, methods, generics, `AnyType`
-runtime info, modules, async, exceptions, IR, optimisation. Struct/array
-parameters and returns are rejected (`E0202`).
+runtime info, modules, async, exceptions, IR, optimisation.
 
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 206/206
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 311/311
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -57,11 +59,9 @@ The build script used to skip the link step under Git Bash and report a stale
 
 ## What is left
 
-One self-contained commit each; keep the suite green.
-
-1. **Struct/array parameters and returns** — hidden pointer for parameters,
-   hidden destination for returns. Needs tests in both directions.
-2. **`==`/`!=` on Bool and Char** — currently rejected with `E0101`.
+Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
+known defects below, `struct S { Void v; }` and `AnyType` parameters (still
+accepted), a missing-return diagnostic.
 
 **Out of scope until explicitly asked:** classes, generics, modules, async,
 exceptions, `AnyType` runtime type info, IR, optimisation, self-hosting.
@@ -120,8 +120,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
    Copying is an explicit byte move (`emit_agg_copy` -> `rep movsb`), never a
    pointer alias.
 3. **Locals are byte offsets**, not slot indices (`sm_slot_bytes`), 8-aligned,
-   counting down from `rbp`. `FRAME_LOCAL_MAX 3904`, args at `ARGBASE 4096`,
-   temporaries at `TEMPBASE 4608`.
+   counting down from `rbp`. `FRAME_LOCAL_MAX 3904`, saved `r10` at `rbp-4000`,
+   temporaries at `TEMPBASE 4608` (`TEMP_MAX 444`). Call arguments are staged in
+   temporaries; aggregate copies and results live in per-call blocks of locals.
 4. **Diagnostic codes live in five places**: `%define E_*` in `astra.inc`,
    `codetab` in `diagnostics.asm`, the `cs_*` code strings, the `ct_*` titles
    (+ `CODE_COUNT`), and the `codes:` list in `main.asm` for `astra explain`.
@@ -139,7 +140,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 
 * `build/.astra-artifacts.txt` and `runtime/runtime.obj` are tracked and change
   on every build; restore them before committing unless the runtime changed.
-* Struct `*f() = *g()` copies after evaluating the target (see POINTER_DESIGN).
+* `E0120` does not follow stores through pointers and rejects some safe code.
+* Each call site keeps its own aggregate copy space (no slot reuse), so many
+  calls with big aggregates exhaust the 3904 bytes; `E0201` repeats per site.
 * **P2**: `rep movsb` is emitted without `cld`, and generated code does not
   preserve `rsi`/`rdi`.
 * **P2**: block scopes never release frame slots, so arrays declared in sibling
