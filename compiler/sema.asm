@@ -53,6 +53,8 @@ global types_assignable
 %define F_NPARAM    28
 %define F_PTYPES    32
 %define F_FLAGS     48
+%define F_SUM       56   ; summary: bits 0-3 param i reaches a global, bit 8+4i+j param i stored through param j
+%define F_NVAR      60   ; variable ids used in the body
 
 section .data
 align 8
@@ -86,6 +88,9 @@ sm_calldepth: resq 1
 sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
 sm_taint:   resw MAX_VARS                   ; mark bits per vid: TM_LOCAL|TM_OUT|TM_ADDR
 sm_taint_changed: resd 1
+sm_sum_changed:   resd 1
+sm_cur_nvar:      resd 1
+sm_curF:          resq 1
 sm_taint_report:  resd 1
 sm_ret_has_ptr:   resd 1
 %define TN_CAP 200
@@ -141,6 +146,8 @@ t_addr_const:   db "there is no pointer to a constant", 0
 t_esc_ret:      db "the address of a local would outlive it: it is returned", 0
 t_esc_glob:     db "the address of a local would outlive it: it is stored in a global", 0
 t_esc_thru:     db "the address of a local would outlive it: it is stored through a pointer into outside memory", 0
+t_esc_callee_g: db "the address of a local would outlive it: the callee stores it in a global", 0
+t_esc_callee_t: db "the address of a local would outlive it: the callee stores it through a pointer", 0
 t_null_use:     db "null is only usable where a pointer is expected", 0
 t_ptr_op:       db "pointers support only == and !=; there is no pointer arithmetic", 0
 t_ptr_index:    db "a pointer cannot be indexed; use *p", 0
@@ -889,7 +896,7 @@ sema_run:
         mov     r12, [r12+NA_A]
 .pass2:
         test    r12, r12
-        jz      .pass2_done
+        jz      .escape_all
         cmp     dword [r12+NA_KIND], N_FN
         jne     .p2_next
         mov     rcx, r12
@@ -908,6 +915,9 @@ sema_run:
         mov     rcx, r12
         mov     edx, E_LIMIT
         call    err_node
+        jmp     .pass2_done
+.escape_all:
+        call    sm_escape_all             ; pointer lifetimes, after every body is checked
 .pass2_done:
         ; a type created during checking must not be lost silently either
         cmp     dword [ty_overflow], 1
@@ -2303,7 +2313,12 @@ check_fn:
         and     rax, -16
         mov     rcx, [rbp-32]
         mov     [rcx+NA_FRAME], eax       ; locals incl. the r10 save, 16-aligned
-        call    sm_check_escape
+        call    sm_fn_record              ; the escape check runs after every body (summaries)
+        test    rax, rax
+        jz      .no_record
+        mov     ecx, [sm_nvar]
+        mov     [rax+F_NVAR], ecx
+.no_record:
         xor     r12, r12
         mov     r13, [sm_maxlocal]
 .warn_loop:
@@ -4124,15 +4139,115 @@ sm_place_root:
 %define TM_LOCAL 1                      ; may hold, or lead to, a local's address
 %define TM_OUT   2                      ; may point into memory that outlives the frame
 %define TM_ADDR  4                      ; a pointer-bearing local whose address is taken
+%define TM_GLB   8                      ; OUT because it came from a global
+%define TM_P0    16                     ; PARAM0..3 = 16,32,64,128: may hold that parameter's value
+%define TM_PARAMS 0F0h
+%define TM_VALUE 0FBh                   ; every bit but ADDRTAKEN
 
 ; ---------------------------------------------------------------------------
-; sm_check_escape(rcx = checked function node)
+; sm_fn_record(rcx = fn node) -> rax = its record in the function table, or 0
+;   (a duplicate declaration has none)
 ; ---------------------------------------------------------------------------
-sm_check_escape:
+sm_fn_record:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], rcx
+        call    node_name
+        mov     rcx, rax
+        call    sm_lookup_fn
+        test    rax, rax
+        jz      .done
+        mov     rcx, [rbp-8]
+        cmp     [rax+F_NODE], rcx
+        je      .done
+        xor     eax, eax
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_sum_or(ecx = summary bits) -- grow the summary of the function being walked
+; ---------------------------------------------------------------------------
+sm_sum_or:
+        mov     rax, [sm_curF]
+        test    rax, rax
+        jz      .done
+        mov     edx, [rax+F_SUM]
+        mov     r8d, edx
+        or      edx, ecx
+        cmp     edx, r8d
+        je      .done
+        mov     [rax+F_SUM], edx
+        mov     dword [sm_sum_changed], 1
+.done:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_escape_all -- summaries to a fixed point over every function (recursion
+;   included), then one reporting pass per function
+; ---------------------------------------------------------------------------
+sm_escape_all:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        xor     ebx, ebx
+.zero:
+        cmp     rbx, [sm_nfunc]
+        jae     .rounds
+        imul    rax, rbx, FN_SIZE
+        add     rax, [sm_fns]
+        mov     dword [rax+F_SUM], 0
+        inc     rbx
+        jmp     .zero
+.rounds:
+        mov     dword [sm_sum_changed], 0
+        mov     r12d, 0                   ; 0 = summary pass, 1 = report pass
+.each_pass:
+        mov     rbx, [sm_nfunc]
+        test    rbx, rbx
+        jz      .out
+        xor     ebx, ebx
+.fn:
+        cmp     rbx, [sm_nfunc]
+        jae     .pass_done
+        imul    rax, rbx, FN_SIZE
+        add     rax, [sm_fns]
+        mov     rcx, [rax+F_NODE]
+        mov     edx, r12d
+        call    sm_escape_fn
+        inc     rbx
+        jmp     .fn
+.pass_done:
+        test    r12d, r12d
+        jnz     .out
+        cmp     dword [sm_sum_changed], 0
+        jne     .rounds                   ; summaries only grow: this ends
+        mov     r12d, 1
+        jmp     .each_pass
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_escape_fn(rcx = fn node, edx = 1 to report)
+; ---------------------------------------------------------------------------
+sm_escape_fn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-28], edx
+        call    sm_fn_record
+        mov     [sm_curF], rax
+        test    rax, rax
+        jz      .done
+        mov     eax, [rax+F_NVAR]
+        mov     [sm_cur_nvar], eax
         xor     eax, eax
         lea     rdx, [rel sm_taint]
 .clear:
@@ -4140,10 +4255,12 @@ sm_check_escape:
         inc     eax
         cmp     eax, TAINT_SLOTS
         jb      .clear
-        ; a pointer parameter leads into the caller's memory: OUT
+        ; a pointer parameter leads into the caller's memory: OUT, and it
+        ; carries its own PARAM bit so summaries can follow it
         mov     rcx, [rbp-8]
         mov     rax, [rcx+NA_B]
         mov     [rbp-16], rax
+        mov     dword [rbp-24], TM_P0
 .seed:
         mov     rax, [rbp-16]
         test    rax, rax
@@ -4156,8 +4273,15 @@ sm_check_escape:
         mov     rax, [rbp-16]
         mov     ecx, [rax+NA_VID]
         mov     edx, TM_OUT
+        cmp     dword [rbp-24], TM_P0 << 4
+        jae     .seed_mark                ; a fifth parameter is already E0200
+        or      edx, [rbp-24]
+.seed_mark:
         call    sm_taint_or
 .seed_next:
+        mov     eax, [rbp-24]
+        add     eax, eax
+        mov     [rbp-24], eax
         mov     rax, [rbp-16]
         mov     rax, [rax+NA_NEXT]
         mov     [rbp-16], rax
@@ -4176,10 +4300,14 @@ sm_check_escape:
         call    sm_taint_walk
         cmp     dword [sm_taint_changed], 0
         jne     .again                    ; marks only get added: this ends
+        cmp     dword [rbp-28], 0
+        je      .done
         mov     dword [sm_taint_report], 1
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_C]
         call    sm_taint_walk
+        mov     dword [sm_taint_report], 0
+.done:
         leave
         ret
 
@@ -4308,7 +4436,7 @@ sm_taint_of:
         jnz     .addr_global
         jmp     .yes
 .addr_global:
-        mov     eax, TM_OUT               ; &global outlives every frame
+        mov     eax, TM_OUT | TM_GLB      ; &global outlives every frame
         leave
         ret
 .through:
@@ -4329,11 +4457,11 @@ sm_taint_of:
         jae     .no
         lea     rdx, [rel sm_taint]
         movzx   eax, word [rdx+rax*2]
-        and     eax, TM_LOCAL | TM_OUT
+        and     eax, TM_VALUE
         leave
         ret
 .global_value:
-        mov     eax, TM_OUT               ; a global pointer leads outside the frame
+        mov     eax, TM_OUT | TM_GLB      ; a global pointer leads outside the frame
         leave
         ret
 .base:
@@ -4434,7 +4562,7 @@ sm_taint_walk:
         cmp     eax, N_BLOCK
         je      .list_a
         cmp     eax, N_CALL
-        je      .list_b
+        je      .callnode
         cmp     eax, N_VARDECL
         je      .vardecl
         cmp     eax, N_RETURN
@@ -4482,6 +4610,22 @@ sm_taint_walk:
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_A]
         call    sm_taint_walk
+        jmp     .done
+.callnode:
+        mov     rax, [rcx+NA_B]
+        mov     [rbp-16], rax
+.citem:
+        mov     rcx, [rbp-16]
+        test    rcx, rcx
+        jz      .cdone
+        call    sm_taint_walk
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-16], rax
+        jmp     .citem
+.cdone:
+        mov     rcx, [rbp-8]
+        call    sm_taint_call
         jmp     .done
 .list_a:
         mov     rax, [rcx+NA_A]
@@ -4578,12 +4722,18 @@ sm_taint_walk:
         call    sm_taint_mark
         jmp     .done
 .through:
+        mov     rdx, [rax+NA_A]
         mov     rcx, [rbp-8]
-        mov     rdx, rax
+        mov     rcx, [rcx+NA_B]
         mov     r8d, [rbp-20]
+        lea     r9, [rel t_esc_thru]
         call    sm_taint_store
         jmp     .done
 .global:
+        mov     ecx, [rbp-20]
+        shr     ecx, 4
+        and     ecx, 15                   ; parameters stored in a global leak
+        call    sm_sum_or
         cmp     dword [sm_taint_report], 0
         je      .done
         test    dword [rbp-20], TM_LOCAL
@@ -4597,9 +4747,11 @@ sm_taint_walk:
         ret
 
 ; ---------------------------------------------------------------------------
-; sm_taint_store(rcx = assignment, rdx = N_DEREF the target lives in,
-;   r8d = the stored value's marks)
+; sm_taint_store(rcx = node the report points at, rdx = the pointer E stored
+;   through, r8d = the stored value's marks, r9 = message if it is an error)
 ;   A store through the pointer E:
+;   * parameters stored: through a global pointer they leak, through another
+;     parameter's referent they are a summary edge
 ;   * E may point outside the frame and the value is a local's address: E0120
 ;   * E may point to a local: every ADDRTAKEN variable may have been written
 ;   * the variable E is read from (a heap handle too) now leads to the value
@@ -4607,13 +4759,62 @@ sm_taint_walk:
 sm_taint_store:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 48
+        sub     rsp, 64
         mov     [rbp-8], rcx
         mov     [rbp-16], rdx
         mov     [rbp-20], r8d
-        mov     rcx, [rdx+NA_A]
+        mov     [rbp-48], r9
+        mov     rcx, rdx
         call    sm_taint_of
         mov     [rbp-24], eax             ; marks of the pointer E
+        ; summary edges: parameter m stored into global memory or into the
+        ; referent of parameter k
+        xor     edx, edx                  ; m
+.sum_m:
+        cmp     edx, 4
+        jae     .sum_done
+        mov     [rbp-32], edx
+        lea     ecx, [rdx+4]
+        mov     eax, 1
+        shl     eax, cl
+        test    [rbp-20], eax             ; PARAM m in the value?
+        jz      .sum_next
+        test    dword [rbp-24], TM_GLB
+        jz      .sum_k0
+        mov     ecx, [rbp-32]
+        mov     eax, 1
+        shl     eax, cl
+        mov     ecx, eax
+        call    sm_sum_or
+.sum_k0:
+        xor     r10d, r10d                ; k
+.sum_k:
+        cmp     r10d, 4
+        jae     .sum_next
+        lea     ecx, [r10+4]
+        mov     eax, 1
+        shl     eax, cl
+        test    [rbp-24], eax             ; PARAM k in the pointer?
+        jz      .sum_knext
+        mov     [rbp-36], r10d
+        mov     ecx, [rbp-32]
+        shl     ecx, 2
+        add     ecx, r10d
+        add     ecx, 8
+        mov     eax, 1
+        shl     eax, cl
+        mov     ecx, eax
+        call    sm_sum_or
+        mov     r10d, [rbp-36]
+.sum_knext:
+        inc     r10d
+        jmp     .sum_k
+.sum_next:
+        mov     edx, [rbp-32]
+        inc     edx
+        jmp     .sum_m
+.sum_done:
+        mov     eax, [rbp-24]
         test    eax, TM_OUT
         jz      .inside
         test    dword [rbp-20], TM_LOCAL
@@ -4621,8 +4822,7 @@ sm_taint_store:
         cmp     dword [sm_taint_report], 0
         je      .done                     ; an error: no marks to cascade
         mov     rcx, [rbp-8]
-        mov     rcx, [rcx+NA_B]
-        lea     rdx, [rel t_esc_thru]
+        mov     rdx, [rbp-48]
         call    sm_escape_report
         jmp     .done
 .inside:
@@ -4630,7 +4830,7 @@ sm_taint_store:
         jz      .handle
         xor     eax, eax
 .each:
-        cmp     eax, [sm_nvar]
+        cmp     eax, [sm_cur_nvar]
         jae     .handle
         cmp     eax, TAINT_SLOTS
         jae     .handle
@@ -4647,7 +4847,6 @@ sm_taint_store:
         jmp     .each
 .handle:
         mov     rax, [rbp-16]
-        mov     rax, [rax+NA_A]
 .strip:
         mov     ecx, [rax+NA_KIND]
         cmp     ecx, N_MEMBER
@@ -4655,6 +4854,8 @@ sm_taint_store:
         cmp     ecx, N_INDEX
         je      .up
         cmp     ecx, N_DEREF
+        je      .up
+        cmp     ecx, N_ADDR
         jne     .root
 .up:
         mov     rax, [rax+NA_A]
@@ -4667,6 +4868,126 @@ sm_taint_store:
         mov     rcx, rax
         mov     edx, [rbp-20]
         call    sm_taint_mark
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_taint_call(rcx = call node) -- apply the callee's summary to its arguments:
+;   * a local's address bound to a parameter the callee stores in a global is
+;     E0120 at the argument, and so for one stored through another argument
+;     that is itself OUT
+;   * an argument the callee stores into another argument's referent is a
+;     store through that argument
+;   * a caller parameter passed on to a leaking parameter leaks too
+; ---------------------------------------------------------------------------
+sm_taint_call:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 144
+        mov     [rbp-8], rcx
+        mov     rax, [rcx+NA_A]
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .done                     ; io.print and friends
+        mov     rax, [rcx+NA_E]
+        test    rax, rax
+        jz      .done
+        mov     eax, [rax+F_SUM]
+        test    eax, eax
+        jz      .done                     ; the callee stores nothing
+        mov     [rbp-84], eax
+        ; the first four arguments and their marks
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
+        xor     ecx, ecx
+.collect:
+        mov     qword [rbp-64+rcx*8], 0
+        mov     dword [rbp-80+rcx*4], 0
+        inc     ecx
+        cmp     ecx, 4
+        jb      .collect
+        xor     ecx, ecx
+.arg:
+        test    rax, rax
+        jz      .have_args
+        cmp     ecx, 4
+        jae     .have_args
+        mov     [rbp-64+rcx*8], rax
+        mov     [rbp-16], rax
+        mov     [rbp-20], ecx
+        mov     rcx, rax
+        call    sm_taint_of
+        mov     ecx, [rbp-20]
+        mov     [rbp-80+rcx*4], eax
+        inc     ecx
+        mov     rax, [rbp-16]
+        mov     rax, [rax+NA_NEXT]
+        jmp     .arg
+.have_args:
+        xor     ecx, ecx                  ; i
+.leak:
+        cmp     ecx, 4
+        jae     .stores
+        mov     [rbp-20], ecx
+        bt      dword [rbp-84], ecx
+        jnc     .leak_next
+        mov     eax, [rbp-80+rcx*4]
+        mov     edx, eax
+        shr     edx, 4
+        and     edx, 15
+        mov     [rbp-24], eax
+        mov     ecx, edx
+        call    sm_sum_or                 ; our own parameters passed on leak
+        test    dword [rbp-24], TM_LOCAL
+        jz      .leak_next
+        cmp     dword [sm_taint_report], 0
+        je      .leak_next
+        mov     ecx, [rbp-20]
+        mov     rcx, [rbp-64+rcx*8]
+        lea     rdx, [rel t_esc_callee_g]
+        call    sm_escape_report
+.leak_next:
+        mov     ecx, [rbp-20]
+        inc     ecx
+        jmp     .leak
+.stores:
+        xor     eax, eax                  ; i
+.s_i:
+        cmp     eax, 4
+        jae     .done
+        mov     [rbp-28], eax
+        xor     ecx, ecx                  ; j
+.s_j:
+        cmp     ecx, 4
+        jae     .s_inext
+        mov     [rbp-32], ecx
+        mov     eax, [rbp-28]
+        shl     eax, 2
+        add     eax, ecx
+        add     eax, 8
+        bt      dword [rbp-84], eax
+        jnc     .s_jnext
+        mov     eax, [rbp-28]
+        mov     r8d, [rbp-80+rax*4]
+        test    r8d, r8d
+        jz      .s_jnext
+        mov     rcx, [rbp-64+rax*8]       ; the value's argument
+        mov     eax, [rbp-32]
+        mov     rdx, [rbp-64+rax*8]       ; the pointer's argument
+        test    rcx, rcx
+        jz      .s_jnext
+        test    rdx, rdx
+        jz      .s_jnext
+        lea     r9, [rel t_esc_callee_t]
+        call    sm_taint_store
+.s_jnext:
+        mov     ecx, [rbp-32]
+        inc     ecx
+        jmp     .s_j
+.s_inext:
+        mov     eax, [rbp-28]
+        inc     eax
+        jmp     .s_i
 .done:
         leave
         ret

@@ -1,0 +1,40 @@
+// Callees that store their parameters in globals or through pointers are fine
+// when the arguments are globals, heap or forwarded parameters, never a local.
+global Ptr[Int] g;
+global Int gv = 4;
+process save(Ptr[Int] p) { g = p; }
+process wrap1(Ptr[Int] a) { save(a); }
+process fwd(Ptr[Int] q) { wrap1(q); }
+process put(Ptr[Ptr[Int]] dst, Ptr[Int] src) { *dst = src; }
+process keep(Ptr[Int] p) -> Ptr[Int] { return p; }
+process nothing(Ptr[Int] p) { *p += 1; }
+process rec(Ptr[Int] p, Int n) { if (n > 0) { rec(p, n - 1); } else { g = p; } }
+process main() {
+    Int x = 1;
+    nothing(&x);
+    io.println(x);
+    Ptr[Int] r = keep(&x);
+    *r = 7;
+    io.println(x);
+    wrap1(&gv);
+    io.println(*g);
+    Ptr[Int] h = new Int;
+    *h = 9;
+    save(h);
+    io.println(*g);
+    rec(h, 3);
+    io.println(*g);
+    fwd(h);
+    io.println(*g);
+    Ptr[Int] slot = null;
+    Ptr[Int] cell = new Int;
+    *cell = 5;
+    put(&slot, cell);
+    io.println(*slot);
+    Int y = 6;
+    put(&slot, &y);
+    *slot = 8;
+    io.println(y);
+    delete cell;
+    delete h;
+}

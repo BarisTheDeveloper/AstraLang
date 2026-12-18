@@ -1,0 +1,4 @@
+process put(Ptr[Ptr[Int]] dst, Ptr[Int] src) { *dst = src; }
+process put2(Ptr[Ptr[Int]] d, Ptr[Int] s) { put(d, s); }
+process f() -> Ptr[Int] { Int x = 1; Ptr[Int] q = null; put2(&q, &x); return q; }
+process main() { }

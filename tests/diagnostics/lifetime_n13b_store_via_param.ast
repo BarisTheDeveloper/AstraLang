@@ -1,0 +1,3 @@
+process put(Ptr[Ptr[Int]] dst, Ptr[Int] src) { *dst = src; }
+process f(Ptr[Ptr[Int]] out) { Int x = 1; put(out, &x); }
+process main() { }
