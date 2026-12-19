@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_b05_getter.ast:14:12
+   |
+ 14 |     return h;

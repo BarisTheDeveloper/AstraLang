@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_b07_call_store_target.ast:12:12
+   |
+ 12 |     return h;

@@ -1,0 +1,7 @@
+#use std.io
+struct H { Ptr[Int] p; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+process f(Ptr[Int] a) -> Int { Int x = 4; Ptr[Int] cur = a; Ptr[Ptr[Int]] pp = &cur; *pp = &x; return *cur; }
+process main() -> Void {
+    io.println(f(new Int));
+}

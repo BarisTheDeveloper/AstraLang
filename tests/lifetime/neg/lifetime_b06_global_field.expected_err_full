@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_b06_global_field.ast:11:14
+   |
+ 11 |     (*t).p = &x;

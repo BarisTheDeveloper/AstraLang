@@ -1,0 +1,4 @@
+warning[W0001]: unused variable
+  --> tests/lifetime/neg/lifetime_a02_call_copy.ast:12:33
+   |
+ 12 | process main() -> Void { Ptr[H] r = leak(); io.println("ran"); }

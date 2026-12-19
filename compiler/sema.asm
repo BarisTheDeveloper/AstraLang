@@ -89,6 +89,9 @@ sm_calldepth: resq 1
 sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
 sm_taint:   resw MAX_VARS                   ; mark bits per vid: TM_LOCAL|TM_OUT|TM_ADDR
 sm_taint_changed: resd 1
+sm_alias:       resw MAX_VARS            ; union-find parent per vid
+sm_alias_cls:   resw MAX_VARS            ; marks owed to a whole class (by root)
+sm_alias_glb:   resd 1                   ; sm_alias_roots met a global
 sm_sum_changed:   resd 1
 sm_cur_nvar:      resd 1
 sm_curF:          resq 1
@@ -217,6 +220,7 @@ t_many_fns:     db "more than 256 functions", 0
 t_many_globals: db "more than 256 globals", 0
 t_addr_place:   db "only a variable, field, element or *p has an address", 0
 t_addr_const:   db "there is no pointer to a constant", 0
+sm_pairs:       db 3, 5, 9, 6, 10, 12   ; parameter pairs, as bit sets
 t_esc_ret:      db "the address of a local would outlive it: it is returned", 0
 t_esc_glob:     db "the address of a local would outlive it: it is stored in a global", 0
 t_esc_thru:     db "the address of a local would outlive it: it is stored through a pointer into outside memory", 0
@@ -4339,7 +4343,8 @@ sm_place_root:
 %define TM_GLB   8                      ; OUT because it came from a global
 %define TM_P0    16                     ; PARAM0..3 = 16,32,64,128: may hold that parameter's value
 %define TM_PARAMS 0F0h
-%define TM_VALUE 0FBh                   ; every bit but ADDRTAKEN
+%define TM_VALUE 0FBh                   ; every bit but ADDRTAKEN and HELD
+%define TM_HELD  100h                   ; something of this class was put in global memory
 
 ; ---------------------------------------------------------------------------
 ; sm_fn_record(rcx = fn node) -> rax = its record in the function table, or 0
@@ -4467,6 +4472,10 @@ sm_escape_fn:
         lea     rdx, [rel sm_taint]
 .clear:
         mov     word [rdx+rax*2], 0
+        lea     rcx, [rel sm_alias]
+        mov     [rcx+rax*2], ax
+        lea     rcx, [rel sm_alias_cls]
+        mov     word [rcx+rax*2], 0
         inc     eax
         cmp     eax, TAINT_SLOTS
         jb      .clear
@@ -4513,8 +4522,12 @@ sm_escape_fn:
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_C]
         call    sm_taint_walk
+        call    sm_alias_spread
         cmp     dword [sm_taint_changed], 0
         jne     .again                    ; marks only get added: this ends
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        call    sm_alias_held
         cmp     dword [rbp-28], 0
         je      .done
         mov     dword [sm_taint_report], 1
@@ -4899,6 +4912,17 @@ sm_taint_walk:
         mov     rcx, [rcx+NA_C]
         call    sm_taint_walk
         mov     rcx, [rbp-8]
+        mov     ecx, [rcx+NA_TTYPE]
+        xor     edx, edx
+        call    sm_has_ptr
+        test    eax, eax
+        jz      .var_marks
+        mov     rax, [rbp-8]              ; the variable shares what it is made of
+        mov     rcx, [rax+NA_C]
+        mov     edx, [rax+NA_VID]
+        call    sm_alias_roots
+.var_marks:
+        mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_C]
         call    sm_taint_of
         test    eax, eax
@@ -4923,6 +4947,21 @@ sm_taint_walk:
         jz      .ret_sum
         or      ecx, 16                   ; the result may be global memory
 .ret_sum:
+        mov     [rbp-24], ecx
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        mov     edx, -1
+        call    sm_alias_roots
+        mov     ecx, eax
+        call    sm_alias_marks            ; marks of everything it may share
+        mov     ecx, eax
+        shr     ecx, 4
+        and     ecx, 15
+        test    eax, TM_GLB | TM_HELD
+        jz      .ret_class
+        or      ecx, 16
+.ret_class:
+        or      ecx, [rbp-24]
         call    sm_sum2_or
         cmp     dword [sm_taint_report], 0
         je      .done
@@ -4966,6 +5005,8 @@ sm_taint_walk:
         mov     rcx, [rbp-8]
         cmp     dword [rcx+NA_OP], TT_ASSIGN
         jne     .done
+        call    sm_alias_assign           ; rcx = the assignment
+        mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_B]
         call    sm_taint_of
         test    eax, eax
@@ -5097,11 +5138,21 @@ sm_taint_store:
         inc     r10d
         jmp     .so_k
 .so_done:
-        mov     eax, [rbp-24]
-        test    eax, TM_OUT
-        jz      .inside
         test    dword [rbp-20], TM_LOCAL
         jz      .inside
+        test    dword [rbp-24], TM_OUT
+        jnz     .escapes
+        test    dword [rbp-24], TM_LOCAL
+        jnz     .inside                   ; E points into this frame
+        ; a heap object: outside memory may reach it through a shared one
+        mov     rcx, [rbp-16]
+        mov     edx, -1
+        call    sm_alias_roots
+        mov     ecx, eax
+        call    sm_alias_marks
+        test    eax, TM_OUT | TM_HELD
+        jz      .inside
+.escapes:
         cmp     dword [sm_taint_report], 0
         je      .done                     ; an error: no marks to cascade
         mov     rcx, [rbp-8]
@@ -5123,7 +5174,7 @@ sm_taint_store:
         mov     [rbp-28], eax
         mov     ecx, eax
         mov     edx, [rbp-20]
-        call    sm_taint_or
+        call    sm_alias_owe
         mov     eax, [rbp-28]
 .next:
         inc     eax
@@ -5138,13 +5189,155 @@ sm_taint_store:
 
 ; ---------------------------------------------------------------------------
 ; sm_taint_handle(rcx = pointer expression stored through, edx = the stored
-;   value's marks) -- mark every local the pointer may have been read from:
-;   through members, elements, derefs and `&` down to the variable; both sides
-;   of an assignment; and for a call, the arguments the callee's summary says
-;   can flow to its result.  A global-derived result (RETOUT) needs nothing
-;   here: sm_taint_of already reports it as OUT.
+;   value's marks) -- every local that may reach the object written now leads
+;   to the value: the variables the pointer was read from and all that share
+;   with them.  A global-derived pointer needs nothing here: sm_taint_of
+;   already reports it as OUT.
 ; ---------------------------------------------------------------------------
 sm_taint_handle:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], edx
+        mov     edx, -1
+        call    sm_alias_roots
+        cmp     eax, -1
+        je      .done                     ; `new`, null: no variable to mark
+        mov     ecx, eax
+        mov     edx, [rbp-8]
+        call    sm_alias_owe
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; Alias classes: a union-find over the variables of one function.  Two locals
+; are in one class when a value holding pointers passed from one to the other,
+; in either direction, directly or through memory: so they may reach the same
+; object.  Flow-insensitive and field-insensitive, like the marks.
+; sm_alias_find(ecx = vid) -> eax = the class's root  (leaf; uses rax, rdx)
+; ---------------------------------------------------------------------------
+sm_alias_find:
+        mov     eax, ecx
+        lea     rdx, [rel sm_alias]
+.up:
+        cmp     ax, [rdx+rax*2]
+        je      .done
+        push    rcx                       ; path halving
+        movzx   ecx, word [rdx+rax*2]
+        movzx   ecx, word [rdx+rcx*2]
+        mov     [rdx+rax*2], cx
+        mov     eax, ecx
+        pop     rcx
+        jmp     .up
+.done:
+        ret
+
+; sm_alias_union(ecx = vid, edx = vid)
+sm_alias_union:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        cmp     ecx, TAINT_SLOTS
+        jae     .done
+        cmp     edx, TAINT_SLOTS
+        jae     .done
+        mov     [rbp-8], edx
+        call    sm_alias_find
+        mov     [rbp-12], eax
+        mov     ecx, [rbp-8]
+        call    sm_alias_find
+        cmp     eax, [rbp-12]
+        je      .done
+        lea     rdx, [rel sm_alias]
+        mov     ecx, [rbp-12]
+        mov     [rdx+rax*2], cx
+        lea     rdx, [rel sm_alias_cls]
+        movzx   eax, word [rdx+rax*2]
+        or      [rdx+rcx*2], ax
+        mov     dword [sm_taint_changed], 1
+.done:
+        leave
+        ret
+
+; sm_alias_owe(ecx = vid, edx = marks) -- every member of vid's class gets them
+sm_alias_owe:
+        cmp     ecx, TAINT_SLOTS
+        jae     .done
+        mov     r8d, edx
+        call    sm_alias_find
+        lea     rdx, [rel sm_alias_cls]
+        or      [rdx+rax*2], r8w
+.done:
+        ret
+
+; sm_alias_spread() -- hand each variable what its class is owed
+sm_alias_spread:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     dword [rbp-8], 0
+.var:
+        mov     ecx, [rbp-8]
+        cmp     ecx, [sm_cur_nvar]
+        jae     .done
+        cmp     ecx, TAINT_SLOTS
+        jae     .done
+        call    sm_alias_find
+        lea     rdx, [rel sm_alias_cls]
+        movzx   edx, word [rdx+rax*2]
+        test    edx, edx
+        jz      .next
+        mov     ecx, [rbp-8]
+        call    sm_taint_or
+.next:
+        inc     dword [rbp-8]
+        jmp     .var
+.done:
+        leave
+        ret
+
+; sm_alias_marks(ecx = vid or -1) -> eax = the marks of its whole class
+sm_alias_marks:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     dword [rbp-8], 0          ; marks
+        cmp     ecx, TAINT_SLOTS
+        jae     .done
+        call    sm_alias_find
+        mov     [rbp-12], eax
+        mov     dword [rbp-16], 0         ; vid
+.var:
+        mov     ecx, [rbp-16]
+        cmp     ecx, [sm_cur_nvar]
+        jae     .done
+        cmp     ecx, TAINT_SLOTS
+        jae     .done
+        call    sm_alias_find
+        cmp     eax, [rbp-12]
+        jne     .next
+        mov     ecx, [rbp-16]
+        lea     rdx, [rel sm_taint]
+        movzx   eax, word [rdx+rcx*2]
+        or      [rbp-8], eax
+.next:
+        inc     dword [rbp-16]
+        jmp     .var
+.done:
+        mov     eax, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_alias_roots(rcx = expression, edx = vid or -1) -> eax = vid or -1
+;   Finds the local variables the expression's value may be read from, through
+;   members, elements, derefs and `&`, both sides of an assignment, and the
+;   arguments a call's result may come from.  They are all put in one class
+;   with the vid given; the result is a member of it.  A global sets
+;   sm_alias_glb.
+; ---------------------------------------------------------------------------
+sm_alias_roots:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 64
@@ -5166,11 +5359,21 @@ sm_taint_handle:
         cmp     eax, N_CALL
         je      .call
         cmp     eax, N_IDENT
-        jne     .done                     ; `new`, null: no variable to mark
+        jne     .done                     ; `new`, null
         test    dword [rcx+NA_FLAGS], FL_GLOBAL
-        jnz     .done
-        mov     edx, [rbp-16]
-        call    sm_taint_mark
+        jz      .local
+        mov     dword [sm_alias_glb], 1
+        jmp     .done
+.local:
+        mov     eax, [rcx+NA_VID]
+        cmp     dword [rbp-16], -1
+        je      .first
+        mov     ecx, [rbp-16]
+        mov     edx, eax
+        call    sm_alias_union
+        jmp     .done
+.first:
+        mov     [rbp-16], eax
         jmp     .done
 .up:
         mov     rcx, [rcx+NA_A]
@@ -5179,7 +5382,8 @@ sm_taint_handle:
         mov     [rbp-8], rcx
         mov     rcx, [rcx+NA_A]
         mov     edx, [rbp-16]
-        call    sm_taint_handle
+        call    sm_alias_roots
+        mov     [rbp-16], eax
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_B]
         jmp     .strip
@@ -5204,13 +5408,194 @@ sm_taint_handle:
         bt      dword [rbp-20], eax
         jnc     .next
         mov     edx, [rbp-16]
-        call    sm_taint_handle
+        call    sm_alias_roots
+        mov     [rbp-16], eax
 .next:
         mov     rax, [rbp-8]
         mov     rax, [rax+NA_NEXT]
         mov     [rbp-8], rax
         inc     dword [rbp-24]
         jmp     .arg
+.done:
+        mov     eax, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_alias_assign(rcx = `place = value`) -- join the classes of what is written
+;   to and what is written
+; ---------------------------------------------------------------------------
+sm_alias_assign:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_B]
+        mov     ecx, [rcx+NA_TTYPE]
+        xor     edx, edx
+        call    sm_has_ptr
+        test    eax, eax
+        jz      .done
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_root
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .through
+        xor     ecx, ecx                  ; a variable, or a part of one
+        mov     rdx, rax
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
+        jmp     .store
+.through:
+        mov     rcx, [rax+NA_A]           ; `*E = v`: E is what is written to
+        mov     rdx, rcx
+        mov     ecx, 1
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
+.store:
+        mov     [rbp-16], ecx             ; through a pointer?
+        mov     [rbp-24], rdx             ; the place
+        mov     [rbp-32], rax             ; the value
+        mov     dword [sm_alias_glb], 0
+        mov     rcx, rdx
+        mov     edx, -1
+        call    sm_alias_roots
+        mov     [rbp-36], eax
+        mov     eax, [sm_alias_glb]
+        mov     [rbp-40], eax             ; the place is in global memory
+        mov     rcx, [rbp-32]
+        mov     edx, [rbp-36]
+        call    sm_alias_roots
+        mov     [rbp-36], eax
+        cmp     eax, -1
+        je      .done
+        cmp     dword [rbp-16], 0
+        je      .global
+        mov     rcx, [rbp-24]
+        call    sm_taint_of
+        test    eax, TM_GLB
+        jz      .edges
+        mov     dword [rbp-40], 1
+.edges:
+        mov     ecx, [rbp-36]
+        call    sm_alias_params
+.global:
+        cmp     dword [rbp-40], 0
+        je      .done
+        mov     ecx, [rbp-36]
+        mov     edx, TM_HELD
+        call    sm_taint_or
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_alias_held(rcx = first parameter) -- a parameter whose class has something
+;   in global memory: what the caller passed may now lead there too (the same
+;   summary bit as storing a global into its referent)
+; ---------------------------------------------------------------------------
+sm_alias_held:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     dword [rbp-12], 8         ; summary bit of parameter 0
+.param:
+        mov     rax, [rbp-8]
+        test    rax, rax
+        jz      .done
+        cmp     dword [rbp-12], 12
+        jae     .done
+        mov     ecx, [rax+NA_TTYPE]
+        xor     edx, edx
+        call    sm_has_ptr
+        test    eax, eax
+        jz      .next
+        mov     rax, [rbp-8]
+        mov     ecx, [rax+NA_VID]
+        call    sm_alias_marks
+        test    eax, TM_HELD
+        jz      .next
+        mov     ecx, [rbp-12]
+        mov     eax, 1
+        shl     eax, cl
+        mov     ecx, eax
+        call    sm_sum2_or
+.next:
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-8], rax
+        inc     dword [rbp-12]
+        jmp     .param
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_alias_params(ecx = vid) -- after a store through a pointer: parameters in
+;   one class may now reach a common object.  Summary bit 24 + pair, so that a
+;   caller joins the two arguments' classes; it stores nothing.
+; ---------------------------------------------------------------------------
+sm_alias_params:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    sm_alias_marks
+        shr     eax, 4
+        and     eax, 15
+        mov     [rbp-8], eax              ; parameters in the class
+        mov     dword [rbp-12], 0         ; pair
+.pair:
+        mov     eax, [rbp-12]
+        cmp     eax, 6
+        jae     .done
+        lea     rdx, [rel sm_pairs]
+        movzx   ecx, byte [rdx+rax]       ; the two parameters' bits
+        mov     edx, [rbp-8]
+        and     edx, ecx
+        cmp     edx, ecx
+        jne     .next
+        lea     ecx, [rax+24]
+        mov     eax, 1
+        shl     eax, cl
+        mov     ecx, eax
+        call    sm_sum_or
+.next:
+        inc     dword [rbp-12]
+        jmp     .pair
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_alias_args(rcx = argument, rdx = argument) -- what a callee may have
+;   linked: one class for both, held if either is global memory
+; ---------------------------------------------------------------------------
+sm_alias_args:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        test    rcx, rcx
+        jz      .done
+        test    rdx, rdx
+        jz      .done
+        mov     [rbp-8], rdx
+        mov     dword [sm_alias_glb], 0
+        mov     edx, -1
+        call    sm_alias_roots
+        mov     rcx, [rbp-8]
+        mov     edx, eax
+        call    sm_alias_roots
+        cmp     eax, -1
+        je      .done
+        mov     [rbp-12], eax
+        mov     ecx, eax
+        call    sm_alias_params
+        cmp     dword [sm_alias_glb], 0
+        je      .done
+        mov     ecx, [rbp-12]
+        mov     edx, TM_HELD
+        call    sm_taint_or
 .done:
         leave
         ret
@@ -5270,6 +5655,25 @@ sm_taint_call:
         mov     rax, [rax+NA_NEXT]
         jmp     .arg
 .have_args:
+        mov     dword [rbp-96], 0         ; pair
+.linked:
+        mov     ecx, [rbp-96]
+        cmp     ecx, 6
+        jae     .linked_done
+        lea     eax, [rcx+24]
+        bt      dword [rbp-84], eax
+        jnc     .linked_next
+        lea     rdx, [rel sm_pairs]
+        movzx   eax, byte [rdx+rcx]
+        bsf     ecx, eax
+        bsr     eax, eax
+        mov     rdx, [rbp-64+rax*8]
+        mov     rcx, [rbp-64+rcx*8]
+        call    sm_alias_args
+.linked_next:
+        inc     dword [rbp-96]
+        jmp     .linked
+.linked_done:
         xor     ecx, ecx                  ; i
 .leak:
         cmp     ecx, 4
@@ -5277,6 +5681,16 @@ sm_taint_call:
         mov     [rbp-20], ecx
         bt      dword [rbp-84], ecx
         jnc     .leak_next
+        mov     rcx, [rbp-64+rcx*8]       ; the callee keeps it in a global
+        mov     edx, -1
+        call    sm_alias_roots
+        cmp     eax, -1
+        je      .leak_marks
+        mov     ecx, eax
+        mov     edx, TM_HELD
+        call    sm_taint_or
+.leak_marks:
+        mov     ecx, [rbp-20]
         mov     eax, [rbp-80+rcx*4]
         mov     edx, eax
         shr     edx, 4
@@ -5313,6 +5727,12 @@ sm_taint_call:
         add     eax, 8
         bt      dword [rbp-84], eax
         jnc     .s_jnext
+        ; argument i goes into argument j's referent: one class from here on
+        mov     eax, [rbp-32]
+        mov     rdx, [rbp-64+rax*8]
+        mov     eax, [rbp-28]
+        mov     rcx, [rbp-64+rax*8]
+        call    sm_alias_args
         mov     eax, [rbp-28]
         mov     r8d, [rbp-80+rax*4]
         test    r8d, r8d

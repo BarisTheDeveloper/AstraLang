@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_b22_two_callee_returns.ast:6:121
+   |
+ 6 | process f() -> Ptr[H] { Int x = 1; Ptr[H] a = new H; Ptr[H] b = new H; Ptr[H] t = pick(a, b, true); (*t).p = &x; return b; }

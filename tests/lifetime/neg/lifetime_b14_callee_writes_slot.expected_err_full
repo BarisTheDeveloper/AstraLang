@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_b14_callee_writes_slot.ast:13:12
+   |
+ 13 |     return h;

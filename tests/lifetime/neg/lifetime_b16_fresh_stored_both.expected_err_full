@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_b16_fresh_stored_both.ast:12:14
+   |
+ 12 |     (*t).p = &x;

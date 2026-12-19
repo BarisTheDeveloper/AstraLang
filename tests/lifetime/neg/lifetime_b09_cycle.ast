@@ -1,0 +1,15 @@
+struct H { Ptr[Int] p; }
+struct O { Ptr[H] in; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+global Ptr[H] gh = null;
+global O go;
+process leak() -> Ptr[N] {
+    Int x = 111;
+ Ptr[N] a = new N;
+    Ptr[N] b = new N;
+    (*a).next = b;
+    Ptr[N] t = (*a).next;
+    (*t).p = &x;
+    return a;
+}
+process main() -> Void { leak(); io.println("ran"); }

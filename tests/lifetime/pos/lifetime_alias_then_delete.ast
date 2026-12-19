@@ -1,0 +1,11 @@
+#use std.io
+struct H { Ptr[Int] p; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+process main() -> Void {
+    Int x = 7;
+    Ptr[H] h = new H;
+    Ptr[H] t = h;
+    (*t).p = &x;
+    io.println(*(*h).p);
+    delete h;
+}

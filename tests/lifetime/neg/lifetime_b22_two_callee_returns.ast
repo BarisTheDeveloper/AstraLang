@@ -1,0 +1,7 @@
+struct H { Ptr[Int] p; }
+struct O { Ptr[H] in; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+global Ptr[H] gh = null;
+process pick(Ptr[H] a, Ptr[H] b, Bool c) -> Ptr[H] { if (c) { return a; } return b; }
+process f() -> Ptr[H] { Int x = 1; Ptr[H] a = new H; Ptr[H] b = new H; Ptr[H] t = pick(a, b, true); (*t).p = &x; return b; }
+process main() -> Void { io.println("ran"); }

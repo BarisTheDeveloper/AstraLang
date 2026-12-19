@@ -1,0 +1,10 @@
+#use std.io
+struct H { Ptr[Int] p; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+process mk(Ptr[Ptr[H]] out) -> Void { Ptr[H] n = new H; (*n).p = new Int; *out = n; }
+process main() -> Void {
+    Ptr[H] h = null;
+    mk(&h);
+    *(*h).p = 9;
+    io.println(*(*h).p);
+}
