@@ -10,6 +10,8 @@ bits 64
 %include "astra.inc"
 
 extern ExitProcess
+extern GetStdHandle
+extern WriteFile
 extern GetFullPathNameA
 extern GetFileAttributesA
 extern lstrcmpiA
@@ -72,6 +74,8 @@ msg_conflict: db "error: conflicting build modes: ", 0
 msg_unused:   db "error: this command does not take the flag ", 0
 msg_unknown:  db "error: unknown flag ", 0
 msg_extra:    db "error: unexpected argument ", 0
+msg_warn_flag:  db "warning: unknown flag '", 0
+msg_warn_flag2: db "' ignored", 10, 0
 msg_own1:   db "error: build\", 0
 msg_own2:   db ".exe belongs to another source file", 10, "  built from: ", 0
 msg_own3:   db 10, "  this is:    ", 0
@@ -1620,12 +1624,41 @@ scan_mode_flags:
         ret
 
 ; ---------------------------------------------------------------------------
+; warn_flag(ecx = argument index) -- "warning: unknown flag 'x' ignored" on
+; stderr, so that a program's own output on stdout is not disturbed
+; ---------------------------------------------------------------------------
+warn_flag:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        call    sb_reset
+        lea     rcx, [rel msg_warn_flag]
+        call    sb_cstr
+        mov     ecx, [rbp-8]
+        call    arg_text
+        mov     rcx, rax
+        call    sb_puts
+        lea     rcx, [rel msg_warn_flag2]
+        call    sb_cstr
+        mov     rcx, -12                  ; STD_ERROR_HANDLE
+        call    GetStdHandle
+        mov     rcx, rax
+        mov     rdx, [sb_ptr]
+        mov     r8, [sb_len]
+        lea     r9, [rbp-16]
+        mov     qword [rsp+32], 0
+        call    WriteFile                 ; a closed stderr only loses the warning
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; check_args(ecx = positional arguments allowed, edx = policy) -- validate every
 ; argument after the command; on the first bad one report it and exit 2.
 ; policy ARGS_NONE: no flags at all.  ARGS_MODES (build, run): the mode flags.
 ; ARGS_CHECK: check, which uses no mode flag.
-; Under MODES and CHECK any other "--..." argument is still ignored (the CLI
-; tests rely on that); under NONE it is refused like any flag.
+; Under MODES and CHECK any other "--..." argument is ignored with a warning on
+; stderr; under NONE it is refused like any flag.
 ; ---------------------------------------------------------------------------
 check_args:
         push    rbp
@@ -1665,9 +1698,13 @@ check_args:
         test    eax, eax
         jz      .not_long
         cmp     qword [rbp-16], ARGS_NONE
-        jne     .next
+        jne     .ignored
         lea     rcx, [rel msg_unknown]
         jmp     .fail
+.ignored:                                 ; build, run, check go on without it
+        mov     ecx, [rbp-24]
+        call    warn_flag
+        jmp     .next
 .not_long:
         mov     ecx, [rbp-24]
         call    arg_text

@@ -378,6 +378,11 @@ find_line:
         jae     .found
         cmp     byte [rax], 10
         je      .advance
+        cmp     byte [rax], 13            ; a lone CR ends a line, as in lex_skip
+        jne     .keep
+        cmp     byte [rax+1], 10          ; the source is NUL padded
+        jne     .advance
+.keep:
         inc     rax
         jmp     .scan
 .advance:
@@ -534,6 +539,8 @@ dg_limit_at:
 ; ---------------------------------------------------------------------------
 ; diag_emit_block(ecx = line, edx = col, r8d = span)
 ; Appends location + source excerpt + caret + tail to sb, then flushes.
+; col and span arrive in bytes; what is printed counts UTF-8 characters, and a
+; tab before the caret is repeated in the caret line so that both line up.
 ; ---------------------------------------------------------------------------
 diag_emit_block:
         push    rbp
@@ -542,6 +549,54 @@ diag_emit_block:
         mov     [rbp-8], rcx
         mov     [rbp-16], rdx
         mov     [rbp-24], r8
+
+        mov     ecx, [rbp-8]
+        call    find_line
+        mov     [rbp-32], rax
+        mov     [rbp-40], rdx
+
+        ; [rbp-56] = continuation bytes before the column
+        mov     qword [rbp-56], 0
+        mov     r8, [rbp-32]
+        mov     r9, [rbp-40]
+        xor     ecx, ecx
+        mov     rdx, [rbp-16]
+        dec     rdx
+.cont:
+        cmp     rcx, rdx
+        jge     .cont_done
+        cmp     rcx, r9
+        jae     .cont_done
+        call    utf8_tail
+        add     [rbp-56], rax
+        inc     rcx
+        jmp     .cont
+.cont_done:
+        ; [rbp-48] = caret width: the characters that start inside the span
+        mov     rcx, rdx                  ; col - 1
+        test    rcx, rcx
+        jns     .from
+        xor     ecx, ecx
+.from:
+        mov     rdx, rcx
+        add     rdx, [rbp-24]             ; end of the span
+        xor     r10d, r10d
+.width:
+        cmp     rcx, rdx
+        jge     .width_done
+        cmp     r10, 200
+        jae     .width_done
+        call    utf8_tail
+        xor     rax, 1
+        add     r10, rax
+        inc     rcx
+        jmp     .width
+.width_done:
+        test    r10, r10
+        jnz     .width_ok
+        mov     r10, 1
+.width_ok:
+        mov     [rbp-48], r10
 
         lea     rcx, [rel msg_arrow]
         call    sb_cstrn
@@ -557,6 +612,7 @@ diag_emit_block:
         mov     ecx, ':'
         call    sb_putc
         mov     rcx, [rbp-16]
+        sub     rcx, [rbp-56]
         call    sb_i64
         mov     ecx, 10
         call    sb_putc
@@ -565,10 +621,6 @@ diag_emit_block:
         mov     ecx, 10
         call    sb_putc
 
-        mov     ecx, [rbp-8]
-        call    find_line
-        mov     [rbp-32], rax
-        mov     [rbp-40], rdx
         mov     ecx, ' '
         call    sb_putc
         mov     rcx, [rbp-8]
@@ -589,22 +641,31 @@ diag_emit_block:
         call    sb_cstrn
         mov     ecx, ' '
         call    sb_putc
-        mov     rcx, [rbp-16]
-        dec     rcx
-        jns     .pad
-        xor     ecx, ecx
+        mov     qword [rbp-64], 0         ; byte index on the source line
 .pad:
-        call    sb_space
-        mov     rcx, [rbp-24]
-        test    rcx, rcx
-        jnz     .span
-        mov     rcx, 1
-.span:
-        cmp     rcx, 200
-        jbe     .spansmall
-        mov     rcx, 200
-.spansmall:
-        mov     [rbp-48], rcx
+        mov     rcx, [rbp-64]
+        mov     rax, [rbp-16]
+        dec     rax
+        cmp     rcx, rax
+        jge     .padded
+        mov     r8, [rbp-32]
+        mov     r9, [rbp-40]
+        call    utf8_tail
+        test    eax, eax
+        jnz     .pad_next
+        mov     edx, ' '
+        cmp     rcx, r9
+        jae     .pad_put
+        cmp     byte [r8+rcx], 9
+        jne     .pad_put
+        mov     edx, 9
+.pad_put:
+        mov     ecx, edx
+        call    sb_putc
+.pad_next:
+        inc     qword [rbp-64]
+        jmp     .pad
+.padded:
 .caret:
         mov     ecx, '^'
         call    sb_putc
@@ -625,6 +686,27 @@ diag_emit_block:
         call    out
         mov     qword [dg_tail_len], 0
         leave
+        ret
+
+; ---------------------------------------------------------------------------
+; utf8_tail(rcx = index, r8 = line, r9 = length) -> rax = 1 when that byte
+; continues a UTF-8 sequence (a stray one after ASCII counts as a character).
+; Clobbers rax only.
+; ---------------------------------------------------------------------------
+utf8_tail:
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .d
+        cmp     rcx, r9
+        jae     .d
+        cmp     byte [r8+rcx-1], 0x80
+        jb      .d
+        mov     al, [r8+rcx]
+        and     al, 0xC0
+        cmp     al, 0x80
+        sete    al
+        movzx   eax, al
+.d:
         ret
 
 ; ---------------------------------------------------------------------------

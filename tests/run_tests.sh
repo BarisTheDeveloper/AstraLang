@@ -690,6 +690,150 @@ for len in 1001 5000; do
   verdict identifier_$len $ok
 done
 
+# (m) source encoding and lexer boundaries: exact bytes, generated at test time
+echo "== source encoding =="
+# src FORMAT -- writes $FD/e.ast from a printf format
+src() { printf "$1" > "$FD/e.ast"; }
+# errs N -- the last fcli printed exactly N error blocks
+errs() { [ "$(printf '%s\n' "$FOUT" | grep -c '^error\[')" = "$1" ]; }
+# has_line TEXT -- a whole output line equals TEXT
+has_line() { printf '%s\n' "$FOUT" | tr -d '\015' | grep -qxF -- "$1"; }
+# both WANT_EXIT SUBSTRING... -- check and build agree; every substring present
+both() {
+  local code="$1" mode s; shift
+  for mode in check build; do
+    fcli $mode e.ast; [ "$FRC" -eq "$code" ] || return 1
+    for s in "$@"; do printf '%s\n' "$FOUT" | grep -qF -- "$s" || return 1; done
+  done
+}
+# runs EXPECTED -- e.ast builds and prints exactly EXPECTED
+runs() {
+  fcli run e.ast; [ "$FRC" -eq 0 ] || return 1
+  [ "$(printf '%s\n' "$FOUT" | tr -d '\015' | tail -n +2)" = "$1" ]
+}
+
+fresh enc_cr
+ok=0
+src 'process main() -> Void {\n  io.println("A");\n  // note\r  io.println("B");\n}\n'
+runs "$(printf 'A\nB')" || ok=1
+src 'process main() -> Void {\r  // one\r  io.println("A"); // two\r  io.println("B");\r}\r'
+runs "$(printf 'A\nB')" || ok=1
+verdict comment_ends_at_cr $ok
+ok=0
+src 'process main() -> Void {\r  // c\r  Int _x = zz;\r}\r'
+both 1 '--> e.ast:3:12' || ok=1
+has_line ' 3 |   Int _x = zz;' || ok=1
+src 'process main() -> Void {\r\n  // c\r\n  Int _x = zz;\r\n}\r\n'
+both 1 '--> e.ast:3:12' || ok=1
+src '/* a\r b\r\n c\n */\rprocess main() -> Void {\r  Int _x = zz;\r}\r'
+both 1 '--> e.ast:6:12' || ok=1
+verdict cr_line_numbers $ok
+ok=0
+src 'process main() -> Void {\r  io.println("a\r  io.println("b");\r}\r'
+both 1 E0002 '--> e.ast:2:14' || ok=1
+src 'process main() -> Void {\n  io.println("a\\\r");\n}\n'
+both 1 E0002 '--> e.ast:2:14' || ok=1
+verdict string_stops_at_cr $ok
+
+fresh enc_comment
+ok=0
+src '/* never closed\n'
+both 1 E0003 '--> e.ast:1:1' || ok=1
+src 'process main() -> Void {\n\n\n  Int a = 1;\n\n\n\n  /* oops\n}\n'
+both 1 E0003 '--> e.ast:8:3' || ok=1
+src 'process main() -> Void { }\r\n\r\n  x /* never\r\nclosed\r\n'
+both 1 E0003 '--> e.ast:3:5' || ok=1
+errs 1 || ok=1
+verdict block_comment_location $ok
+
+fresh enc_char
+ok=0
+for nl in '\n' '\r' '\r\n'; do
+  src "process main() -> Void {\n  Char c = '$nl';\n  io.print(c);\n}\n"
+  both 1 E0002 '--> e.ast:2:12' || ok=1
+  errs 1 || ok=1
+done
+src "process main() -> Void {\n  Char c = '\\\\n';\n  io.print(c);\n  Int _y = zz;\n}\n"
+both 1 '--> e.ast:4:12' || ok=1
+verdict char_raw_newline $ok
+
+fresh enc_bom
+ok=0
+src '\357\273\277process main() -> Void { io.println("bom"); }\n'
+runs bom || ok=1
+src '\357\273\277process main() -> Void { Int _x = zz; }\n'
+both 1 '--> e.ast:1:35' || ok=1
+has_line ' 1 | process main() -> Void { Int _x = zz; }' || ok=1
+errs 1 || ok=1
+verdict utf8_bom $ok
+ok=0
+for bom in '\377\376p\000r\000\n\000' '\376\377\000p\000r\000\n' '\377\376'; do
+  src "$bom"
+  both 1 'must be UTF-8' '--> e.ast:1:1' 'due to 1 previous error' || ok=1
+  errs 1 || ok=1
+done
+verdict utf16_bom $ok
+
+fresh enc_caret
+ok=0
+src 'process main() -> Void {\r\n\t\tInt _x = zz;\r\n}\r\n'
+both 1 '--> e.ast:2:12' || ok=1
+has_line "$(printf '   | \t\t         ^^ not found in this scope')" || ok=1
+verdict caret_tabs $ok
+ok=0
+src 'process main() -> Void {\n  /* \303\251\342\202\254\360\237\230\200 */ Int _x = zz;\n}\n'
+both 1 '--> e.ast:2:22' || ok=1
+has_line '   |                      ^^ not found in this scope' || ok=1
+src 'process main() -> Void {\n  Int _x = "\303\251\303\251\303\251";\n}\n'
+fcli check e.ast; fwant 1 E0101 || ok=1
+printf '%s\n' "$FOUT" | tr -d '\015' | grep -qE '^   \|            \^{5}( |$)' || ok=1
+verdict caret_utf8 $ok
+
+# 100 lexer errors stop the compiler, exactly like the parser's 20
+fresh enc_flood
+reps() { head -c "$1" /dev/zero | tr '\0' "$2"; }
+note_text='lexing stopped after 100 errors'
+for n in 99 100 101 5000; do
+  ok=0
+  { echo 'process main() -> Void { }'; reps $n '@'; echo; } > "$FD/e.ast"
+  if [ $n -lt 100 ]; then
+    both 1 "due to $n previous errors" || ok=1
+    errs $n || ok=1
+    printf '%s\n' "$FOUT" | grep -qF "$note_text" && ok=1
+  else
+    both 1 "$note_text" 'due to 100 previous errors' || ok=1
+    errs 100 || ok=1
+  fi
+  verdict lexer_errors_$n $ok
+done
+ok=0
+{ printf 'process main() -> Void { io.println("'; for ((i=0;i<500;i++)); do printf '%s' '\q'; done; printf '"); }\n'; } > "$FD/e.ast"
+both 1 "$note_text" 'due to 100 previous errors' || ok=1
+errs 100 || ok=1
+[ ! -e "$FD/build/e.exe" ] || ok=1
+verdict lexer_errors_in_one_literal $ok
+
+# unknown --flags are ignored with a warning on stderr
+fresh enc_flags
+printf 'process main() -> Void { io.println("f"); }\n' > "$FD/e.ast"
+for flag in --relese --Release --; do
+  ok=0
+  for mode in check build run; do
+    out="$(cd "$FD" && timeout 120 ./astra.exe $mode $flag e.ast 2>"$FD/err")"; rc=$?
+    [ $rc -eq 0 ] || ok=1
+    [ "$(tr -d '\015' < "$FD/err")" = "warning: unknown flag '$flag' ignored" ] || ok=1
+    printf '%s\n' "$out" | grep -qF warning && ok=1
+  done
+  verdict unknown_flag_warns_${flag#--} $ok
+done
+ok=0
+for args in "check" "build" "build --debug" "build --release" "build --ultra" "run --release"; do
+  (cd "$FD" && timeout 120 ./astra.exe $args e.ast >/dev/null 2>"$FD/err") || ok=1
+  [ ! -s "$FD/err" ] || ok=1
+done
+verdict known_flags_silent $ok
+
+# (n) relinking an executable that has just run or is still running
 echo "== relink =="
 fresh relink_loop
 ok=0

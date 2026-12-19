@@ -10,6 +10,10 @@ default rel
 bits 64
 %include "astra.inc"
 
+%define LX_MAX_ERRORS 100
+
+extern ExitProcess
+
 global lx_src
 global lx_len
 global lx_pos
@@ -50,6 +54,10 @@ t_lit_range_len equ $ - t_lit_range - 1
 ; and every emitted label adds a prefix to the source name
 t_ident_long: db "identifier is too long (max 1000 bytes)", 0
 t_ident_long_len equ $ - t_ident_long - 1
+t_lx_stopped: db "note: lexing stopped after 100 errors; fix these and compile again", 10, 0
+t_lx_stopped_len equ $ - t_lx_stopped - 1
+t_utf16: db "this file is UTF-16; Astra source files must be UTF-8", 0
+t_utf16_len equ $ - t_utf16 - 1
 t_flt_range: db "numeric literal has too many digits (the digits must fit in 64 bits)", 0
 t_flt_range_len equ $ - t_flt_range - 1
 t_esc_allowed: db 'valid escapes are \n \t \r \0 \\ \" \', "'", 0
@@ -259,7 +267,27 @@ lx_num_error:
         mov     r9, [lx_pos]
         sub     r9, [lx_startpos]
         call    diag_error_at
+        call    lx_count_error
+        leave
+        ret
+
+; lx_count_error() -- count a lexer error just reported. At LX_MAX_ERRORS the
+; compiler says so and exits 1, as the parser stops after its own limit: a file
+; of junk bytes would otherwise print one excerpt per byte.
+lx_count_error:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
         inc     qword [lx_errs]
+        cmp     qword [lx_errs], LX_MAX_ERRORS
+        jb      .ret
+        lea     rcx, [rel t_lx_stopped]
+        mov     edx, t_lx_stopped_len
+        call    diag_write
+        call    diag_summary
+        mov     ecx, 1
+        call    ExitProcess
+.ret:
         leave
         ret
 
@@ -349,6 +377,38 @@ lex_all:
         mov     rcx, 1024*TK_SIZE
         call    arena_alloc
         mov     [lx_toks], rax
+
+        ; ---- byte order marks (the source is NUL padded, so short files are safe)
+        mov     rsi, [lx_src]
+        cmp     qword [lx_len], 2
+        jb      .main
+        cmp     word [rsi], 0xFEFF        ; FF FE: UTF-16 little endian
+        je      .utf16
+        cmp     word [rsi], 0xFFFE        ; FE FF: UTF-16 big endian
+        je      .utf16
+        cmp     qword [lx_len], 3
+        jb      .main
+        cmp     word [rsi], 0xBBEF
+        jne     .main
+        cmp     byte [rsi+2], 0xBF
+        jne     .main
+        ; a UTF-8 BOM is not part of the program: move the start of the source
+        ; past it, so that columns and excerpts of line 1 are unaffected
+        add     qword [lx_src], 3
+        sub     qword [lx_len], 3
+        jmp     .main
+.utf16:
+        mov     qword [lx_len], 0         ; nothing to excerpt
+        lea     rcx, [rel t_utf16]
+        mov     edx, t_utf16_len
+        call    diag_set_tail
+        mov     ecx, E_CHAR
+        mov     edx, 1
+        mov     r8d, 1
+        mov     r9d, 1
+        call    diag_error_at
+        call    lx_count_error
+        jmp     .done
 
 .main:
         call    lex_skip
@@ -584,6 +644,8 @@ lex_all:
         je      .str_close
         cmp     al, 10
         je      .str_unterminated
+        cmp     al, 13                    ; a lone CR ends a line too
+        je      .str_unterminated
         cmp     al, '\'
         jne     .str_next
         ; a backslash consumes the byte after it, so `\"` never closes the
@@ -593,6 +655,8 @@ lex_all:
         jae     .str_unterminated
         mov     rsi, [lx_src]
         cmp     byte [rsi+r13], 10
+        je      .str_unterminated
+        cmp     byte [rsi+r13], 13
         je      .str_unterminated
 .str_next:
         inc     r13
@@ -637,7 +701,7 @@ lex_all:
         mov     edx, [lx_tstart_line]
         mov     r9d, 2
         call    diag_error_at
-        inc     qword [lx_errs]
+        call    lx_count_error
         mov     rbx, [rbp-72]
         mov     r12, [rbp-80]
         mov     r13, [rbp-88]
@@ -675,7 +739,7 @@ lex_all:
         mov     r8d, [lx_tstart_col]
         mov     r9d, 1
         call    diag_error_at
-        inc     qword [lx_errs]
+        call    lx_count_error
         jmp     .done
 
 ; ---- char ----------------------------------------------------------------
@@ -687,6 +751,11 @@ lex_all:
         movzx   eax, byte [rsi+rax]
         inc     qword [lx_pos]
         inc     dword [lx_col]
+        ; a literal never spans lines (it would also shift every later line)
+        cmp     al, 10
+        je      .ch_error
+        cmp     al, 13
+        je      .ch_error
         cmp     al, '\'
         jne     .ch_ready
         mov     rsi, [lx_src]
@@ -717,7 +786,7 @@ lex_all:
         inc     r8d
         mov     r9d, 2
         call    diag_error_at
-        inc     qword [lx_errs]
+        call    lx_count_error
         mov     eax, [rbp-96]
 .ch_ready:
         mov     [rbp-64], rax
@@ -738,7 +807,7 @@ lex_all:
         mov     r8d, [lx_tstart_col]
         mov     r9d, 1
         call    diag_error_at
-        inc     qword [lx_errs]
+        call    lx_count_error
         jmp     .done
 
 ; ---- '#' -----------------------------------------------------------------
@@ -1023,7 +1092,7 @@ lex_all:
         mov     r8d, [lx_tstart_col]
         mov     r9d, 1
         call    diag_error_at
-        inc     qword [lx_errs]
+        call    lx_count_error
         inc     qword [lx_pos]
         inc     dword [lx_col]
         jmp     .main
@@ -1053,8 +1122,10 @@ lex_skip:
         je      .ws
         cmp     al, 9
         je      .ws
+        ; a line ends at LF, CRLF or a lone CR (find_line agrees): the CR of a
+        ; CRLF pair is plain whitespace, so the pair counts once
         cmp     al, 13
-        je      .ws
+        je      .cr
         cmp     al, 10
         je      .nl
         cmp     al, '/'
@@ -1070,6 +1141,10 @@ lex_skip:
         cmp     al, '*'
         je      .block_comment
         jmp     .done
+.cr:
+        mov     rax, [lx_pos]
+        cmp     byte [rsi+rax+1], 10      ; the source is NUL padded
+        jne     .nl
 .ws:
         inc     qword [lx_pos]
         inc     dword [lx_col]
@@ -1089,10 +1164,16 @@ lex_skip:
         mov     rsi, [lx_src]
         cmp     byte [rsi+rax], 10
         je      .loop
+        cmp     byte [rsi+rax], 13
+        je      .loop
         inc     qword [lx_pos]
         inc     dword [lx_col]
         jmp     .lc_loop
 .block_comment:
+        mov     eax, [lx_line]            ; where the '/*' is, for E0003
+        mov     [rbp-8], eax
+        mov     eax, [lx_col]
+        mov     [rbp-16], eax
         add     qword [lx_pos], 2
         add     dword [lx_col], 2
 .bc_loop:
@@ -1116,17 +1197,23 @@ lex_skip:
         inc     qword [lx_pos]
         inc     dword [lx_col]
         cmp     al, 10
+        je      .bc_line
+        cmp     al, 13
         jne     .bc_loop
+        mov     rcx, [lx_pos]             ; already past the CR
+        cmp     byte [rsi+rcx], 10
+        je      .bc_loop                  ; CRLF: the LF counts it
+.bc_line:
         inc     dword [lx_line]
         mov     dword [lx_col], 1
         jmp     .bc_loop
 .bc_unterminated:
         mov     ecx, E_COMMENT
-        mov     edx, [lx_tstart_line]
-        mov     r8d, 1
+        mov     edx, [rbp-8]
+        mov     r8d, [rbp-16]
         mov     r9d, 1
         call    diag_error_at
-        inc     qword [lx_errs]
+        call    lx_count_error
 .done:
         leave
         ret
