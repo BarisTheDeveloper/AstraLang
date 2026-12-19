@@ -1,0 +1,21 @@
+process main() {
+    Int e1 = "s";
+    Int e2 = "s";
+    Int e3 = "s";
+    Int e4 = "s";
+    Int e5 = "s";
+    Int e6 = "s";
+    Int e7 = "s";
+    Int e8 = "s";
+    Int e9 = "s";
+    Int e10 = "s";
+    Int e11 = "s";
+    Int e12 = "s";
+    Int e13 = "s";
+    Int e14 = "s";
+    Int e15 = "s";
+    Int e16 = "s";
+    Int e17 = "s";
+    Int e18 = "s";
+    Int e19 = "s";
+}

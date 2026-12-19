@@ -1,0 +1,22 @@
+#use std.io
+process main() {
+    Int[5] a;
+    for (Int i = 0; i < 5; i += 1) { a[i] = i * 10; }
+    io.println(a[0]);
+    io.println(a[4]);
+    Int last = 4;
+    io.println(a[last]);
+    io.println(a[last - 4]);
+    Int[2][3] m;
+    m[0][0] = 1; m[1][2] = 9;
+    io.println(m[0][0]);
+    io.println(m[1][2]);
+    io.println(m[1][0]);
+    Int[1] one;
+    one[0] = 77;
+    io.println(one[0]);
+    a[4] += 2;
+    a[0]++;
+    io.println(a[4]);
+    io.println(a[0]);
+}

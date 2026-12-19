@@ -1,0 +1,18 @@
+#use std.io
+process main() {
+    Char a = 'a'; Char b = 'b'; Char a2 = 'a';
+    Bool t = true; Bool f = false;
+    io.println(a == a2);
+    io.println(a == b);
+    io.println(a != b);
+    io.println(a != a2);
+    io.println(t == true);
+    io.println(t == f);
+    io.println(t != f);
+    io.println(f != false);
+    io.println(a);
+    io.println(t);
+    io.println(!t);
+    io.println(t && f);
+    io.println(t || f);
+}

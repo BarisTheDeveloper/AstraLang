@@ -1,0 +1,7 @@
+#use std.io
+process main() {
+    io.println("before");
+    Ptr[Int] p = null;
+    io.println(*p);
+    io.println("after");
+}

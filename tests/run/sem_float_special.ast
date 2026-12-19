@@ -1,0 +1,23 @@
+#use std.io
+process main() {
+    Float z = 0.0; Float o = 1.0; Float m = -1.0;
+    io.println(o / z);
+    io.println(m / z);
+    io.println(z / z);
+    io.println(z);
+    io.println(0.5 + 0.25);
+    io.println(1.5 * 2.0);
+    io.println(10.0 / 4.0);
+    io.println(-2.5);
+    io.println(123456.789);
+    io.println(0.0001);
+    io.println(0.00009);
+    io.println(999999999999999.0);
+    io.println(1000000000000000.0);
+    Float n = z / z;
+    io.println(n == n);
+    io.println(n != n);
+    io.println(n < o);
+    io.println(o / z > 1000000.0);
+    io.println(m / z < -1000000.0);
+}
