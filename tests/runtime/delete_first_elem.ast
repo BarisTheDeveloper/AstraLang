@@ -1,0 +1,12 @@
+#use std.io
+struct P { Int a; Int b; }
+struct Q { P p; Int c; }
+struct A { Int[4] v; }
+process main() {
+    Ptr[A] s = new A;
+    Ptr[Int] f = &(*s).v[0];
+    delete f;
+    io.println("freed");
+    delete s;
+    io.println("after");
+}

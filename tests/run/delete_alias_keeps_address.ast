@@ -1,0 +1,14 @@
+#use std.io
+struct P { Int a; Int b; }
+struct Q { P p; Int c; }
+process main() {
+    Ptr[P] s = new P;
+    Ptr[P] t = s;
+    delete s;
+    io.println(t == s);
+    io.println(t != null);
+    Ptr[P] n = null;
+    delete n;
+    delete n;
+    io.println("null ok");
+}

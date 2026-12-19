@@ -1,0 +1,10 @@
+#use std.io
+struct P { Int a; Int b; }
+struct Q { P p; Int c; }
+process main() {
+    Ptr[Q] s = new Q;
+    Ptr[Int] f = &(*s).p.b;
+    io.println("before");
+    delete f;
+    io.println("after");
+}
