@@ -1,0 +1,4 @@
+process main() {
+    Char c = '\q';
+    io.println(c);
+}

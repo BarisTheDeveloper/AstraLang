@@ -1,0 +1,45 @@
+// Negative zero prints as -0.0 wherever it comes from; other floats unchanged.
+global Float G = -0.0;
+global Float P = 0.0;
+struct S { Float f; }
+process negz() -> Float { return -0.0; }
+process show(Float x) { io.println(x); }
+process main() {
+    Float z = -0.0;
+    Float zero = 0.0;
+    io.println(-0.0);
+    io.println(z);
+    io.println(-z);
+    io.println(-zero);
+    io.println(G);
+    io.println(P);
+    io.println(-G);
+    Float[2] a;
+    a[0] = -0.0;
+    io.println(a[0]);
+    io.println(a[1]);
+    S s;
+    s.f = -0.0;
+    io.println(s.f);
+    io.println(negz());
+    show(z);
+    io.println(0.0 - 0.0);
+    io.println(z + zero);
+    io.println(z + z);
+    io.println(z - zero);
+    io.println(-1.0 * 0.0);
+    io.println(z * -1.0);
+    io.println(zero / -1.0);
+    Float m = 0.0;
+    m *= -1.0;
+    io.println(m);
+    io.println(z == zero);
+    io.print(z);
+    io.print(' ');
+    io.println(zero);
+    io.println(1.0 / -0.0);
+    io.println(1.0 / 0.0);
+    io.println(zero / zero);
+    io.println(-2.5);
+    io.println(-0.0000001);
+}

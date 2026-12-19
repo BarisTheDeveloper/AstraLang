@@ -353,6 +353,12 @@ astra_print_float:
         call    .fixed
         jmp     .done
 .zero:
+        test    rax, rax                  ; negative zero keeps its sign
+        jns     .zero_pos
+        lea     rcx, [rel rt_minus]
+        mov     rdx, 1
+        call    astra_print_str
+.zero_pos:
         lea     rcx, [rel rt_zero]
         mov     rdx, 3
         call    astra_print_str

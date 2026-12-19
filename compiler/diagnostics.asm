@@ -141,6 +141,8 @@ codetab:
         dq cs_delete,   ct_delete
         dd E_SHIFT,     1
         dq cs_shift,    ct_shift
+        dd E_ESCAPE,    1
+        dq cs_escape,   ct_escape
         dd E_AGGVAL,    1
         dq cs_aggval,   ct_aggval
         dd E_FRAME,     1
@@ -149,7 +151,7 @@ codetab:
         dq cs_limit,    ct_limit
         dd E_UNUSED,    2
         dq cs_unused,   ct_unused
-%define CODE_COUNT 35
+%define CODE_COUNT 36
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -181,6 +183,7 @@ cs_addr:      db "E0120", 0
 cs_alloc:     db "E0121", 0
 cs_null:      db "E0122", 0
 cs_shift:     db "E0125", 0
+cs_escape:    db "E0126", 0
 cs_ptrop:     db "E0123", 0
 cs_delete:    db "E0124", 0
 cs_aggval:    db "E0202", 0
@@ -217,6 +220,7 @@ ct_addr:      db "invalid address-of", 0
 ct_alloc:     db "invalid allocation or pointee type", 0
 ct_null:      db "invalid use of null", 0
 ct_shift:     db "shift count out of range", 0
+ct_escape:    db "invalid escape sequence", 0
 ct_ptrop:     db "unsupported pointer operation", 0
 ct_delete:    db "delete needs a pointer", 0
 ct_aggval:    db "unsupported: struct used by value", 0

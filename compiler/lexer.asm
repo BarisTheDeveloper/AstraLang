@@ -48,6 +48,8 @@ t_lit_range: db "integer literal out of range (Int holds -9223372036854775808 to
 t_lit_range_len equ $ - t_lit_range - 1
 t_flt_range: db "numeric literal has too many digits (the digits must fit in 64 bits)", 0
 t_flt_range_len equ $ - t_flt_range - 1
+t_esc_allowed: db 'valid escapes are \n \t \r \0 \\ \" \', "'", 0
+t_esc_allowed_len equ $ - t_esc_allowed - 1
 
 ; keyword table: pointer, length, token id (24-byte entries)
 kwtab:
@@ -283,6 +285,39 @@ lx_grow:
 ; ---------------------------------------------------------------------------
 ; lex_all(rcx = source, rdx = length)
 ; ---------------------------------------------------------------------------
+; ---------------------------------------------------------------------------
+; lx_escape(ecx = byte after a backslash) -> eax = decoded byte, or -1 when the
+; escape is not supported. The ONE escape table for string and char literals:
+; \n \t \r \0 \\ \" \'.  Preserves ecx.
+; ---------------------------------------------------------------------------
+lx_escape:
+        cmp     cl, 'n'
+        je      .nl
+        cmp     cl, 't'
+        je      .tab
+        cmp     cl, 'r'
+        je      .cr
+        cmp     cl, '0'
+        je      .nul
+        cmp     cl, '\'
+        je      .self
+        cmp     cl, '"'
+        je      .self
+        cmp     cl, 39
+        je      .self
+        mov     eax, -1
+        ret
+.nl:    mov     eax, 10
+        ret
+.tab:   mov     eax, 9
+        ret
+.cr:    mov     eax, 13
+        ret
+.nul:   xor     eax, eax
+        ret
+.self:  movzx   eax, cl
+        ret
+
 lex_all:
         push    rbp
         mov     rbp, rsp
@@ -527,6 +562,17 @@ lex_all:
         je      .str_close
         cmp     al, 10
         je      .str_unterminated
+        cmp     al, '\'
+        jne     .str_next
+        ; a backslash consumes the byte after it, so `\"` never closes the
+        ; literal; a backslash before the line end or EOF is unterminated
+        inc     r13
+        cmp     r13, [lx_len]
+        jae     .str_unterminated
+        mov     rsi, [lx_src]
+        cmp     byte [rsi+r13], 10
+        je      .str_unterminated
+.str_next:
         inc     r13
         jmp     .str_scan
 .str_close:
@@ -547,34 +593,33 @@ lex_all:
         jne     .str_put
         movzx   eax, byte [rsi+rbx]
         inc     rbx
-        cmp     al, 'n'
-        jne     .esc_t
-        mov     eax, 10
-        jmp     .str_put
-.esc_t:
-        cmp     al, 't'
-        jne     .esc_r
-        mov     eax, 9
-        jmp     .str_put
-.esc_r:
-        cmp     al, 'r'
-        jne     .esc_0
-        mov     eax, 13
-        jmp     .str_put
-.esc_0:
-        cmp     al, '0'
-        jne     .esc_quote
-        xor     eax, eax
-        jmp     .str_put
-.esc_quote:
-        cmp     al, '"'
-        jne     .esc_back
-        mov     eax, '"'
-        jmp     .str_put
-.esc_back:
-        cmp     al, '\'
-        jne     .str_put
-        mov     eax, '\'
+        mov     ecx, eax
+        call    lx_escape
+        test    eax, eax
+        jns     .str_put
+        ; invalid escape: spanned E0126 at the backslash (column of the
+        ; opening quote + offset of the backslash within the literal + 1)
+        mov     [rbp-72], rbx
+        mov     [rbp-80], r12
+        mov     [rbp-88], r13
+        mov     [rbp-96], ecx
+        lea     rcx, [rel t_esc_allowed]
+        mov     edx, t_esc_allowed_len
+        call    diag_set_tail
+        mov     eax, [lx_tstart_col]
+        mov     rdx, [rbp-72]
+        sub     rdx, [rbp-48]
+        sub     rdx, 2                    ; index of the backslash
+        lea     r8d, [rax+rdx+1]
+        mov     ecx, E_ESCAPE
+        mov     edx, [lx_tstart_line]
+        mov     r9d, 2
+        call    diag_error_at
+        inc     qword [lx_errs]
+        mov     rbx, [rbp-72]
+        mov     r12, [rbp-80]
+        mov     r13, [rbp-88]
+        mov     eax, [rbp-96]
 .str_put:
         mov     rdi, [rbp-56]
         mov     [rdi+r12], al
@@ -627,24 +672,31 @@ lex_all:
         movzx   eax, byte [rsi+rax]
         inc     qword [lx_pos]
         inc     dword [lx_col]
-        cmp     al, 'n'
-        jne     .ch_t
-        mov     eax, 10
-        jmp     .ch_ready
-.ch_t:
-        cmp     al, 't'
-        jne     .ch_r
-        mov     eax, 9
-        jmp     .ch_ready
-.ch_r:
-        cmp     al, 'r'
-        jne     .ch_0
-        mov     eax, 13
-        jmp     .ch_ready
-.ch_0:
-        cmp     al, '0'
-        jne     .ch_ready
-        xor     eax, eax
+        mov     ecx, eax
+        ; a backslash before the line end or EOF is an unterminated literal
+        cmp     cl, 10
+        je      .ch_error
+        cmp     cl, 13
+        je      .ch_error
+        mov     rax, [lx_pos]
+        cmp     rax, [lx_len]
+        ja      .ch_error
+        call    lx_escape
+        test    eax, eax
+        jns     .ch_ready
+        ; invalid escape: spanned E0126 at the backslash (col of quote + 1)
+        mov     [rbp-96], ecx
+        lea     rcx, [rel t_esc_allowed]
+        mov     edx, t_esc_allowed_len
+        call    diag_set_tail
+        mov     ecx, E_ESCAPE
+        mov     edx, [lx_tstart_line]
+        mov     r8d, [lx_tstart_col]
+        inc     r8d
+        mov     r9d, 2
+        call    diag_error_at
+        inc     qword [lx_errs]
+        mov     eax, [rbp-96]
 .ch_ready:
         mov     [rbp-64], rax
         mov     rsi, [lx_src]

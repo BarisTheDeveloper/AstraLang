@@ -1,0 +1,4 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/sem_op_mismatch_kept.ast:2:13
+   |
+ 2 |     Int a = 1 + true;

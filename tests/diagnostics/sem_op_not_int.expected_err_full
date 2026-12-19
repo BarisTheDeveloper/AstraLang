@@ -1,0 +1,4 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/sem_op_not_int.ast:2:16
+   |
+ 2 |     Bool b = !5;

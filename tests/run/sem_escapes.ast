@@ -1,0 +1,47 @@
+// Every supported escape, in string and char literals. Embedded NUL is
+// checked by comparison because the test runner cannot carry NUL bytes.
+struct S { Char c; }
+process main() {
+    io.println("a\"b");
+    io.println("q\\");
+    io.println("it\'s");
+    io.println("\"");
+    io.println("\\\"");
+    io.println("\\n is not a newline");
+    io.println("t[\t]");
+    io.println("one\ntwo");
+    io.println("\'\"\\");
+
+    io.println('\'');
+    io.println('\"');
+    io.println('"');
+    io.println('\\');
+    io.print('a');
+    io.print('\t');
+    io.println('b');
+    io.print('c');
+    io.print('\n');
+
+    io.println("a\"b" == "a\"b");
+    io.println("\'" == "'");
+    io.println('\"' == '"');
+    io.println("\r" == "\n");
+    io.println('\r' == '\r');
+    io.println('\r' == '\n');
+    io.println('\0' == '\0');
+    io.println('\0' == '0');
+
+    String z = "a\0b\t\"c\\";
+    io.println(z == "a\0b\t\"c\\");
+    io.println(z == "a\0x\t\"c\\");
+    io.println(z == "a");
+    io.println("\0" == "");
+    io.println("\00" == "\0");
+
+    S s;
+    s.c = '\'';
+    Char[2] v;
+    v[1] = '\\';
+    io.print(s.c);
+    io.println(v[1]);
+}

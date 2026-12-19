@@ -1,0 +1,4 @@
+process main() {
+    String s = "a" - "b";
+    io.println(s);
+}

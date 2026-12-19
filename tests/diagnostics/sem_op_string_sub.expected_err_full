@@ -1,0 +1,4 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/sem_op_string_sub.ast:2:16
+   |
+ 2 |     String s = "a" - "b";

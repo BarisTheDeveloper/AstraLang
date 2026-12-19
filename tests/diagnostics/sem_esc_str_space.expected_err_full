@@ -1,0 +1,4 @@
+error[E0126]: invalid escape sequence
+  --> tests/diagnostics/sem_esc_str_space.ast:2:18
+   |
+ 2 |     io.println("a\ b");

@@ -252,6 +252,7 @@
 %define E_PTROP         123  ; E0123 (unsupported pointer operation)
 %define E_DELETE        124  ; E0124 (delete of a non-pointer)
 %define E_SHIFT         125  ; E0125 (shift count out of range)
+%define E_ESCAPE        126  ; E0126 (invalid escape sequence)
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
 %define E_UNUSED        901  ; W0001

@@ -1,0 +1,4 @@
+error[E0126]: invalid escape sequence
+  --> tests/diagnostics/sem_esc_str_hex.ast:2:17
+   |
+ 2 |     io.println("\x41");

@@ -1,0 +1,4 @@
+process main() {
+    Bool b = -true;
+    io.println(b);
+}

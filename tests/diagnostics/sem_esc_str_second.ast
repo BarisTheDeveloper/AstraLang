@@ -1,0 +1,4 @@
+process main() {
+    io.println("ok\n");
+    io.println("fine\t\\ and bad\z");
+}

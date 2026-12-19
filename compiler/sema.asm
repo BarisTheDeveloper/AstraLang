@@ -114,6 +114,79 @@ tn_unknown: db "unknown", 0
 
 tx_expected:    db " expected ", 0
 tx_found:       db ", found ", 0
+tx_operator:    db "operator ", 0
+tx_op_undef:    db " is not defined for ", 0
+tx_op_undef2:   db "this operator is not defined for ", 0
+os_p:   db "+", 0
+os_m:   db "-", 0
+os_s:   db "*", 0
+os_d:   db "/", 0
+os_r:   db "%", 0
+os_eq:  db "==", 0
+os_ne:  db "!=", 0
+os_seq: db "===", 0
+os_sne: db "!==", 0
+os_gt:  db ">", 0
+os_lt:  db "<", 0
+os_ge:  db ">=", 0
+os_le:  db "<=", 0
+os_aa:  db "&&", 0
+os_oo:  db "||", 0
+os_bang: db "!", 0
+os_amp: db "&", 0
+os_pipe: db "|", 0
+os_car: db "^", 0
+os_til: db "~", 0
+os_shl: db "<<", 0
+os_shr: db ">>", 0
+align 8
+os_tab:
+        dd TT_PLUS, 0
+        dq os_p
+        dd TT_MINUS, 0
+        dq os_m
+        dd TT_STAR, 0
+        dq os_s
+        dd TT_SLASH, 0
+        dq os_d
+        dd TT_PERCENT, 0
+        dq os_r
+        dd TT_EQ, 0
+        dq os_eq
+        dd TT_NE, 0
+        dq os_ne
+        dd TT_SEQ, 0
+        dq os_seq
+        dd TT_SNE, 0
+        dq os_sne
+        dd TT_GT, 0
+        dq os_gt
+        dd TT_LT, 0
+        dq os_lt
+        dd TT_GE, 0
+        dq os_ge
+        dd TT_LE, 0
+        dq os_le
+        dd TT_ANDAND, 0
+        dq os_aa
+        dd TT_OROR, 0
+        dq os_oo
+        dd TT_BANG, 0
+        dq os_bang
+        dd TT_AMP, 0
+        dq os_amp
+        dd TT_PIPE, 0
+        dq os_pipe
+        dd TT_CARET, 0
+        dq os_car
+        dd TT_TILDE, 0
+        dq os_til
+        dd TT_SHL, 0
+        dq os_shl
+        dd TT_SHR, 0
+        dq os_shr
+        dd 0, 0
+        dq 0
 tx_unknown_pre: db "unknown type name '", 0
 tx_quote:       db "'", 0
 
@@ -611,6 +684,61 @@ tail_type:
         call    b2_puts
         lea     rcx, [rel tx_found]
         call    b2_cstr
+        mov     eax, [rbp-16]
+        call    type_name
+        mov     rcx, rax
+        call    b2_puts
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    diag_set_tail
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; op_spelling(ecx = TT_* operator token) -> rax = NUL-terminated spelling, or 0
+; ---------------------------------------------------------------------------
+op_spelling:
+        lea     rax, [rel os_tab]
+.next:
+        cmp     dword [rax], 0
+        je      .none
+        cmp     [rax], ecx
+        je      .hit
+        add     rax, 16
+        jmp     .next
+.hit:
+        mov     rax, [rax+8]
+        ret
+.none:
+        xor     eax, eax
+        ret
+
+; ---------------------------------------------------------------------------
+; tail_op_undef(ecx = operator token, edx = operand type)
+;   -> dg_tail " operator X is not defined for T"  (E0101, same code as before)
+; ---------------------------------------------------------------------------
+tail_op_undef:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], ecx
+        mov     [rbp-16], edx
+        call    b2_reset
+        lea     rcx, [rel tx_operator]
+        call    b2_cstr
+        mov     ecx, [rbp-8]
+        call    op_spelling
+        test    rax, rax
+        jz      .nospell
+        mov     rcx, rax
+        call    b2_cstr
+        lea     rcx, [rel tx_op_undef]
+        call    b2_cstr
+        jmp     .ty
+.nospell:
+        lea     rcx, [rel tx_op_undef2]
+        call    b2_cstr
+.ty:
         mov     eax, [rbp-16]
         call    type_name
         mov     rcx, rax
@@ -3312,7 +3440,15 @@ check_expr:
 .bin_bad_types:
         mov     ecx, [rbp-40]
         mov     edx, [rbp-48]
+        cmp     ecx, edx
+        jne     .bbt_mismatch
+        ; same type on both sides: the operator itself is the problem
+        mov     ecx, [rbp-56]
+        call    tail_op_undef
+        jmp     .bbt_report
+.bbt_mismatch:
         call    tail_type
+.bbt_report:
         mov     rcx, [rbp-32]
         mov     edx, E_TYPE
         call    err_node
@@ -3368,9 +3504,9 @@ check_expr:
         call    err_node
         jmp     .bin_err
 .un_bad:
-        mov     ecx, [rbp-40]
+        mov     ecx, [r12+NA_OP]
         mov     edx, [rbp-40]
-        call    tail_type
+        call    tail_op_undef
         mov     rcx, r12
         mov     edx, E_TYPE
         call    err_node

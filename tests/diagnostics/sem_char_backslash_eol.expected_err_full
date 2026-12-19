@@ -1,0 +1,4 @@
+error[E0002]: unterminated literal
+  --> tests/diagnostics/sem_char_backslash_eol.ast:2:14
+   |
+ 2 |     Char c = '\

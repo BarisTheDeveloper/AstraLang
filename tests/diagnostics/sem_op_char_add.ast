@@ -1,0 +1,5 @@
+process main() {
+    Char c = 'a';
+    Char d = c + c;
+    io.println(d);
+}

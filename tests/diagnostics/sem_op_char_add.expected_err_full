@@ -1,0 +1,4 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/sem_op_char_add.ast:3:14
+   |
+ 3 |     Char d = c + c;

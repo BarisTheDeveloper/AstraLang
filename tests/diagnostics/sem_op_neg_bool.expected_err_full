@@ -1,0 +1,4 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/sem_op_neg_bool.ast:2:19
+   |
+ 2 |     Bool b = -true;
