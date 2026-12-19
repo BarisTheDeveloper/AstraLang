@@ -10,7 +10,7 @@
 | Linker | MSVC `link.exe` (Visual Studio 2022/2026 toolchain) |
 | Import libraries | `kernel32.lib` only (runtime is freestanding) |
 | Calling convention | Microsoft x64 |
-| Output | `build/<name>.exe`, no CRL dependency, no CRT startup |
+| Output | `build/<name>.exe`, no CRT dependency, no CRT startup |
 
 The compiler binary itself (`build/astra.exe`) is also NASM-written and links
 against `kernel32` alone.

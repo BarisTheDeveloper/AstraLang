@@ -156,6 +156,9 @@ bytes is refused. Exit codes are checked after each step; a failing
 `nasm` or `link` stops the build with exit code 3 and the tool's own output
 already on screen.
 
+`build` and `clean` hold `build\.astra-lock` while they work, so two processes
+in one directory take turns (waiting at most 60 s).
+
 Artifacts are written to `build/` and recorded in
 `build/.astra-artifacts.txt`, which is what `astra clean` consumes. User files
 are never touched by `clean`.
@@ -167,4 +170,5 @@ are never touched by `clean`.
 * No dead-code elimination, constant folding, or register allocation beyond
   "value in rax/xmm0".
 * No incremental compilation; every build re-lexes and re-parses everything.
-* Diagnostics are not sorted; only syntax errors are capped (20).
+* Diagnostics are not sorted; syntax errors are capped (20) and lexer errors
+  (100).

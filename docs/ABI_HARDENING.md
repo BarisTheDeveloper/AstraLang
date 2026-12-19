@@ -53,10 +53,12 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 | Compiler working memory (arena) | 128 MiB; between 60,000 and 65,000 `a = a + 1;` statements | `error[E0203] ... 128 MB working memory`, no source line, exit 1 | `generated limit tests` (`stmts_*`) |
 | Program stack | 64 MiB (`/STACK:67108864`) | `astra: stack overflow`, exit 101 | `stack_overflow_*` |
 | Live heap bytes | 1 GiB of requested size (table and `HeapAlloc` overhead not counted) | `astra: out of memory`, exit 101 | `heap_oom` |
-| Compiler command line given to `cmd.exe /c` (`sys_runbuf`) | 8190 bytes | `error: toolchain command line too long` (from reading `mem.asm`; *not triggered*) | – |
+| Compiler command line given to `cmd.exe /c` (`sys_runbuf`) | 8190 bytes | `error: toolchain command line too long` (tested at the boundary in Stage 3.7) | `cli reliability` |
 | Command-line arguments after the program name | 64 | `error: too many arguments (max 64)`, exit 2 | `cli` (`args_*`) |
 | Output base name / source path | 200 bytes before `.ast` / 1000 bytes | exit 2; `build` and `run` also require `<name>.ast` | `cli` (`name_*`, `path_too_long`) |
-| Syntax errors | 20 | parser stops with a note; lexer and type errors are not capped | `cli` (`syntax_*`, `type_*`) |
+| Syntax errors | 20 | parser stops with a note; type errors are not capped | `cli` (`syntax_*`, `type_*`) |
+| Lexer errors | 100 | lexer stops with a note | `source encoding` |
+| Identifier length | 1000 bytes | `E0203` | `cli reliability` |
 
 ## 3. Classification of remaining limitations
 
@@ -100,22 +102,19 @@ The program is accepted and runs; the result may be wrong or undefined.
 * **Dangling pointers to locals** whose block has ended are not detected. A
   block that took an address keeps its slots, so the pointer does not alias
   another variable, but reading it still returns whatever the dead block left.
-  Heap aliasing of local addresses (`E0120` does not follow stores into heap
-  objects it cannot see) is also not detected.
 * **`rsi` and `rdi` are not preserved** by generated code (`rep movsb`); a
   generated function must not be used as a Win64 callback.
 * **Leaks** are not detected.
-* The same source file name in different directories writes the same
-  `build\<name>.exe`. Unknown `--flags` are ignored.
+* Sources of the same name share `build\<name>.exe`; a second one is refused
+  while the first exists. Unknown `--flags` on `build`, `run`, `check` only
+  warn.
 * A non-`Void` function without a `return` on some path compiles and returns
   zero (`0`, `false`, `null`, `0.0`, zeroed aggregate). No diagnostic.
 
 ### 3.3 Not yet investigated
 
-* A real build command over 8190 bytes (`sys_runbuf`).
-* Unicode and non-ASCII source bytes beyond what the lexer tests cover.
-* Behaviour on a console where `GetStdHandle` returns an invalid handle
-  (redirected to a closed pipe).
+* 8.3 short names, paths over `MAX_PATH`, global arrays over 2 GB, short file
+  writes.
 * Anything involving threads or signals: the runtime is single-threaded and
   nothing else is claimed.
 

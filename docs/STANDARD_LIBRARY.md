@@ -30,8 +30,8 @@ astra_print_nl()
 astra_str_eq(rcx = a, rdx = alen, r8 = b, r9 = blen) -> rax = 0/1
 astra_set_target(rcx = 1 stdout / 2 stderr)
 astra_div_zero()                 ; message on stderr, exits 101
-astra_alloc(rcx = bytes) -> rax
-astra_free(rcx = ptr)
+astra_halloc(rcx = bytes) -> rax ; behind `new`
+astra_hfree(rcx = ptr)          ; behind `delete`
 astra_panic()                    ; message on stderr, exits 101
 ```
 

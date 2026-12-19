@@ -57,8 +57,8 @@ one.
   expressions fall back to the span of their first token.
 * Float formatting is 6-digit, not shortest round-trip.
 * No `return` on all paths check for non-Void functions.
-* A function that falls off the end returns 0 (Void) or whatever is in `rax`
-  (Int); this is not diagnosed.
+* A non-`Void` function that falls off the end returns zero; this is not
+  diagnosed (`ABI_HARDENING.md`).
 * `break`/`continue` are validated, but unreachable-code analysis does not
   exist, so `return` followed by statements is silent.
 * Very deep recursion exhausts the 64 MiB stack; this now prints

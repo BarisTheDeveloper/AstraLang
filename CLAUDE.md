@@ -7,7 +7,7 @@ have already cost real debugging time.
 ## What this is
 
 Astra is a statically typed, native-compiled language for Windows x86-64.
-The **compiler is written entirely in NASM assembly** (~12,250 lines across
+The **compiler is written entirely in NASM assembly** (~19,000 lines across
 `compiler/` and `runtime/`). It emits NASM text, assembles with `nasm.exe` and
 links a Windows PE with MSVC `link.exe`.
 
@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **665/665** expected (about 16 minutes) |
-| Phase | Stage 3.8 — heap alias lifetimes (`docs/STAGE3_PROGRESS.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
+| Tests | **668/668** expected (about 16 minutes) |
+| Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -54,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 665/665
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 668/668
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -63,8 +63,7 @@ The build script used to skip the link step under Git Bash and report a stale
 ## What is left
 
 Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
-known defects below, `struct S { Void v; }` and `AnyType` parameters (still
-accepted), a missing-return diagnostic.
+known defects below, a missing-return diagnostic.
 
 **Out of scope until explicitly asked:** classes, generics, modules, async,
 exceptions, `AnyType` runtime type info, IR, optimisation, self-hosting.

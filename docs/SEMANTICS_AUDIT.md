@@ -121,6 +121,9 @@ today. If folding is ever added it must reuse the rules below.
 
 ## Unresolved items
 
+This table records Stage 3.6. Stages 3.7 and 3.8 changed several rows; the
+current list is in `ARCHITECTURE_REVIEW_STAGE3_9.md`.
+
 | Item | Class |
 |---|---|
 | Use after `delete`, stale and dangling pointers | Unsupported by current architecture (accepted and run, not detected) |

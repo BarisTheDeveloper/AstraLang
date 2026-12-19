@@ -15,7 +15,7 @@ Hello, Astra!
 
 ## Status
 
-Stage 3.6 (semantics and edge cases): structs, fixed-size arrays, typed pointers, single-object heap
+Stage 3.9 (final architecture review): structs, fixed-size arrays, typed pointers, single-object heap
 allocation and aggregate function parameters and returns work end to end.
 Stage 3 is not finished.
 
@@ -39,7 +39,7 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 665 automated tests (`bash tests/run_tests.sh`)
+* 668 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
@@ -102,3 +102,5 @@ Details and troubleshooting: `docs/BUILDING.md`.
 | `docs/STANDARD_LIBRARY.md` | implemented runtime surface and gaps |
 | `docs/PLATFORM_SUPPORT.md` | supported targets, explicitly unsupported ones |
 | `docs/ROADMAP.md` | stage-by-stage plan and known gaps |
+| `docs/ARCHITECTURE_REVIEW_STAGE3_9.md` | what was verified before Stage 4, and what remains |
+| `docs/PERFORMANCE_BASELINE_STAGE3_9.md` | compile time and memory measurements |

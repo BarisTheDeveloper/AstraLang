@@ -82,6 +82,8 @@ compile successfully while emitting the warning in `*.expected_warn`.
   seconds for it to be released. If it is still in use: exit 3, and it is kept.
   After a failed link no executable is left. Compile and assembly errors keep
   the old one.
+* One `build` or `clean` at a time per directory: others wait up to 60 seconds
+  (`build\.astra-lock`).
 * `clean` deletes only direct children of `build\` listed in its manifest.
 * `check` accepts some file names that `build` rejects (no `.ast` extension,
   over-long names).

@@ -218,7 +218,9 @@ return value;
 
 * `break` and `continue` are only valid inside a `while` or `for` loop; using
   them anywhere else is a compile-time error (`E0110`).
-* Blocks introduce a new scope; variables may be shadowed in inner blocks.
+* Blocks introduce a new scope. An inner block cannot redeclare (shadow) a
+  local of an enclosing one (`E0105`); a local may have the name of a global,
+  and sibling blocks may reuse a name.
 
 ---
 
@@ -400,7 +402,8 @@ Unused-variable warnings name the variable and are suppressed for identifiers
 starting with `_`.
 
 The parser stops after 20 syntax errors and says so (`note: parsing stopped
-after 20 syntax errors; ...`). Lexer and type errors are not capped.
+after 20 syntax errors; ...`). The lexer stops after 100 errors. Type errors
+are not capped.
 
 ### Limits
 
@@ -414,10 +417,12 @@ it reports what `build` would. The full table is in `ABI_HARDENING.md`.
 ### Command line
 
 `build` and `run` need a file named `<name>.ast` and write `build\<name>.exe`
-(the same name in two directories writes the same file). A base name over 200
+(for the same name in two directories, the second is refused while the first
+source exists). A base name over 200
 bytes, a path over 1000 bytes or more than 64 arguments after the program name
-is exit 2. Paths with spaces work; non-ASCII file names are not supported.
-Unknown `--flags` are ignored.
+is exit 2. Paths with spaces work; a file name the ANSI code page cannot hold
+is refused. `build`, `run` and `check` warn about unknown `--flags`; see
+`BUILDING.md`.
 
 ---
 
