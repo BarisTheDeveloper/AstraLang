@@ -307,6 +307,29 @@ gen_reject stmts_100000 "128 MB working memory" 0 < <(gen_stmts 100000)
 # CLI limits and file names. Sources are generated under build/cli_tmp/; every
 # output is build/cli_*, and both are removed afterwards.
 # ---------------------------------------------------------------------------
+# typed IR (not part of astra.exe): build its test driver afresh and count one
+# result per case; the whole output must match, so a crash cannot pass
+echo "== ir =="
+if bash tools/build_ir_test.sh >"$tmp_err" 2>&1; then
+  ir_out="$(timeout 120 build/ir/ir_test.exe)"; ir_rc=$?
+  ir_out="$(strip_cr "$ir_out")"
+  ir_exp="$(strip_cr "$(cat tests/ir/ir_test.expected)")"
+  while read -r ir_status ir_name; do
+    [ "$ir_status" = ok ] || continue
+    if printf '%s\n' "$ir_out" | grep -qx "ok $ir_name"; then
+      pass=$((pass+1)); note "ir/$ir_name"
+    else
+      echo "FAIL ir/$ir_name"; fail=$((fail+1))
+    fi
+  done <<< "$ir_exp"
+  if [ $ir_rc -ne 0 ] || [ "$ir_out" != "$ir_exp" ]; then
+    echo "FAIL ir/output (exit $ir_rc)"; fail=$((fail+1))
+    diff <(printf '%s\n' "$ir_out") <(printf '%s\n' "$ir_exp") | head -10
+  fi
+else
+  echo "FAIL ir/build"; head -10 "$tmp_err"; fail=$((fail+1))
+fi
+
 echo "== cli =="
 CLI=build/cli_tmp
 cli_clean() { rm -rf "$CLI"; rm -f build/cli_*; }

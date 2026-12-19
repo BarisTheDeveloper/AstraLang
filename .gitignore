@@ -6,3 +6,4 @@ build/*.bat
 build/compiler/
 tools/nasm.zip
 build/*.owner
+build/ir/
