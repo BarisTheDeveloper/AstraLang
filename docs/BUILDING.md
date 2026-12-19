@@ -71,6 +71,7 @@ compile successfully while emitting the warning in `*.expected_warn`.
   repeating one is allowed. `check`, `tokens`, `clean`, `explain`, `version`
   and `help` take no mode flag.
 * `build`, `run` and `check` warn about an unknown `--` flag and carry on. The
+  The warning never changes the exit status. The
   other commands refuse it. Extra file arguments and single-dash flags are
   refused (exit 2).
 * A file name the ANSI code page cannot represent is refused (exit 2).

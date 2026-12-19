@@ -1,4 +1,4 @@
-# Lifetime analysis (Stage 3.5-B)
+# Lifetime analysis (Stage 3.5-B, alias classes added in 3.8)
 
 A conservative, flow-insensitive check that rejects programs in which the
 address of a local may outlive its frame. It is **not memory safety**: raw
@@ -44,12 +44,11 @@ OUT.
 4. **Store through a LOCAL pointer.** A LOCAL value stored through a pointer
    that points to a local marks every ADDRTAKEN pointer-bearing local (it is
    unknown which one was written) and the pointer's root variable.
-5. **Store through a heap handle.** A store through a heap pointer held in a
-   local marks that local's root variable, so returning or storing that handle
-   is rejected. The store itself is accepted. When the handle comes from a
-   call result or an assignment expression, the variables it can have come
-   from are marked (the arguments that flow to the result, and both sides of
-   the assignment).
+5. **Store through a heap handle.** A store through a heap pointer marks every
+   variable in the handle's *alias class* (below), so returning or storing any
+   of them is rejected. The store itself is accepted unless the class contains
+   something in memory that outlives the frame (a parameter or a value kept in
+   a global): then it is rejected at the store.
 6. **Calls.** A call result is marked by its arguments when the result type
    holds a pointer. Function summaries (below) make a call that passes a LOCAL
    value into a parameter the callee stores in a global, or through another
@@ -60,11 +59,24 @@ OUT.
 Propagation covers variable initialisers, plain `=` and call arguments;
 compound assignments are not propagated.
 
+## Alias classes
+
+Two locals are put in one class (a union-find, per function) when a value that
+holds pointers passes from one to the other: by initialiser or `=`, by a store
+into a variable's field or element, by a store through a pointer (container and
+content), through `&`, members, indexes and `*`, through a call result (the
+arguments the callee's summary says can flow to it), and through a callee that
+stores one argument into another or links two of them. Rules 4 and 5 apply to
+the whole class. Classes ignore statement order and fields, and are never split.
+
 ## Function summaries
 
 Per function: leaks a parameter to a global, stores a parameter into another
 parameter's referent (STOREOUT), which parameters flow to the result and
-whether the result is an OUT value (RETOUT). They are computed to a fixed point
+whether the result is an OUT value (RETOUT). The alias classes add to them:
+which parameters may reach a common object, parameters and globals that can
+reach the returned object, and parameters whose object is also held by a
+global. They are computed to a fixed point
 over **all** functions, recursion and mutual recursion included, then one
 reporting pass runs per function. Every call is known (no function pointers).
 Summaries are per parameter, not per field.
@@ -96,8 +108,8 @@ slots. Using a pointer after its block ends is not diagnosed.
 |---|---|
 | Safely rejected | return of `&x`, of a copy, a field, an element, a struct holding it, or a call result built from it; store into a global, directly or via an alias; store through a pointer parameter, a global pointer, or a pointer-to-pointer; callee that stores a parameter into a global or through another parameter (chains and recursion included); handle to a heap object holding a local address, once returned or stored |
 | Accepted and supported | pointers to globals and heap; returning pointer parameters or their referents; a local address stored in a local or passed down to a callee that does not keep it; `&x` stored through a local pointer used only in the frame; heap structures that never hold local addresses |
-| Conservatively rejected (false positives) | `h.p = &x; h.p = null; return h;` (marks never cleared); a value read through a parameter carries that parameter's mark, so `getptr(&p)` where `getptr(Ptr[Ptr[Int]] pp)` returns `*pp` is rejected; `&p` of a local heap pointer marks `pp`, so `*pp` is treated as local |
-| Not detected | a pointer used after its block ends; use after `delete`, double aliasing of heap objects, a local address stored into a heap object that stays reachable through another alias (`t = id(h); (*t).p = &x; return h;` and `q = &(*h).p; *q = &x; return h;` are accepted and read a dead frame); a runtime choice among pointer parameters (`t = a; if (c) { t = b; } *t = &x;` is rejected only because both are OUT); per-field precision; initialisers of globals are not walked |
+| Conservatively rejected (false positives) | `h.p = &x; h.p = null; return h;` (marks never cleared); a value read through a parameter carries that parameter's mark, so `getptr(&p)` where `getptr(Ptr[Ptr[Int]] pp)` returns `*pp` is rejected; `&p` of a local heap pointer marks `pp`, so `*pp` is treated as local; `t = h; t = new H; (*t).p = &x; return h;` (classes are never split); `(*o).in = h; (*o).other = &x; return h;` (no per-field precision) |
+| Not detected | a pointer used after its block ends; use after `delete`; a runtime choice among pointer parameters (`t = a; if (c) { t = b; } *t = &x;` is rejected only because both are OUT); initialisers of globals are not walked |
 | Not yet investigated | interaction with future constructs (heap arrays, classes); very large functions near `MAX_VARS`; behaviour when a function table entry is a duplicate declaration (it has no summary) |
 
 Other limits: flow-insensitive (every statement is treated as if it may have
@@ -124,8 +136,14 @@ Header: `struct H { Ptr[Int] p; Int n; }`, `global Ptr[Int] gp;`
 | `Ptr[H] ph = new H; (*ph).p = &x; delete ph;` | accepted |
 | `Ptr[Int] p = null; { Int y = 2; p = &y; } Int z = 5; return *p;` | accepted (use after block not detected) |
 
+The alias cases found in Stage 3.7 (`t = id(h); (*t).p = &x; return h;` and
+`q = &(*h).p; *q = &x; return h;`, and the plain copy `t = h`) are rejected
+since Stage 3.8 (`tests/lifetime/neg/lifetime_a*`, `lifetime_b*`). The classes
+are tested on those paths; this is not a proof that every alias path is
+covered.
+
 ## Tests
 
-`tests/lifetime/pos` (18 run tests) and `tests/lifetime/neg` (39 diagnostic
+`tests/lifetime/pos` (28 run tests) and `tests/lifetime/neg` (76 diagnostic
 tests) are run by `tests/run_tests.sh`, together with the earlier `hard_addr_*`
 and escape fixtures.

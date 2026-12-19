@@ -158,3 +158,17 @@ full run had not finished when this entry was written.
 | `7685929` | CLI limits and file names are errors; paths quoted; parser says when it stops |
 
 Stage 3 is not complete. This is not memory safety.
+
+## Stage 3.8: memory safety and final verification
+
+Done by one agent, no subagents. Astra is **not memory safe**.
+
+* **Heap alias lifetime escape** (`a5cdf85`). Before the fix, 11 of the first
+  20 probe programs that keep a dead local's address were accepted. Alias
+  classes close them and the further cases found while testing the fix
+  (`LIFETIME_ANALYSIS.md`). Cost, measured on 8000 pointer variables with 8000
+  stores: `check` 241 ms before, 734 ms after.
+* **`delete`**: behaviour unchanged, documented and tested. It accepts exactly
+  the start address of a live block.
+* **Unknown flags**: stay warnings on `build`, `run`, `check`; exit status is
+  unchanged by them.

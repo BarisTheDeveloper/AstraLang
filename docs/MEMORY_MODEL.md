@@ -43,9 +43,14 @@ every block, so `delete` never reads through the pointer it is given.
 | `delete` of a block already deleted | `astra: double delete`, exit 101 |
 | `delete` of a stack/global address, an interior address at a non-zero offset (a later field or element) or any address the heap never returned | `astra: invalid delete`, exit 101 |
 | `delete` of the address of a first field or element (offset 0) | frees the whole block: it is the block's start |
+| other copies of the pointer after `delete` | unchanged: same address, not null, dangling |
 | reading or writing through a pointer after `delete` | **not detected**; the memory is the process heap's again (a probe printed a garbage value) |
 | null dereference | `astra: null pointer dereference`, exit 101 |
 
+* **The rule:** `delete` takes any pointer whose value is the start address of
+  a live block. Its static type is not considered, so `&(*p).firstField` (also
+  nested, or element 0 of a leading array) deletes all of `*p`. The runtime
+  records no types and cannot tell these apart.
 * The 1 GiB cap counts the **requested bytes of live blocks** only. `HeapAlloc`
   overhead and the table itself are extra, so many tiny objects use more than
   1 GiB of address space.

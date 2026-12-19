@@ -69,3 +69,11 @@ fixture, because two fixture names occur in two directories.
 | One source reached by two paths (junction, `subst`, 8.3) is probably refused as a different source | not tested |
 | `clean` does not wait for a just-run executable | from reading the code |
 | `parse_import` stores `rcx` for `rax` in an unused field; `dg_limit_at` misaligned tail jump (unreachable); unchecked byte counts in file I/O; global arrays over 2 GB; concurrent builds | from reading the code |
+
+## Stage 3.8 follow-up
+
+| Item above | State |
+|---|---|
+| Saved heap aliases defeat `E0120` | fixed and verified (`a5cdf85`); the gap also covered plain copies, containers and callee-made links. See `LIFETIME_ANALYSIS.md` for what remains |
+| `delete` of a first field or element | known and permitted; rule stated in `MEMORY_MODEL.md` and tested |
+| Unknown `--` flags only warn | kept as the policy; exit status tests added |

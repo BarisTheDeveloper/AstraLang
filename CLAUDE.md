@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **610/610** expected (about 16 minutes) |
-| Phase | Stage 3.7 — reliability and independent audit (`docs/AUDIT_STAGE3_7.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
+| Tests | **665/665** expected (about 16 minutes) |
+| Phase | Stage 3.8 — heap alias lifetimes (`docs/STAGE3_PROGRESS.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -54,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 610/610
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 665/665
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -155,9 +155,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 * `build/.astra-artifacts.txt` and `runtime/runtime.obj` are tracked and change
   on every build; restore them before committing unless the runtime changed.
 * `E0120` is conservative: it rejects some safe code (marks are per variable and
-  never cleared, a value read through a parameter carries its mark) and does
-  not detect use of a pointer after its block ends, heap aliasing or use after
-  `delete`. See `docs/LIFETIME_ANALYSIS.md`.
+  never cleared, aliases are grouped and never split, a value read through a
+  parameter carries its mark) and does not detect use of a pointer after its
+  block ends or use after `delete`. See `docs/LIFETIME_ANALYSIS.md`.
 * Call blocks (aggregate copies and results) are released at the end of their
   statement, so only the call sites of one statement add up against the 32 MiB
   frame limit.
