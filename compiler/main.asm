@@ -62,11 +62,15 @@ msg_many_args: db "error: too many arguments (max 64)", 10, 0
 msg_noconf:  db "error: toolchain.conf not found next to astra.exe", 10
              db "       run: python tools/setup_toolchain.py", 10, 0
 msg_nonasm:  db "error: NASM failed", 10, 0
+msg_nobuild: db "error: cannot create the 'build' directory (is there a file with that name?)", 10, 0
 msg_nolink:  db "error: linker failed", 10, 0
 msg_ok:      db "ok: ", 0
 msg_built:   db "built ", 0
 msg_clean:   db "cleaned Astra artifacts", 10, 0
 msg_noclean: db "nothing to clean", 10, 0
+msg_skipped: db "warning: clean skipped (not a file directly inside build\): ", 0
+msg_nodelete: db "error: could not delete ", 0
+msg_partial: db "error: clean did not finish; the list of artifacts was kept", 10, 0
 msg_unimpl:  db "error: '", 0
 msg_unimpl2: db "' is not implemented in this build (see docs/ROADMAP.md)", 10, 0
 msg_badcmd:  db "error: unknown command '", 0
@@ -288,6 +292,13 @@ tc_load:
         mov     r12, rax                  ; line start
         mov     r13, rax
         add     r13, rdx                  ; end
+        cmp     rdx, 3                    ; skip a UTF-8 byte order mark
+        jb      .line
+        cmp     word [rax], 0xBBEF
+        jne     .line
+        cmp     byte [rax+2], 0xBF
+        jne     .line
+        add     r12, 3
 .line:
         cmp     r12, r13
         jae     .done
@@ -779,62 +790,150 @@ link_cmd:
         ret
 
 ; ---------------------------------------------------------------------------
+; manifest_has(rcx = line, rdx = len) -> eax = 1 when sb already holds that line
+; ---------------------------------------------------------------------------
+manifest_has:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        mov     rax, [sb_ptr]
+        mov     [rbp-24], rax             ; start of the current line
+        add     rax, [sb_len]
+        mov     [rbp-32], rax             ; end of the text
+.line:
+        mov     rax, [rbp-24]
+        cmp     rax, [rbp-32]
+        jae     .no
+.find:                                    ; every line in sb ends with LF
+        cmp     byte [rax], 10
+        je      .have
+        inc     rax
+        jmp     .find
+.have:
+        mov     [rbp-40], rax
+        sub     rax, [rbp-24]
+        cmp     rax, [rbp-16]
+        jne     .next
+        mov     rcx, [rbp-24]
+        mov     rdx, [rbp-8]
+        mov     r8, [rbp-16]
+        call    mem_eq
+        test    eax, eax
+        jnz     .out
+.next:
+        mov     rax, [rbp-40]
+        inc     rax
+        mov     [rbp-24], rax
+        jmp     .line
+.no:
+        xor     eax, eax
+.out:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; manifest_line(rcx = line, rdx = len) -- append to sb unless empty or present
+; ---------------------------------------------------------------------------
+manifest_line:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        test    rdx, rdx
+        jz      .done
+        call    manifest_has
+        test    eax, eax
+        jnz     .done
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
+        call    sb_puts
+        lea     rcx, [rel NL]
+        call    sb_cstr
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; manifest_output(rcx = extension) -- record "build\<base><extension>"
+; ---------------------------------------------------------------------------
+manifest_output:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        call    b2_reset
+        lea     rcx, [rel p_build]
+        call    b2_cstr
+        lea     rcx, [rel p_slash]
+        call    b2_cstr
+        lea     rcx, [rel out_base]
+        call    b2_cstr
+        mov     rcx, [rbp-8]
+        call    b2_cstr
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    manifest_line
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; manifest_add() -- merge this build's artifacts into build\.astra-artifacts.txt
+;   Lines are written once each, LF-terminated.
 ; ---------------------------------------------------------------------------
 manifest_add:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 96
-        mov     [rbp-8], rbx
-        mov     [rbp-16], r12
-        ; keep the previous manifest contents (if any)
+        call    sb_reset
+        ; keep the previous manifest entries (if any)
         lea     rcx, [rel c_manifest]
         call    sys_read_file
         test    rax, rax
-        jz      .fresh
-        mov     r12, rax
-        mov     rbx, rdx
-        call    sb_reset
-        mov     rcx, r12
-        mov     rdx, rbx
-        call    sb_puts
-        jmp     .append
-.fresh:
-        call    sb_reset
-.append:
-        ; .asm
-        lea     rcx, [rel p_build]
-        call    sb_cstr
-        lea     rcx, [rel p_slash]
-        call    sb_cstr
-        lea     rcx, [rel out_base]
-        call    sb_cstr
+        jz      .new
+        mov     [rbp-8], rax              ; line start
+        add     rdx, rax
+        mov     [rbp-16], rdx             ; end
+.old:
+        mov     rax, [rbp-8]
+        cmp     rax, [rbp-16]
+        jae     .new
+.find:
+        cmp     rax, [rbp-16]
+        jae     .have
+        cmp     byte [rax], 10
+        je      .have
+        inc     rax
+        jmp     .find
+.have:
+        mov     [rbp-24], rax
+        mov     rdx, rax
+        mov     rcx, [rbp-8]
+        sub     rdx, rcx
+        jz      .next
+        cmp     byte [rcx+rdx-1], 13      ; CRLF checkout of the manifest
+        jne     .keep
+        dec     rdx
+.keep:
+        call    manifest_line
+.next:
+        mov     rax, [rbp-24]
+        inc     rax
+        mov     [rbp-8], rax
+        jmp     .old
+.new:
         lea     rcx, [rel c_asm]
-        call    sb_cstr
-        lea     rcx, [rel NL]
-        call    sb_cstr
-        ; .obj
-        lea     rcx, [rel p_build]
-        call    sb_cstr
-        lea     rcx, [rel p_slash]
-        call    sb_cstr
-        lea     rcx, [rel out_base]
-        call    sb_cstr
+        call    manifest_output
         lea     rcx, [rel c_obj]
-        call    sb_cstr
-        lea     rcx, [rel NL]
-        call    sb_cstr
-        ; .exe
-        lea     rcx, [rel exe_path]
-        call    sb_cstr
-        lea     rcx, [rel NL]
-        call    sb_cstr
+        call    manifest_output
+        lea     rcx, [rel c_exe]
+        call    manifest_output
         lea     rcx, [rel c_manifest]
         mov     rdx, [sb_ptr]
         mov     r8, [sb_len]
         call    sys_write_file
-        mov     rbx, [rbp-8]
-        mov     r12, [rbp-16]
         leave
         ret
 
@@ -862,6 +961,8 @@ build:
         mov     [rbp-32], rax
         lea     rcx, [rel p_build]
         call    sys_mkdir
+        test    eax, eax
+        jz      .mkdir_fail
         call    path_build_asm_b2
         mov     rcx, [b2_ptr]
         mov     rdx, [rbp-24]
@@ -891,6 +992,12 @@ build:
         xor     eax, eax
         leave
         ret
+.mkdir_fail:
+        lea     rcx, [rel msg_nobuild]
+        call    out_c
+        mov     eax, 3
+        leave
+        ret
 .nasm_fail:
         lea     rcx, [rel msg_nonasm]
         call    out_c
@@ -909,7 +1016,71 @@ build:
         ret
 
 ; ---------------------------------------------------------------------------
-; cmd_clean()
+; artifact_ok(rcx = NUL-terminated entry) -> eax = 1 only for a name directly
+; inside build\: "build\<name>" with no further separator, no ':' and a <name>
+; that is not made of dots and spaces alone (so not "." or "..").
+; ---------------------------------------------------------------------------
+artifact_ok:
+        mov     eax, [rcx]                ; stops at a NUL: the compare fails first
+        or      eax, 0x20202020
+        cmp     eax, 0x6C697562           ; "buil"
+        jne     .no
+        mov     al, [rcx+4]
+        or      al, 0x20
+        cmp     al, 'd'
+        jne     .no
+        cmp     byte [rcx+5], '\'
+        je      .name
+        cmp     byte [rcx+5], '/'
+        jne     .no
+.name:
+        add     rcx, 6
+        xor     edx, edx                  ; 1 once a real name byte is seen
+.l:
+        mov     al, [rcx]
+        test    al, al
+        jz      .end
+        cmp     al, '\'
+        je      .no
+        cmp     al, '/'
+        je      .no
+        cmp     al, ':'
+        je      .no
+        cmp     al, '.'
+        je      .next
+        cmp     al, ' '
+        je      .next
+        mov     edx, 1
+.next:
+        inc     rcx
+        jmp     .l
+.end:
+        mov     eax, edx
+        ret
+.no:
+        xor     eax, eax
+        ret
+
+; ---------------------------------------------------------------------------
+; say_entry(rcx = prefix, rdx = entry) -- print "<prefix><entry>\n"
+; ---------------------------------------------------------------------------
+say_entry:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rdx
+        call    out_c
+        mov     rcx, [rbp-8]
+        call    out_c
+        lea     rcx, [rel NL]
+        call    out_c
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; cmd_clean() -> eax = 0, or 1 when something could not be deleted
+;   Only direct children of build\ are ever deleted; other entries are skipped
+;   with a warning. The manifest is kept if any deletion failed.
 ; ---------------------------------------------------------------------------
 cmd_clean:
         push    rbp
@@ -919,33 +1090,68 @@ cmd_clean:
         call    sys_read_file
         test    rax, rax
         jz      .nothing
-        mov     rsi, rax
-        mov     r13, rax
-        add     r13, rdx
-        mov     r14, rax
+        mov     [rbp-8], rax              ; line start
+        add     rdx, rax
+        mov     [rbp-16], rdx             ; end
+        mov     qword [rbp-32], 0         ; a deletion failed
 .line:
-        cmp     rsi, r13
+        mov     rax, [rbp-8]
+        cmp     rax, [rbp-16]
         jae     .after
-        mov     r12, rsi
 .find:
-        cmp     rsi, r13
+        cmp     rax, [rbp-16]
         jae     .end
-        cmp     byte [rsi], 10
+        cmp     byte [rax], 10
         je      .end
-        inc     rsi
+        inc     rax
         jmp     .find
 .end:
-        mov     byte [rsi], 0
-        cmp     byte [r12], 0
-        je      .skip
-        mov     rcx, r12
+        mov     byte [rax], 0
+        lea     rcx, [rax+1]
+        xchg    rcx, [rbp-8]              ; rcx = this line, [rbp-8] = the next
+        mov     [rbp-24], rcx
+        cmp     rax, rcx
+        je      .line
+        cmp     byte [rax-1], 13          ; CRLF manifest
+        jne     .check
+        mov     byte [rax-1], 0
+.check:
+        cmp     byte [rcx], 0
+        je      .line
+        call    artifact_ok
+        test    eax, eax
+        jz      .skip
+        mov     rcx, [rbp-24]
         call    sys_delete
+        test    eax, eax
+        jnz     .line
+        mov     qword [rbp-32], 1
+        lea     rcx, [rel msg_nodelete]
+        mov     rdx, [rbp-24]
+        call    say_entry
+        jmp     .line
 .skip:
-        inc     rsi
+        lea     rcx, [rel msg_skipped]
+        mov     rdx, [rbp-24]
+        call    say_entry
         jmp     .line
 .after:
+        cmp     qword [rbp-32], 0
+        jne     .failed
         lea     rcx, [rel c_manifest]
         call    sys_delete
+        test    eax, eax
+        jnz     .ok
+        lea     rcx, [rel msg_nodelete]
+        lea     rdx, [rel c_manifest]
+        call    say_entry
+.failed:
+        lea     rcx, [rel msg_partial]
+        call    out_c
+        mov     eax, 1
+        leave
+        ret
+.ok:
         lea     rcx, [rel msg_clean]
         call    out_c
         xor     eax, eax
@@ -976,7 +1182,17 @@ cmd_explain:
         test    rax, rax
         jz      .next
         mov     [rbp-24], rax
+        ; the whole code must match, not a prefix of it
         mov     rcx, [rax+8]
+        xor     edx, edx
+.len:
+        cmp     byte [rcx+rdx], 0
+        je      .len_done
+        inc     rdx
+        jmp     .len
+.len_done:
+        cmp     rdx, [rbp-16]
+        jne     .next
         mov     rdx, [rbp-8]
         mov     r8, [rbp-16]
         call    mem_eq

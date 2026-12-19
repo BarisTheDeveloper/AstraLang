@@ -149,12 +149,19 @@ k_types:     db "Types"
 k_operator:  db "operator"
 
 tn_eof:     db "end of file"
+tn_eof_len equ $ - tn_eof
 tn_ident:   db "identifier"
+tn_ident_len equ $ - tn_ident
 tn_int:     db "integer literal"
+tn_int_len equ $ - tn_int
 tn_float:   db "float literal"
+tn_float_len equ $ - tn_float
 tn_string:  db "string literal"
+tn_string_len equ $ - tn_string
 tn_char:    db "char literal"
+tn_char_len equ $ - tn_char
 tn_other:   db "punctuation"
+tn_other_len equ $ - tn_other
 
 section .text
 
@@ -1141,7 +1148,7 @@ token_name:
         dec     r12d
         jnz     .tl
         lea     rax, [rel tn_other]
-        mov     rdx, 11
+        mov     rdx, tn_other_len
         jmp     .out
 .found:
         mov     rax, [rbx]
@@ -1149,27 +1156,27 @@ token_name:
         jmp     .out
 .eof:
         lea     rax, [rel tn_eof]
-        mov     rdx, 12
+        mov     rdx, tn_eof_len
         jmp     .out
 .ident:
         lea     rax, [rel tn_ident]
-        mov     rdx, 10
+        mov     rdx, tn_ident_len
         jmp     .out
 .int:
         lea     rax, [rel tn_int]
-        mov     rdx, 16
+        mov     rdx, tn_int_len
         jmp     .out
 .flt:
         lea     rax, [rel tn_float]
-        mov     rdx, 14
+        mov     rdx, tn_float_len
         jmp     .out
 .str:
         lea     rax, [rel tn_string]
-        mov     rdx, 15
+        mov     rdx, tn_string_len
         jmp     .out
 .chr:
         lea     rax, [rel tn_char]
-        mov     rdx, 13
+        mov     rdx, tn_char_len
 .out:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]

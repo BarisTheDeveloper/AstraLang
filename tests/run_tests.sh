@@ -412,6 +412,144 @@ for n in 256 512; do typ $n > "$CLI/cli_typ$n.ast"; cli_errs type_$n "$CLI/cli_t
 
 cli_clean
 
+# ---------------------------------------------------------------------------
+# CLI reliability (Stage 3.7). Each case runs a copy of the compiler in a fresh
+# temporary directory holding only toolchain.conf and runtime.obj -- no build\.
+# Only the compiler runs in subshells; all counting stays in this shell.
+# ---------------------------------------------------------------------------
+echo "== cli reliability =="
+FRESH_ROOT="$(mktemp -d)"
+trap 'rm -f "$tmp_err"; cli_clean; rm -rf "$FRESH_ROOT"' EXIT
+
+fresh() {   # fresh NAME -- sets FD to a new directory with its own compiler
+  FD="$FRESH_ROOT/$1"
+  mkdir -p "$FD/runtime"
+  cp "$ASTRA" "$FD/astra.exe"
+  cp runtime/runtime.obj "$FD/runtime/runtime.obj"
+  grep -v '^runtime=' toolchain.conf | tr -d '\015' > "$FD/toolchain.conf"
+  printf 'runtime=runtime\\runtime.obj\n' >> "$FD/toolchain.conf"
+  printf 'process main() -> Void { io.println("fresh"); }\n' > "$FD/p.ast"
+}
+# fcli ARGS... -- run the copy inside FD; sets FOUT and FRC
+fcli() { FOUT="$(cd "$FD" && timeout 120 ./astra.exe "$@" 2>&1)"; FRC=$?; }
+# fwant WANT_EXIT [SUBSTRING] -- checks the last fcli without counting
+fwant() {
+  [ "$FRC" -eq "$1" ] || return 1
+  [ -z "${2:-}" ] || printf '%s\n' "$FOUT" | grep -qF -- "$2"
+}
+verdict() { # verdict NAME OK(0 = passed)
+  if [ "$2" -eq 0 ]; then pass=$((pass+1)); note "cli/$1"
+  else
+    echo "FAIL cli/$1 (last exit $FRC)"; printf '%s\n' "$FOUT" | tail -3 | cut -c1-160
+    fail=$((fail+1))
+  fi
+}
+
+# (a) build\ is created when missing; a file of that name is reported as such
+fresh mkdir_missing
+ok=0
+fcli run p.ast; fwant 0 fresh || ok=1
+[ -f "$FD/build/p.exe" ] || ok=1
+verdict build_dir_created $ok
+fresh mkdir_file
+echo keep > "$FD/build"
+ok=0
+fcli build p.ast; fwant 3 "cannot create the 'build' directory" || ok=1
+printf '%s\n' "$FOUT" | grep -qF "NASM failed" && ok=1
+[ "$(cat "$FD/build")" = keep ] || ok=1
+verdict build_is_a_file $ok
+
+# (c) clean: CRLF manifest, nothing outside build\, no duplicates, honest result
+fresh clean_crlf
+ok=0
+fcli build p.ast; fwant 0 || ok=1
+sed -i 's/$/\r/' "$FD/build/.astra-artifacts.txt"
+fcli clean; fwant 0 "cleaned Astra artifacts" || ok=1
+absent "$FD/build/p.exe" "$FD/build/p.obj" "$FD/build/p.asm" "$FD/build/.astra-artifacts.txt" || ok=1
+verdict clean_crlf_manifest $ok
+fresh clean_outside
+ok=0
+mkdir -p "$FD/build/sub"
+echo v > "$FD/victim.txt"; echo v > "$FD/build/sub/deep.txt"; echo v > "$FD/build/own.txt"
+printf '%s\n' 'victim.txt' 'build\..\victim.txt' 'build/../victim.txt' "$(cygpath -w "$FD/victim.txt")" \
+  'build\sub\deep.txt' 'build\..' 'build\own.txt' > "$FD/build/.astra-artifacts.txt"
+fcli clean; fwant 0 "warning: clean skipped" || ok=1
+[ -f "$FD/victim.txt" ] && [ -f "$FD/build/sub/deep.txt" ] || ok=1
+[ ! -e "$FD/build/own.txt" ] || ok=1
+[ "$(printf '%s\n' "$FOUT" | grep -c 'warning: clean skipped')" = 6 ] || ok=1
+verdict clean_only_inside_build $ok
+fresh clean_dups
+ok=0
+fcli build p.ast; fwant 0 || ok=1
+fcli build p.ast; fwant 0 || ok=1
+[ "$(wc -l < "$FD/build/.astra-artifacts.txt" | tr -d ' ')" = 3 ] || ok=1
+printf 'process main() -> Void { }\n' > "$FD/r.ast"
+fcli build r.ast; fwant 0 || ok=1
+fcli build p.ast; fwant 0 || ok=1
+[ "$(wc -l < "$FD/build/.astra-artifacts.txt" | tr -d ' ')" = 6 ] || ok=1
+verdict manifest_no_duplicates $ok
+fresh clean_fail
+ok=0
+mkdir -p "$FD/build/stuck.exe"          # a directory cannot be deleted as a file
+printf 'build\\stuck.exe\n' > "$FD/build/.astra-artifacts.txt"
+fcli clean; fwant 1 "could not delete" || ok=1
+printf '%s\n' "$FOUT" | grep -qF "cleaned Astra artifacts" && ok=1
+[ -f "$FD/build/.astra-artifacts.txt" ] || ok=1
+verdict clean_reports_failure $ok
+
+# (d) toolchain.conf saved with a UTF-8 byte order mark
+fresh conf_bom
+{ printf '\357\273\277'; cat "$FD/toolchain.conf"; } > "$FD/conf.tmp"
+mv "$FD/conf.tmp" "$FD/toolchain.conf"
+ok=0
+fcli run p.ast; fwant 0 fresh || ok=1
+verdict toolchain_conf_bom $ok
+
+# (e) explain takes exactly one full code
+fresh explain
+ok=0
+fcli explain E0101; fwant 0 "E0101: " || ok=1
+for bad in "" E E01 E010 E01011 e0101; do fcli explain "$bad"; fwant 2 "no such diagnostic code" || ok=1; done
+verdict explain_exact $ok
+
+# (f) toolchain command lines: 8190 bytes run, 8191 are refused. The link
+# command is padded with one long /LIBPATH entry.
+fresh cmd_limit
+conf_get() { grep "^$1=" "$FD/toolchain.conf" | cut -d= -f2-; }
+link_len() {    # length of the link command for p.ast, without any padding
+  local mid=' /NOLOGO /STACK:67108864 /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib '
+  local link rt obj='"build\p.obj"' out=' /OUT:"build\p.exe"' n e
+  local -a dirs
+  link="$(conf_get link)"; rt="$(cygpath -w "$FD")\\runtime\\runtime.obj"
+  n=$(( ${#link} + 2 + ${#mid} + ${#rt} + 2 + 1 + ${#obj} + ${#out} ))
+  IFS=';' read -r -a dirs <<< "$(conf_get libs)"
+  for e in "${dirs[@]}"; do n=$(( n + 12 + ${#e} )); done   # ' /LIBPATH:"e"'
+  echo "$n"
+}
+cp "$FD/toolchain.conf" "$FD/conf.orig"
+base=$(( $(link_len) + 12 ))
+pad_to() {      # pad_to LENGTH -- rewrite libs= so the link command has LENGTH bytes
+  local z; z="$(printf '%*s' $(( $1 - base )) '' | tr ' ' Z)"
+  sed "s|^libs=.*|&;$z|" "$FD/conf.orig" > "$FD/toolchain.conf"
+}
+ok=0; pad_to 8189; fcli build p.ast; fwant 0 "built " || ok=1; verdict cmd_len_8189 $ok
+ok=0; pad_to 8190; fcli build p.ast; fwant 0 "built " || ok=1; verdict cmd_len_8190 $ok
+ok=0; pad_to 8191; fcli build p.ast; fwant 3 "command line too long (max 8190 bytes)" || ok=1; verdict cmd_len_8191 $ok
+ok=0; pad_to 12000; fcli build p.ast; fwant 3 "command line too long (max 8190 bytes)" || ok=1; verdict cmd_len_12000 $ok
+
+# (g) token names are printed whole
+fresh tokens
+printf "x 12 1.5 \"ab\" 'c' ;" > "$FD/t.ast"
+ok=0
+fcli tokens t.ast; fwant 0 || ok=1
+want="$(printf '%s\n' '1:1 identifier x' '1:3 integer literal 12' '1:6 float literal' \
+  '1:10 string literal ab' '1:15 char literal' '1:19 punctuation' '1:20 end of file')"
+[ "$(printf '%s\n' "$FOUT" | tr -d '\000\015')" = "$want" ] || ok=1
+[ "$(cd "$FD" && ./astra.exe tokens t.ast | tr -d '\015' | tr '\000' '@' | grep -c '@')" = 0 ] || ok=1
+verdict token_names $ok
+
+rm -rf "$FRESH_ROOT"
+
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || exit 1

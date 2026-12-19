@@ -625,27 +625,47 @@ sys_file_exists:
         ret
 
 ; ---------------------------------------------------------------------------
-; sys_delete(rcx = path) -> eax = 1/0
+; sys_delete(rcx = path) -> eax = 1 when the file is gone (deleted, or absent)
 ; ---------------------------------------------------------------------------
 sys_delete:
         sub     rsp, 40
         call    DeleteFileA
+        test    eax, eax
+        jnz     .gone
+        call    GetLastError
+        cmp     eax, 2                    ; ERROR_FILE_NOT_FOUND
+        je      .gone
+        cmp     eax, 3                    ; ERROR_PATH_NOT_FOUND
+        je      .gone
+        xor     eax, eax
+        add     rsp, 40
+        ret
+.gone:
+        mov     eax, 1
         add     rsp, 40
         ret
 
 ; ---------------------------------------------------------------------------
-; sys_mkdir(rcx = path) -> eax = 1 ok / already exists
+; sys_mkdir(rcx = path) -> eax = 1 when the directory exists afterwards
 ; ---------------------------------------------------------------------------
 sys_mkdir:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
+        mov     [rbp-8], rcx
+        xor     edx, edx                  ; lpSecurityAttributes = NULL
         call    CreateDirectoryA
         test    eax, eax
         jnz     .ok
         call    GetLastError
-        cmp     eax, 183
+        cmp     eax, 183                  ; ERROR_ALREADY_EXISTS: a file counts too
         jne     .fail
+        mov     rcx, [rbp-8]
+        call    GetFileAttributesA
+        cmp     eax, -1
+        je      .fail
+        test    eax, 0x10                 ; FILE_ATTRIBUTE_DIRECTORY
+        jz      .fail
 .ok:
         mov     eax, 1
         leave
@@ -662,7 +682,14 @@ sys_mkdir:
 sys_run:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 224
+        ; frame (rbp-relative; rsp = rbp-304, 16-aligned):
+        ;   -8    command pointer
+        ;   -120  STARTUPINFOA, 104 bytes (-120 .. -17)
+        ;   -152  PROCESS_INFORMATION, 24 bytes (-152 .. -129)
+        ;   -160  child exit code
+        ;   rsp+0 .. rsp+79 (rbp-304 .. rbp-225): shadow space and stack
+        ;         arguments, which belong to the callee and overlap nothing
+        sub     rsp, 304
         mov     [rbp-8], rcx
         ; build "cmd.exe /c " + cmd into sys_runbuf
         lea     rdi, [rel sys_runbuf]
@@ -670,7 +697,8 @@ sys_run:
         mov     rcx, 0
         rep     movsb
         mov     rsi, [rbp-8]
-        lea     r8, [rel sys_runbuf + 8190]   ; sys_runbuf is 8192 bytes
+        ; 8190 command bytes + NUL fit: the limit msg_cmd_long states
+        lea     r8, [rel sys_runbuf + 8191]   ; sys_runbuf is 8192 bytes
 .cp:
         cmp     rdi, r8
         jae     .too_long                 ; never overrun, never run a cut command
@@ -689,12 +717,12 @@ sys_run:
         leave
         ret
 .cp_done:
-        ; zero STARTUPINFOA (104 bytes) at rbp-160
-        lea     rdi, [rbp-160]
+        ; zero STARTUPINFOA (104 bytes) at rbp-120
+        lea     rdi, [rbp-120]
         xor     eax, eax
         mov     rcx, 104
         rep     stosb
-        mov     dword [rbp-160], 104      ; cb
+        mov     dword [rbp-120], 104      ; cb
         ; CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)
         xor     ecx, ecx
         lea     rdx, [rel sys_runbuf]
@@ -704,24 +732,24 @@ sys_run:
         mov     qword [rsp+40], 0         ; dwCreationFlags
         mov     qword [rsp+48], 0         ; lpEnvironment
         mov     qword [rsp+56], 0         ; lpCurrentDirectory
-        lea     rax, [rbp-160]
+        lea     rax, [rbp-120]
         mov     [rsp+64], rax             ; lpStartupInfo
-        lea     rax, [rbp-192]
+        lea     rax, [rbp-152]
         mov     [rsp+72], rax             ; lpProcessInformation
         call    CreateProcessA
         test    eax, eax
         jz      .spawn_fail
-        mov     rcx, [rbp-192]            ; hProcess
+        mov     rcx, [rbp-152]            ; hProcess
         mov     edx, -1                   ; INFINITE
         call    WaitForSingleObject
-        mov     rcx, [rbp-192]
-        lea     rdx, [rbp-200]
+        mov     rcx, [rbp-152]
+        lea     rdx, [rbp-160]
         call    GetExitCodeProcess
-        mov     rcx, [rbp-192]
+        mov     rcx, [rbp-152]
         call    CloseHandle
-        mov     rcx, [rbp-184]
+        mov     rcx, [rbp-144]            ; hThread
         call    CloseHandle
-        mov     eax, [rbp-200]
+        mov     eax, [rbp-160]
         leave
         ret
 .spawn_fail:
