@@ -1,0 +1,32 @@
+struct H { Ptr[Int] p; Int n; }
+struct N { Ptr[N] next; Int v; }
+global Int g = 7;
+process id(Ptr[H] p) -> Ptr[H] { return p; }
+process fresh(Ptr[H] unused) -> Ptr[H] { Ptr[H] r = new H; return r; }
+process last(Ptr[N] head) -> Ptr[N] { if ((*head).next == null) { return head; } return last((*head).next); }
+process st(Ptr[H] h, Ptr[Int] s) { (*h).p = s; }
+process heapval() -> Ptr[H] { Ptr[H] h = new H; Ptr[Int] v = new Int; *v = 11; (*id(h)).p = v; return h; }
+process globval() -> Ptr[H] { Ptr[H] h = new H; st(id(h), &g); return h; }
+process localonly() -> Int { Int x = 5; Ptr[H] h = new H; (*id(h)).p = &x; return *(*h).p; }
+process unrelated() -> Ptr[H] { Int x = 9; Ptr[H] h = new H; (*fresh(h)).p = &x; return h; }
+process list() -> Ptr[N] {
+    Ptr[N] head = new N;
+    (*head).v = 1;
+    Ptr[N] n = new N;
+    (*n).v = 2;
+    (*last(head)).next = n;
+    Ptr[N] t = null;
+    (*(t = last(head))).v = 3;
+    return head;
+}
+process main() {
+    Ptr[H] a = heapval();
+    io.println(*(*a).p);
+    Ptr[H] b = globval();
+    io.println(*(*b).p);
+    io.println(localonly());
+    Ptr[H] c = unrelated();
+    if ((*c).p == null) { io.println("null"); }
+    Ptr[N] l = list();
+    io.println((*l).v + (*(*l).next).v);
+}

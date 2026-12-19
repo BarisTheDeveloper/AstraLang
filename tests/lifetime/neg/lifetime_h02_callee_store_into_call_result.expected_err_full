@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_h02_callee_store_into_call_result.ast:4:79
+   |
+ 4 | process f() -> Ptr[H] { Int x = 4242; Ptr[H] h = new H; st(id(h), &x); return h; }

@@ -5129,28 +5129,88 @@ sm_taint_store:
         inc     eax
         jmp     .each
 .handle:
-        mov     rax, [rbp-16]
-.strip:
-        mov     ecx, [rax+NA_KIND]
-        cmp     ecx, N_MEMBER
-        je      .up
-        cmp     ecx, N_INDEX
-        je      .up
-        cmp     ecx, N_DEREF
-        je      .up
-        cmp     ecx, N_ADDR
-        jne     .root
-.up:
-        mov     rax, [rax+NA_A]
-        jmp     .strip
-.root:
-        cmp     ecx, N_IDENT
-        jne     .done                     ; a call or `new`: no variable to mark
-        test    dword [rax+NA_FLAGS], FL_GLOBAL
-        jnz     .done
-        mov     rcx, rax
+        mov     rcx, [rbp-16]
         mov     edx, [rbp-20]
+        call    sm_taint_handle
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_taint_handle(rcx = pointer expression stored through, edx = the stored
+;   value's marks) -- mark every local the pointer may have been read from:
+;   through members, elements, derefs and `&` down to the variable; both sides
+;   of an assignment; and for a call, the arguments the callee's summary says
+;   can flow to its result.  A global-derived result (RETOUT) needs nothing
+;   here: sm_taint_of already reports it as OUT.
+; ---------------------------------------------------------------------------
+sm_taint_handle:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-16], edx
+.strip:
+        test    rcx, rcx
+        jz      .done
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_MEMBER
+        je      .up
+        cmp     eax, N_INDEX
+        je      .up
+        cmp     eax, N_DEREF
+        je      .up
+        cmp     eax, N_ADDR
+        je      .up
+        cmp     eax, N_ASSIGN
+        je      .assign
+        cmp     eax, N_CALL
+        je      .call
+        cmp     eax, N_IDENT
+        jne     .done                     ; `new`, null: no variable to mark
+        test    dword [rcx+NA_FLAGS], FL_GLOBAL
+        jnz     .done
+        mov     edx, [rbp-16]
         call    sm_taint_mark
+        jmp     .done
+.up:
+        mov     rcx, [rcx+NA_A]
+        jmp     .strip
+.assign:
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        mov     edx, [rbp-16]
+        call    sm_taint_handle
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        jmp     .strip
+.call:
+        mov     dword [rbp-20], 15        ; no record: any argument
+        mov     rax, [rcx+NA_E]
+        test    rax, rax
+        jz      .args
+        mov     eax, [rax+F_SUM2]
+        mov     [rbp-20], eax
+.args:
+        mov     rax, [rcx+NA_B]
+        mov     [rbp-8], rax
+        mov     dword [rbp-24], 0
+.arg:
+        mov     rcx, [rbp-8]
+        test    rcx, rcx
+        jz      .done
+        mov     eax, [rbp-24]
+        cmp     eax, 4
+        jae     .done
+        bt      dword [rbp-20], eax
+        jnc     .next
+        mov     edx, [rbp-16]
+        call    sm_taint_handle
+.next:
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-8], rax
+        inc     dword [rbp-24]
+        jmp     .arg
 .done:
         leave
         ret

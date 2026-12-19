@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_h01_store_via_call_result.ast:3:81
+   |
+ 3 | process f() -> Ptr[H] { Int x = 4242; Ptr[H] h = new H; (*id(h)).p = &x; return h; }

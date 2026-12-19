@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_h04_global_slot_via_call_result.ast:6:80
+   |
+ 6 | process f() { Int x = 4242; Ptr[G] w = new G; (*idg(w)).pp = &slot; *(*w).pp = &x; }
