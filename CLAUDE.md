@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **668/668** expected (about 16 minutes) |
-| Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
+| Tests | **756/756** expected (about 19 minutes) |
+| Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stage 4.0: typed IR storage and validator, **not integrated** (`docs/STAGE4_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -54,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 668/668
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 756/756
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -66,7 +66,8 @@ Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
 known defects below, a missing-return diagnostic.
 
 **Out of scope until explicitly asked:** classes, generics, modules, async,
-exceptions, `AnyType` runtime type info, IR, optimisation, self-hosting.
+exceptions, `AnyType` runtime type info, connecting the IR to the compiler,
+optimisation, self-hosting.
 
 ## Ground rules that keep this project honest
 
@@ -103,6 +104,9 @@ compiler/type.asm       type table: one 32-byte descriptor per type
 compiler/parser.asm     recursive descent + precedence climbing -> AST
 compiler/sema.asm       symbol tables, scopes, struct table, type checking
 compiler/codegen.asm    AST -> NASM text
+compiler/ir.inc         typed IR layout, limits, codes (not part of astra.exe)
+compiler/ir.asm         IR tables and builder
+compiler/irverify.asm   IR validator; tests in tests/ir, tools/build_ir_test.sh
 compiler/diagnostics.asm table of diagnostic codes + Rust-style rendering
 compiler/main.asm       CLI, toolchain config, build/run/check/clean
 runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic

@@ -58,7 +58,7 @@ while `TK_SPTR/TK_SLEN` describe the *source span* used for diagnostics. This
 separation is what lets a string literal print correctly while its error caret
 still covers the quoted source text.
 
-### AST nodes (96 bytes)
+### AST nodes (112 bytes)
 
 ```
 +0  kind (i32)      +4  operator (i32)
@@ -68,6 +68,8 @@ still covers the quoted source text.
 +64 type (i32)      +68 flags (i32)
 +72 slot (i32)      +76 name length (i32)
 +80 source span (i32)
++88 type name length
++96 variable id (i32)        +100 frame bytes (functions)
 ```
 
 `NA_SPAN` records the width of the token (or expression) that produced the
@@ -163,9 +165,18 @@ Artifacts are written to `build/` and recorded in
 `build/.astra-artifacts.txt`, which is what `astra clean` consumes. User files
 are never touched by `clean`.
 
+## Typed IR (not integrated)
+
+Stage 4.0 added a typed intermediate representation beside the pipeline:
+`compiler/ir.inc`, `ir.asm` (fixed tables, append-only builder) and
+`irverify.asm` (validator). **`astra.exe` does not link or use them**; programs
+are still compiled from the AST. Only the IR test uses them
+(`tools/build_ir_test.sh`). Design: `IR_DESIGN_STAGE4.md`, storage and limits:
+`IR_STORAGE_DESIGN.md`, status: `STAGE4_PROGRESS.md`.
+
 ## What the compiler does not do yet
 
-* No IR, no data-flow analysis, no optimization: every expression is emitted
+* No use of the IR, no data-flow analysis, no optimization: every expression is emitted
   literally.
 * No dead-code elimination, constant folding, or register allocation beyond
   "value in rax/xmm0".
