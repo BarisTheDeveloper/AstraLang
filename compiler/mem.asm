@@ -27,6 +27,7 @@ extern WideCharToMultiByte
 extern CreateDirectoryA
 extern GetFileAttributesA
 extern DeleteFileA
+extern Sleep
 extern GetLastError
 
 global arena_base
@@ -75,6 +76,7 @@ global sys_argv
 global sys_argv_len
 global sys_file_exists
 global sys_delete
+global sys_remove_wait
 global mem_eq
 
 section .data
@@ -645,6 +647,46 @@ sys_delete:
 .gone:
         mov     eax, 1
         add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; sys_remove_wait(rcx = path) -> eax = 1 when no file of that name is left
+; A file that just ran may still be held by another process (a virus scanner,
+; for one): the delete then fails, or succeeds and leaves the name "delete
+; pending" until the holder closes it. Either way a new file cannot be created
+; yet, so wait until the name is really free: 100 tries, 50 ms apart.
+; ---------------------------------------------------------------------------
+sys_remove_wait:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     dword [rbp-16], 100
+.try:
+        mov     rcx, [rbp-8]
+        call    DeleteFileA               ; the check below is what decides
+        mov     rcx, [rbp-8]
+        call    GetFileAttributesA
+        cmp     eax, -1
+        jne     .wait
+        call    GetLastError
+        cmp     eax, 2                    ; ERROR_FILE_NOT_FOUND
+        je      .gone
+        cmp     eax, 3                    ; ERROR_PATH_NOT_FOUND
+        je      .gone
+.wait:                                    ; delete pending reads as "access denied"
+        dec     dword [rbp-16]
+        jz      .busy
+        mov     ecx, 50
+        call    Sleep
+        jmp     .try
+.gone:
+        mov     eax, 1
+        leave
+        ret
+.busy:
+        xor     eax, eax
+        leave
         ret
 
 ; ---------------------------------------------------------------------------

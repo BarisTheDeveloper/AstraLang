@@ -86,6 +86,8 @@ msg_noconf:  db "error: toolchain.conf not found next to astra.exe", 10
 msg_nonasm:  db "error: NASM failed", 10, 0
 msg_nobuild: db "error: cannot create the 'build' directory (is there a file with that name?)", 10, 0
 msg_nolink:  db "error: linker failed", 10, 0
+msg_busy1:   db "error: cannot replace ", 0
+msg_busy2:   db ": the file is in use or cannot be deleted (is the program still running?)", 10, 0
 msg_ok:      db "ok: ", 0
 msg_built:   db "built ", 0
 msg_clean:   db "cleaned Astra artifacts", 10, 0
@@ -1131,7 +1133,14 @@ build:
         test    eax, eax
         jnz     .nasm_fail
         ; link
-        call    link_cmd
+        call    link_cmd                  ; also sets exe_path
+        ; The old executable goes first: one that just ran may still be held for a
+        ; moment, and the linker then fails with LNK1104. From here on a failed
+        ; build leaves no executable (owner_check has already had its say).
+        lea     rcx, [rel exe_path]
+        call    sys_remove_wait
+        test    eax, eax
+        jz      .exe_busy
         mov     rcx, [sb_ptr]
         call    sys_run
         test    eax, eax
@@ -1161,6 +1170,16 @@ build:
         ret
 .link_fail:
         lea     rcx, [rel msg_nolink]
+        call    out_c
+        mov     eax, 3
+        leave
+        ret
+.exe_busy:
+        lea     rcx, [rel msg_busy1]
+        call    out_c
+        lea     rcx, [rel exe_path]
+        call    out_c
+        lea     rcx, [rel msg_busy2]
         call    out_c
         mov     eax, 3
         leave

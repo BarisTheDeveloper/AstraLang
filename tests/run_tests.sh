@@ -690,6 +690,41 @@ for len in 1001 5000; do
   verdict identifier_$len $ok
 done
 
+echo "== relink =="
+fresh relink_loop
+ok=0
+for i in 1 2 3 4 5; do
+  fcli run p.ast; fwant 0 fresh || { ok=1; break; }
+  fcli build p.ast; fwant 0 || { ok=1; break; }
+done
+verdict relink_after_run $ok
+# spin FILE -- a program that stays alive until killed (bounded, in case it is not)
+spin() { printf 'process main() -> Void { io.println("ready"); Int i = 0; while (i < 100000000000) { i = i + 1; } io.println(i); }\n' > "$1"; }
+fresh relink_busy
+spin "$FD/p.ast"
+ok=0
+fcli build p.ast; fwant 0 || ok=1
+"$FD/build/p.exe" >"$FD/out" 2>&1 & spid=$!
+disown $spid                               # no "Killed" notice from the shell
+# rebuild only once the program is really running: under load it can take
+# seconds to start, and until then nothing holds the file
+t0=$SECONDS
+while ! grep -q ready "$FD/out" 2>/dev/null && [ $((SECONDS - t0)) -lt 30 ]; do sleep 0.2; done
+fcli build p.ast; fwant 3 'error: cannot replace build\p.exe' || ok=1
+[ -f "$FD/build/p.exe" ] || ok=1
+# a failed compile never touches the old executable, running or not
+printf 'process main() -> Void { Int _x = zz; }\n' > "$FD/p.ast"
+fcli build p.ast; fwant 1 E0102 || ok=1
+[ -f "$FD/build/p.exe" ] || ok=1
+verdict relink_exe_in_use $ok
+# released while the compiler is waiting for it: the build goes through
+printf 'process main() -> Void { io.println("again"); }\n' > "$FD/p.ast"
+ok=0
+( sleep 2; kill -9 $spid ) 2>/dev/null & kpid=$!
+fcli run p.ast; fwant 0 again || ok=1
+wait $kpid
+verdict relink_waits_for_release $ok
+
 rm -rf "$FRESH_ROOT"
 
 echo
