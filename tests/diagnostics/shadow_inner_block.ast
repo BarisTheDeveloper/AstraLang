@@ -1,0 +1,5 @@
+process main() -> Void {
+    Int a = 1;
+    if (true) { Int a = 2; io.println(a); }
+    io.println(a);
+}
