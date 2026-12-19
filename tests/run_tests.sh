@@ -295,6 +295,123 @@ gen_reject nest_over "compiler limit exceeded" 1 < <(gen_nest 64 40)
 gen_run stmts_50000 "50001" < <(gen_stmts 50000)
 gen_reject stmts_100000 "128 MB working memory" 0 < <(gen_stmts 100000)
 
+# ---------------------------------------------------------------------------
+# CLI limits and file names. Sources are generated under build/cli_tmp/; every
+# output is build/cli_*, and both are removed afterwards.
+# ---------------------------------------------------------------------------
+echo "== cli =="
+CLI=build/cli_tmp
+cli_clean() { rm -rf "$CLI"; rm -f build/cli_*; }
+cli_clean
+mkdir -p "$CLI/dir with space"
+trap 'rm -f "$tmp_err"; cli_clean' EXIT
+
+hello() { printf 'process main() -> Void { io.println("%s"); }\n' "$2" > "$1"; }
+flags() { local i; for ((i=0;i<$1;i++)); do printf -- '--j%d ' "$i"; done; }
+
+# cli NAME WANT_EXIT WANT_SUBSTRING -- args...   (empty substring: exit code only)
+cli() {
+  local name="cli_$1" code="$2" want="$3" out rc
+  shift 4
+  out="$(timeout 120 "$ASTRA" "$@" 2>&1)"; rc=$?
+  if [ $rc -eq "$code" ] && { [ -z "$want" ] || printf '%s\n' "$out" | grep -qF -- "$want"; }; then
+    pass=$((pass+1)); note "cli/$name"
+  else
+    echo "FAIL cli/$name (exit $rc, expected $code with '$want')"
+    printf '%s\n' "$out" | tail -3 | cut -c1-160; fail=$((fail+1))
+  fi
+}
+# cli_true NAME command... -- a passing command is a passing test
+cli_true() {
+  local name="$1"; shift
+  if "$@"; then pass=$((pass+1)); note "cli/$name"
+  else echo "FAIL cli/$name"; fail=$((fail+1)); fi
+}
+absent() { local f; for f in "$@"; do [ ! -e "$f" ] || return 1; done; }
+size_of() { wc -c < "$1" | tr -d ' '; }
+
+hello "$CLI/cli_ok.ast" ok
+# argument count: at most 64 after the program name
+cli args_0 2 "usage:" --
+cli args_1 0 "astra 0.1.0" -- version
+cli args_typical 0 "ok: " -- check "$CLI/cli_ok.ast"
+cli args_64 0 "ok: " -- check $(flags 62) "$CLI/cli_ok.ast"
+cli args_65 2 "too many arguments (max 64)" -- check $(flags 63) "$CLI/cli_ok.ast"
+cli args_300 2 "too many arguments (max 64)" -- check $(flags 298) "$CLI/cli_ok.ast"
+cli args_65_build 2 "too many arguments (max 64)" -- build "$CLI/cli_ok.ast" $(flags 63)
+cli_true args_65_nothing_built absent build/cli_ok.exe build/cli_ok.asm build/cli_ok.obj
+
+# a flag in the 64th position is still honoured (release objects carry no debug info)
+cli mode_debug 0 "built " -- build "$CLI/cli_ok.ast"
+dbg_size="$(size_of build/cli_ok.obj)"
+cli mode_release 0 "built " -- build "$CLI/cli_ok.ast" --release
+rel_size="$(size_of build/cli_ok.obj)"
+cli flag_at_64 0 "built " -- build "$CLI/cli_ok.ast" $(flags 61) --release
+cli_true flag_at_64_honoured test "$(size_of build/cli_ok.obj)" = "$rel_size" -a "$rel_size" != "$dbg_size"
+
+# file names with spaces build and run
+hello "$CLI/dir with space/cli_sp ace.ast" spaced
+cli space_check 0 "ok: " -- check "$CLI/dir with space/cli_sp ace.ast"
+cli space_run 0 "spaced" -- run "$CLI/dir with space/cli_sp ace.ast"
+cli space_release 0 "spaced" -- run --release "$CLI/dir with space/cli_sp ace.ast"
+cli_true space_exe test -f "build/cli_sp ace.exe"
+
+# only a trailing .ast is stripped; other names are refused, never merged
+hello "$CLI/cli_dot.ast" plain
+hello "$CLI/cli_dot.b.ast" dotted
+hello "$CLI/cli_dot.ast.ast" doubled
+hello "$CLI/cli_up.AST" upper
+cli dot_plain 0 "built " -- build "$CLI/cli_dot.ast"
+cli dot_b 0 "built " -- build "$CLI/cli_dot.b.ast"
+cli dot_doubled 0 "built " -- build "$CLI/cli_dot.ast.ast"
+cli_true dot_outputs_distinct test "$(build/cli_dot.exe | strip_cr "$(cat)")$(build/cli_dot.b.exe | strip_cr "$(cat)")$(build/cli_dot.ast.exe | strip_cr "$(cat)")" = plaindotteddoubled
+cli upper_ext 0 "upper" -- run "$CLI/cli_up.AST"
+hello "$CLI/cli_zz1" one
+hello "$CLI/cli_zz2" two
+cli noext_build 2 "must be <name>.ast" -- build "$CLI/cli_zz1"
+cli noext_run 2 "must be <name>.ast" -- run "$CLI/cli_zz2"
+cli noext_check 0 "ok: " -- check "$CLI/cli_zz1"
+cli other_ext 2 "must be <name>.ast" -- build "$CLI/cli_zz.txt"
+cli bare_ext 2 "must be <name>.ast" -- build "$CLI/.ast"
+cli_true noext_nothing_built absent build/cli.exe build/cli_zz1.exe build/cli_zz2.exe
+
+# names too long for an output are errors, not truncations
+long200="cli_$(printf '%0196d' 0)"
+hello "build/$long200.ast" long200
+hello "build/${long200}1.ast" long201
+cli name_200 0 "long200" -- run "build/$long200.ast"
+cli name_201 2 "file name too long" -- build "build/${long200}1.ast"
+cli_true name_200_not_overwritten test "$("build/$long200.exe" | strip_cr "$(cat)")" = long200
+cli path_too_long 2 "source path too long" -- check "$(printf '%01001d' 0).ast"
+
+# parser stops after 20 syntax errors and says so; many type errors exit 1
+syn() { local i; echo 'process main() -> Void {'; for ((i=0;i<$1;i++)); do echo " Int a$i = ;"; done; echo '}'; }
+typ() { local i; echo 'process main() -> Void {'; for ((i=0;i<$1;i++)); do echo " Int _a$i = true;"; done; echo '}'; }
+# cli_errs NAME FILE REPORTED NOTICE(1/0)
+cli_errs() {
+  local name="$1" src="$2" n="$3" notice="$4" mode out rc seen errs
+  for mode in check build; do
+    out="$(timeout 120 "$ASTRA" $mode "$src" 2>&1)"; rc=$?
+    errs="$(printf '%s\n' "$out" | grep -c '^error\[')"
+    seen=0; printf '%s\n' "$out" | grep -qF "parsing stopped after 20 syntax errors" && seen=1
+    if [ $rc -ne 1 ] || [ "$errs" != "$n" ] || [ $seen -ne "$notice" ] \
+       || ! printf '%s\n' "$out" | grep -qF "due to $n previous error" || [ -e "build/$(basename "$src" .ast).exe" ]; then
+      echo "FAIL cli/$name ($mode: exit $rc, $errs errors, notice $seen; expected 1, $n, $notice)"
+      fail=$((fail+1)); return
+    fi
+  done
+  pass=$((pass+1)); note "cli/$name"
+}
+for n in 1 19 20 21 100; do syn $n > "$CLI/cli_syn$n.ast"; done
+cli_errs syntax_1 "$CLI/cli_syn1.ast" 1 0
+cli_errs syntax_19 "$CLI/cli_syn19.ast" 19 0
+cli_errs syntax_20 "$CLI/cli_syn20.ast" 20 1
+cli_errs syntax_21 "$CLI/cli_syn21.ast" 20 1
+cli_errs syntax_100 "$CLI/cli_syn100.ast" 20 1
+for n in 256 512; do typ $n > "$CLI/cli_typ$n.ast"; cli_errs type_$n "$CLI/cli_typ$n.ast" $n 0; done
+
+cli_clean
+
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || exit 1

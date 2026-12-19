@@ -6,6 +6,9 @@ default rel
 bits 64
 %include "astra.inc"
 
+; argv[0] plus at most 64 arguments
+%define ARG_SLOTS 65
+
 extern VirtualAlloc
 extern ExitProcess
 extern diag_write
@@ -92,12 +95,14 @@ sys_argv_len:   dq 0
 section .bss
 sys_dirbuf:     resb 1024
 sys_runbuf:     resb 8192
-arg_ptrs:       resq 64
-arg_lens:       resq 64
+arg_ptrs:       resq ARG_SLOTS
+arg_lens:       resq ARG_SLOTS
 
 section .data
 msg_arena_limit: db "error[E0203]: compiler limit exceeded: program is too large for the compiler's 128 MB working memory", 10, "error: could not compile due to 1 previous error", 10
 MSG_ARENA_LIMIT_LEN equ $ - msg_arena_limit
+msg_cmd_long:    db "error: toolchain command line too long (max 8190 bytes)", 10
+MSG_CMD_LONG_LEN equ $ - msg_cmd_long
 
 section .text
 
@@ -677,6 +682,9 @@ sys_run:
         inc     rdi
         jmp     .cp
 .too_long:
+        lea     rcx, [rel msg_cmd_long]
+        mov     edx, MSG_CMD_LONG_LEN
+        call    diag_write
         mov     eax, 1
         leave
         ret
@@ -767,8 +775,6 @@ sys_args:
         mov     rsi, rax
         xor     rbx, rbx                  ; argc
 .next:
-        cmp     rbx, 64
-        jae     .done
 .skip_ws:
         mov     al, [rsi]
         cmp     al, ' '
@@ -782,6 +788,8 @@ sys_args:
 .start:
         cmp     byte [rsi], 0
         je      .done
+        cmp     rbx, ARG_SLOTS            ; a further argument: reject, never drop
+        jae     .too_many
         cmp     byte [rsi], '"'
         jne     .unquoted
         inc     rsi
@@ -829,5 +837,9 @@ sys_args:
         lea     rax, [rel arg_lens]
         mov     [rel sys_argv_len], rax
         mov     rax, rbx
+        leave
+        ret
+.too_many:
+        mov     rax, -1
         leave
         ret

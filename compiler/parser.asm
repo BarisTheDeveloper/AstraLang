@@ -79,6 +79,10 @@ ps_nest:    resd 1                     ; live parse recursion depth
 ps_negok:   resd 1                     ; `-` directly before 9223372036854775808
 ps_fatal:   resd 1                     ; set after the depth limit: no more diagnostics
 
+section .rdata
+t_stopped:  db "note: parsing stopped after 20 syntax errors; fix these and compile again", 10
+t_stopped_len equ $ - t_stopped
+
 section .text
 
 ; ---------------------------------------------------------------------------
@@ -319,7 +323,12 @@ ps_err:
         inc     qword [ps_errs]
         cmp     qword [ps_errs], 20
         jb      .under_limit
-        ; stop parsing after 20 errors: jump to EOF
+        ; stop parsing after 20 errors: say so, report nothing further (the
+        ; unwinding parser would otherwise add errors past the limit), jump to EOF
+        lea     rcx, [rel t_stopped]
+        mov     edx, t_stopped_len
+        call    diag_write
+        mov     dword [ps_fatal], 1
         mov     rax, [ps_ntok]
         test    rax, rax
         jz      .under_limit

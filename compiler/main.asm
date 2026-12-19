@@ -17,6 +17,7 @@ global build_mode
 %define MODE_DEBUG   0
 %define MODE_RELEASE 1
 %define MODE_ULTRA   2
+%define BASE_MAX     200            ; longest file name, without ".ast", for build/run
 
 section .data
 align 8
@@ -54,6 +55,10 @@ msg_usage:
 msg_version: db "astra 0.1.0 (stage 2, x86-64 Windows, compiler written in NASM)", 10, 0
 msg_nofile:  db "error: no input file (expected main.ast)", 10, 0
 msg_noread:  db "error: cannot read source file: ", 0
+msg_path_long: db "error: source path too long (max 1000 bytes)", 10, 0
+msg_name_long: db "error: source file name too long (max 200 bytes before '.ast')", 10, 0
+msg_not_ast:   db "error: source file name must be <name>.ast to build or run", 10, 0
+msg_many_args: db "error: too many arguments (max 64)", 10, 0
 msg_noconf:  db "error: toolchain.conf not found next to astra.exe", 10
              db "       run: python tools/setup_toolchain.py", 10, 0
 msg_nonasm:  db "error: NASM failed", 10, 0
@@ -160,6 +165,17 @@ putc_out:
         ret
 
 ; ---------------------------------------------------------------------------
+; usage_fail(rcx = NUL-terminated message) -- print it and exit 2 (never returns)
+; ---------------------------------------------------------------------------
+usage_fail:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    out_c
+        mov     ecx, 2
+        call    ExitProcess
+
+; ---------------------------------------------------------------------------
 ; copy_cstr(rcx = src, rdx = len) -> rax = fname_buf
 ; ---------------------------------------------------------------------------
 copy_cstr:
@@ -172,14 +188,15 @@ copy_cstr:
         mov     rsi, [rbp-8]
         mov     rcx, [rbp-16]
         cmp     rcx, 1000
-        jbe     .ok
-        mov     rcx, 1000
-.ok:
+        ja      .too_long                 ; never open a truncated path
         rep     movsb
         mov     byte [rdi], 0
         lea     rax, [rel fname_buf]
         leave
         ret
+.too_long:
+        lea     rcx, [rel msg_path_long]
+        call    usage_fail
 
 ; ---------------------------------------------------------------------------
 ; arg_text(ecx = index) -> rax = ptr, rdx = len (zero when absent)
@@ -425,10 +442,20 @@ derive_base:
         add     rsi, r8
         mov     rcx, [rbp-16]
         sub     rcx, r8
-        cmp     rcx, 200
-        jbe     .ok
-        mov     rcx, 200
-.ok:
+        ; The file name must be <base>.ast (any letter case, as Windows matches
+        ; files). Anything else is rejected: `x` and `x.ast` would otherwise
+        ; both build build\x.exe.
+        cmp     rcx, 5
+        jb      .not_ast
+        cmp     byte [rsi+rcx-4], '.'
+        jne     .not_ast
+        mov     eax, [rsi+rcx-4]
+        or      eax, 0x20202000           ; fold the three letters to lower case
+        cmp     eax, 0x7473612E           ; ".ast"
+        jne     .not_ast
+        sub     rcx, 4
+        cmp     rcx, BASE_MAX             ; never truncate: distinct sources
+        ja      .too_long                 ; must not share an output
         lea     rdi, [rel out_base]
         xor     r10, r10
 .cl:
@@ -440,13 +467,14 @@ derive_base:
         jmp     .cl
 .cld:
         mov     byte [rdi+r10], 0
-        ; strip a trailing ".ast"
-        cmp     r10, 4
-        jb      .done
-        mov     byte [rdi+r10-4], 0
-.done:
         leave
         ret
+.not_ast:
+        lea     rcx, [rel msg_not_ast]
+        call    usage_fail
+.too_long:
+        lea     rcx, [rel msg_name_long]
+        call    usage_fail
 
 ; ---------------------------------------------------------------------------
 ; analyze(rcx = path, rdx = len) -> eax = error count
@@ -573,7 +601,9 @@ nasm_cmd:
         lea     rcx, [rel c_nasm_g0]
         call    sb_cstr
 .paths:
-        ; output object
+        ; output object (quoted: the source name may contain spaces)
+        lea     rcx, [rel q]
+        call    sb_cstr
         lea     rcx, [rel p_build]
         call    sb_cstr
         lea     rcx, [rel p_slash]
@@ -581,6 +611,8 @@ nasm_cmd:
         lea     rcx, [rel out_base]
         call    sb_cstr
         lea     rcx, [rel c_obj]
+        call    sb_cstr
+        lea     rcx, [rel q]
         call    sb_cstr
         lea     rcx, [rel c_nasm_tail]
         call    sb_cstr
@@ -657,6 +689,8 @@ link_cmd:
         ; generated object
         lea     rcx, [rel c_space]
         call    sb_cstr
+        lea     rcx, [rel q]
+        call    sb_cstr
         lea     rcx, [rel p_build]
         call    sb_cstr
         lea     rcx, [rel p_slash]
@@ -665,8 +699,12 @@ link_cmd:
         call    sb_cstr
         lea     rcx, [rel c_obj]
         call    sb_cstr
-        ; /OUT:build\<base>.exe
+        lea     rcx, [rel q]
+        call    sb_cstr
+        ; /OUT:"build\<base>.exe"
         lea     rcx, [rel c_out]
+        call    sb_cstr
+        lea     rcx, [rel q]
         call    sb_cstr
         lea     rcx, [rel p_build]
         call    sb_cstr
@@ -675,6 +713,8 @@ link_cmd:
         lea     rcx, [rel out_base]
         call    sb_cstr
         lea     rcx, [rel c_exe]
+        call    sb_cstr
+        lea     rcx, [rel q]
         call    sb_cstr
         ; remember the exe path for `astra run`
         lea     rdi, [rel exe_path]
@@ -1188,6 +1228,11 @@ comp_main:
         call    sb_init
         call    b2_init
         call    sys_args
+        test    rax, rax
+        jns     .args_ok
+        lea     rcx, [rel msg_many_args]
+        call    usage_fail                ; nothing is read or built
+.args_ok:
         call    sys_self_dir
         mov     [selfdir], rax
         call    load_toolchain
@@ -1351,7 +1396,15 @@ comp_main:
         call    build
         test    eax, eax
         jnz     .run_done
+        ; run the program; quoted so a name with spaces stays one path
+        call    sb_reset
+        lea     rcx, [rel q]
+        call    sb_cstr
         lea     rcx, [rel exe_path]
+        call    sb_cstr
+        lea     rcx, [rel q]
+        call    sb_cstr
+        mov     rcx, [sb_ptr]
         call    sys_run
 .run_done:
         leave
