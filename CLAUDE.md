@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **553/553** expected (over 10 minutes) |
-| Phase | Stage 3.6 — language semantics and edge cases (`docs/SEMANTICS_AUDIT.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
+| Tests | **610/610** expected (about 16 minutes) |
+| Phase | Stage 3.7 — reliability and independent audit (`docs/AUDIT_STAGE3_7.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -54,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 553/553
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 610/610
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -173,9 +173,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 * Not memory safe, and documented as such: use after `delete`, stale pointers,
   integer overflow (wraps, by definition).
   Known limitations are classified in `docs/ABI_HARDENING.md`.
-* The same file name in different directories writes the same
-  `build\<name>.exe`; unknown `--flags` are ignored; non-ASCII file names do
-  not work (ANSI APIs).
+* Same-named sources share `build\<name>.exe`; `build` refuses while the
+  first source exists (`build\<name>.owner`). Unknown `--flags` on `build`,
+  `run`, `check` only warn. File names must fit the ANSI code page.
 
 ## Test runner contract
 

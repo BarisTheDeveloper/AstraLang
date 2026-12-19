@@ -75,7 +75,8 @@ a runaway program cannot exhaust the machine.
 | `null` | nothing happens |
 | the address returned by `new`, still live | freed |
 | already deleted, address not yet reused | `astra: double delete`, exit 101 |
-| a stack, global, interior or garbage address | `astra: invalid delete`, exit 101 |
+| a stack, global or garbage address, or an interior one at a non-zero offset | `astra: invalid delete`, exit 101 |
+| the address of a first field or element (offset 0) | frees the whole block |
 
 `delete` leaves `p` unchanged.
 

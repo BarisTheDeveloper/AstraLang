@@ -10,7 +10,12 @@ compiler reports `E0300` rather than silently ignoring it.
 
 * Extension: `.ast` (`build` and `run` require it; `check` does not).
 * Encoding: UTF-8 source bytes; string literals are byte strings (no
-  normalisation, no validation yet).
+  normalisation, no validation yet). A UTF-8 byte order mark is skipped; a
+  UTF-16 one is rejected with a single `E0001`. Identifiers are ASCII, at
+  most 1000 bytes (`E0203`).
+* Lines end at LF, CRLF or a lone CR.
+* Diagnostic columns count UTF-8 characters (`astra tokens` prints byte
+  columns). Lexing stops after 100 lexer errors.
 * Comments: `// line` and `/* block */`.
 * Statements end with `;`.
 * Blocks use `{ }`.
@@ -20,7 +25,7 @@ compiler reports `E0300` rather than silently ignoring it.
 
 * String and char literals accept exactly the escapes `\n \t \r \0 \\ \" \'`.
   Any other escape is `E0126`. A `\` always consumes the next byte, so `"x\"` is
-  unterminated (`E0002`). A raw newline in a literal is `E0002`.
+  unterminated (`E0002`). A raw LF or CR in a literal is `E0002`.
 * A `Char` literal is exactly one byte (`''`, `'ab'`, `'é'` are `E0002`).
   Printing `'\0'` writes a NUL byte. A `String` may contain NUL bytes; it is
   length-prefixed.
@@ -148,7 +153,9 @@ process main() -> Void {
   zeroed and never null; running out (1 GiB of live data) stops the program
   with `astra: out of memory`.
 * `delete p;` ignores null. A second delete stops with `astra: double delete`,
-  a stack, global or interior address with `astra: invalid delete`.
+  a stack, global or non-zero-offset interior address with
+  `astra: invalid delete`. The address of a first field or element is the
+  block's start and frees the whole block.
 * All these runtime errors go to stderr with exit code 101.
 * A top-level pointer variable needs `global`.
 

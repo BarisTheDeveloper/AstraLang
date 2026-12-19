@@ -64,3 +64,25 @@ compile successfully while emitting the warning in `*.expected_warn`.
   the file is kept in `build/` for inspection.
 * If a stale `LINK` environment variable is set, MSVC's linker treats it as
   default options and fails. Unset it before building.
+
+## Command line behaviour
+
+* `--debug`, `--release` and `--ultra` conflict with each other (exit 2);
+  repeating one is allowed. `check`, `tokens`, `clean`, `explain`, `version`
+  and `help` take no mode flag.
+* `build`, `run` and `check` warn about an unknown `--` flag and carry on. The
+  other commands refuse it. Extra file arguments and single-dash flags are
+  refused (exit 2).
+* A file name the ANSI code page cannot represent is refused (exit 2).
+* The output is `build\<name>.exe`, relative to the current directory.
+  `build\<name>.owner` records the source; building a different source of the
+  same name is refused (exit 2) while the first one still exists.
+* `build` removes the old executable just before linking, waiting about five
+  seconds for it to be released. If it is still in use: exit 3, and it is kept.
+  After a failed link no executable is left. Compile and assembly errors keep
+  the old one.
+* `clean` deletes only direct children of `build\` listed in its manifest.
+* `check` accepts some file names that `build` rejects (no `.ast` extension,
+  over-long names).
+* With a closed, invalid or read-only standard handle, output is lost and the
+  exit status is unchanged. This is permitted behaviour.

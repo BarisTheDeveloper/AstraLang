@@ -41,7 +41,8 @@ every block, so `delete` never reads through the pointer it is given.
 | `delete null` | does nothing |
 | `delete` of a live block's start | frees it |
 | `delete` of a block already deleted | `astra: double delete`, exit 101 |
-| `delete` of a stack/global address, an interior address (field or element) or any address the heap never returned | `astra: invalid delete`, exit 101 |
+| `delete` of a stack/global address, an interior address at a non-zero offset (a later field or element) or any address the heap never returned | `astra: invalid delete`, exit 101 |
+| `delete` of the address of a first field or element (offset 0) | frees the whole block: it is the block's start |
 | reading or writing through a pointer after `delete` | **not detected**; the memory is the process heap's again (a probe printed a garbage value) |
 | null dereference | `astra: null pointer dereference`, exit 101 |
 

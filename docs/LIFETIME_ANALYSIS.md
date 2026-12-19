@@ -46,7 +46,10 @@ OUT.
    unknown which one was written) and the pointer's root variable.
 5. **Store through a heap handle.** A store through a heap pointer held in a
    local marks that local's root variable, so returning or storing that handle
-   is rejected. The store itself is accepted.
+   is rejected. The store itself is accepted. When the handle comes from a
+   call result or an assignment expression, the variables it can have come
+   from are marked (the arguments that flow to the result, and both sides of
+   the assignment).
 6. **Calls.** A call result is marked by its arguments when the result type
    holds a pointer. Function summaries (below) make a call that passes a LOCAL
    value into a parameter the callee stores in a global, or through another
@@ -94,7 +97,7 @@ slots. Using a pointer after its block ends is not diagnosed.
 | Safely rejected | return of `&x`, of a copy, a field, an element, a struct holding it, or a call result built from it; store into a global, directly or via an alias; store through a pointer parameter, a global pointer, or a pointer-to-pointer; callee that stores a parameter into a global or through another parameter (chains and recursion included); handle to a heap object holding a local address, once returned or stored |
 | Accepted and supported | pointers to globals and heap; returning pointer parameters or their referents; a local address stored in a local or passed down to a callee that does not keep it; `&x` stored through a local pointer used only in the frame; heap structures that never hold local addresses |
 | Conservatively rejected (false positives) | `h.p = &x; h.p = null; return h;` (marks never cleared); a value read through a parameter carries that parameter's mark, so `getptr(&p)` where `getptr(Ptr[Ptr[Int]] pp)` returns `*pp` is rejected; `&p` of a local heap pointer marks `pp`, so `*pp` is treated as local |
-| Not detected | a pointer used after its block ends; use after `delete`, double aliasing of heap objects, a local address stored into a heap object that stays reachable through another alias; a runtime choice among pointer parameters (`t = a; if (c) { t = b; } *t = &x;` is rejected only because both are OUT); per-field precision; initialisers of globals are not walked |
+| Not detected | a pointer used after its block ends; use after `delete`, double aliasing of heap objects, a local address stored into a heap object that stays reachable through another alias (`t = id(h); (*t).p = &x; return h;` and `q = &(*h).p; *q = &x; return h;` are accepted and read a dead frame); a runtime choice among pointer parameters (`t = a; if (c) { t = b; } *t = &x;` is rejected only because both are OUT); per-field precision; initialisers of globals are not walked |
 | Not yet investigated | interaction with future constructs (heap arrays, classes); very large functions near `MAX_VARS`; behaviour when a function table entry is a duplicate declaration (it has no summary) |
 
 Other limits: flow-insensitive (every statement is treated as if it may have
@@ -123,6 +126,6 @@ Header: `struct H { Ptr[Int] p; Int n; }`, `global Ptr[Int] gp;`
 
 ## Tests
 
-`tests/lifetime/pos` (17 run tests) and `tests/lifetime/neg` (31 diagnostic
+`tests/lifetime/pos` (18 run tests) and `tests/lifetime/neg` (39 diagnostic
 tests) are run by `tests/run_tests.sh`, together with the earlier `hard_addr_*`
 and escape fixtures.
