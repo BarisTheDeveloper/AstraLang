@@ -1,7 +1,8 @@
-# Stage 3.5 hardening: limits, invariants and what is still open
+# Stage 3.5 and 3.6 hardening: limits, invariants and what is still open
 
 This file records what the compiler and runtime guarantee after the Stage 3.5
-hardening commits (`0f2b4d8`, `1d28886`, `09fac6c`, `825c4c2`) and, just as
+hardening commits (`0f2b4d8`, `1d28886`, `09fac6c`, `825c4c2`) and the Stage
+3.6 commits (`1cf3931`, `02a9fc4`, `3d65718`, `7685929`) and, just as
 important, what they do **not** guarantee. Every statement was checked either
 against the source or with an executable probe; anything not checked is marked
 *not verified*.
@@ -32,9 +33,9 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 |---|---|---|---|
 | Parameters per function | 4 | `E0200` | `tests/diagnostics` |
 | Nested statements, parentheses and prefix operators (`PS_NEST_MAX`) | 200 *units*. An `if`/`while` with a block uses two, so about **100** nested blocks fit and 101 do not (probed). 198 nested parentheses pass, 199 fail. | `E0203` | `limit_if_nest_99`, `limit_while_nest_99`, `limit_paren_199`, `limit_unary_199`, `limit_nesting`, `*_5000` |
-| Expression/statement tree depth (`SM_DEPTH_MAX`) | 1000 | `E0203` | `limit_chain_997`, `limit_chain_20000` |
+| Expression/statement tree depth (`SM_DEPTH_MAX`) | 1000 (a flat chain of about 997 terms) | `E0203` with a span | `generated limit tests` (`flat_*`), `limit_chain_*` |
 | Calls nested in one expression | 64 | `E0203` | `limit_nesting` |
-| Temporaries per function (`TEMP_MAX`) | 444 | build stops with `error[E0203]: compiler limit exceeded: expression or call nesting is too deep` and **no source span**, exit 1 | *no test; I could not build a program that reaches it* because the other limits trip first (63 nested 4-argument calls with parenthesised sums built fine). The guard exists in `temp_off`. |
+| Temporaries per function (`TEMP_MAX`) | 444 pending operands (deeply nested calls, indexes, parenthesised operands). A left-deep chain needs O(1). | `E0203` with a span, exit 1; `check` reports it too | `generated limit tests` (`nest_ok`, `nest_over`) |
 | Loop nesting for `break`/`continue` labels | 256 entries (`cg_continuelab`) | not reachable: statement nesting caps loops near 100 (from code reading, *not probed*) | – |
 | String literals | 4096 | `E0203` | `limit_strings_4097` |
 | Functions | 256 (the 257th is `E0203`; `main` counts) | `E0203` | `limit_functions` |
@@ -49,13 +50,13 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 | Float literal digits | must fit in 64 bits (`99999999999999999999.5` fails) | `E0203` | `limit_float_digits` |
 | Locals of one function (`FRAME_LOCAL_MAX`) | 32 MiB + 8 | `E0201` | `hard_big_frame_ok`, `limit_*` |
 | Variables per function (`MAX_VARS`) | 8192 | `E0201` | `limit_locals_8193`, `frame_too_many_vars` |
-| Compiler working memory (arena) | 128 MiB | `error[E0203] ... 128 MB working memory`, no source line | *message exists in `mem.asm`; not triggered in my probes* |
+| Compiler working memory (arena) | 128 MiB; between 60,000 and 65,000 `a = a + 1;` statements | `error[E0203] ... 128 MB working memory`, no source line, exit 1 | `generated limit tests` (`stmts_*`) |
 | Program stack | 64 MiB (`/STACK:67108864`) | `astra: stack overflow`, exit 101 | `stack_overflow_*` |
 | Live heap bytes | 1 GiB of requested size (table and `HeapAlloc` overhead not counted) | `astra: out of memory`, exit 101 | `heap_oom` |
-| Compiler command line given to `cmd.exe /c` (`sys_runbuf`) | 8190 bytes | `sys_run` returns failure instead of overrunning; effect on a real build *not verified* | – |
-| Command-line arguments read by the compiler | 64; the rest are ignored | silently ignored | *not verified end to end* |
-| Output base name derived from the source path | 200 bytes copied (`derive_base`) | truncated; *not verified* | – |
-| Diagnostics per compile | 20 (stated in `LANGUAGE_SPEC.md`; *not re-verified*) | compilation stops | – |
+| Compiler command line given to `cmd.exe /c` (`sys_runbuf`) | 8190 bytes | `error: toolchain command line too long` (from reading `mem.asm`; *not triggered*) | – |
+| Command-line arguments after the program name | 64 | `error: too many arguments (max 64)`, exit 2 | `cli` (`args_*`) |
+| Output base name / source path | 200 bytes before `.ast` / 1000 bytes | exit 2; `build` and `run` also require `<name>.ast` | `cli` (`name_*`, `path_too_long`) |
+| Syntax errors | 20 | parser stops with a note; lexer and type errors are not capped | `cli` (`syntax_*`, `type_*`) |
 
 ## 3. Classification of remaining limitations
 
@@ -78,17 +79,16 @@ exit code 101. No undefined behaviour follows.
   never-allocated address), out of memory, stack overflow: message on stderr,
   exit 101.
 * Over-long literals, nesting, tables (section 2).
+* A shift count outside 0..63: `E0125` for a literal, otherwise
+  `astra: shift count out of range`, exit 101.
+* An unknown escape (`E0126`).
 
 ### 3.2 Known but permitted
 
 The program is accepted and runs; the result may be wrong or undefined.
 
-* **Shift counts are not masked by the language.** `1 << 64` is `1`,
-  `1 << 65` is `2`, `1 >> 64` is `1` (hardware masks the count to 6 bits).
-  Negative counts: *not verified*.
-* **Integer overflow wraps**: `9223372036854775807 + 1` is
-  `-9223372036854775808`; `-m` and `- -9223372036854775808` stay
-  `-9223372036854775808`. (`INT64_MIN / -1` also wraps, by design.)
+* **Integer overflow wraps** (the defined rule): `+ - *`, negation and the
+  compound forms; `min / -1 == min`, `min % -1 == 0`.
 * **Use after `delete` is not detected.** A probe read a stale value
   (`2003582255440`) from freed memory and continued.
 * **Stale pointer to a reused heap address** is treated as the new block; a
@@ -105,17 +105,14 @@ The program is accepted and runs; the result may be wrong or undefined.
 * **`rsi` and `rdi` are not preserved** by generated code (`rep movsb`); a
   generated function must not be used as a Win64 callback.
 * **Leaks** are not detected.
+* The same source file name in different directories writes the same
+  `build\<name>.exe`. Unknown `--flags` are ignored.
 * A non-`Void` function without a `return` on some path compiles and returns
   zero (`0`, `false`, `null`, `0.0`, zeroed aggregate). No diagnostic.
 
 ### 3.3 Not yet investigated
 
-* Behaviour of the build driver when `sys_runbuf` (8190 bytes), the 64-argument
-  limit or the 200-byte base name is exceeded in a real build.
-* Negative shift counts and shifts of `Char`/`Bool`.
-* The 128 MiB compiler arena limit with a real over-large program.
-* A program that needs more than 444 temporaries (none constructed; may be
-  unreachable).
+* A real build command over 8190 bytes (`sys_runbuf`).
 * Unicode and non-ASCII source bytes beyond what the lexer tests cover.
 * Behaviour on a console where `GetStdHandle` returns an invalid handle
   (redirected to a closed pipe).
@@ -139,6 +136,8 @@ planned work; they are the reason Astra cannot be called memory safe.
   flow-sensitive points-to analysis over an IR, and there is no IR.
 * **Leak detection and double-free detection across table forgetting** without
   keeping every freed address forever (unbounded table).
+
+Also unsupported: non-ASCII file names (ANSI Win32 APIs).
 
 ## 4. What would change a classification
 

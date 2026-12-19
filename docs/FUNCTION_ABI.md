@@ -118,7 +118,7 @@ Limits (all verified by `tests/diagnostics/frame_*`, `limit_*`, `tests/run/hard_
 |---|---|---|
 | locals of one function (`FRAME_LOCAL_MAX`) | `0x2000008` = 32 MiB + the `r10` save | `E0201` |
 | variables declared in one function (`MAX_VARS`) | 8192 | `E0201` |
-| temporaries per function (`TEMP_MAX`) | 444 | build stops: `error[E0203]: ... expression or call nesting is too deep`, no source span (see `ABI_HARDENING.md`) |
+| temporaries per function (`TEMP_MAX`) | 444 | spanned `E0203` "expression needs more than 444 temporary values at once", from `check` and `build`; a left-deep operator chain holds O(1) temporaries |
 | stack reserve | 64 MiB (`/STACK:67108864`) | `astra: stack overflow`, exit 101 |
 
 **Slot reuse.** Locals of a block are released when the block ends, so sibling

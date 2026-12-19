@@ -95,7 +95,9 @@ freeing, which is fine for a batch compiler.
 * Expression parsing is table-driven precedence climbing: `leveltab` holds ten
   null-terminated token lists, `parse_bin(level)` recurses upward.
 * Error recovery is line-oriented: on failure the parser reports, then skips to
-  the next `;` or `}`, and gives up entirely after 20 errors.
+  the next `;` or `}`, and gives up entirely after 20 syntax errors, saying so.
+* `check` runs code generation and discards the output, so it reports every
+  limit `build` would.
 * `sema` assigns every local a frame slot (`slot` field) so the backend never
   performs a name lookup.
 
@@ -116,7 +118,8 @@ keeps `rsp` 16-byte aligned at every call. Locals are limited to 32 MiB.
 
 Temporary slots are allocated by incrementing a depth counter before
 evaluating a binary operator's operands and decrementing afterwards, so nested
-expressions cannot clobber each other. Argument slots live in their own region
+expressions cannot clobber each other. A temporary is claimed only after the
+left operand has been evaluated, so a left-deep chain needs O(1) of them. Argument slots live in their own region
 for the same reason, and each nesting level of a call gets its own 32-byte
 band (`cg_argdepth`), so an argument expression that calls a function cannot
 overwrite the arguments already staged for the enclosing call — this is what
@@ -147,9 +150,9 @@ libs=<um/x64>;<ucrt/x64>;<msvc/lib/x64>
 runtime=runtime\runtime.obj
 ```
 
-Commands are executed with `CreateProcessA` directly — no `cmd.exe` in the
-middle — so paths containing spaces need no special escaping beyond the quotes
-the compiler already emits. Exit codes are checked after each step; a failing
+Commands are executed with `CreateProcessA` through `cmd.exe /c`. The compiler
+quotes the paths it passes, so names with spaces work; a command over 8190
+bytes is refused. Exit codes are checked after each step; a failing
 `nasm` or `link` stops the build with exit code 3 and the tool's own output
 already on screen.
 
@@ -164,4 +167,4 @@ are never touched by `clean`.
 * No dead-code elimination, constant folding, or register allocation beyond
   "value in rax/xmm0".
 * No incremental compilation; every build re-lexes and re-parses everything.
-* Diagnostics stop at 20 errors and are not sorted.
+* Diagnostics are not sorted; only syntax errors are capped (20).

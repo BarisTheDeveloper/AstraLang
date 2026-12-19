@@ -15,7 +15,7 @@ Hello, Astra!
 
 ## Status
 
-Stage 3.5 (hardening): structs, fixed-size arrays, typed pointers, single-object heap
+Stage 3.6 (semantics and edge cases): structs, fixed-size arrays, typed pointers, single-object heap
 allocation and aggregate function parameters and returns work end to end.
 Stage 3 is not finished.
 
@@ -39,7 +39,7 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 426 automated tests (`bash tests/run_tests.sh`)
+* 553 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
@@ -78,9 +78,10 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Frames are sized per function (up to 32 MiB of locals, 64 MiB of stack).
   Running out of stack prints `astra: stack overflow` and exits 101.
   See `docs/COMPILER_ARCHITECTURE.md` and `docs/ABI_HARDENING.md`.
-* Astra is **not memory safe**: use after `delete`, dangling pointers, integer
-  overflow (wraps) and shift counts (masked by the hardware) are not checked.
-  `docs/ABI_HARDENING.md` classifies every known limitation.
+* Astra is **not memory safe**: use after `delete` and dangling pointers are
+  not detected. `docs/ABI_HARDENING.md` classifies the known limitations.
+* Integer overflow wraps (defined). A shift count outside 0..63 is an error at
+  compile time (literal) or a runtime panic.
 * Float printing is 6 fractional digits, not shortest round-trip.
 * Runtime failures (division by zero, index out of bounds, null dereference, bad `delete`, out of memory, stack overflow) print to stderr and exit
   with code 101. There is no unwinding.
@@ -94,6 +95,7 @@ Details and troubleshooting: `docs/BUILDING.md`.
 | `docs/COMPILER_ARCHITECTURE.md` | pipeline, data structures, ABI, frame layout |
 | `docs/FUNCTION_ABI.md` | calling convention, aggregates by value, frame layout, registers |
 | `docs/ABI_HARDENING.md` | compiler limits and a classification of every known limitation |
+| `docs/SEMANTICS_AUDIT.md` | edge-case behaviour: findings, fixes and what is unresolved |
 | `docs/LIFETIME_ANALYSIS.md` | the `E0120` pointer-escape analysis and its limits |
 | `docs/MEMORY_MODEL.md` | stack/global layout, what allocation exists |
 | `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what is unsafe |

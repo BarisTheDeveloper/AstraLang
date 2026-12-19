@@ -141,3 +141,20 @@ overflow wraps, use after `delete` and stale pointers are not detected,
 `rsi`/`rdi` are not preserved by generated code. This is not memory safety.
 
 Stage 3 is not complete.
+
+---
+
+# Stage 3.6: language semantics and edge cases
+
+Audit: `SEMANTICS_AUDIT.md`. The suite should total 553 tests (426 before); the
+full run had not finished when this entry was written.
+
+| Commit | Change |
+|--------|--------|
+| `1359d4a` | semantics audit |
+| `1cf3931` | literal shift counts outside 0..63 are `E0125`, others panic; wrapping rules defined |
+| `02a9fc4` | flat chains no longer use a temporary per operator; spanned `E0203` for temporaries; `check` runs codegen; arena exhaustion exits 1 |
+| `3d65718` | exact escape set (`E0126`); `-0.0` printed; operator messages |
+| `7685929` | CLI limits and file names are errors; paths quoted; parser says when it stops |
+
+Stage 3 is not complete. This is not memory safety.

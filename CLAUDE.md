@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **426/426 passing** (over 10 minutes) |
-| Phase | Stage 3.5-B — pointer lifetime analysis (`E0120`) implemented with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
+| Tests | **553/553** expected (over 10 minutes) |
+| Phase | Stage 3.6 — language semantics and edge cases (`docs/SEMANTICS_AUDIT.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done; Stage 3 open |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -54,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 426/426
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 553/553
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -110,6 +110,7 @@ runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic
 tests/run_tests.sh      runner (see below)
 docs/                   spec, architecture, memory model, roadmap, stage logs
   FUNCTION_ABI.md       calling convention, frame layout, registers
+  SEMANTICS_AUDIT.md    edge-case semantics: findings, fixes, unresolved items
   LIFETIME_ANALYSIS.md  the E0120 pointer-escape analysis and its limits
   ABI_HARDENING.md      compiler limits; every known limitation, classified
 ```
@@ -129,8 +130,8 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
    counting down from `rbp`. Frames are **variable-size**: `[rbp-8]` is the
    saved `r10`, locals/call blocks/snapshots run down to `rbp-L`
    (`L = align16(max slot)`, `FRAME_LOCAL_MAX 0x2000008` = 32 MiB, `E0201`
-   beyond; `MAX_VARS 8192`), temporaries sit below (`TEMP_MAX 444`, an
-   unspanned "expression or call nesting is too deep" build error), then 32
+   beyond; `MAX_VARS 8192`), temporaries sit below (`TEMP_MAX 444`, a
+   spanned `E0203`; `check` runs codegen, so it reports it too), then 32
    bytes of shadow space. The prologue is `mov eax, astra_frame_X` /
    `call astra_chkstk` / `sub rsp, astra_frame_X`. Sibling blocks reuse slots;
    call blocks die with their statement. Call arguments are staged in
@@ -170,8 +171,11 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   Deep recursion is otherwise unchecked: a one-parameter function worked
   100000 deep and overflowed at 1000000.
 * Not memory safe, and documented as such: use after `delete`, stale pointers,
-  integer overflow (wraps), shift counts (masked by hardware: `1 << 64` is 1).
-  Every known limitation is classified in `docs/ABI_HARDENING.md`.
+  integer overflow (wraps, by definition).
+  Known limitations are classified in `docs/ABI_HARDENING.md`.
+* The same file name in different directories writes the same
+  `build\<name>.exe`; unknown `--flags` are ignored; non-ASCII file names do
+  not work (ANSI APIs).
 
 ## Test runner contract
 
@@ -188,6 +192,10 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   first four lines of output must match it exactly.
 * `tests/diagnostics/*.ast` — needs `.expected_err`; must exit 1, emit that
   line, **and** `astra build` must fail leaving no `.exe`.
+* `== generated limit tests ==` builds sources on the fly (chain length, nesting,
+  arena exhaustion) under `build/gen_*`.
+* `== cli ==` checks argument, name and path limits and the parser error cap,
+  using `build/cli_tmp/` and `build/cli_*`.
 * A fixture missing its marker file is a **failure**, not a skip.
 * Line endings are normalised, so a CRLF checkout does not fail everything.
 

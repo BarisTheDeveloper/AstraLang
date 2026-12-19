@@ -1,6 +1,6 @@
 # Astra Language Specification (implemented subset)
 
-Status: **stage 3 (structs, fixed arrays)**. This document describes exactly what the current compiler
+Status: **stage 3.6 (semantics and edge cases); Stage 3 is not finished**. This document describes exactly what the current compiler
 accepts and rejects. Anything not listed here is not implemented, and the
 compiler reports `E0300` rather than silently ignoring it.
 
@@ -8,13 +8,24 @@ compiler reports `E0300` rather than silently ignoring it.
 
 ## 1. Source files
 
-* Extension: `.ast`
+* Extension: `.ast` (`build` and `run` require it; `check` does not).
 * Encoding: UTF-8 source bytes; string literals are byte strings (no
   normalisation, no validation yet).
 * Comments: `// line` and `/* block */`.
 * Statements end with `;`.
 * Blocks use `{ }`.
 * The entry point is `process main()`.
+
+### Literals
+
+* String and char literals accept exactly the escapes `\n \t \r \0 \\ \" \'`.
+  Any other escape is `E0126`. A `\` always consumes the next byte, so `"x\"` is
+  unterminated (`E0002`). A raw newline in a literal is `E0002`.
+* A `Char` literal is exactly one byte (`''`, `'ab'`, `'é'` are `E0002`).
+  Printing `'\0'` writes a NUL byte. A `String` may contain NUL bytes; it is
+  length-prefixed.
+* Integer literals are decimal (leading zeros allowed: `007` is 7). `.5`, `5.`,
+  `1_000`, `0x1F` and `0b101` are syntax errors.
 
 ---
 
@@ -100,9 +111,12 @@ xs[0] = 7;
   Storage is inline and zero-initialised. One array or struct type may be at
   most 16 MiB. The locals of one function may take up to 32 MiB of frame, and
   at most 8192 variables (`E0201`); globals are not limited by this.
-* A literal index outside the array is a compile-time error (`E0114`). Any
-  other bad index, negative ones included, stops the program with
-  `astra: index out of bounds` and exit code 101.
+* An index must be an `Int` (`E0114`). A literal index outside the array,
+  negated literals included, is a compile-time error (`E0114`). Any other bad
+  index, including a constant expression such as `a[2+2]` on a 4-element array,
+  stops the program with `astra: index out of bounds` and exit code 101. Index
+  arithmetic wraps first and the wrapped value is checked. Each dimension of a
+  multi-dimensional array is checked.
 * Arrays are passed to and returned from functions by value (section 4). An
   array can be initialised or assigned from a function call, but not from
   another array: `a = b` is `E0119`. No array literals or comparison.
@@ -221,23 +235,28 @@ Precedence, lowest to highest:
 | 12 | unary `!` `-` `~` `++` `--` `&` `*` |
 | 13 | postfix `()` `.` `[]` `++` `--` |
 
-* Integer division truncates toward zero (`idiv`); `%` takes the sign of the
-  dividend.
+* Integer division truncates toward zero; `%` takes the sign of the dividend
+  (`-7 / 2` is -3, `-7 % 3` is -1). There is no `%=`.
 * Integer division or modulo by zero is a **runtime panic**: the program writes
   `astra: division by zero` to stderr and exits with code 101. It never executes
   the instruction that would trap.
-* Integer division by `-1` is emitted as a negation, so `INT64_MIN / -1` wraps
-  to `INT64_MIN` instead of raising a hardware overflow fault.
-* Float division follows IEEE-754: `x / 0.0` yields `inf`, `-inf` or `nan`
-  (printed as such) and never faults.
-* `Int` arithmetic wraps on overflow: `9223372036854775807 + 1` is
-  `-9223372036854775808`, and negating `-9223372036854775808` (as `-m`, or
-  `- -9223372036854775808`) gives `-9223372036854775808` again. No overflow
-  check exists.
-* **Shift counts are not checked.** `<<` and `>>` use the hardware, which masks
-  the count to 6 bits: `1 << 64` is `1`, `1 << 65` is `2`, `1 >> 64` is `1`.
-  Behaviour for negative counts is not verified. This is a documented defect,
-  not a feature.
+* `Int` `+ - *`, unary `-`, `++`, `--` and the compound forms are
+  **two's-complement wrapping**: `9223372036854775807 + 1` is
+  `-9223372036854775808`, and negating `-9223372036854775808` gives itself. No
+  overflow check exists. `min / -1` is `min` and `min % -1` is `0`, with no
+  hardware fault.
+* **Shifts** (`<<`, `>>`, `<<=`, `>>=`) take counts 0..63. A literal count
+  (also a negated literal) outside that range is `E0125`; any other count
+  outside it stops the program with `astra: shift count out of range`, exit 101.
+  `>>` is arithmetic (`-8 >> 1` is -4). `1 << 63` is `min`.
+* **Floats** follow IEEE-754. `x / 0.0` yields `inf`, `-inf` or `nan` and never
+  faults; `inf + -inf` and `inf * 0.0` are `nan`. NaN is unordered: `==`, `<`,
+  `>`, `<=`, `>=` are false and `!=` is true. `-0.0 == 0.0` is true,
+  `-0.0 < 0.0` is false, `-0.0` prints as `-0.0` and `1.0 / -0.0` is `-inf`.
+  There is no `%` on `Float`, and no `Float` to `Int` conversion.
+* **Mixed `Int`/`Float`** operands of `+ - * /` and of the comparisons are
+  accepted; the `Int` widens (`1 == 1.0` is true, `1 + 2.5` is 3.5). A mixed
+  `%` or bitwise operation is `E0101`, and so is `Int += Float`.
 * An integer literal must fit in 64 bits; `9223372036854775807` is the largest.
   `-9223372036854775808` is accepted as a negated literal; `9223372036854775808`
   alone, `5 - 9223372036854775808` and `-(9223372036854775808)` are `E0203`. A
@@ -246,7 +265,8 @@ Precedence, lowest to highest:
   exponents appear only in printed output.
 * `&&` and `||` short-circuit through generated labels.
 * `==`, `!=`, `===` and `!==` also work on two `Bool`s or two `Char`s; mixed
-  types and ordering are `E0101`.
+  types (`Char` with `Int`, `Bool` with `Int`) and ordering are `E0101`.
+* Pointers compare with `==` and `!=` (section 3c); `null == null` is `E0122`.
 * `==` / `!=` on `String` compare bytes through `astra_str_eq`. Other string
   comparisons (`<`, `>`, …) are rejected (`E0101`).
 * Compound assignment works on `Int` (all operators) and `Float`
@@ -266,6 +286,9 @@ for the duration of the call and restores it afterwards.
 
 All four accept `Int`, `Float`, `Bool`, `Char` or `String`, chosen by the
 static type of the argument.
+
+`Int` to `Float` conversion of the extreme values prints `9.223372e+18` and
+`-9.223372e+18`.
 
 Float printing uses 6 fractional digits with trailing zeros trimmed, switching
 to scientific notation outside `[1e-4, 1e15)`. Non-finite values print as
@@ -347,6 +370,8 @@ Codes implemented:
 | `E0122` | invalid use of `null` |
 | `E0123` | unsupported pointer operation |
 | `E0124` | invalid `delete` operand |
+| `E0125` | literal shift count outside 0..63 |
+| `E0126` | invalid escape sequence |
 | `E0200` | unsupported: more than 4 parameters |
 | `E0201` | too many local bytes (over 32 MiB) or variables (over 8192) in one function |
 | `E0202` | unsupported: `main` returning a struct or array |
@@ -367,7 +392,25 @@ error[E0101]: type mismatch
 Unused-variable warnings name the variable and are suppressed for identifiers
 starting with `_`.
 
-Compilation stops after 20 errors.
+The parser stops after 20 syntax errors and says so (`note: parsing stopped
+after 20 syntax errors; ...`). Lexer and type errors are not capped.
+
+### Limits
+
+Nesting of statements, parentheses and prefix operators: 200 units (about 100
+nested blocks). Expression tree depth: 1000 (a flat chain of about 997 terms).
+Calls nested in one expression: 64. Pending temporary values: 444. A very large
+program exhausts the compiler's 128 MiB of memory (between 60,000 and 65,000
+simple statements). All are `E0203`, exit 1; `check` runs code generation, so
+it reports what `build` would. The full table is in `ABI_HARDENING.md`.
+
+### Command line
+
+`build` and `run` need a file named `<name>.ast` and write `build\<name>.exe`
+(the same name in two directories writes the same file). A base name over 200
+bytes, a path over 1000 bytes or more than 64 arguments after the program name
+is exit 2. Paths with spaces work; non-ASCII file names are not supported.
+Unknown `--flags` are ignored.
 
 ---
 

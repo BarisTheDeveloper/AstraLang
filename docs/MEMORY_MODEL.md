@@ -15,7 +15,7 @@ for the full layout):
 |--------|---------------|---------|
 | saved `r10` | `rbp-8` | where an aggregate-returning function keeps its result address |
 | locals | `rbp-8` .. `rbp-L` | parameters, variables, call blocks, snapshots; byte offsets, 8-aligned; `L` = 16-aligned total |
-| temporaries | below the locals | 8 bytes each, at most 444 per function (`TEMP_MAX`) |
+| temporaries | below the locals | 8 bytes each, at most 444 per function (`TEMP_MAX`, spanned `E0203`) |
 | shadow space | `rsp` .. `rsp+31` | for the callee |
 
 * Locals of one function: at most 32 MiB (`FRAME_LOCAL_MAX`) and 8192
