@@ -832,6 +832,27 @@ for args in "check" "build" "build --debug" "build --release" "build --ultra" "r
   [ ! -s "$FD/err" ] || ok=1
 done
 verdict known_flags_silent $ok
+# a warning never changes the outcome: failures stay failures, a program keeps
+# its own exit status, and every unknown flag is named
+printf 'process main() -> Void { nope(); }\n' > "$FD/bad.ast"
+ok=0
+for mode in check build run; do
+  fcli $mode --relese bad.ast
+  fwant 1 "warning: unknown flag '--relese' ignored" || ok=1
+  fwant 1 'error[E' || ok=1
+done
+[ ! -e "$FD/build/bad.exe" ] || ok=1
+verdict unknown_flag_keeps_compile_error $ok
+printf 'process main() -> Void { Int z = 0; io.println(1 / z); }\n' > "$FD/dz.ast"
+ok=0
+fcli run --release=1 dz.ast
+fwant 101 "warning: unknown flag '--release=1' ignored" || ok=1
+verdict unknown_flag_keeps_exit_status $ok
+ok=0
+fcli check --one --two e.ast
+fwant 0 "warning: unknown flag '--one' ignored" || ok=1
+fwant 0 "warning: unknown flag '--two' ignored" || ok=1
+verdict unknown_flags_each_named $ok
 
 # (n) relinking an executable that has just run or is still running
 echo "== relink =="
