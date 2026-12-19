@@ -209,6 +209,7 @@
 %define TY_MAX          256
 ; largest type in bytes; a bigger one is stored as TY_MAX_BYTES+8 so that every
 ; later size check can still see that it was too big
+%define IDENT_MAX      1000        ; longest identifier, in bytes
 %define TY_MAX_BYTES    0x1000000
 
 ; Stack frame (sema.asm sm_slot_bytes, codegen.asm emit_fn):

@@ -21,7 +21,9 @@ extern CreateProcessA
 extern WaitForSingleObject
 extern GetExitCodeProcess
 extern GetModuleFileNameA
-extern GetCommandLineA
+extern GetCommandLineW
+extern GetACP
+extern WideCharToMultiByte
 extern CreateDirectoryA
 extern GetFileAttributesA
 extern DeleteFileA
@@ -792,71 +794,125 @@ sys_self_dir:
         ret
 
 ; ---------------------------------------------------------------------------
-; sys_args() -- split GetCommandLineA into argv (quotes respected)
+; sys_args() -> rax = argc; -1 when there are too many arguments, -2 when one
+; cannot be represented in the ANSI code page
+;
+; The wide command line is converted here, without best-fit mapping: the A
+; entry points would silently turn a name into a look-alike and so operate on a
+; different file. Quotes may cover any part of an argument; they group and are
+; removed (no backslash escapes: a Windows path cannot contain a quote).
+; argv[0] is never used and is left empty, so an install path outside the code
+; page does not matter here.
 ; ---------------------------------------------------------------------------
 sys_args:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 80
-        call    GetCommandLineA
-        mov     [rbp-8], rax
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        call    GetCommandLineW
+        ; skip the program name: a quoted run, or up to the first blank
+        cmp     word [rax], '"'
+        jne     .prog
+        add     rax, 2
+.prog_q:
+        cmp     word [rax], 0
+        je      .skipped
+        add     rax, 2
+        cmp     word [rax-2], '"'
+        jne     .prog_q
+        jmp     .skipped
+.prog:
+        cmp     word [rax], 0
+        je      .skipped
+        cmp     word [rax], ' '
+        je      .skipped
+        cmp     word [rax], 9
+        je      .skipped
+        add     rax, 2
+        jmp     .prog
+.skipped:
+        mov     [rbp-16], rax             ; wide text after argv[0]
+
+        call    GetACP
+        mov     [rbp-24], eax
+        mov     dword [rbp-32], 0x400     ; WC_NO_BEST_FIT_CHARS
+        lea     rax, [rbp-40]
+        mov     [rbp-48], rax             ; lpUsedDefaultChar
+        mov     dword [rbp-40], 0
+        cmp     dword [rbp-24], 65001     ; a UTF-8 code page holds every name,
+        jne     .size                     ; and rejects both of the above
+        mov     dword [rbp-32], 0x80      ; WC_ERR_INVALID_CHARS
+        mov     qword [rbp-48], 0
+.size:
+        mov     qword [rbp-56], 0         ; output buffer: size query first
+        mov     qword [rbp-64], 0
+        call    .convert
+        test    eax, eax
+        jz      .unmappable
+        mov     [rbp-64], rax
+        mov     rcx, rax
+        call    arena_alloc
+        mov     [rbp-56], rax
+        call    .convert
+        test    eax, eax
+        jz      .unmappable
+        cmp     dword [rbp-40], 0
+        jne     .unmappable
+
+        ; split in place: rsi reads, rdi writes (never ahead of rsi)
+        lea     rcx, [rel arg_ptrs]
+        mov     rax, [rbp-56]
+        mov     [rcx], rax
+        lea     rcx, [rel arg_lens]
+        mov     qword [rcx], 0
+        mov     rbx, 1                    ; argc
         mov     rsi, rax
-        xor     rbx, rbx                  ; argc
 .next:
-.skip_ws:
         mov     al, [rsi]
         cmp     al, ' '
         je      .ws
         cmp     al, 9
         je      .ws
-        jmp     .start
-.ws:
-        inc     rsi
-        jmp     .skip_ws
-.start:
-        cmp     byte [rsi], 0
-        je      .done
+        test    al, al
+        jz      .done
         cmp     rbx, ARG_SLOTS            ; a further argument: reject, never drop
         jae     .too_many
-        cmp     byte [rsi], '"'
-        jne     .unquoted
+        mov     rdi, rsi
+        mov     [rbp-72], rsi             ; argument start
+        xor     edx, edx                  ; inside quotes
+.ch:
+        mov     al, [rsi]
+        test    al, al
+        jz      .end
+        cmp     al, '"'
+        jne     .not_quote
+        xor     edx, 1
         inc     rsi
-        mov     rax, rsi
-.quoted_loop:
-        cmp     byte [rsi], 0
-        je      .q_end
-        cmp     byte [rsi], '"'
-        je      .q_end
+        jmp     .ch
+.not_quote:
+        test    edx, edx
+        jnz     .take
+        cmp     al, ' '
+        je      .end
+        cmp     al, 9
+        je      .end
+.take:
+        mov     [rdi], al
+        inc     rdi
         inc     rsi
-        jmp     .quoted_loop
-.q_end:
-        mov     rdx, rsi
-        sub     rdx, rax
-        jmp     .store
-.unquoted:
-        mov     rax, rsi
-.unquoted_loop:
-        mov     cl, [rsi]
-        test    cl, cl
-        jz      .u_end
-        cmp     cl, ' '
-        je      .u_end
-        cmp     cl, 9
-        je      .u_end
-        inc     rsi
-        jmp     .unquoted_loop
-.u_end:
-        mov     rdx, rsi
-        sub     rdx, rax
-.store:
+        jmp     .ch
+.end:
+        mov     rax, [rbp-72]
         lea     rcx, [rel arg_ptrs]
         mov     [rcx+rbx*8], rax
+        mov     rdx, rdi
+        sub     rdx, rax
         lea     rcx, [rel arg_lens]
         mov     [rcx+rbx*8], rdx
         inc     rbx
-        cmp     byte [rsi], 0
-        je      .done
-        inc     rsi                       ; skip closing quote or separator
+        jmp     .next
+.ws:
+        inc     rsi
         jmp     .next
 .done:
         mov     [rel sys_argc], rbx
@@ -865,9 +921,31 @@ sys_args:
         lea     rax, [rel arg_lens]
         mov     [rel sys_argv_len], rax
         mov     rax, rbx
-        leave
-        ret
+        jmp     .out
 .too_many:
         mov     rax, -1
+        jmp     .out
+.unmappable:
+        mov     rax, -2
+.out:
+        mov     rbx, [rbp-8]
         leave
+        ret
+
+; WideCharToMultiByte over [rbp-16] into [rbp-56], [rbp-64] bytes (NUL included)
+.convert:
+        sub     rsp, 72                   ; 4 stack arguments + shadow, aligned
+        mov     ecx, [rbp-24]
+        mov     edx, [rbp-32]
+        mov     r8, [rbp-16]
+        mov     r9d, -1                   ; NUL-terminated input
+        mov     rax, [rbp-56]
+        mov     [rsp+32], rax
+        mov     rax, [rbp-64]
+        mov     [rsp+40], rax
+        mov     qword [rsp+48], 0         ; lpDefaultChar
+        mov     rax, [rbp-48]
+        mov     [rsp+56], rax
+        call    WideCharToMultiByte
+        add     rsp, 72
         ret

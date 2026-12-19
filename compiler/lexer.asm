@@ -46,6 +46,10 @@ align 8
 c_ten:      dq 10.0
 t_lit_range: db "integer literal out of range (Int holds -9223372036854775808 to 9223372036854775807)", 0
 t_lit_range_len equ $ - t_lit_range - 1
+; NASM truncates labels near 4095 characters (two long names would then collide),
+; and every emitted label adds a prefix to the source name
+t_ident_long: db "identifier is too long (max 1000 bytes)", 0
+t_ident_long_len equ $ - t_ident_long - 1
 t_flt_range: db "numeric literal has too many digits (the digits must fit in 64 bits)", 0
 t_flt_range_len equ $ - t_flt_range - 1
 t_esc_allowed: db 'valid escapes are \n \t \r \0 \\ \" \', "'", 0
@@ -244,7 +248,7 @@ lx_emit:
         leave
         ret
 
-; lx_num_error() -- E0203 over the numeric literal being scanned
+; lx_num_error() -- E0203 over the numeric literal (or long identifier) being scanned
 lx_num_error:
         push    rbp
         mov     rbp, rsp
@@ -420,6 +424,17 @@ lex_all:
         mov     [lx_pos], r13
         mov     eax, r14d
         add     [lx_col], eax
+        cmp     r14, IDENT_MAX
+        jbe     .id_len_ok
+        lea     rcx, [rel t_ident_long]
+        mov     edx, t_ident_long_len
+        call    diag_set_tail
+        push    r12                       ; the name is still needed below
+        push    r14
+        call    lx_num_error              ; E0203 over the token being scanned
+        pop     r14
+        pop     r12
+.id_len_ok:
         ; keyword?
         mov     rcx, r12
         mov     rdx, r14

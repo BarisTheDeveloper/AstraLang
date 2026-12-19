@@ -34,9 +34,15 @@ strip_cr() { printf '%s' "$1" | tr -d '\015'; }
 
 note() { [ $verbose -eq 1 ] && echo "ok   $1"; return 0; }
 
+# Fixtures in different directories may share a file name, and build/ refuses to
+# hand one source's output to another. The suite builds them one after another,
+# so it drops the ownership record of a name before building it.
+disown() { rm -f "build/$(basename "$1" .ast).owner"; }
+
 run_one() {
   local src="$1" exp="$2" name out rc err exp_err exp_txt
   name="$(basename "$src" .ast)"
+  disown "$src"
   out="$(timeout 60 "$ASTRA" run "$src" 2>"$tmp_err")"
   rc=$?
   out="$(strip_cr "$(printf '%s\n' "$out" | tail -n +2)")"
@@ -73,6 +79,7 @@ runtime_one() {
   local src="$1" name out rc err want exp_out exp_err
   name="$(basename "$src" .ast)"
   want="$(strip_cr "$(cat "${src%.ast}.exit")")"
+  disown "$src"
   out="$(timeout 60 "$ASTRA" run "$src" 2>"$tmp_err")"
   rc=$?
   out="$(strip_cr "$(printf '%s\n' "$out" | tail -n +2)")"
@@ -123,6 +130,7 @@ diag_one() {
     # fail-open diagnostics hole.
     local exe="build/$name.exe"
     rm -f "$exe"
+    disown "$src"
     if timeout 60 "$ASTRA" build "$src" >/dev/null 2>&1; then
       echo "FAIL diag/$name (build succeeded despite errors)"
       fail=$((fail+1)); return
@@ -547,6 +555,140 @@ want="$(printf '%s\n' '1:1 identifier x' '1:3 integer literal 12' '1:6 float lit
 [ "$(printf '%s\n' "$FOUT" | tr -d '\000\015')" = "$want" ] || ok=1
 [ "$(cd "$FD" && ./astra.exe tokens t.ast | tr -d '\015' | tr '\000' '@' | grep -c '@')" = 0 ] || ok=1
 verdict token_names $ok
+
+
+# (h) a file name the ANSI code page cannot hold is refused, never best-fitted
+# to another file. s.ast is valid; its look-alike has an error.
+fresh non_ansi
+printf 'process main() -> Void { io.println("plain"); }\n' > "$FD/s.ast"
+sc="$(printf '\305\237')"                     # U+015F, best-fits to "s" in CP1252
+smile="$(printf '\360\237\230\200')"          # U+1F600, in no ANSI code page
+printf 'process main() -> Void { nope(); }\n' > "$FD/$sc.ast"
+printf 'process main() -> Void { nope(); }\n' > "$FD/$smile.ast"
+ok=0
+for mode in check build run; do
+  fcli $mode "$sc.ast"
+  # exit 1: the code page holds the name and the right file was diagnosed
+  [ "$FRC" -eq 2 ] || [ "$FRC" -eq 1 ] || ok=1
+  printf '%s\n' "$FOUT" | grep -qE 'ok: s\.ast|built |plain' && ok=1
+  fcli $mode "$smile.ast"; fwant 2 "code page" || ok=1
+done
+[ ! -e "$FD/build" ] || ok=1
+verdict name_not_in_code_page $ok
+fresh ansi_name
+acute="$(printf '\303\251')"                  # U+00E9, part of CP1252 and CP1254
+cp "$FD/p.ast" "$FD/$acute.ast"
+ok=0
+fcli run "$acute.ast"; fwant 0 fresh || ok=1
+verdict name_in_code_page $ok
+
+# (i) quotes may cover part of an argument: "my dir"\q.ast is one path
+fresh partial_quote
+mkdir -p "$FD/my dir"
+cp "$FD/p.ast" "$FD/my dir/q.ast"
+printf '@echo off\r\n.\\astra.exe check "my dir"\\q.ast\r\n' > "$FD/t.bat"
+FOUT="$(cd "$FD" && timeout 120 cmd //c '.\t.bat' 2>&1)"; FRC=$?
+ok=0; fwant 0 'ok: my dir\q.ast' || ok=1
+verdict partial_quoting $ok
+
+# (j) conflicting modes, unused flags and extra arguments exit 2 and do nothing
+fresh flags_bad
+cp "$FD/p.ast" "$FD/o.ast"
+ok=0
+for args in "build --release --ultra p.ast" "build --debug --release p.ast" \
+            "run --ultra --debug p.ast" "build p.ast o.ast" "run p.ast o.ast" \
+            "check p.ast o.ast" "build -r p.ast" "check -r" "run --release p.ast x"; do
+  fcli $args; fwant 2 "error: " || { ok=1; echo "  not refused: $args"; }
+done
+[ ! -e "$FD/build" ] || ok=1
+for args in "check --release p.ast" "check --ultra p.ast" "tokens --release p.ast" \
+            "tokens --x p.ast" "version --x" "version x" "help x" "explain E0101 E0102" \
+            "tokens p.ast o.ast"; do
+  fcli $args; fwant 2 "error: " || { ok=1; echo "  not refused: $args"; }
+done
+verdict args_refused $ok
+fresh flags_good
+ok=0
+for args in "build --release --release p.ast" "build --debug p.ast" "build --ultra p.ast --ultra" \
+            "run --release p.ast" "version" "help" "explain" "explain E0101" "tokens p.ast"; do
+  fcli $args; fwant 0 || { ok=1; echo "  refused: $args"; }
+done
+verdict args_accepted $ok
+fresh clean_args
+ok=0
+fcli build p.ast; fwant 0 || ok=1
+for args in "--dry-run" "-n" "p.ast"; do
+  fcli clean $args; fwant 2 "error: " || ok=1
+done
+[ -f "$FD/build/p.exe" ] && [ -f "$FD/build/.astra-artifacts.txt" ] || ok=1
+verdict clean_refuses_arguments $ok
+
+# (k) build\<name>.exe belongs to one source file. No owner file is removed here.
+fresh collide
+mkdir -p "$FD/a" "$FD/b"
+printf 'process main() -> Void { io.println("from-a"); }\n' > "$FD/a/x.ast"
+printf 'process main() -> Void { io.println("from-b"); }\n' > "$FD/b/x.ast"
+ok=0
+fcli build a/x.ast; fwant 0 || ok=1
+cp "$FD/build/x.exe" "$FD/x.before"; cp "$FD/build/x.asm" "$FD/asm.before"
+for mode in build run; do
+  fcli $mode b/x.ast; fwant 2 "belongs to another source" || ok=1
+  printf '%s\n' "$FOUT" | grep -qF '\a\x.ast' || ok=1
+  printf '%s\n' "$FOUT" | grep -qF '\b\x.ast' || ok=1
+  printf '%s\n' "$FOUT" | grep -qF 'astra clean' || ok=1
+done
+cmp -s "$FD/x.before" "$FD/build/x.exe" && cmp -s "$FD/asm.before" "$FD/build/x.asm" || ok=1
+verdict output_collision_refused $ok
+ok=0
+fcli build A/X.ast; fwant 0 || ok=1           # same file, other spelling
+fcli build "$(cygpath -w "$FD/a/x.ast")"; fwant 0 || ok=1
+fcli check b/x.ast; fwant 0 || ok=1           # check writes nothing
+verdict output_same_source $ok
+ok=0
+fcli clean; fwant 0 "cleaned Astra artifacts" || ok=1
+[ ! -e "$FD/build/x.owner" ] || ok=1
+fcli build b/x.ast; fwant 0 "built " || ok=1
+verdict output_owner_cleaned $ok
+ok=0
+rm "$FD/b/x.ast"
+fcli run a/x.ast; fwant 0 from-a || ok=1
+verdict output_takeover_when_gone $ok
+ok=0
+# one output name per record: an executable that just ran is not relinked (the
+# linker can fail to reopen it for a moment)
+i=0
+for junk in '' '\n' 'garbage' '\000\001\002' 'q.ast' "$(printf '%02000d' 0)"; do
+  i=$((i+1))
+  printf 'process main() -> Void { io.println("junk%s"); }\n' $i > "$FD/b/j$i.ast"
+  printf "$junk" > "$FD/build/j$i.owner"
+  fcli run b/j$i.ast; fwant 0 junk$i || ok=1
+done
+verdict output_owner_corrupt $ok
+
+# (l) identifiers: 1000 bytes work, 1001 are a spanned E0203 in check and build
+long_id() { printf '%*s' "$1" '' | tr ' ' a; }
+fresh ident_ok
+n="$(long_id 999)"
+printf 'global Int %sg = 40;\nprocess %sf() -> Int { return 2; }\nprocess main() -> Void { Int %sv = %sg + %sf(); io.println(%sv); }\n' \
+  $n $n $n $n $n $n > "$FD/i.ast"
+ok=0
+fcli check i.ast; fwant 0 "ok: " || ok=1
+fcli run i.ast; fwant 0 42 || ok=1
+verdict identifier_1000 $ok
+for len in 1001 5000; do
+  fresh ident_$len
+  n="$(long_id $((len-1)))"
+  printf 'process %sb() -> Int { return 1; }\nprocess %sc() -> Int { return 2; }\nprocess main() -> Void { io.println(%sb() + %sc()); }\n' \
+    $n $n $n $n > "$FD/i.ast"
+  ok=0
+  for mode in check build; do
+    fcli $mode i.ast; fwant 1 "identifier is too long" || ok=1
+    printf '%s\n' "$FOUT" | grep -qF -- '--> i.ast:1:9' || ok=1
+    printf '%s\n' "$FOUT" | grep -qF 'E0203' || ok=1
+  done
+  [ ! -e "$FD/build/i.exe" ] || ok=1
+  verdict identifier_$len $ok
+done
 
 rm -rf "$FRESH_ROOT"
 

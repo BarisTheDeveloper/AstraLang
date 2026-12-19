@@ -10,6 +10,9 @@ bits 64
 %include "astra.inc"
 
 extern ExitProcess
+extern GetFullPathNameA
+extern GetFileAttributesA
+extern lstrcmpiA
 
 global astra_compiler_entry
 global build_mode
@@ -17,6 +20,10 @@ global build_mode
 %define MODE_DEBUG   0
 %define MODE_RELEASE 1
 %define MODE_ULTRA   2
+%define ARGS_NONE    0            ; check_args policies
+%define ARGS_MODES   1
+%define ARGS_CHECK   2
+%define OWNER_MAX    1024           ; longest full source path an owner record holds
 %define BASE_MAX     200            ; longest file name, without ".ast", for build/run
 
 section .data
@@ -24,6 +31,8 @@ align 8
 fname_buf:      times 1024 db 0
 out_base:       times 256 db 0
 exe_path:       times 512 db 0
+owner_path:     times 256 db 0          ; build\<base>.owner
+owner_full:     times OWNER_MAX db 0    ; full path of the source being built
 build_mode:     dq MODE_DEBUG
 tc_nasm_p:      dq 0
 tc_nasm_l:      dq 0
@@ -59,6 +68,19 @@ msg_path_long: db "error: source path too long (max 1000 bytes)", 10, 0
 msg_name_long: db "error: source file name too long (max 200 bytes before '.ast')", 10, 0
 msg_not_ast:   db "error: source file name must be <name>.ast to build or run", 10, 0
 msg_many_args: db "error: too many arguments (max 64)", 10, 0
+msg_conflict: db "error: conflicting build modes: ", 0
+msg_unused:   db "error: this command does not take the flag ", 0
+msg_unknown:  db "error: unknown flag ", 0
+msg_extra:    db "error: unexpected argument ", 0
+msg_own1:   db "error: build\", 0
+msg_own2:   db ".exe belongs to another source file", 10, "  built from: ", 0
+msg_own3:   db 10, "  this is:    ", 0
+msg_own4:   db 10, "       rename one of them, run 'astra clean', or delete build\", 0
+msg_own5:   db ".owner", 10, 0
+msg_own_nowrite: db "warning: cannot record the source of this output in ", 0
+c_owner:    db ".owner", 0
+msg_codepage: db "error: an argument has a character outside the system ANSI code page;", 10
+              db "       astra supports only file names that the code page can represent", 10, 0
 msg_noconf:  db "error: toolchain.conf not found next to astra.exe", 10
              db "       run: python tools/setup_toolchain.py", 10, 0
 msg_nonasm:  db "error: NASM failed", 10, 0
@@ -938,6 +960,133 @@ manifest_add:
         ret
 
 ; ---------------------------------------------------------------------------
+; owner_check(rcx = path, rdx = len) -> eax = 0 to go on, 2 to refuse
+;   build\<base>.owner holds the full path of the source that produced
+;   build\<base>.exe. A different source may take the name over only when that
+;   file is gone. A record that is empty or not an absolute path is ignored.
+;   Fills owner_path and owner_full for owner_record. Writes nothing.
+; ---------------------------------------------------------------------------
+owner_check:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        call    copy_cstr
+        mov     rcx, rax
+        mov     edx, OWNER_MAX
+        lea     r8, [rel owner_full]
+        xor     r9d, r9d
+        call    GetFullPathNameA
+        test    eax, eax
+        jz      .too_long
+        cmp     eax, OWNER_MAX
+        jae     .too_long
+        call    sb_reset
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_owner]
+        call    sb_cstr
+        mov     rsi, [sb_ptr]
+        lea     rdi, [rel owner_path]
+        mov     rcx, [sb_len]
+        inc     rcx                       ; with the NUL; out_base bounds it
+        rep     movsb
+        lea     rcx, [rel owner_path]
+        call    sys_read_file
+        test    rax, rax
+        jz      .free
+        mov     [rbp-8], rax              ; the record: its first line
+        xor     edx, edx
+.line:
+        cmp     byte [rax+rdx], 0
+        je      .cut
+        cmp     byte [rax+rdx], 13
+        je      .cut
+        cmp     byte [rax+rdx], 10
+        je      .cut
+        inc     rdx
+        jmp     .line
+.cut:
+        mov     byte [rax+rdx], 0
+        cmp     rdx, 3
+        jb      .free
+        cmp     rdx, OWNER_MAX
+        jae     .free
+        cmp     byte [rax+1], ':'         ; X:\...
+        je      .absolute
+        cmp     word [rax], 0x5C5C        ; \\server\...
+        jne     .free
+.absolute:
+        mov     rcx, rax
+        lea     rdx, [rel owner_full]
+        call    lstrcmpiA                 ; file names ignore letter case
+        test    eax, eax
+        jz      .free
+        mov     rcx, [rbp-8]
+        call    GetFileAttributesA
+        cmp     eax, -1
+        je      .free
+        test    eax, 0x10                 ; a directory is not a source
+        jnz     .free
+        lea     rcx, [rel msg_own1]
+        call    out_c
+        lea     rcx, [rel out_base]
+        call    out_c
+        lea     rcx, [rel msg_own2]
+        call    out_c
+        mov     rcx, [rbp-8]
+        call    out_c
+        lea     rcx, [rel msg_own3]
+        call    out_c
+        lea     rcx, [rel owner_full]
+        call    out_c
+        lea     rcx, [rel msg_own4]
+        call    out_c
+        lea     rcx, [rel out_base]
+        call    out_c
+        lea     rcx, [rel msg_own5]
+        call    out_c
+        mov     eax, 2
+        leave
+        ret
+.free:
+        xor     eax, eax
+        leave
+        ret
+.too_long:
+        lea     rcx, [rel msg_path_long]
+        call    usage_fail
+
+; ---------------------------------------------------------------------------
+; owner_record() -- after a successful link, write owner_full to owner_path
+; ---------------------------------------------------------------------------
+owner_record:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        lea     rdx, [rel owner_full]
+        xor     r8d, r8d
+.len:
+        cmp     byte [rdx+r8], 0
+        je      .write
+        inc     r8
+        jmp     .len
+.write:
+        lea     rcx, [rel owner_path]
+        call    sys_write_file
+        test    eax, eax
+        jnz     .done
+        lea     rcx, [rel msg_own_nowrite]
+        lea     rdx, [rel owner_path]
+        call    say_entry
+.done:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; build(rcx = path, rdx = len) -> eax = exit code
 ; ---------------------------------------------------------------------------
 build:
@@ -947,6 +1096,11 @@ build:
         mov     [rbp-8], rcx
         mov     [rbp-16], rdx
         call    derive_base
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
+        call    owner_check               ; before anything is written
+        test    eax, eax
+        jnz     .refused
         mov     rcx, [rbp-8]
         mov     rdx, [rbp-16]
         call    analyze
@@ -983,6 +1137,7 @@ build:
         test    eax, eax
         jnz     .link_fail
         call    manifest_add
+        call    owner_record
         lea     rcx, [rel msg_built]
         call    out_c
         lea     rcx, [rel exe_path]
@@ -1013,6 +1168,9 @@ build:
 .compile_error:
         mov     eax, 1
         leave
+        ret
+.refused:
+        leave                             ; eax = 2 from owner_check
         ret
 
 ; ---------------------------------------------------------------------------
@@ -1059,6 +1217,46 @@ artifact_ok:
         ret
 .no:
         xor     eax, eax
+        ret
+
+; ---------------------------------------------------------------------------
+; owner_delete(rcx = artifact entry) -> eax = 0 when "<name>.owner" of a
+; "<name>.exe" entry could not be deleted (rdx then points to its path)
+; ---------------------------------------------------------------------------
+owner_delete:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        xor     edx, edx
+.len:
+        cmp     byte [rcx+rdx], 0
+        je      .have
+        inc     rdx
+        jmp     .len
+.have:
+        cmp     rdx, 4                    ; artifact_ok guarantees 7 or more
+        jb      .ok
+        mov     eax, [rcx+rdx-4]
+        or      eax, 0x20202000
+        cmp     eax, 0x6578652E           ; ".exe"
+        jne     .ok
+        sub     rdx, 4
+        mov     [rbp-16], rdx
+        call    b2_reset
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
+        call    b2_puts
+        lea     rcx, [rel c_owner]
+        call    b2_cstr
+        mov     rcx, [b2_ptr]
+        call    sys_delete
+        mov     rdx, [b2_ptr]
+        leave
+        ret
+.ok:
+        mov     eax, 1
+        leave
         ret
 
 ; ---------------------------------------------------------------------------
@@ -1124,7 +1322,13 @@ cmd_clean:
         mov     rcx, [rbp-24]
         call    sys_delete
         test    eax, eax
+        jz      .undeleted
+        mov     rcx, [rbp-24]
+        call    owner_delete
+        test    eax, eax
         jnz     .line
+        mov     [rbp-24], rdx             ; name the owner record instead
+.undeleted:
         mov     qword [rbp-32], 1
         lea     rcx, [rel msg_nodelete]
         mov     rdx, [rbp-24]
@@ -1397,6 +1601,104 @@ scan_mode_flags:
         ret
 
 ; ---------------------------------------------------------------------------
+; check_args(ecx = positional arguments allowed, edx = policy) -- validate every
+; argument after the command; on the first bad one report it and exit 2.
+; policy ARGS_NONE: no flags at all.  ARGS_MODES (build, run): the mode flags.
+; ARGS_CHECK: check, which uses no mode flag.
+; Under MODES and CHECK any other "--..." argument is still ignored (the CLI
+; tests rely on that); under NONE it is refused like any flag.
+; ---------------------------------------------------------------------------
+check_args:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rcx              ; positionals still allowed
+        mov     [rbp-16], rdx             ; policy
+        mov     qword [rbp-24], 2         ; argument index
+        mov     qword [rbp-32], 0         ; mode flag seen (1/2/3)
+.loop:
+        mov     rax, [rbp-24]
+        cmp     rax, [sys_argc]
+        jae     .done
+        mov     qword [rbp-40], 1
+        mov     ecx, [rbp-24]
+        lea     rdx, [rel f_debug]
+        mov     r8d, 7
+        call    arg_is
+        test    eax, eax
+        jnz     .mode
+        mov     qword [rbp-40], 2
+        mov     ecx, [rbp-24]
+        lea     rdx, [rel f_release]
+        mov     r8d, 9
+        call    arg_is
+        test    eax, eax
+        jnz     .mode
+        mov     qword [rbp-40], 3
+        mov     ecx, [rbp-24]
+        lea     rdx, [rel f_ultra]
+        mov     r8d, 7
+        call    arg_is
+        test    eax, eax
+        jnz     .mode
+        mov     ecx, [rbp-24]
+        call    arg_is_flag
+        test    eax, eax
+        jz      .not_long
+        cmp     qword [rbp-16], ARGS_NONE
+        jne     .next
+        lea     rcx, [rel msg_unknown]
+        jmp     .fail
+.not_long:
+        mov     ecx, [rbp-24]
+        call    arg_text
+        ; "-x" is a flag unless it names a source file
+        cmp     rdx, 1
+        jb      .positional
+        cmp     byte [rax], '-'
+        jne     .positional
+        lea     rcx, [rel msg_unknown]
+        cmp     rdx, 4
+        jb      .fail
+        mov     eax, [rax+rdx-4]
+        or      eax, 0x20202000
+        cmp     eax, 0x7473612E           ; ".ast"
+        jne     .fail
+.positional:
+        lea     rcx, [rel msg_extra]
+        cmp     qword [rbp-8], 0
+        je      .fail
+        dec     qword [rbp-8]
+        jmp     .next
+.mode:
+        lea     rcx, [rel msg_unused]
+        cmp     qword [rbp-16], ARGS_MODES
+        jne     .fail
+        lea     rcx, [rel msg_conflict]
+        mov     rax, [rbp-32]
+        test    rax, rax
+        jz      .first_mode
+        cmp     rax, [rbp-40]             ; repeating one mode is allowed
+        jne     .fail
+.first_mode:
+        mov     rax, [rbp-40]
+        mov     [rbp-32], rax
+.next:
+        inc     qword [rbp-24]
+        jmp     .loop
+.done:
+        leave
+        ret
+.fail:
+        call    out_c
+        mov     ecx, [rbp-24]
+        call    arg_text
+        mov     rcx, rax
+        call    diag_write
+        lea     rcx, [rel NL]
+        call    usage_fail
+
+; ---------------------------------------------------------------------------
 ; load_toolchain()
 ; ---------------------------------------------------------------------------
 load_toolchain:
@@ -1446,7 +1748,11 @@ comp_main:
         call    sys_args
         test    rax, rax
         jns     .args_ok
+        lea     rcx, [rel msg_codepage]
+        cmp     rax, -2
+        je      .args_bad
         lea     rcx, [rel msg_many_args]
+.args_bad:
         call    usage_fail                ; nothing is read or built
 .args_ok:
         call    sys_self_dir
@@ -1577,22 +1883,34 @@ comp_main:
         leave
         ret
 .help:
+        mov     ecx, 0
+        mov     edx, ARGS_NONE
+        call    check_args
         lea     rcx, [rel msg_usage]
         call    out_c
         xor     eax, eax
         leave
         ret
 .version:
+        mov     ecx, 0
+        mov     edx, ARGS_NONE
+        call    check_args
         lea     rcx, [rel msg_version]
         call    out_c
         xor     eax, eax
         leave
         ret
 .clean:
+        mov     ecx, 0
+        mov     edx, ARGS_NONE
+        call    check_args
         call    cmd_clean
         leave
         ret
 .build:
+        mov     ecx, 1
+        mov     edx, ARGS_MODES
+        call    check_args
         mov     qword [build_mode], MODE_DEBUG
         call    scan_mode_flags
         call    pick_source
@@ -1603,6 +1921,9 @@ comp_main:
         leave
         ret
 .run:
+        mov     ecx, 1
+        mov     edx, ARGS_MODES
+        call    check_args
         mov     qword [build_mode], MODE_DEBUG
         call    scan_mode_flags
         call    pick_source
@@ -1626,6 +1947,9 @@ comp_main:
         leave
         ret
 .check:
+        mov     ecx, 1
+        mov     edx, ARGS_CHECK
+        call    check_args
         call    pick_source
         test    rax, rax
         jz      .nofile
@@ -1651,6 +1975,9 @@ comp_main:
         leave
         ret
 .explain:
+        mov     ecx, 1
+        mov     edx, ARGS_NONE
+        call    check_args
         cmp     qword [sys_argc], 3
         jb      .help
         mov     ecx, 2
@@ -1660,6 +1987,9 @@ comp_main:
         leave
         ret
 .tokens:
+        mov     ecx, 1
+        mov     edx, ARGS_NONE
+        call    check_args
         call    pick_source
         test    rax, rax
         jz      .nofile
