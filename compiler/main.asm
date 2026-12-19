@@ -13,6 +13,7 @@ extern ExitProcess
 extern GetStdHandle
 extern WriteFile
 extern GetFullPathNameA
+extern CloseHandle
 extern GetFileAttributesA
 extern lstrcmpiA
 
@@ -47,6 +48,9 @@ tc_runtime_l:   dq 0
 src_ptr:        dq 0
 src_len:        dq 0
 selfdir:        dq 0
+
+section .bss
+build_lock:     resq 1
 
 section .rdata
 msg_usage:
@@ -136,6 +140,8 @@ c_obj:       db ".obj", 0
 c_exe:       db ".exe", 0
 c_asm:       db ".asm", 0
 c_manifest:  db "build\.astra-artifacts.txt", 0
+c_lock:      db "build\.astra-lock", 0
+msg_locked:  db "error: another astra process is still using build\ (waited 60 s)", 10, 0
 c_nasm_g:    db " -f win64 -g -o ", 0
 c_nasm_g0:   db " -f win64 -o ", 0
 c_nasm_tail: db " ", 0
@@ -1096,6 +1102,22 @@ owner_record:
 ; build(rcx = path, rdx = len) -> eax = exit code
 ; ---------------------------------------------------------------------------
 build:
+        push    rbp                       ; the lock ends with the build, so
+        mov     rbp, rsp                  ; that `run` does not hold it
+        sub     rsp, 48
+        mov     qword [build_lock], 0
+        call    build_steps
+        mov     [rbp-8], eax
+        mov     rcx, [build_lock]
+        test    rcx, rcx
+        jz      .unlocked
+        call    CloseHandle
+.unlocked:
+        mov     eax, [rbp-8]
+        leave
+        ret
+
+build_steps:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 128
@@ -1112,6 +1134,22 @@ build:
         call    analyze
         test    eax, eax
         jnz     .compile_error
+        lea     rcx, [rel p_build]
+        call    sys_mkdir
+        test    eax, eax
+        jz      .mkdir_fail
+        ; One build at a time writes to build\: the files are named after the
+        ; source alone and the manifest is rewritten whole.
+        lea     rcx, [rel c_lock]
+        call    sys_lock
+        cmp     rax, -1
+        je      .locked_out
+        mov     [build_lock], rax
+        mov     rcx, [rbp-8]              ; again: another build may have taken
+        mov     rdx, [rbp-16]             ; the name while this one compiled
+        call    owner_check
+        test    eax, eax
+        jnz     .refused
         mov     rcx, [ps_prog]
         call    codegen_run
         ; generated source is in sb -- keep it
@@ -1119,10 +1157,6 @@ build:
         mov     [rbp-24], rax
         mov     rax, [sb_len]
         mov     [rbp-32], rax
-        lea     rcx, [rel p_build]
-        call    sys_mkdir
-        test    eax, eax
-        jz      .mkdir_fail
         call    path_build_asm_b2
         mov     rcx, [b2_ptr]
         mov     rdx, [rbp-24]
@@ -1184,6 +1218,12 @@ build:
         lea     rcx, [rel exe_path]
         call    out_c
         lea     rcx, [rel msg_busy2]
+        call    out_c
+        mov     eax, 3
+        leave
+        ret
+.locked_out:
+        lea     rcx, [rel msg_locked]
         call    out_c
         mov     eax, 3
         leave
@@ -1307,6 +1347,10 @@ cmd_clean:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 96
+        lea     rcx, [rel c_lock]         ; not while a build is writing
+        call    sys_lock                  ; (held until the process exits)
+        cmp     rax, -1
+        je      .locked_out
         lea     rcx, [rel c_manifest]
         call    sys_read_file
         test    rax, rax
@@ -1382,6 +1426,12 @@ cmd_clean:
         lea     rcx, [rel msg_clean]
         call    out_c
         xor     eax, eax
+        leave
+        ret
+.locked_out:
+        lea     rcx, [rel msg_locked]
+        call    out_c
+        mov     eax, 3
         leave
         ret
 .nothing:

@@ -77,6 +77,7 @@ global sys_argv_len
 global sys_file_exists
 global sys_delete
 global sys_remove_wait
+global sys_lock
 global mem_eq
 
 section .data
@@ -647,6 +648,47 @@ sys_delete:
 .gone:
         mov     eax, 1
         add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; sys_lock(rcx = path) -> rax = a handle to an exclusively held lock file, 0
+;   when its directory does not exist (nothing to guard), -1 when it stayed
+;   held by another process for about a minute.  The file goes away with the
+;   handle, so a process that dies leaves no lock behind.
+; ---------------------------------------------------------------------------
+sys_lock:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rcx
+        mov     dword [rbp-16], 1200      ; tries, 50 ms apart
+.try:
+        mov     rcx, [rbp-8]
+        mov     edx, 0x40000000           ; GENERIC_WRITE
+        xor     r8d, r8d                  ; shared with nobody
+        xor     r9d, r9d                  ; not inherited by nasm or link
+        mov     qword [rsp+32], 4         ; OPEN_ALWAYS
+        mov     qword [rsp+40], 0x04000080 ; DELETE_ON_CLOSE | NORMAL
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        cmp     rax, -1
+        jne     .done
+        call    GetLastError              ; held reads as sharing violation or,
+        cmp     eax, 3                    ; while it is being deleted, as denied
+        je      .nodir
+        dec     dword [rbp-16]
+        jz      .busy
+        mov     ecx, 50
+        call    Sleep
+        jmp     .try
+.nodir:
+        xor     eax, eax
+.done:
+        leave
+        ret
+.busy:
+        mov     rax, -1
+        leave
         ret
 
 ; ---------------------------------------------------------------------------

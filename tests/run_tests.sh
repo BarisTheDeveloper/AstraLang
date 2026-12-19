@@ -890,6 +890,35 @@ fcli run p.ast; fwant 0 again || ok=1
 wait $kpid
 verdict relink_waits_for_release $ok
 
+# (o) two builds of the same name at once: one wins, the other is refused; the
+# winner's executable holds the winner's program
+echo "== concurrent builds =="
+fresh concurrent
+mkdir -p "$FD/one" "$FD/two"
+printf 'process main() -> Void { io.println("one"); }\n' > "$FD/one/c.ast"
+printf 'process main() -> Void { io.println("two"); }\n' > "$FD/two/c.ast"
+ok=0
+for i in 1 2 3 4 5 6 7 8; do
+  fcli clean
+  (cd "$FD" && timeout 120 ./astra.exe build one/c.ast >o1 2>&1) & p1=$!
+  (cd "$FD" && timeout 120 ./astra.exe build two/c.ast >o2 2>&1) & p2=$!
+  wait $p1; r1=$?; wait $p2; r2=$?
+  case "$r1 $r2" in "0 2") win=one;; "2 0") win=two;; *) ok=1; FRC="$r1 $r2"; FOUT="$(cat "$FD/o1" "$FD/o2")"; break;; esac
+  got="$("$FD/build/c.exe" 2>/dev/null | tr -d '\015')"
+  if [ "$got" != "$win" ]; then ok=1; FOUT="built $win, executable printed '$got'"; break; fi
+done
+verdict concurrent_same_name $ok
+ok=0
+for i in 1 2 3 4 5; do
+  fcli clean
+  (cd "$FD" && timeout 120 ./astra.exe build one/c.ast >o1 2>&1) & p1=$!
+  (cd "$FD" && timeout 120 ./astra.exe build p.ast >o2 2>&1) & p2=$!
+  wait $p1 || ok=1; wait $p2 || ok=1
+  [ "$(grep -c '[cp]\.exe' "$FD/build/.astra-artifacts.txt")" = 2 ] || ok=1
+done
+[ ! -e "$FD/build/.astra-lock" ] || ok=1
+verdict concurrent_different_names $ok
+
 rm -rf "$FRESH_ROOT"
 
 echo

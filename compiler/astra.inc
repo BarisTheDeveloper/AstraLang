@@ -327,6 +327,7 @@ extern sys_argv_len
 extern sys_file_exists
 extern sys_delete
 extern sys_remove_wait
+extern sys_lock
 
 extern mem_eq
 
