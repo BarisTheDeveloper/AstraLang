@@ -57,3 +57,27 @@ path with a real 1400-statement source.
   the runtime (same as the AST backend): a generated function is never a Win64
   callback.
 * The IR backend is not the default.
+
+## Benchmark (one program: `fib(35)`, 20 million integer loop iterations over a
+1000-element array, 20 million float additions; identical output on all four)
+
+Steady state, five runs after the first (the first run of a new exe is slower
+on this machine: 0.9 s to 4 s, virus scanning):
+
+| Build | Compile | Run |
+|---|---|---|
+| AST backend, debug | ~100 ms | ~250 ms |
+| AST backend, `--release` | ~100 ms | ~255 ms |
+| IR backend, debug | ~100 ms | ~203 ms |
+| IR backend, `--ir --release` | ~100 ms | ~203 ms |
+
+The IR output is about 20 percent faster here; `iropt` changes nothing on this
+program because it has no constant operations to fold. One program, one
+machine: indicative only.
+
+## Verification
+
+* Unsplit `bash tests/run_tests.sh`, fresh build: **1528 passed, 0 failed**.
+* `tools/run_ir_tests.sh` (parallel, 8 shards): 267 passed, 0 failed in debug
+  and in release, before the last fixtures were added; the same script runs
+  inside the unsplit suite (`== ir backend ==`).

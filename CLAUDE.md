@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **971/971** expected (25 to 35 minutes) |
+| Tests | **1528/1528** expected (20 to 45 minutes) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -48,13 +48,19 @@ caller copies, result address in `r10`). Escape rule `E0120` is a conservative, 
 storing through outside pointers a possible local address, with function
 summaries. It is not memory safety.
 
+**Stage 6**: `astra build|run|check --ir [--release]` compiles through the typed IR
+(`irlower` -> `irverify` -> `iropt` -> `irgen`, `irframe` for frame layout) to the
+same runtime and PE. It is explicit, never falls back, and is not the default.
+See `docs/STAGE6_*.md`; `tools/run_ir_tests.sh` runs every executable fixture
+through it.
+
 Not implemented: heap arrays, classes, methods, generics, `AnyType`
 runtime info, modules, async, exceptions, IR, optimisation.
 
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 971/971
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 1528/1528
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -66,7 +72,7 @@ Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
 known defects below, a missing-return diagnostic.
 
 **Out of scope until explicitly asked:** classes, generics, modules, async,
-exceptions, `AnyType` runtime type info, connecting the IR to the compiler,
+exceptions, `AnyType` runtime type info, making the IR backend the default,
 optimisation, self-hosting.
 
 ## Ground rules that keep this project honest
