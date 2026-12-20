@@ -13,6 +13,7 @@ extern ir_funcs, ir_consts, ir_blocks, ir_insts, ir_opnds
 extern ir_nfuncs, ir_ninsts, ir_status
 extern ir_reset, ir_func_new, ir_func_param, ir_global_new, ir_const_new
 extern ir_body_begin, ir_local_new, ir_block_new, ir_inst_new, ir_operand
+extern ir_global_init, ir_const_str
 extern ir_verify, ir_error_name, ir_err_func, ir_err_block, ir_err_inst, ir_err_opnd
 extern GetStdHandle, WriteFile, ExitProcess
 global ir_test_entry
@@ -69,6 +70,8 @@ broken:    resd 1
 t_struct:  resd 1
 t_array:   resd 1
 t_ptr:     resd 1
+t_pint:    resd 1
+t_parr:    resd 1
 written:   resq 1
 
 section .text
@@ -100,6 +103,18 @@ reset:
         sub     rsp, 40
         call    ty_init
         call    ir_reset
+        add     rsp, 40
+        ret
+
+; Ptr[Int] and Ptr[Int[4]], after make_types
+more_types:
+        sub     rsp, 40
+        mov     ecx, TY_INT
+        call    ty_ptr
+        mov     [t_pint], eax
+        mov     ecx, [t_array]
+        call    ty_ptr
+        mov     [t_parr], eax
         add     rsp, 40
         ret
 
@@ -818,8 +833,8 @@ case_invalid_signature_type:
         lea     r8, [n_invalid_signature_type]
         call    report
 
-; ---- aggregate_return_unsupported
-case_aggregate_return_unsupported:
+; ---- aggregate_return_of_no_value
+case_aggregate_return_of_no_value:
         mov     dword [broken], 0
         call    reset
         call make_types
@@ -830,8 +845,8 @@ case_aggregate_return_unsupported:
         call    ir_verify
         mov     [rsp+32], eax
         mov     ecx, [rsp+32]
-        mov     edx, IRE_TYPE
-        lea     r8, [n_aggregate_return_unsupported]
+        mov     edx, IRE_RETTYPE
+        lea     r8, [n_aggregate_return_of_no_value]
         call    report
 
 ; ---- aggregate_load_rejected
@@ -1942,6 +1957,346 @@ case_verify_is_repeatable:
         lea     r8, [n_verify_is_repeatable]
         call    report
 
+
+; ============================================================================
+;  Stage 5: the operations on Float, addresses, aggregates and builtins. Each
+;  rejection is the accepted module of `every_new_operation` in miniature with
+;  one thing wrong.
+; ============================================================================
+%macro TCASE 0
+        mov     dword [broken], 0
+        call    reset
+        call    make_types
+        call    more_types
+%endmacro
+%macro TEND 2
+        call    ir_verify
+        mov     ecx, eax
+        mov     edx, %2
+section .rdata
+%%name: db %1, 0
+section .text
+        lea     r8, [%%name]
+        call    report
+%endmacro
+%macro BODY 1-2 0                       ; return type, function number
+        FUNC    %1
+        CALL2   ir_body_begin, %2
+        call    ir_block_new
+%endmacro
+%macro LOCAL 1
+        CALL2   ir_local_new, %1
+%endmacro
+%macro CONSTV 2
+        mov     ecx, %1
+        mov     rdx, %2
+        call    ir_const_new
+%endmacro
+%macro INS 2
+        CALL3   ir_inst_new, %1, %2
+%endmacro
+%macro OPN 2
+        CALL3   ir_operand, %1, %2
+%endmacro
+%macro RETV 0
+        INS     IROP_RET, TY_VOID
+%endmacro
+
+; a Void function with a struct, an Int[4], an Int and a Ptr[Int] local, and
+; three instructions: %0 = &struct, %1 = &array, %2 = load the Int
+%macro PLACES 0
+        BODY    TY_VOID
+        LOCAL   [t_struct]
+        LOCAL   [t_array]
+        LOCAL   TY_INT
+        LOCAL   [t_pint]
+        INS     IROP_ADDR, [t_ptr]
+        OPN     IRK_LOCAL, 0
+        INS     IROP_ADDR, [t_parr]
+        OPN     IRK_LOCAL, 1
+        INS     IROP_LOAD, TY_INT
+        OPN     IRK_LOCAL, 2
+%endmacro
+
+TCASE
+        CONSTV  TY_INT, 8               ; const 0: a field offset
+        CONSTV  TY_INT, 1               ; const 1: print mode
+        PLACES
+        INS     IROP_FIELD, [t_pint]    ; %3
+        OPN     IRK_VALUE, 0
+        OPN     IRK_CONST, 0
+        INS     IROP_LDIND, TY_INT      ; %4
+        OPN     IRK_VALUE, 3
+        INS     IROP_STIND, TY_VOID
+        OPN     IRK_VALUE, 3
+        OPN     IRK_VALUE, 4
+        INS     IROP_INDEX, [t_pint]    ; %6
+        OPN     IRK_VALUE, 1
+        OPN     IRK_VALUE, 2
+        INS     IROP_NONNULL, [t_pint]
+        OPN     IRK_VALUE, 6
+        INS     IROP_ZERO, TY_VOID
+        OPN     IRK_VALUE, 0
+        INS     IROP_COPY, TY_VOID
+        OPN     IRK_VALUE, 0
+        OPN     IRK_VALUE, 0
+        INS     IROP_NEW, [t_ptr]       ; %10
+        INS     IROP_DELETE, TY_VOID
+        OPN     IRK_VALUE, 10
+        INS     IROP_PRINT, TY_VOID
+        OPN     IRK_CONST, 1
+        OPN     IRK_VALUE, 2
+        INS     IROP_PRINT, TY_VOID
+        OPN     IRK_CONST, 1
+        INS     IROP_ITOF, TY_FLOAT     ; %14
+        OPN     IRK_VALUE, 2
+        INS     IROP_NEG, TY_FLOAT      ; %15
+        OPN     IRK_VALUE, 14
+%assign op IROP_DIV
+%rep IROP_SHR - IROP_DIV + 1
+        INS     op, TY_INT
+        OPN     IRK_VALUE, 2
+        OPN     IRK_VALUE, 2
+%assign op op+1
+%endrep
+        INS     IROP_DIV, TY_FLOAT
+        OPN     IRK_VALUE, 15
+        OPN     IRK_VALUE, 14
+        INS     IROP_CMPLE, TY_BOOL
+        OPN     IRK_VALUE, 15
+        OPN     IRK_VALUE, 14
+        RETV
+TEND "every_new_operation", IRE_OK
+
+; one wrong instruction after PLACES: its operand 2 value is %2 (an Int)
+%macro BAD1 5                           ; name, code, opcode, type, operand value
+TCASE
+        PLACES
+        INS     %3, %4
+        OPN     IRK_VALUE, %5
+        RETV
+TEND %1, %2
+%endmacro
+%macro BAD2 6                           ; two value operands
+TCASE
+        PLACES
+        INS     %3, %4
+        OPN     IRK_VALUE, %5
+        OPN     IRK_VALUE, %6
+        RETV
+TEND %1, %2
+%endmacro
+
+BAD1 "neg_of_an_int", IRE_OPTYPE, IROP_NEG, TY_FLOAT, 2
+BAD1 "neg_result_not_float", IRE_RESULT, IROP_NEG, TY_INT, 2
+BAD1 "itof_of_a_pointer", IRE_OPTYPE, IROP_ITOF, TY_FLOAT, 0
+BAD1 "nonnull_of_an_int", IRE_OPTYPE, IROP_NONNULL, TY_INT, 2
+BAD1 "nonnull_changes_type", IRE_RESULT, IROP_NONNULL, [t_pint], 0
+BAD1 "ldind_of_an_aggregate", IRE_OPTYPE, IROP_LDIND, TY_INT, 0
+BAD1 "ldind_of_an_int", IRE_OPTYPE, IROP_LDIND, TY_INT, 2
+BAD1 "delete_of_an_int", IRE_OPTYPE, IROP_DELETE, TY_VOID, 2
+BAD1 "zero_of_an_int", IRE_OPTYPE, IROP_ZERO, TY_VOID, 2
+BAD1 "delete_with_a_result", IRE_RESULT, IROP_DELETE, TY_INT, 0
+BAD2 "copy_between_types", IRE_OPTYPE, IROP_COPY, TY_VOID, 0, 1
+BAD2 "copy_of_scalars", IRE_OPTYPE, IROP_COPY, TY_VOID, 2, 2
+BAD2 "index_of_a_struct", IRE_OPTYPE, IROP_INDEX, [t_pint], 0, 2
+BAD2 "index_not_int", IRE_OPTYPE, IROP_INDEX, [t_pint], 1, 0
+BAD2 "index_wrong_result", IRE_RESULT, IROP_INDEX, [t_parr], 1, 2
+BAD2 "stind_value_type", IRE_OPTYPE, IROP_STIND, TY_VOID, 0, 2
+BAD2 "mod_of_pointers", IRE_OPTYPE, IROP_MOD, [t_ptr], 0, 0
+
+; Float has no `%`, bit operators or shifts
+%macro BADF 2
+TCASE
+        CONSTV  TY_FLOAT, 0
+        BODY    TY_VOID
+        INS     %2, TY_FLOAT
+        OPN     IRK_CONST, 0
+        OPN     IRK_CONST, 0
+        RETV
+TEND %1, IRE_OPTYPE
+%endmacro
+BADF "float_mod", IROP_MOD
+BADF "float_and", IROP_AND
+BADF "float_shl", IROP_SHL
+BADF "float_shr", IROP_SHR
+
+TCASE
+        CONSTV  TY_BOOL, 1
+        BODY    TY_VOID
+        INS     IROP_CMPLE, TY_BOOL
+        OPN     IRK_CONST, 0
+        OPN     IRK_CONST, 0
+        RETV
+TEND "cmple_on_bool", IRE_OPTYPE
+
+%macro BADFIELD 4                       ; name, code, offset, result type
+TCASE
+        CONSTV  TY_INT, %3
+        PLACES
+        INS     IROP_FIELD, %4
+        OPN     IRK_VALUE, 0
+        OPN     IRK_CONST, 0
+        RETV
+TEND %1, %2
+%endmacro
+BADFIELD "field_past_the_struct", IRE_OPINDEX, 16, [t_pint]
+BADFIELD "field_offset_negative", IRE_OPINDEX, -8, [t_pint]
+BADFIELD "field_result_not_pointer", IRE_RESULT, 0, TY_INT
+
+TCASE
+        PLACES
+        INS     IROP_FIELD, [t_pint]
+        OPN     IRK_VALUE, 0
+        OPN     IRK_VALUE, 2            ; the offset must be a constant
+        RETV
+TEND "field_offset_not_constant", IRE_OPKIND
+
+TCASE
+        PLACES
+        INS     IROP_ADDR, [t_pint]     ; a struct's address is not Ptr[Int]
+        OPN     IRK_LOCAL, 0
+        RETV
+TEND "addr_wrong_pointee", IRE_RESULT
+
+TCASE
+        PLACES
+        INS     IROP_ADDR, [t_pint]
+        OPN     IRK_LOCAL, 9
+        RETV
+TEND "addr_missing_local", IRE_OPINDEX
+
+TCASE
+        BODY    TY_VOID
+        INS     IROP_ADDR, [t_pint]
+        OPN     IRK_GLOBAL, 0
+        RETV
+TEND "addr_missing_global", IRE_OPINDEX
+
+TCASE
+        BODY    TY_VOID
+        INS     IROP_NEW, TY_INT
+        RETV
+TEND "new_without_pointer_type", IRE_RESULT
+
+%macro BADPRINT 3                       ; name, code, mode
+TCASE
+        CONSTV  TY_INT, %3
+        BODY    TY_VOID
+        INS     IROP_PRINT, TY_VOID
+        OPN     IRK_CONST, 0
+        RETV
+TEND %1, %2
+%endmacro
+BADPRINT "print_mode_zero", IRE_OPINDEX, 0
+BADPRINT "print_mode_five", IRE_OPINDEX, 5
+
+TCASE
+        CONSTV  TY_INT, 2
+        PLACES
+        INS     IROP_PRINT, TY_VOID
+        OPN     IRK_CONST, 0
+        OPN     IRK_VALUE, 0            ; a pointer is not printable
+        RETV
+TEND "print_of_a_pointer", IRE_OPTYPE
+
+; ---- constants and global initialisers
+TCASE
+        lea     rcx, [fname]
+        mov     edx, 1
+        call    ir_const_str
+        lea     rcx, [fname]
+        xor     edx, edx
+        call    ir_const_str
+        BODY    TY_STRING
+        INS     IROP_RET, TY_VOID
+        OPN     IRK_CONST, 0
+TEND "string_constants", IRE_OK
+
+TCASE
+        xor     ecx, ecx                ; no bytes, but a length of 1
+        mov     edx, 1
+        call    ir_const_str
+TEND "string_constant_without_bytes", IRE_CONSTVAL
+
+TCASE
+        CONSTV  TY_INT, 7
+        CALL3   ir_global_new, TY_INT, 0
+        CALL3   ir_global_init, 0, 0
+TEND "global_initialiser", IRE_OK
+
+TCASE
+        CONSTV  TY_BOOL, 1
+        CALL3   ir_global_new, TY_INT, 0
+        CALL3   ir_global_init, 0, 0
+TEND "global_initialiser_type", IRE_TYPE
+
+TCASE
+        CALL3   ir_global_new, TY_INT, 0
+        CALL3   ir_global_init, 0, 3
+TEND "global_initialiser_missing", IRE_RANGE
+
+; ---- aggregate parameters and results
+; fn0: struct take(struct) returns its parameter; fn1: two struct locals and an
+; Int local
+%macro TAKE 0
+        FUNC    [t_struct]
+        CALL3   ir_func_param, 0, [t_struct]
+        FUNC    TY_VOID
+        CALL2   ir_body_begin, 0
+        call    ir_block_new
+        INS     IROP_ADDR, [t_ptr]      ; %0
+        OPN     IRK_LOCAL, 0
+        INS     IROP_RET, TY_VOID
+        OPN     IRK_VALUE, 0
+        CALL2   ir_body_begin, 1
+        call    ir_block_new
+        LOCAL   [t_struct]
+        LOCAL   [t_struct]
+        LOCAL   TY_INT
+        INS     IROP_CALL, TY_VOID      ; %2
+        OPN     IRK_FUNC, 0
+%endmacro
+TCASE
+        TAKE
+        OPN     IRK_LOCAL, 0
+        OPN     IRK_LOCAL, 1
+        RETV
+TEND "aggregate_call_and_return", IRE_OK
+TCASE
+        TAKE
+        OPN     IRK_LOCAL, 1
+        RETV
+TEND "aggregate_call_without_result_place", IRE_ARGS
+TCASE
+        TAKE
+        OPN     IRK_LOCAL, 2            ; an Int cannot receive the struct
+        OPN     IRK_LOCAL, 1
+        RETV
+TEND "aggregate_call_result_type", IRE_OPTYPE
+TCASE
+        TAKE
+        OPN     IRK_LOCAL, 0
+        OPN     IRK_LOCAL, 2
+        RETV
+TEND "aggregate_argument_type", IRE_OPTYPE
+TCASE
+        TAKE
+        OPN     IRK_LOCAL, 0
+        OPN     IRK_VALUE, 0
+        RETV
+TEND "aggregate_argument_not_a_local", IRE_OPKIND
+
+TCASE
+        FUNC    [t_struct]
+        CALL2   ir_body_begin, 0
+        call    ir_block_new
+        LOCAL   [t_array]
+        INS     IROP_ADDR, [t_parr]
+        OPN     IRK_LOCAL, 0
+        INS     IROP_RET, TY_VOID
+        OPN     IRK_VALUE, 0
+TEND "aggregate_return_pointer_type", IRE_RETTYPE
         lea     rcx, [s_done]
         call    print
         mov     ecx, [failures]
@@ -1978,7 +2333,7 @@ n_invalid_type_huge: db "invalid_type_huge", 0
 n_invalid_type_any: db "invalid_type_any", 0
 n_void_local: db "void_local", 0
 n_invalid_signature_type: db "invalid_signature_type", 0
-n_aggregate_return_unsupported: db "aggregate_return_unsupported", 0
+n_aggregate_return_of_no_value: db "aggregate_return_of_no_value", 0
 n_aggregate_load_rejected: db "aggregate_load_rejected", 0
 n_mixed_operand_types: db "mixed_operand_types", 0
 n_arithmetic_on_bool: db "arithmetic_on_bool", 0

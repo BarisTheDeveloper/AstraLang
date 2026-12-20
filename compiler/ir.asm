@@ -9,12 +9,14 @@
 default rel
 bits 64
 %include "ir.inc"
+%include "astra.inc"
 
 global ir_funcs, ir_globals, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds
 global ir_nfuncs, ir_nglobals, ir_nconsts, ir_nlocals, ir_nblocks, ir_ninsts
 global ir_nopnds, ir_status, ir_line, ir_col
 global ir_reset, ir_func_new, ir_func_param, ir_global_new, ir_const_new
 global ir_body_begin, ir_local_new, ir_block_new, ir_inst_new, ir_operand, ir_patch
+global ir_global_init, ir_const_str
 
 section .bss
 alignb 16
@@ -125,9 +127,15 @@ ir_global_new:
         cmp     eax, IR_MAX_GLOBALS
         jae     .full
         lea     r10, [ir_globals]
-        mov     [r10+rax*IRG_SIZE+IRG_TYPE], ecx
-        mov     [r10+rax*IRG_SIZE+IRG_FLAGS], edx
+        mov     r9d, eax
+        shl     rax, IRG_SHIFT
+        add     r10, rax
+        mov     [r10+IRG_TYPE], ecx
+        mov     [r10+IRG_FLAGS], edx
+        mov     dword [r10+IRG_INIT], -1
+        mov     dword [r10+12], 0
         inc     dword [ir_nglobals]
+        mov     eax, r9d
         ret
 .full:
         FAIL    IRE_LIMIT_GLOBALS
@@ -149,6 +157,38 @@ ir_const_new:
         ret
 .full:
         FAIL    IRE_LIMIT_CONSTS
+
+; ir_const_str(rcx = bytes, edx = length) -> eax = index of a String constant.
+; The bytes are borrowed from the source, as function names are.
+ir_const_str:
+        mov     r8, rcx
+        mov     r11d, edx
+        mov     ecx, TY_STRING
+        mov     rdx, r8
+        call    ir_const_new
+        cmp     eax, -1
+        je      .done
+        mov     r9d, eax
+        shl     rax, 4
+        lea     r10, [ir_consts]
+        inc     r11d
+        mov     [r10+rax+IRC_SLEN], r11d
+        mov     eax, r9d
+.done:
+        ret
+
+; ir_global_init(ecx = global, edx = constant) -> eax = 0
+ir_global_init:
+        cmp     ecx, [ir_nglobals]
+        jae     .bad
+        mov     eax, ecx
+        shl     rax, IRG_SHIFT
+        lea     r10, [ir_globals]
+        mov     [r10+rax+IRG_INIT], edx
+        xor     eax, eax
+        ret
+.bad:
+        FAIL    IRE_BUILD
 
 ; ir_body_begin(ecx = function) -> eax = 0. Bodies are built in function order;
 ; the parameters become locals 0 .. n-1.

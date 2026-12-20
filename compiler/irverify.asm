@@ -27,7 +27,9 @@ global ir_err_func, ir_err_block, ir_err_inst, ir_err_opnd
 section .rdata
 ; minimum and maximum operand count, by opcode
 op_min:  db 0, 0, 1, 3, 2, 2, 2, 2, 2, 1, 2, 1
-op_max:  db 0, 1, 1, 3, 2, 2, 2, 2, 2, 1, 2, 1 + IR_MAX_PARAMS
+         db 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 2, 1, 0, 1, 1
+op_max:  db 0, 1, 1, 3, 2, 2, 2, 2, 2, 1, 2, 2 + IR_MAX_PARAMS
+         db 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 1, 1, 2, 2, 1, 0, 1, 2
 
 %macro NAME 2
 %1:     db %2, 0
@@ -209,14 +211,16 @@ ir_verify:
         cmp     ebx, [ir_nglobals]
         jae     .consts
         lea     rax, [ir_globals]
-        mov     ecx, [rax+rbx*IRG_SIZE+IRG_TYPE]
+        mov     ecx, ebx
+        shl     rcx, IRG_SHIFT
+        mov     ecx, [rax+rcx+IRG_TYPE]
         call    type_class
         cmp     eax, 2
         jb      .type
         inc     ebx
         jmp     .global
 
-        ; ---- constants: scalar; no String constants yet
+        ; ---- constants: scalar
 .consts:
         xor     ebx, ebx
 .const:
@@ -233,7 +237,19 @@ ir_verify:
         mov     ecx, [rsi+IRC_TYPE]
         call    ty_kind
         cmp     eax, TY_STRING
+        jne     .not_string
+        mov     eax, [rsi+IRC_SLEN]     ; length + 1, and bytes if any
+        dec     eax
+        cmp     eax, TY_MAX_BYTES
+        ja      .constval
+        test    eax, eax
+        jz      .const_ok
+        cmp     qword [rsi+IRC_VALUE], 0
         je      .constval
+        jmp     .const_ok
+.not_string:
+        cmp     eax, TY_FLOAT
+        je      .const_ok
         cmp     eax, TY_BOOL
         jne     .not_bool
         cmp     qword [rsi+IRC_VALUE], 1
@@ -254,6 +270,30 @@ ir_verify:
 
         ; ---- functions
 .funcs:
+        xor     ebx, ebx
+.init:
+        cmp     ebx, [ir_nglobals]
+        jae     .functions
+        mov     eax, ebx
+        shl     rax, IRG_SHIFT
+        lea     rsi, [ir_globals]
+        add     rsi, rax
+        mov     eax, [rsi+IRG_INIT]
+        cmp     eax, -1
+        je      .init_next
+        cmp     eax, [ir_nconsts]
+        jae     .range
+        shl     rax, 4
+        lea     rcx, [ir_consts]
+        mov     ecx, [rcx+rax+IRC_TYPE]
+        mov     edx, [rsi+IRG_TYPE]
+        call    ty_eq
+        test    eax, eax
+        jz      .type
+.init_next:
+        inc     ebx
+        jmp     .init
+.functions:
         mov     V_FN, 0
 .func:
         mov     eax, V_FN
@@ -269,10 +309,8 @@ ir_verify:
         jne     .nobody
         mov     ecx, [r12+IRF_RET]
         call    type_class
-        cmp     eax, 1
-        je      .ret_ok
-        cmp     eax, 2
-        jne     .type
+        test    eax, eax
+        jz      .type
 .ret_ok:
         cmp     dword [r12+IRF_NPARAM], IR_MAX_PARAMS
         ja      .range
@@ -304,8 +342,6 @@ ir_verify:
         jb      .type
         cmp     ebx, [r12+IRF_NPARAM]
         jae     .local_ok
-        cmp     eax, 2                          ; parameters are scalar
-        jne     .type
         cmp     esi, [r12+IRF_PTYPES+rbx*4]
         jne     .type
 .local_ok:
@@ -536,8 +572,9 @@ place_type:
         jae     .index
         mov     eax, edx
         lea     rcx, [ir_globals]
-        mov     r8d, [rcx+rax*IRG_SIZE+IRG_FLAGS]
-        mov     edx, [rcx+rax*IRG_SIZE+IRG_TYPE]
+        shl     rax, IRG_SHIFT
+        mov     r8d, [rcx+rax+IRG_FLAGS]
+        mov     edx, [rcx+rax+IRG_TYPE]
         jmp     .scalar
 .local:
         cmp     edx, [r12+IRF_NLOCAL]
@@ -594,6 +631,94 @@ block_ref:
         ret
 
 ; ---------------------------------------------------------------------------
+; ptr_value(ecx = n) -> eax = 0, edx = the pointee type, r8d = the pointer type
+;   of value operand n, or an error code
+; ---------------------------------------------------------------------------
+ptr_value:
+        ENTER_FN
+        call    value_type
+        test    eax, eax
+        jnz     .out
+        mov     [rbp-8], edx
+        mov     ecx, edx
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .type
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     edx, eax
+        mov     r8d, [rbp-8]
+        xor     eax, eax
+.out:
+        leave
+        ret
+.type:
+        mov     eax, IRE_OPTYPE
+        leave
+        ret
+
+; result_points_to(ecx = type) -> eax = 0 when the result is a pointer to it
+result_points_to:
+        ENTER_FN
+        mov     [rbp-8], ecx
+        mov     ecx, [r14+IRI_TYPE]
+        call    type_class              ; also rejects an unregistered id
+        cmp     eax, 2
+        jne     .bad
+        mov     ecx, [r14+IRI_TYPE]
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .bad
+        mov     ecx, [r14+IRI_TYPE]
+        call    ty_elem
+        mov     ecx, eax
+        mov     edx, [rbp-8]
+        call    ty_eq
+        test    eax, eax
+        jz      .bad
+        xor     eax, eax
+        leave
+        ret
+.bad:
+        mov     eax, IRE_RESULT
+        leave
+        ret
+
+; agg_local(ecx = n, edx = type) -> eax = 0 when operand n is a local of the
+; aggregate type edx
+agg_local:
+        ENTER_FN
+        mov     [rbp-8], edx
+        call    operand
+        cmp     eax, IRK_LOCAL
+        jne     .kind
+        cmp     edx, [r12+IRF_NLOCAL]
+        jae     .index
+        mov     eax, [r12+IRF_LOCAL0]
+        add     eax, edx
+        lea     rcx, [ir_locals]
+        mov     ecx, [rcx+rax*IRL_SIZE+IRL_TYPE]
+        mov     edx, [rbp-8]
+        call    ty_eq
+        test    eax, eax
+        jz      .type
+        xor     eax, eax
+        leave
+        ret
+.kind:
+        mov     eax, IRE_OPKIND
+        leave
+        ret
+.index:
+        mov     eax, IRE_OPINDEX
+        leave
+        ret
+.type:
+        mov     eax, IRE_OPTYPE
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; check_inst() -> eax = 0 or a code. ebx = valid opcode, operand count in range.
 ; ---------------------------------------------------------------------------
 check_inst:
@@ -601,19 +726,14 @@ check_inst:
 %define I_A     dword [rbp-8]           ; type of the first operand
 %define I_N     dword [rbp-16]          ; argument number
 %define I_CALLEE qword [rbp-24]
-        cmp     ebx, IROP_RET
-        je      .ret
-        cmp     ebx, IROP_BR
-        je      .br
-        cmp     ebx, IROP_CBR
-        je      .cbr
-        cmp     ebx, IROP_LOAD
-        je      .load
-        cmp     ebx, IROP_STORE
-        je      .store
-        cmp     ebx, IROP_CALL
-        je      .call
-        ; ---- add sub mul cmpeq cmplt: two values of one type
+%define I_B     dword [rbp-32]          ; type kind, or a second type
+%define I_BASE  dword [rbp-40]          ; first argument operand of a call
+        lea     rax, [op_check]
+        mov     rax, [rax+rbx*8]
+        jmp     rax
+
+        ; ---- two values of one type
+.binary:
         xor     ecx, ecx
         call    value_type
         test    eax, eax
@@ -629,14 +749,20 @@ check_inst:
         jz      .optype
         mov     ecx, I_A
         call    ty_kind
-        cmp     ebx, IROP_CMPEQ
+        cmp     ebx, IROP_CMPEQ         ; any scalar type
         je      .compare
         cmp     eax, TY_INT
         je      .numeric
         cmp     eax, TY_FLOAT
         jne     .optype
+        cmp     ebx, IROP_MOD           ; `%`, the bit operators and shifts
+        jb      .numeric                ; are Int only
+        cmp     ebx, IROP_SHR
+        jbe     .optype
 .numeric:
         cmp     ebx, IROP_CMPLT
+        je      .compare
+        cmp     ebx, IROP_CMPLE
         je      .compare
         mov     ecx, I_A
         mov     edx, [r14+IRI_TYPE]
@@ -648,6 +774,249 @@ check_inst:
         cmp     dword [r14+IRI_TYPE], TY_BOOL
         jne     .result
         jmp     .ok
+
+        ; ---- Float negation, Int to Float
+.neg:
+        cmp     dword [r14+IRI_TYPE], TY_FLOAT
+        jne     .result
+        xor     ecx, ecx
+        call    value_type
+        test    eax, eax
+        jnz     .out
+        cmp     edx, TY_FLOAT
+        jne     .optype
+        jmp     .ok
+.itof:
+        cmp     dword [r14+IRI_TYPE], TY_FLOAT
+        jne     .result
+        xor     ecx, ecx
+        call    value_type
+        test    eax, eax
+        jnz     .out
+        cmp     edx, TY_INT
+        jne     .optype
+        jmp     .ok
+
+        ; ---- addresses
+.addr:                                  ; of a local or global of any type
+        xor     ecx, ecx
+        call    operand
+        cmp     eax, IRK_LOCAL
+        je      .addr_local
+        cmp     eax, IRK_GLOBAL
+        jne     .kind
+        cmp     edx, [ir_nglobals]
+        jae     .opindex
+        mov     eax, edx
+        shl     rax, IRG_SHIFT
+        lea     rcx, [ir_globals]
+        mov     ecx, [rcx+rax+IRG_TYPE]
+        jmp     .addr_of
+.addr_local:
+        cmp     edx, [r12+IRF_NLOCAL]
+        jae     .opindex
+        mov     eax, [r12+IRF_LOCAL0]
+        add     eax, edx
+        lea     rcx, [ir_locals]
+        mov     ecx, [rcx+rax*IRL_SIZE+IRL_TYPE]
+.addr_of:
+        call    result_points_to
+        jmp     .out
+.field:                                 ; pointer to struct, constant offset
+        xor     ecx, ecx
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        mov     I_A, edx
+        mov     ecx, edx
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .optype
+        mov     ecx, 1
+        call    operand
+        cmp     eax, IRK_CONST
+        jne     .kind
+        cmp     edx, [ir_nconsts]
+        jae     .opindex
+        mov     eax, edx
+        shl     rax, 4
+        lea     rcx, [ir_consts]
+        add     rax, rcx
+        cmp     dword [rax+IRC_TYPE], TY_INT
+        jne     .optype
+        mov     rax, [rax+IRC_VALUE]
+        mov     ecx, TY_MAX_BYTES
+        cmp     rax, rcx                ; unsigned: a negative offset fails too
+        ja      .opindex
+        mov     I_N, eax
+        mov     ecx, [r14+IRI_TYPE]
+        call    type_class
+        cmp     eax, 2
+        jne     .result
+        mov     ecx, [r14+IRI_TYPE]
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .result
+        mov     ecx, [r14+IRI_TYPE]
+        call    ty_elem
+        mov     ecx, eax
+        call    ty_size
+        add     eax, I_N
+        mov     I_N, eax                ; end of the field
+        mov     ecx, I_A
+        call    ty_size
+        cmp     I_N, eax
+        ja      .opindex
+        jmp     .ok
+.index:                                 ; pointer to array, Int index
+        xor     ecx, ecx
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        mov     I_A, edx
+        mov     ecx, edx
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .optype
+        mov     ecx, 1
+        call    value_type
+        test    eax, eax
+        jnz     .out
+        cmp     edx, TY_INT
+        jne     .optype
+        mov     ecx, I_A
+        call    ty_elem
+        mov     ecx, eax
+        call    result_points_to
+        jmp     .out
+.nonnull:
+        xor     ecx, ecx
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        cmp     r8d, [r14+IRI_TYPE]
+        jne     .result
+        jmp     .ok
+.ldind:
+        xor     ecx, ecx
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        mov     I_A, edx
+        mov     ecx, edx
+        call    type_class
+        cmp     eax, 2
+        jne     .optype
+        mov     ecx, I_A
+        mov     edx, [r14+IRI_TYPE]
+        call    ty_eq
+        test    eax, eax
+        jz      .result
+        jmp     .ok
+.stind:
+        cmp     dword [r14+IRI_TYPE], TY_VOID
+        jne     .result
+        xor     ecx, ecx
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        mov     I_A, edx
+        mov     ecx, 1
+        call    value_type              ; a value is scalar, so the pointee is
+        test    eax, eax
+        jnz     .out
+        mov     ecx, I_A
+        call    ty_eq
+        test    eax, eax
+        jz      .optype
+        jmp     .ok
+.copy:                                  ; two pointers to one aggregate type
+        cmp     dword [r14+IRI_TYPE], TY_VOID
+        jne     .result
+        xor     ecx, ecx
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        mov     I_A, edx
+        mov     ecx, 1
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        mov     ecx, I_A
+        call    ty_eq
+        test    eax, eax
+        jz      .optype
+        jmp     .aggregate
+.zero:
+        cmp     dword [r14+IRI_TYPE], TY_VOID
+        jne     .result
+        xor     ecx, ecx
+        call    ptr_value
+        test    eax, eax
+        jnz     .out
+        mov     I_A, edx
+.aggregate:
+        mov     ecx, I_A
+        call    type_class
+        cmp     eax, 3
+        jne     .optype
+        jmp     .ok
+.new:                                   ; no operand; Ptr[T] of a complete T
+        mov     ecx, [r14+IRI_TYPE]
+        call    type_class
+        cmp     eax, 2
+        jne     .result
+        mov     ecx, [r14+IRI_TYPE]
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .result
+        mov     ecx, [r14+IRI_TYPE]
+        call    ty_elem
+        mov     ecx, eax
+        call    type_class
+        cmp     eax, 2
+        jb      .result
+        jmp     .ok
+.delete:
+        cmp     dword [r14+IRI_TYPE], TY_VOID
+        jne     .result
+        xor     ecx, ecx
+        call    ptr_value
+        jmp     .out
+.print:                                 ; mode 1..4, then at most one value
+        cmp     dword [r14+IRI_TYPE], TY_VOID
+        jne     .result
+        xor     ecx, ecx
+        call    operand
+        cmp     eax, IRK_CONST
+        jne     .kind
+        cmp     edx, [ir_nconsts]
+        jae     .opindex
+        mov     eax, edx
+        shl     rax, 4
+        lea     rcx, [ir_consts]
+        add     rax, rcx
+        cmp     dword [rax+IRC_TYPE], TY_INT
+        jne     .optype
+        mov     rax, [rax+IRC_VALUE]
+        dec     rax
+        cmp     rax, 3
+        ja      .opindex
+        cmp     dword [r14+IRI_NOPND], 2
+        jne     .ok
+        mov     ecx, 1
+        call    value_type
+        test    eax, eax
+        jnz     .out
+        mov     ecx, edx
+        call    ty_kind
+        cmp     eax, TY_INT
+        jb      .optype
+        cmp     eax, TY_CHAR
+        ja      .optype
+        jmp     .ok
+
+        ; ---- control flow, places, calls
 .ret:
         cmp     dword [r14+IRI_TYPE], TY_VOID
         jne     .result
@@ -659,8 +1028,22 @@ check_inst:
 .ret_value:
         cmp     dword [r14+IRI_NOPND], 1
         jne     .rettype
+        mov     ecx, [r12+IRF_RET]
+        call    type_class
+        cmp     eax, 3
+        je      .ret_aggregate
         xor     ecx, ecx
         call    value_type
+        test    eax, eax
+        jnz     .out
+        mov     ecx, [r12+IRF_RET]
+        call    ty_eq
+        test    eax, eax
+        jz      .rettype
+        jmp     .ok
+.ret_aggregate:                         ; the operand points at the result
+        xor     ecx, ecx
+        call    ptr_value
         test    eax, eax
         jnz     .out
         mov     ecx, [r12+IRF_RET]
@@ -733,20 +1116,38 @@ check_inst:
         add     rax, rcx
         mov     I_CALLEE, rax
         ; the callee may not have been verified yet
-        mov     ecx, [rax+IRF_NPARAM]
-        cmp     ecx, IR_MAX_PARAMS
+        cmp     dword [rax+IRF_NPARAM], IR_MAX_PARAMS
         ja      .args
-        inc     ecx
+        mov     ecx, [rax+IRF_RET]
+        call    type_class
+        mov     I_B, eax
+        test    eax, eax
+        jz      .result
+        mov     I_BASE, 1               ; first argument operand
+        cmp     eax, 3
+        jne     .call_count
+        mov     I_BASE, 2               ; operand 1 receives the aggregate
+.call_count:
+        mov     rax, I_CALLEE
+        mov     ecx, [rax+IRF_NPARAM]
+        add     ecx, I_BASE
         cmp     [r14+IRI_NOPND], ecx
         jne     .args
-        mov     ecx, [rax+IRF_RET]
-        mov     edx, [r14+IRI_TYPE]
-        cmp     ecx, edx
+        cmp     I_B, 3
+        jne     .call_scalar_result
+        cmp     dword [r14+IRI_TYPE], TY_VOID
         jne     .result
-        call    type_class
-        cmp     eax, 1
-        je      .call_args
-        cmp     eax, 2
+        mov     ecx, 1
+        mov     rax, I_CALLEE
+        mov     edx, [rax+IRF_RET]
+        call    agg_local
+        test    eax, eax
+        jnz     .out
+        jmp     .call_args
+.call_scalar_result:
+        mov     rax, I_CALLEE
+        mov     ecx, [rax+IRF_RET]
+        cmp     ecx, [r14+IRI_TYPE]
         jne     .result
 .call_args:
         mov     I_N, 0
@@ -755,23 +1156,42 @@ check_inst:
         mov     ecx, I_N
         cmp     ecx, [rax+IRF_NPARAM]
         jae     .ok
-        inc     ecx
+        mov     ecx, [rax+IRF_PTYPES+rcx*4]
+        mov     I_A, ecx
+        call    type_class
+        cmp     eax, 3
+        je      .arg_aggregate
+        cmp     eax, 2
+        jne     .optype
+        mov     ecx, I_N
+        add     ecx, I_BASE
         call    value_type
         test    eax, eax
         jnz     .out
-        mov     rax, I_CALLEE
-        mov     ecx, I_N
-        mov     ecx, [rax+IRF_PTYPES+rcx*4]
+        mov     ecx, I_A
         call    ty_eq
         test    eax, eax
         jz      .optype
+        jmp     .arg_next
+.arg_aggregate:                         ; the callee copies this local
+        mov     ecx, I_N
+        add     ecx, I_BASE
+        mov     edx, I_A
+        call    agg_local
+        test    eax, eax
+        jnz     .out
+.arg_next:
         inc     I_N
         jmp     .arg
+
 .ok:
         xor     eax, eax
         jmp     .out
 .optype:
         mov     eax, IRE_OPTYPE
+        jmp     .out
+.opindex:
+        mov     eax, IRE_OPINDEX
         jmp     .out
 .result:
         mov     eax, IRE_RESULT
@@ -790,3 +1210,19 @@ check_inst:
 .out:
         leave
         ret
+
+section .rdata
+align 8
+op_check:                               ; by opcode; 0 is rejected earlier
+        dq 0, check_inst.ret, check_inst.br, check_inst.cbr
+        dq check_inst.binary, check_inst.binary, check_inst.binary      ; add sub mul
+        dq check_inst.binary, check_inst.binary                         ; cmpeq cmplt
+        dq check_inst.load, check_inst.store, check_inst.call
+        dq check_inst.binary, check_inst.binary                         ; div mod
+        dq check_inst.binary, check_inst.binary, check_inst.binary      ; and or xor
+        dq check_inst.binary, check_inst.binary, check_inst.binary      ; shl shr cmple
+        dq check_inst.neg, check_inst.itof, check_inst.addr, check_inst.field
+        dq check_inst.index, check_inst.nonnull, check_inst.ldind, check_inst.stind
+        dq check_inst.copy, check_inst.zero, check_inst.new, check_inst.delete
+        dq check_inst.print
+section .text

@@ -30,13 +30,16 @@
 %define IRF_NBLOCK      48
 %define IRF_BODY        52          ; 1 once the body was opened
 
-%define IRG_SIZE        8
+%define IRG_SIZE        16          ; 1 << IRG_SHIFT
+%define IRG_SHIFT       4
 %define IRG_TYPE        0
 %define IRG_FLAGS       4
+%define IRG_INIT        8           ; constant index, or -1 for zero
 %define IR_GF_CONST     1
 
 %define IRC_SIZE        16
 %define IRC_TYPE        0
+%define IRC_SLEN        4           ; String constant: byte length + 1
 %define IRC_VALUE       8           ; qword
 
 %define IRL_SIZE        8
@@ -80,7 +83,28 @@
 %define IROP_LOAD       9
 %define IROP_STORE      10
 %define IROP_CALL       11
-%define IROP_COUNT      12          ; one past the last
+%define IROP_DIV        12
+%define IROP_MOD        13
+%define IROP_AND        14
+%define IROP_OR         15
+%define IROP_XOR        16
+%define IROP_SHL        17
+%define IROP_SHR        18
+%define IROP_CMPLE      19
+%define IROP_NEG        20
+%define IROP_ITOF       21
+%define IROP_ADDR       22
+%define IROP_FIELD      23
+%define IROP_INDEX      24
+%define IROP_NONNULL    25
+%define IROP_LDIND      26
+%define IROP_STIND      27
+%define IROP_COPY       28
+%define IROP_ZERO       29
+%define IROP_NEW        30
+%define IROP_DELETE     31
+%define IROP_PRINT      32
+%define IROP_COUNT      33          ; one past the last
 
 ; ------------------------------------------------------------ error codes ---
 %define IRE_OK          0
