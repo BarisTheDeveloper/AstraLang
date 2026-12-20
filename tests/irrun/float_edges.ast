@@ -1,0 +1,42 @@
+
+global Float zero = 0.0;
+
+process fid(Float f) -> Float { return f; }
+process show(Float a, Float b) {
+    io.println(a == b);
+    io.println(a != b);
+    io.println(a < b);
+    io.println(a <= b);
+    io.println(a > b);
+    io.println(a >= b);
+}
+
+process main() {
+    Float inf = fid(1.0) / zero;
+    Float nan = zero / fid(zero);
+    io.println(inf);
+    io.println(-inf);
+    io.println(nan == nan);
+    show(nan, 1.0);
+    show(1.0, nan);
+    show(2.0, 2.0);
+    show(1.5, 2.5);
+    io.println(fid(0.1) + fid(0.2));
+    io.println(fid(1.0) / fid(3.0));
+    io.println(-fid(0.0));
+    io.println(-fid(2.5));
+    io.println(fid(2) + 3);
+    Float x = 7;
+    x += 2;
+    x *= 0.5;
+    x -= 1;
+    x /= 4;
+    io.println(x);
+    x++;
+    io.println(x);
+    io.println(x--);
+    io.println(x);
+    Float big = 1000000.0;
+    for (Int i = 0; i < 6; i++) { big *= big; }
+    io.println(big);
+}

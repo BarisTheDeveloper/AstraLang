@@ -1,0 +1,7 @@
+process z() -> Int { return -1; }
+process main() {
+    Int[4] a;
+    io.println(1);
+    a[z()] = 3;
+    io.println(2);
+}

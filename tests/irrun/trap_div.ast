@@ -1,0 +1,6 @@
+process z() -> Int { return 0; }
+process main() {
+    io.println(1);
+    io.println(10 % z());
+    io.println(2);
+}

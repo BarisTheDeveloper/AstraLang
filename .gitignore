@@ -8,3 +8,4 @@ tools/nasm.zip
 build/*.owner
 build/ir/
 build/irlower/
+build/irshard-*/

@@ -1,0 +1,5 @@
+process down(Int n) -> Int { Int[512] pad; pad[0] = n; return down(n + 1) + pad[0]; }
+process main() {
+    io.println(1);
+    io.println(down(0));
+}

@@ -1,0 +1,35 @@
+global String name = "global";
+global String empty;
+
+process same(String a, String b) -> Bool { return a == b; }
+process pass(String s) -> String { return s; }
+process pick(Bool first, String a, String b) -> String { if (first) { return a; } return b; }
+process shout(String s, Int times) {
+    for (Int i = 0; i < times; i++) { io.print(s); io.print(i); io.print(' '); }
+    io.println("");
+}
+
+process main() {
+    String local = "loc";
+    io.println(pass(local));
+    io.println(pass(name));
+    io.println(pass(empty));
+    io.println(same(local, "loc"));
+    io.println(same("a", "ab"));
+    io.println(same(empty, ""));
+    io.println(same(pick(true, "x", "y"), "x"));
+    io.println(pick(false, "x", "y"));
+    name = "changed";
+    io.println(name);
+    io.println(name == "changed");
+    String copy = name;
+    name = "again";
+    io.println(copy);
+    shout("ab", 3);
+    shout("", 2);
+    io.println("tab\there");
+    io.println("a" == "a" && "b" != "c");
+    String zero;
+    io.println(zero == empty);
+    io.eprintln(local);
+}

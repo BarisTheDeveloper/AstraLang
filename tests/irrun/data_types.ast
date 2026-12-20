@@ -1,0 +1,68 @@
+
+struct Point { Int x; Int y; }
+struct Line { Point a; Point b; String name; Bool on; Char tag; }
+
+global String greeting = "hi";
+global String unset;
+global Char letter = 'q';
+global Bool flag = true;
+global Float ratio = 2.5;
+global Line saved;
+global Int[3] counts;
+global Int limit = 3;
+
+process mk(Int x, Int y) -> Point { Point p; p.x = x; p.y = y; return p; }
+process twice(Int[3] a) -> Int[3] {
+    for (Int i = 0; i < 3; i++) { a[i] *= 2; }
+    return a;
+}
+process touch() { saved.a.x += 1; counts[limit - 1] += 2; }
+
+process main() {
+    io.println(greeting);
+    io.println(unset);
+    io.println(letter);
+    io.println(flag);
+    io.println(ratio);
+    io.println("esc\ttab \"q\" \\ done");
+    io.println('\n' == '\n');
+    String s = "abc";
+    io.println(s == "abc");
+    io.println(s != "abd");
+    io.println(unset == "");
+    io.println(greeting === "hi");
+    io.println(letter == 'q');
+    Line l;
+    l.a = mk(1, 2);
+    l.b = l.a;
+    l.b.y = 9;
+    l.name = "line";
+    l.tag = 'L';
+    saved = l;
+    l.a.x = 100;
+    touch();
+    io.println(saved.a.x + saved.a.y * 10 + saved.b.y * 100);
+    io.println(saved.name);
+    io.println(saved.tag);
+    io.println(saved.on);
+    Int[3] src;
+    src[0] = 1; src[1] = 2; src[2] = 3;
+    Int[3] dst = twice(src);
+    io.println(src[2] * 100 + dst[2]);
+    touch();
+    io.println(counts[2]);
+    Int[4][3] grid;
+    for (Int i = 0; i < 4; i++) {
+        for (Int j = 0; j < 3; j++) { grid[i][j] = i * 10 + j; }
+    }
+    io.println(grid[3][2] + grid[2][1]);
+    Point[3] pts;
+    pts[2] = mk(7, 8);
+    Point q = pts[2];
+    q.x = 0;
+    io.println(pts[2].x * 10 + q.y);
+    io.println(mk(4, 5).y);
+    io.eprint("to ");
+    io.eprintln("stderr");
+    io.print(1); io.print(2.5); io.print('c'); io.println(false);
+}

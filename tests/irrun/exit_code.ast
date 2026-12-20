@@ -1,0 +1,5 @@
+process main() -> Int {
+    Int s = 0;
+    for (Int i = 0; i < 10; i++) { s += i; }
+    return s;
+}

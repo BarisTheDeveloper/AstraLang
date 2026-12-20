@@ -1,0 +1,36 @@
+
+global Int gmin = -9223372036854775807;
+global Int gmax = 9223372036854775807;
+
+process id(Int n) -> Int { return n; }
+
+process main() {
+    Int max = id(gmax);
+    Int min = id(gmin) - 1;
+    io.println(max);
+    io.println(min);
+    io.println(max + 1);
+    io.println(min - 1);
+    io.println(max * 2);
+    io.println(-min);
+    io.println(min / id(-1));
+    io.println(min % id(-1));
+    io.println(id(-7) / id(2));
+    io.println(id(-7) % id(2));
+    io.println(id(7) / id(-2));
+    io.println(id(7) % id(-2));
+    io.println(id(1) << id(63));
+    io.println(min >> id(63));
+    io.println(id(-16) >> id(2));
+    io.println(id(12) & id(10));
+    io.println(id(12) | id(10));
+    io.println(id(12) ^ id(10));
+    io.println(~id(0));
+    io.println(min < max);
+    io.println(max <= min);
+    io.println(min > max);
+    io.println(min >= min);
+    io.println(2 + 3 * 4 - 6 / 2);
+    io.println((1 << 4) | 3);
+    io.println(10 > 3 == true);
+}

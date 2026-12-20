@@ -1,0 +1,47 @@
+
+struct Big { Int a; Int b; Int c; Float f; }
+
+process four(Int a, Int b, Int c, Int d) -> Int { return a * 1000 + b * 100 + c * 10 + d; }
+process mixed(Int a, Float b, Int c, Float d) -> Float { return a * 1000 + b * 100.0 + c * 10 + d; }
+process floats(Float a, Float b, Float c, Float d) -> Float { return a - b * c + d; }
+// a struct result takes the first position, so the fourth argument is on the stack
+process make(Int a, Int b, Int c, Float f) -> Big {
+    Big r;
+    r.a = a; r.b = b; r.c = c; r.f = f;
+    return r;
+}
+process make_i(Int a, Int b, Int c, Int d) -> Big {
+    Big r;
+    r.a = a * 10 + d; r.b = b; r.c = c; r.f = d;
+    return r;
+}
+process bump(Big s, Big t, Int k, Big u) -> Big {
+    s.a += k; s.b += t.b; s.c += u.c;
+    t.a = 999; u.a = 999;
+    return s;
+}
+process even(Int n) -> Bool { if (n == 0) { return true; } return odd(n - 1); }
+process odd(Int n) -> Bool { if (n == 0) { return false; } return even(n - 1); }
+process fib(Int n) -> Int { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+process depth(Int n) -> Int { if (n == 0) { return 0; } return 1 + depth(n - 1); }
+process show(Big b) { io.println(b.a); io.println(b.b); io.println(b.c); io.println(b.f); }
+
+process main() {
+    io.println(four(1, 2, 3, 4));
+    io.println(mixed(1, 2.0, 3, 4.0));
+    io.println(floats(10.0, 2.0, 3.0, 0.5));
+    io.println(four(four(0,0,0,1), four(0,0,0,2), four(0,0,0,3), four(0,0,0,4)));
+    Big m = make(1, 2, 3, 4.5);
+    show(m);
+    Big n = make_i(5, 6, 7, 8);
+    show(n);
+    Big r = bump(m, n, 100, make(0, 0, 40, 0.0));
+    show(r);
+    show(m);
+    show(n);
+    show(make(four(0,0,0,9), 8, 7, 6.0));
+    io.println(even(100));
+    io.println(odd(7));
+    io.println(fib(20));
+    io.println(depth(20000));
+}

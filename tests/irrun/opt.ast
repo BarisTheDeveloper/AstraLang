@@ -1,0 +1,30 @@
+global Int zero = 0;
+global Int counter = 0;
+
+process tick() -> Int { counter++; return counter; }
+
+process main() {
+    // constant expressions and branches the optimiser may fold
+    io.println(2 + 3 * 4);
+    io.println((7 - 9) * (1 << 5) / 8);
+    io.println(6 & 3 | 8 ^ 1);
+    if (1 < 2) { io.println("then"); } else { io.println("else"); }
+    if (2 < 1) { io.println("then"); } else { io.println("else"); }
+    if (3 == 3 && 4 <= 4) { io.println("both"); }
+    while (1 > 2) { io.println("never"); }
+    Int n = 0;
+    for (Int i = 0; 5 > i; i++) { n += 2 * 3; }
+    io.println(n);
+    // results nobody reads: pure ones may vanish, effects and traps must stay
+    Int a = tick() + 1;
+    Int b = 3 * 4;
+    Bool c = 1 == 1;
+    Int d = tick() * 2;
+    io.println(counter);
+    Int e = 5 % 2;
+    io.println(e);
+    io.println(-(-9223372036854775807 - 1));
+    io.println(9223372036854775807 + 1);
+    Int unused = 10 / zero;
+    io.println("not reached");
+}

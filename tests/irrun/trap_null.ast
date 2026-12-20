@@ -1,0 +1,6 @@
+process z() -> Ptr[Int] { return null; }
+process main() {
+    io.println(1);
+    *z() = 3;
+    io.println(2);
+}

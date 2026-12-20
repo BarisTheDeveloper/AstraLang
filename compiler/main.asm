@@ -19,6 +19,8 @@ extern lstrcmpiA
 
 global astra_compiler_entry
 global build_mode
+extern irl_lower, irl_error_name, irl_err_line, irl_err_col
+extern irgen_run, irgen_line, irgen_col
 
 %define MODE_DEBUG   0
 %define MODE_RELEASE 1
@@ -37,6 +39,7 @@ exe_path:       times 512 db 0
 owner_path:     times 256 db 0          ; build\<base>.owner
 owner_full:     times OWNER_MAX db 0    ; full path of the source being built
 build_mode:     dq MODE_DEBUG
+use_ir:         dq 0              ; --ir: build through the typed IR
 tc_nasm_p:      dq 0
 tc_nasm_l:      dq 0
 tc_link_p:      dq 0
@@ -60,6 +63,7 @@ msg_usage:
         db "  astra build [--debug|--release|--ultra] [file.ast]", 10
         db "  astra run   [--release] [file.ast]", 10
         db "  astra check [file.ast]", 10
+        db "  (build, run, check: --ir selects the IR backend)", 10
         db "  astra clean", 10
         db "  astra explain <E0101>", 10
         db "  astra tokens [file.ast]     (developer: dump the token stream)", 10
@@ -135,6 +139,13 @@ a_list:    db "list"
 f_debug:   db "--debug"
 f_release: db "--release"
 f_ultra:   db "--ultra"
+f_ir:      db "--ir"
+msg_ir_tag:  db " (ir backend)", 0
+msg_ir_err:  db "error: ir backend: ", 0
+msg_ir_at:   db " at line ", 0
+msg_ir_col:  db " column ", 0
+msg_ir_frame: db "stack frame of a function is too large", 0
+msg_ir_bad:  db "internal code generation error", 0
 
 c_obj:       db ".obj", 0
 c_exe:       db ".exe", 0
@@ -1150,8 +1161,22 @@ build_steps:
         call    owner_check
         test    eax, eax
         jnz     .refused
+        cmp     qword [use_ir], 0
+        je      .ast_backend
+        ; a failed IR build leaves no executable, whichever built the old one
+        call    link_cmd                  ; sets exe_path
+        lea     rcx, [rel exe_path]
+        call    sys_remove_wait
+        test    eax, eax
+        jz      .exe_busy
+        call    ir_codegen
+        test    eax, eax
+        jnz     .compile_error
+        jmp     .generated
+.ast_backend:
         mov     rcx, [ps_prog]
         call    codegen_run
+.generated:
         ; generated source is in sb -- keep it
         mov     rax, [sb_ptr]
         mov     [rbp-24], rax
@@ -1189,6 +1214,11 @@ build_steps:
         call    out_c
         lea     rcx, [rel exe_path]
         call    out_c
+        cmp     qword [use_ir], 0
+        je      .untagged
+        lea     rcx, [rel msg_ir_tag]
+        call    out_c
+.untagged:
         lea     rcx, [rel NL]
         call    out_c
         xor     eax, eax
@@ -1234,6 +1264,68 @@ build_steps:
         ret
 .refused:
         leave                             ; eax = 2 from owner_check
+        ret
+
+; ---------------------------------------------------------------------------
+; ir_codegen() -- lower ps_prog to IR, validate it and emit NASM text into sb
+; -> eax = 0, or 1 after printing why. There is no fallback to the other
+; backend.
+; ---------------------------------------------------------------------------
+ir_codegen:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     rcx, [ps_prog]
+        call    irl_lower                 ; verifies what it built
+        test    eax, eax
+        jz      .lowered
+        mov     ecx, eax
+        call    irl_error_name
+        mov     [rbp-8], rax
+        mov     eax, [irl_err_line]
+        mov     [rbp-16], rax
+        mov     eax, [irl_err_col]
+        mov     [rbp-24], rax
+        jmp     .report
+.lowered:
+        xor     ecx, ecx
+        cmp     qword [build_mode], MODE_DEBUG
+        setne   cl                        ; --release and --ultra optimise
+        call    irgen_run
+        test    eax, eax
+        jz      .done
+        lea     rcx, [rel msg_ir_frame]
+        cmp     eax, 1
+        je      .named
+        lea     rcx, [rel msg_ir_bad]
+.named:
+        mov     [rbp-8], rcx
+        mov     eax, [irgen_line]
+        mov     [rbp-16], rax
+        mov     eax, [irgen_col]
+        mov     [rbp-24], rax
+.report:
+        lea     rcx, [rel msg_ir_err]
+        call    out_c
+        mov     rcx, [rbp-8]
+        call    out_c
+        lea     rcx, [rel msg_ir_at]
+        call    out_c
+        call    sb_reset
+        mov     rcx, [rbp-16]
+        call    sb_i64
+        lea     rcx, [rel msg_ir_col]
+        call    sb_cstr
+        mov     rcx, [rbp-24]
+        call    sb_i64
+        mov     rcx, [sb_ptr]
+        mov     rdx, [sb_len]
+        call    diag_write
+        lea     rcx, [rel NL]
+        call    out_c
+        mov     eax, 1
+.done:
+        leave
         ret
 
 ; ---------------------------------------------------------------------------
@@ -1660,6 +1752,15 @@ scan_mode_flags:
         jmp     .next
 .ultra:
         mov     ecx, r12d
+        lea     rdx, [rel f_ir]
+        mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jz      .not_ir
+        mov     qword [use_ir], 1
+        jmp     .next
+.not_ir:
+        mov     ecx, r12d
         lea     rdx, [rel f_ultra]
         mov     r8d, 7
         call    arg_is
@@ -1743,6 +1844,15 @@ check_args:
         call    arg_is
         test    eax, eax
         jnz     .mode
+        cmp     qword [rbp-16], ARGS_NONE
+        je      .not_ir
+        mov     ecx, [rbp-24]
+        lea     rdx, [rel f_ir]
+        mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jnz     .next
+.not_ir:
         mov     ecx, [rbp-24]
         call    arg_is_flag
         test    eax, eax
@@ -2056,6 +2166,7 @@ comp_main:
         mov     ecx, 1
         mov     edx, ARGS_CHECK
         call    check_args
+        call    scan_mode_flags           ; --ir only: check takes no mode
         call    pick_source
         test    rax, rax
         jz      .nofile
@@ -2065,8 +2176,16 @@ comp_main:
         jnz     .check_bad
         ; run the code generator too (output discarded) so that `check` reports every
         ; limit `build` would hit, never accepting a program that build rejects
+        cmp     qword [use_ir], 0
+        je      .check_ast
+        call    ir_codegen
+        test    eax, eax
+        jnz     .check_bad
+        jmp     .checked
+.check_ast:
         mov     rcx, [ps_prog]
         call    codegen_run
+.checked:
         lea     rcx, [rel msg_ok]
         call    out_c
         mov     rcx, [dg_filename]

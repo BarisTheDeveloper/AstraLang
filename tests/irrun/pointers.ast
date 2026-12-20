@@ -1,0 +1,61 @@
+
+struct Node { Int val; Ptr[Node] next; }
+struct Box { Int[4] items; Int n; }
+
+global Ptr[Int] gp = null;
+global Int gv = 5;
+
+process push(Ptr[Node] head, Int v) -> Ptr[Node] {
+    Ptr[Node] n = new Node;
+    (*n).val = v;
+    (*n).next = head;
+    return n;
+}
+process add(Ptr[Box] b, Int v) { (*b).items[(*b).n] = v; (*b).n += 1; }
+process swap(Ptr[Int] a, Ptr[Int] b) { Int t = *a; *a = *b; *b = t; }
+
+process main() {
+    Ptr[Node] head = null;
+    for (Int i = 1; i <= 100; i++) { head = push(head, i); }
+    Int sum = 0;
+    while (head != null) {
+        sum += (*head).val;
+        Ptr[Node] dead = head;
+        head = (*head).next;
+        delete dead;
+    }
+    io.println(sum);
+    Box b;
+    add(&b, 3);
+    add(&b, 4);
+    io.println(b.items[0] * 10 + b.items[1] + b.n * 100);
+    Int x = 1;
+    Int y = 2;
+    swap(&x, &y);
+    io.println(x * 10 + y);
+    gp = &gv;
+    *gp += 1;
+    (*gp)++;
+    io.println(gv);
+    Ptr[Ptr[Int]] pp = &gp;
+    **pp = 70;
+    io.println(gv);
+    Ptr[Box] hb = new Box;
+    add(hb, 9);
+    Box copy = *hb;
+    (*hb).items[0] = 1;
+    io.println(copy.items[0] * 10 + (*hb).items[0]);
+    delete hb;
+    delete null;
+    Ptr[Int] none = null;
+    delete none;
+    io.println(none == null);
+    Int[3] arr;
+    Ptr[Int] e = &arr[1];
+    *e = 42;
+    io.println(arr[1]);
+    Ptr[Float] pf = new Float;
+    *pf += 1.25;
+    io.println(*pf);
+    delete pf;
+}

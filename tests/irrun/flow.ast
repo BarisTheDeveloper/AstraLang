@@ -1,0 +1,44 @@
+
+process first(Int limit) -> Int {
+    for (Int i = 0; i < 100; i++) {
+        if (i * i > limit) { return i; }
+    }
+    return -1;
+}
+
+process main() {
+    Int total = 0;
+    for (Int i = 0; i < 10; i++) {
+        if (i == 3) { continue; }
+        if (i == 8) { break; }
+        Int j = 0;
+        while (true) {
+            j++;
+            if (j > i) { break; }
+            if (j % 2 == 0) { continue; }
+            total += j;
+        }
+    }
+    io.println(total);
+    io.println(first(50));
+    Int k = 0;
+    for (;;) { k++; if (k == 5) { break; } }
+    io.println(k);
+    // arrays declared in a loop body start zeroed every time, and one declared
+    // outside stays intact while the inner ones are reused
+    Int[50] keep;
+    keep[7] = 123;
+    Int seen = 0;
+    for (Int n = 0; n < 4; n++) {
+        Int[50] inner;
+        seen += inner[7];
+        inner[7] = n + 1;
+        keep[0] += inner[7];
+        { Int[50] one; one[7] = 1000; seen += one[7]; }
+        { Int[50] two; seen += two[7]; two[7] = 5; }
+    }
+    io.println(seen);
+    io.println(keep[0]);
+    io.println(keep[7]);
+    if (total > 0) { io.println("yes"); } else { io.println("no"); }
+}
