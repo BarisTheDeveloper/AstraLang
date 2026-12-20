@@ -23,10 +23,10 @@ bits 64
 %include "ir.inc"
 
 extern ir_funcs, ir_globals, ir_consts, ir_locals, ir_blocks, ir_insts
-extern ir_opnds, ir_nfuncs, ir_nglobals, ir_nconsts
+extern ir_opnds, ir_nfuncs, ir_nglobals, ir_nconsts, ir_ninsts
 extern iropt_run, opt_const, opt_dead, opt_value
 extern irframe_layout, local_off
-extern sb_reset, sb_putc, sb_puts, sb_cstr, sb_i64
+extern sb_reset, sb_putc, sb_puts, sb_cstr, sb_i64, sb_ptr, buff_grow
 
 global irgen_run, irgen_line, irgen_col
 
@@ -1508,6 +1508,12 @@ irgen_run:
         mov     dword [irgen_line], 0
         mov     dword [irgen_col], 0
         call    sb_reset
+        ; reserve the text once: doubling would leave every smaller buffer behind
+        ; in the arena, and the arena also holds the front end's tree
+        mov     eax, [ir_ninsts]
+        imul    rdx, rax, 56
+        lea     rcx, [sb_ptr]
+        call    buff_grow
         OUT     t_head
         mov     qword [rbp-8], 0
 .func:

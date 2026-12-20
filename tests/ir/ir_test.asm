@@ -1735,7 +1735,7 @@ case_limit_globals:
 case_limit_constants:
         mov     dword [broken], 0
         call    reset
-        mov ebx, 65536
+        mov ebx, IR_MAX_CONSTS
 .a:
         mov ecx, 1
         mov rdx, 1
@@ -1761,7 +1761,7 @@ case_limit_locals_per_function:
         FUNC 6
         CALL2 ir_body_begin, 0
         call ir_block_new
-        mov ebx, 8192
+        mov ebx, IR_MAX_FNLOCALS
 .a:
         CALL2 ir_local_new, 1
         dec ebx
@@ -1780,7 +1780,7 @@ case_limit_locals_per_function:
 case_limit_locals_total:
         mov     dword [broken], 0
         call    reset
-        mov ebx, 9
+        mov ebx, IR_MAX_LOCALS / IR_MAX_FNLOCALS + 1
 .f:
         FUNC 6
         dec ebx
@@ -1789,16 +1789,16 @@ case_limit_locals_total:
 .next:
         mov ecx, r12d
         call ir_body_begin
-        mov ebx, 8192
+        mov ebx, IR_MAX_FNLOCALS
 .a:
         CALL2 ir_local_new, 1
         dec ebx
         jnz .a
         inc r12d
-        cmp r12d, 8
+        cmp r12d, IR_MAX_LOCALS / IR_MAX_FNLOCALS
         jb .next
         EXPECT_OK_STATUS
-        CALL2 ir_body_begin, 8
+        CALL2 ir_body_begin, IR_MAX_LOCALS / IR_MAX_FNLOCALS
         CALL2 ir_local_new, 1
         EXPECT_EAX -1
         call    ir_verify
@@ -1814,7 +1814,7 @@ case_limit_blocks:
         call    reset
         FUNC 6
         CALL2 ir_body_begin, 0
-        mov ebx, 65536
+        mov ebx, IR_MAX_BLOCKS
 .a:
         call ir_block_new
         dec ebx
@@ -1836,7 +1836,7 @@ case_limit_instructions:
         FUNC 6
         CALL2 ir_body_begin, 0
         call ir_block_new
-        mov ebx, 262144
+        mov ebx, IR_MAX_INSTS
 .a:
         CALL3 ir_inst_new, IROP_RET, 6
         dec ebx
@@ -1859,7 +1859,7 @@ case_limit_operands:
         CALL2 ir_body_begin, 0
         call ir_block_new
         CALL3 ir_inst_new, IROP_RET, 6
-        mov ebx, 524288
+        mov ebx, IR_MAX_OPNDS
 .a:
         CALL3 ir_operand, IRK_BLOCK, 0
         dec ebx
@@ -1884,7 +1884,7 @@ case_largest_valid_module:
         FUNC 1
         CALL2 ir_body_begin, 0
         call ir_block_new
-        mov ebx, 262143
+        mov ebx, IR_MAX_INSTS - 1
 .a:
         CALL3 ir_inst_new, IROP_ADD, 1
         CALL3 ir_operand, IRK_CONST, 0

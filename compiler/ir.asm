@@ -17,6 +17,14 @@ global ir_nopnds, ir_status, ir_line, ir_col
 global ir_reset, ir_func_new, ir_func_param, ir_global_new, ir_const_new
 global ir_body_begin, ir_local_new, ir_block_new, ir_inst_new, ir_operand, ir_patch
 global ir_global_init, ir_const_str
+global ir_cap_consts, ir_cap_fnlocals, ir_cap_blocks
+
+section .data
+; the limits the builder enforces; tests lower them to reach a limit with a small
+; source. They are never changed by ir_reset.
+ir_cap_consts:   dd IR_MAX_CONSTS
+ir_cap_fnlocals: dd IR_MAX_FNLOCALS
+ir_cap_blocks:   dd IR_MAX_BLOCKS
 
 section .bss
 alignb 16
@@ -143,7 +151,7 @@ ir_global_new:
 ; ir_const_new(ecx = type, rdx = value bits) -> eax = index
 ir_const_new:
         mov     eax, [ir_nconsts]
-        cmp     eax, IR_MAX_CONSTS
+        cmp     eax, [ir_cap_consts]
         jae     .full
         mov     r9d, eax
         shl     rax, 4                          ; IRC_SIZE
@@ -253,7 +261,7 @@ ir_body_begin:
 ir_local_new:
         CUR_FUNC .bad
         mov     r9d, [r10+IRF_NLOCAL]
-        cmp     r9d, IR_MAX_FNLOCALS
+        cmp     r9d, [ir_cap_fnlocals]
         jae     .fnfull
         mov     eax, [ir_nlocals]
         cmp     eax, IR_MAX_LOCALS
@@ -276,7 +284,7 @@ ir_local_new:
 ir_block_new:
         CUR_FUNC .bad
         mov     eax, [ir_nblocks]
-        cmp     eax, IR_MAX_BLOCKS
+        cmp     eax, [ir_cap_blocks]
         jae     .full
         mov     [ir_cur_blk], eax
         mov     dword [ir_cur_ins], -1

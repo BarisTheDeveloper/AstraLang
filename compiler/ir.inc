@@ -9,12 +9,12 @@
 ; ----------------------------------------------------------------- limits ---
 %define IR_MAX_FUNCS    256
 %define IR_MAX_GLOBALS  256
-%define IR_MAX_CONSTS   65536
-%define IR_MAX_LOCALS   65536
-%define IR_MAX_FNLOCALS 8192        ; MAX_VARS
-%define IR_MAX_BLOCKS   65536
-%define IR_MAX_INSTS    262144
-%define IR_MAX_OPNDS    524288
+%define IR_MAX_CONSTS   524288
+%define IR_MAX_LOCALS   524288
+%define IR_MAX_FNLOCALS 131072      ; MAX_VARS (8192) plus temporaries of the lowering
+%define IR_MAX_BLOCKS   262144
+%define IR_MAX_INSTS    1048576
+%define IR_MAX_OPNDS    2097152
 %define IR_MAX_PARAMS   4
 
 ; ---------------------------------------------------------------- records ---

@@ -17,6 +17,7 @@ extern irl_lower, irl_error_name, irl_err_line, irl_err_col, ir_verify
 extern ir_funcs, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds, ir_nfuncs
 extern sys_argc, sys_argv, sys_argv_len
 extern ir_globals, ir_nglobals
+extern ir_cap_consts, ir_cap_blocks, ir_cap_fnlocals
 extern ir_nconsts, ir_nlocals, ir_nblocks, ir_ninsts, ir_nopnds, ir_status
 extern QueryPerformanceCounter, QueryPerformanceFrequency
 
@@ -831,6 +832,45 @@ lower_test_entry:
         mov     M_MODE, 0
         mov     M_I, 1
         mov     M_N, 0
+        ; --capc=N, --capb=N, --capl=N lower the builder's limit on constants,
+        ; blocks and locals of a function, so that a small source reaches it
+.caps:
+        mov     rcx, M_I
+        cmp     rcx, [sys_argc]
+        jae     .nocaps
+        mov     rax, [sys_argv]
+        mov     rax, [rax+rcx*8]
+        cmp     dword [rax], 0x61632D2D       ; "--ca"
+        jne     .nocaps
+        cmp     byte [rax+4], 'p'
+        jne     .nocaps
+        cmp     byte [rax+6], '='
+        jne     .nocaps
+        movzx   edx, byte [rax+5]
+        lea     r8, [rax+7]
+        xor     r9d, r9d
+.digit:
+        movzx   eax, byte [r8]
+        sub     eax, '0'
+        cmp     eax, 9
+        ja      .digits_done
+        imul    r9d, r9d, 10
+        add     r9d, eax
+        inc     r8
+        jmp     .digit
+.digits_done:
+        lea     rax, [ir_cap_consts]
+        cmp     edx, 'c'
+        je      .set_cap
+        lea     rax, [ir_cap_blocks]
+        cmp     edx, 'b'
+        je      .set_cap
+        lea     rax, [ir_cap_fnlocals]
+.set_cap:
+        mov     [rax], r9d
+        inc     M_I
+        jmp     .caps
+.nocaps:
         cmp     qword [sys_argc], 2
         jb      .usage
         mov     rax, [sys_argv]

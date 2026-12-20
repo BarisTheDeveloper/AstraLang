@@ -1,1 +1,1 @@
-build/irlower/gen_locals.ast tests/irlower/while_break.ast
+--capl=8192 build/irlower/gen_locals.ast tests/irlower/while_break.ast
