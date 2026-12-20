@@ -370,6 +370,19 @@ if bash tools/build_irlower_test.sh >"$tmp_err" 2>&1; then
   { printf 'process main() -> Int {\n    Bool b = true;\n'; printf '    Int _v%%d;\n' $(seq 8188); printf '    b = b && b;\n%%.0s' $(seq 8); printf '    return 0;\n}\n'; } > "$low_gen"
   echo "error builder-limit at 8194:9" > build/irlower/gen_locals.expected
   run_low irlower/locals-limit build/irlower/gen_locals.expected "$low_gen"
+  # the deepest nesting the front end accepts must still lower
+  for deep in paren right elif; do
+    low_gen="build/irlower/gen_deep_$deep.ast"
+    { printf 'process main() -> Int {\n    Int x = 1;\n'
+      case $deep in
+        paren) printf '    x = '; printf '(%.0s' $(seq 180); printf x; printf ' + x)%.0s' $(seq 180); printf ';\n' ;;
+        right) printf '    x = '; printf 'x + (%.0s' $(seq 180); printf x; printf ')%.0s' $(seq 180); printf ';\n' ;;
+        elif) printf '    if (x == 1) { }'; printf ' else if (x == 1) { }%.0s' $(seq 180); echo ;;
+      esac
+      printf '    return 0;\n}\n'; } > "$low_gen"
+    if timeout 60 build/irlower/lower_test.exe "$low_gen" >/dev/null 2>&1; then pass=$((pass+1))
+    else echo "FAIL irlower/deep-$deep"; fail=$((fail+1)); fi
+  done
 else
   echo "FAIL irlower/build"; head -10 "$tmp_err"; fail=$((fail+1))
 fi

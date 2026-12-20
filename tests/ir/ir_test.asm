@@ -2297,6 +2297,44 @@ TCASE
         INS     IROP_RET, TY_VOID
         OPN     IRK_VALUE, 0
 TEND "aggregate_return_pointer_type", IRE_RETTYPE
+
+BAD1 "itof_result_not_float", IRE_RESULT, IROP_ITOF, TY_INT, 2
+TCASE
+        PLACES
+        INS     IROP_LOAD, [t_pint]     ; %3
+        OPN     IRK_LOCAL, 3
+        INS     IROP_LDIND, TY_BOOL
+        OPN     IRK_VALUE, 3
+        RETV
+TEND "ldind_wrong_result", IRE_RESULT
+BAD1 "zero_with_a_result", IRE_RESULT, IROP_ZERO, TY_INT, 0
+BAD2 "stind_with_a_result", IRE_RESULT, IROP_STIND, TY_INT, 0, 2
+BAD2 "copy_with_a_result", IRE_RESULT, IROP_COPY, TY_INT, 0, 0
+BAD2 "index_of_an_int", IRE_OPTYPE, IROP_INDEX, [t_pint], 2, 2
+
+TCASE
+        CONSTV  TY_INT, 0
+        PLACES
+        INS     IROP_ADDR, [t_pint]
+        OPN     IRK_CONST, 0
+        RETV
+TEND "addr_of_a_constant", IRE_OPKIND
+
+TCASE
+        CONSTV  TY_INT, 0
+        PLACES
+        INS     IROP_FIELD, [t_pint]
+        OPN     IRK_VALUE, 1            ; a pointer to an array
+        OPN     IRK_CONST, 0
+        RETV
+TEND "field_of_an_array", IRE_OPTYPE
+
+TCASE
+        PLACES
+        INS     IROP_PRINT, TY_VOID
+        OPN     IRK_VALUE, 2
+        RETV
+TEND "print_mode_not_constant", IRE_OPKIND
         lea     rcx, [s_done]
         call    print
         mov     ecx, [failures]

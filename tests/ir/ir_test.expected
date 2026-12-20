@@ -131,4 +131,13 @@ ok aggregate_call_result_type
 ok aggregate_argument_type
 ok aggregate_argument_not_a_local
 ok aggregate_return_pointer_type
+ok itof_result_not_float
+ok ldind_wrong_result
+ok zero_with_a_result
+ok stind_with_a_result
+ok copy_with_a_result
+ok index_of_an_int
+ok addr_of_a_constant
+ok field_of_an_array
+ok print_mode_not_constant
 done
