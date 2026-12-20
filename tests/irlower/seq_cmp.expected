@@ -1,0 +1,93 @@
+func f params=3 ret=Bool locals=Int,Int,Int
+block 0
+  %0 = load:Int local0 at 2:13
+  %1 = load:Int local1 at 2:18
+  %2 = cmplt:Bool %1, %0 at 2:13
+  %3 = cmpeq:Bool %2, Bool:0 at 2:13
+  %4 = load:Int local1 at 2:25
+  %5 = load:Int local2 at 2:30
+  %6 = cmplt:Bool %4, %5 at 2:25
+  %7 = cmpeq:Bool %6, Bool:0 at 2:25
+  %8 = cmpeq:Bool %3, %7 at 2:13
+  %9 = cmpeq:Bool %8, Bool:0 at 2:13
+  %10 = load:Int local0 at 2:37
+  %11 = load:Int local2 at 2:41
+  %12 = cmplt:Bool %11, %10 at 2:37
+  %13 = cmpeq:Bool %9, %12 at 2:13
+  %14 = ret:Void %13 at 2:5
+func main params=0 ret=Int locals=
+block 0
+  %15 = ret:Void Int:0 at 5:5
+verify ok
+func main params=0 ret=Int locals=Int
+block 0
+  %0 = store:Void local0, Int:10 at 2:9
+  %1 = br:Void b1 at 3:5
+block 1
+  %2 = load:Int local0 at 3:12
+  %3 = cmplt:Bool Int:0, %2 at 3:12
+  %4 = cbr:Void %3, b2, b12 at 3:5
+block 2
+  %5 = load:Int local0 at 4:13
+  %6 = cmplt:Bool %5, Int:5 at 4:13
+  %7 = cmpeq:Bool %6, Bool:0 at 4:13
+  %8 = cbr:Void %7, b3, b4 at 4:9
+block 3
+  %9 = load:Int local0 at 5:17
+  %10 = sub:Int %9, Int:2 at 5:17
+  %11 = store:Void local0, %10 at 6:9
+  %12 = br:Void b5 at 4:9
+block 4
+  %13 = load:Int local0 at 7:17
+  %14 = sub:Int %13, Int:1 at 7:17
+  %15 = store:Void local0, %14 at 8:9
+  %16 = br:Void b5 at 4:9
+block 5
+  %17 = br:Void b6 at 9:9
+block 6
+  %18 = load:Int local0 at 9:16
+  %19 = cmplt:Bool Int:3, %18 at 9:16
+  %20 = cmpeq:Bool %19, Bool:0 at 9:16
+  %21 = cbr:Void %20, b7, b11 at 9:9
+block 7
+  %22 = load:Int local0 at 10:17
+  %23 = cmpeq:Bool %22, Int:0 at 10:17
+  %24 = cmpeq:Bool %23, Bool:0 at 10:17
+  %25 = cbr:Void %24, b8, b9 at 10:13
+block 8
+  %26 = load:Int local0 at 10:29
+  %27 = sub:Int %26, Int:1 at 10:29
+  %28 = store:Void local0, %27 at 11:13
+  %29 = br:Void b10 at 10:13
+block 9
+  %30 = load:Int local0 at 11:25
+  %31 = ret:Void %30 at 11:18
+block 10
+  %32 = br:Void b6 at 9:9
+block 11
+  %33 = br:Void b1 at 3:5
+block 12
+  %34 = load:Int local0 at 14:12
+  %35 = ret:Void %34 at 14:5
+verify ok
+func f params=3 ret=Bool locals=Int,Int,Int
+block 0
+  %0 = load:Int local0 at 2:13
+  %1 = load:Int local1 at 2:18
+  %2 = cmplt:Bool %1, %0 at 2:13
+  %3 = cmpeq:Bool %2, Bool:0 at 2:13
+  %4 = load:Int local1 at 2:25
+  %5 = load:Int local2 at 2:30
+  %6 = cmplt:Bool %4, %5 at 2:25
+  %7 = cmpeq:Bool %6, Bool:0 at 2:25
+  %8 = cmpeq:Bool %3, %7 at 2:13
+  %9 = cmpeq:Bool %8, Bool:0 at 2:13
+  %10 = load:Int local0 at 2:37
+  %11 = load:Int local2 at 2:41
+  %12 = cmplt:Bool %11, %10 at 2:37
+  %13 = cmpeq:Bool %9, %12 at 2:13
+  %14 = ret:Void %13 at 2:5
+func main params=0 ret=Int locals=
+block 0
+  %15 = ret:Void Int:0 at 5:5
+verify ok

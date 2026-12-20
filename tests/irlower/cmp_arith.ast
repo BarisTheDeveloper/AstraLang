@@ -1,0 +1,12 @@
+process f(Int a, Int b) -> Bool {
+    return a + 1 <= b * 2 - a;
+}
+process g(Int a) -> Int {
+    return a;
+}
+process h() -> Bool {
+    return g(1) > g(2);
+}
+process main() -> Int {
+    return 0;
+}

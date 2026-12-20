@@ -302,3 +302,30 @@ no effect to observe; nothing runs the IR.
 
 All checks of `tests/run_tests.sh`, run as parallel parts (not the unsplit
 script): 856 passed, 0 failed, 840 s.
+
+## Stage 4.5: remaining comparison operators
+
+Start `343335a`. No new opcodes and no validator change: for `Int` and `Bool`
+the four operators follow exactly from `cmpeq` and `cmplt`.
+
+| Source | IR | Operands |
+|---|---|---|
+| `a != b` | `t = cmpeq a, b` ; `cmpeq t, false` | `Int` or `Bool`, both the same |
+| `a > b` | `cmplt b, a` | `Int` |
+| `a >= b` | `t = cmplt a, b` ; `cmpeq t, false` | `Int` |
+| `a <= b` | `t = cmplt b, a` ; `cmpeq t, false` | `Int` |
+
+Operands are still evaluated left to right; only the order in which the
+comparison names them is swapped. `cmplt` is signed. The result is `Bool`.
+A later backend may want to fold the pair into one machine comparison.
+
+No design document named separate opcodes for these operators.
+
+`bad_expr_ne` became the positive case `cmp_ne_int`; `===` (`bad_cmp_seq`) is
+the rejected operator now. Not lowered: `=== !==`, comparisons of `Float`,
+`Char`, `String` or pointers, `&& || !`, `/ %`, bit operators and unary minus.
+The `irlower` section has 114 results (100 before).
+
+All checks of `tests/run_tests.sh`, run as parallel parts (not the unsplit
+script): 870 passed, 0 failed, 403 s. A rebuilt `astra.exe` differs from the
+one before this stage only in its link timestamp.

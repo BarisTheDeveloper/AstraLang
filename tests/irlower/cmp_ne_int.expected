@@ -1,0 +1,9 @@
+func f params=0 ret=Bool locals=
+block 0
+  %0 = cmpeq:Bool Int:1, Int:2 at 2:12
+  %1 = cmpeq:Bool %0, Bool:0 at 2:12
+  %2 = ret:Void %1 at 2:5
+func main params=0 ret=Int locals=
+block 0
+  %3 = ret:Void Int:0 at 5:5
+verify ok

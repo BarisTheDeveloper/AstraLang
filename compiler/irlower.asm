@@ -166,6 +166,9 @@ lower_expr:
 %define E_BIDX  dword [rbp-48]
 %define E_TYPE  dword [rbp-56]
 %define E_LOCAL dword [rbp-64]
+%define E_FORM  dword [rbp-72]
+%define CF_SWAP 1                       ; emit the operands right then left
+%define CF_NOT  2                       ; negate the comparison
         mov     E_NODE, rcx
         test    rcx, rcx
         jz      .unsupported
@@ -239,7 +242,12 @@ lower_expr:
         ret
 
 .binop:
+        ; There are two comparisons, cmpeq and cmplt. The others are built from
+        ; them, exactly for Int and Bool:  a > b  is  b < a ;  a != b,  a >= b
+        ; and  a <= b  are the `false ==` of  a == b,  a < b  and  b < a.
+        ; Only the emitted operand order changes, never the evaluation order.
         mov     eax, [rcx+NA_OP]
+        mov     E_FORM, 0
         mov     E_OP, IROP_ADD
         cmp     eax, TT_PLUS
         je      .operands
@@ -252,11 +260,23 @@ lower_expr:
         mov     E_OP, IROP_CMPEQ
         cmp     eax, TT_EQ
         je      .operands
+        mov     E_FORM, CF_NOT
+        cmp     eax, TT_NE
+        je      .operands
         mov     E_OP, IROP_CMPLT
+        cmp     eax, TT_GE
+        je      .operands
+        mov     E_FORM, 0
         cmp     eax, TT_LT
+        je      .operands
+        mov     E_FORM, CF_SWAP
+        cmp     eax, TT_GT
+        je      .operands
+        mov     E_FORM, CF_SWAP | CF_NOT
+        cmp     eax, TT_LE
         jne     .unsupported
 .operands:
-        ; both operand types must be Int; `==` also takes two Bools
+        ; both operand types must be Int; `==` and `!=` also take two Bools
         mov     rax, [rcx+NA_A]
         mov     edx, [rax+NA_TTYPE]
         mov     rax, [rcx+NA_B]
@@ -295,6 +315,15 @@ lower_expr:
         call    ir_inst_new
         BUILT
         mov     E_TYPE, eax             ; now the instruction's index
+        test    E_FORM, CF_SWAP
+        jz      .ordered
+        mov     eax, E_AKIND
+        xchg    eax, E_BKIND
+        mov     E_AKIND, eax
+        mov     eax, E_AIDX
+        xchg    eax, E_BIDX
+        mov     E_AIDX, eax
+.ordered:
         mov     ecx, E_AKIND
         mov     edx, E_AIDX
         call    ir_operand
@@ -303,6 +332,31 @@ lower_expr:
         mov     edx, E_BIDX
         call    ir_operand
         BUILT
+        test    E_FORM, CF_NOT
+        jz      .result
+        mov     ecx, TY_BOOL            ; `compare == false`
+        xor     edx, edx
+        call    ir_const_new
+        BUILT
+        mov     E_BIDX, eax
+        mov     rcx, E_NODE
+        call    position
+        mov     ecx, IROP_CMPEQ
+        mov     edx, TY_BOOL
+        call    ir_inst_new
+        BUILT
+        mov     ecx, E_TYPE            ; the comparison
+        mov     E_AIDX, ecx
+        mov     E_TYPE, eax
+        mov     ecx, IRK_VALUE
+        mov     edx, E_AIDX
+        call    ir_operand
+        BUILT
+        mov     ecx, IRK_CONST
+        mov     edx, E_BIDX
+        call    ir_operand
+        BUILT
+.result:
         mov     r8d, E_TYPE
         mov     edx, IRK_VALUE
         xor     eax, eax

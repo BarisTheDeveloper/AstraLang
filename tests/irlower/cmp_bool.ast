@@ -1,0 +1,9 @@
+process ne(Bool a, Bool b) -> Bool {
+    return a != b;
+}
+process eq(Bool a, Bool b) -> Bool {
+    return a == b;
+}
+process main() -> Int {
+    return 0;
+}
