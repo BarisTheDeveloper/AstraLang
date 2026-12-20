@@ -367,7 +367,7 @@ if bash tools/build_irlower_test.sh >"$tmp_err" 2>&1; then
   run_low irlower/block-limit build/irlower/gen_blocks.expected "$low_gen"
   # temporaries of the lowering count against the per-function local limit
   low_gen="build/irlower/gen_locals.ast"
-  { printf 'process main() -> Int {\n    Bool b = true;\n'; printf '    Int _v%%d;\n' $(seq 8188); printf '    b = b && b;\n%%.0s' $(seq 8); printf '    return 0;\n}\n'; } > "$low_gen"
+  { printf 'process main() -> Int {\n    Bool b = true;\n'; printf '    Int _v%d;\n' $(seq 8188); printf '    b = b && b;\n%.0s' $(seq 8); printf '    return 0;\n}\n'; } > "$low_gen"
   echo "error builder-limit at 8194:9" > build/irlower/gen_locals.expected
   run_low irlower/locals-limit build/irlower/gen_locals.expected "$low_gen"
   # the deepest nesting the front end accepts must still lower
