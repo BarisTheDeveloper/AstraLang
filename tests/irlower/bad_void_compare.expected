@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/irlower/bad_void_compare.ast:4:9
+   |
+ 4 |     if (nothing() == nothing()) {
+   |         ^^^^^^^^^^^^^^^^^^^^ operator == is not defined for Void
+frontend-error

@@ -1,0 +1,8 @@
+process nothing() {
+}
+process f() {
+    return nothing();
+}
+process main() -> Int {
+    return 0;
+}

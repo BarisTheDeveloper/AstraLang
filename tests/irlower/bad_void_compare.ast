@@ -1,0 +1,7 @@
+process nothing() {
+}
+process main() -> Int {
+    if (nothing() == nothing()) {
+    }
+    return 0;
+}

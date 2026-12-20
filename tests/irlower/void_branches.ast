@@ -1,0 +1,24 @@
+process f(Int n) {
+    if (n < 1) {
+        return;
+    }
+    if (n == 2) {
+        n = 3;
+    } else {
+        return;
+    }
+    while (n < 10) {
+        if (n == 5) return;
+        n = n + 1;
+    }
+}
+process both(Bool b) {
+    if (b) {
+        return;
+    } else {
+        return;
+    }
+}
+process main() -> Int {
+    return 0;
+}

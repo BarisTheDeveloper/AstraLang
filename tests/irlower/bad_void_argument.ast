@@ -1,0 +1,8 @@
+process nothing() {
+}
+process take(Int a) {
+}
+process main() -> Int {
+    take(nothing());
+    return 0;
+}

@@ -1,0 +1,35 @@
+func touch params=1 ret=Void locals=Int
+block 0
+  %0 = ret:Void at 1:9
+func main params=0 ret=Int locals=Int
+block 0
+  %1 = store:Void local0, Int:0 at 4:9
+  %2 = br:Void b1 at 5:5
+block 1
+  %3 = load:Int local0 at 5:12
+  %4 = cmplt:Bool %3, Int:3 at 5:12
+  %5 = cbr:Void %4, b2, b6 at 5:5
+block 2
+  %6 = load:Int local0 at 6:13
+  %7 = cmpeq:Bool %6, Int:1 at 6:13
+  %8 = cbr:Void %7, b3, b4 at 6:9
+block 3
+  %9 = load:Int local0 at 7:19
+  %10 = call:Void fn0, %9 at 7:13
+  %11 = br:Void b5 at 6:9
+block 4
+  %12 = load:Int local0 at 9:19
+  %13 = add:Int %12, Int:1 at 9:19
+  %14 = call:Void fn0, %13 at 9:13
+  %15 = br:Void b5 at 6:9
+block 5
+  %16 = load:Int local0 at 11:13
+  %17 = add:Int %16, Int:1 at 11:13
+  %18 = store:Void local0, %17 at 12:5
+  %19 = br:Void b1 at 5:5
+block 6
+  %20 = load:Int local0 at 13:11
+  %21 = call:Void fn0, %20 at 13:5
+  %22 = load:Int local0 at 14:12
+  %23 = ret:Void %22 at 14:5
+verify ok

@@ -1,0 +1,6 @@
+error[E0108]: return type mismatch
+  --> tests/irlower/bad_void_value.ast:2:12
+   |
+ 2 |     return 1;
+   |            ^ returned value does not match the declared return type
+frontend-error

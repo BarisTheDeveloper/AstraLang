@@ -7,7 +7,8 @@
 ;  on failure the module is left empty with ir_status set, so ir_verify can
 ;  never accept it. Not part of astra.exe.
 ;
-;  Subset: functions of up to four Int/Bool parameters returning Int or Bool;
+;  Subset: functions of up to four Int/Bool parameters returning Int, Bool or
+;  Void;
 ;  bodies of initialised Int/Bool declarations, `x = e;` on locals, if, while,
 ;  break, continue, call statements and `return e;`; expressions of literals,
 ;  locals, calls, + - * == <.
@@ -50,6 +51,7 @@ irl_code:       resd 1          ; first failure, LOW_OK while none
 irl_nlocals:    resd 1          ; locals of the function being lowered
 vmap:           resd MAX_VARS   ; NA_VID -> IR local index + 1, 0 = not mapped
 irl_open:       resd 1          ; the newest block has no terminator
+irl_ret:        resd 1          ; return type of the function being lowered
 irl_prog:       resq 1          ; the program being lowered
 loop_depth:     resd 1          ; loops around the current statement
 loop_cond:      resd 1          ; block that `continue` branches to
@@ -230,6 +232,8 @@ lower_expr:
         ret
 
 .call:
+        cmp     dword [rcx+NA_TTYPE], TY_VOID
+        je      .type                   ; a Void call has no value
         call    lower_call
         leave
         ret
@@ -391,9 +395,12 @@ lower_call:
         jz      .unsupported
         mov     rcx, C_NODE
         mov     ecx, [rcx+NA_TTYPE]
+        cmp     ecx, TY_VOID            ; allowed as a statement only
+        je      .typed
         call    scalar_type
         test    eax, eax
         jz      .type
+.typed:
         mov     rcx, C_NODE
         mov     rcx, [rcx+NA_A]
         mov     rcx, [rcx+NA_A]         ; the callee's name token
@@ -525,6 +532,22 @@ store_local:
 
 ; ---------------------------------------------------------------------------
 ; lower_stmt(rcx = node) -> eax = LOW_OK or a code
+; emit_ret_void(rcx = node) -> eax = -1 on failure. `ret` without an operand,
+; in a Void function only.
+emit_ret_void:
+        PROLOG  32
+        call    position
+        mov     ecx, IROP_RET
+        mov     edx, TY_VOID
+        call    ir_inst_new
+        cmp     eax, -1
+        je      .done
+        mov     dword [irl_open], 0
+        xor     eax, eax
+.done:
+        leave
+        ret
+
 ; ---------------------------------------------------------------------------
 lower_stmt:
         PROLOG  96
@@ -637,7 +660,9 @@ lower_stmt:
 .ret:
         mov     rcx, [rcx+NA_A]
         test    rcx, rcx
-        jz      .unsupported
+        jz      .ret_empty
+        cmp     dword [irl_ret], TY_VOID
+        je      .type                   ; a Void function returns no value
         call    lower_expr
         test    eax, eax
         jnz     .out
@@ -655,6 +680,14 @@ lower_stmt:
         BUILT
         mov     dword [irl_open], 0
         xor     eax, eax
+        leave
+        ret
+.ret_empty:
+        cmp     dword [irl_ret], TY_VOID
+        jne     .type
+        mov     rcx, S_NODE
+        call    emit_ret_void
+        BUILT
         leave
         ret
 .if:
@@ -1045,9 +1078,13 @@ lower_fn:
 
         mov     rcx, F_NODE
         mov     ecx, [rcx+NA_D]
+        mov     [irl_ret], ecx
+        cmp     ecx, TY_VOID
+        je      .ret_typed
         call    scalar_type
         test    eax, eax
         jz      .type
+.ret_typed:
 
         mov     rax, F_NODE
         mov     rax, [rax+NA_B]
@@ -1086,7 +1123,14 @@ lower_fn:
         test    eax, eax
         jnz     .out
         cmp     dword [irl_open], 0     ; a path reaches the end of the function
+        je      .done
+        cmp     dword [irl_ret], TY_VOID
         jne     .noreturn
+        mov     rcx, F_NODE             ; falling off the end of a Void function returns
+        call    emit_ret_void
+        BUILT
+.done:
+        xor     eax, eax
 .out:
         leave
         ret

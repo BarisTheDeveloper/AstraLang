@@ -1,0 +1,12 @@
+process one(Int a) {
+    Int b = a + 1;
+}
+process many(Int a, Bool f, Int c, Bool g) {
+    if (f == g) return;
+    a = c;
+}
+process main() {
+    one(1);
+    many(1, true, 2, false);
+    one(2);
+}

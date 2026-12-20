@@ -39,7 +39,7 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 842 automated tests (`bash tests/run_tests.sh`)
+* 856 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,

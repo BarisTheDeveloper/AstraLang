@@ -1,0 +1,15 @@
+process touch(Int n) {
+}
+process main() -> Int {
+    Int i = 0;
+    while (i < 3) {
+        if (i == 1) {
+            touch(i);
+        } else {
+            touch(i + 1);
+        }
+        i = i + 1;
+    }
+    touch(i);
+    return i;
+}

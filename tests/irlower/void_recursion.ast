@@ -1,0 +1,15 @@
+process down(Int n) {
+    if (0 < n) {
+        down(n - 1);
+    }
+}
+process ping(Int n) {
+    if (n == 0) return;
+    pong(n - 1);
+}
+process pong(Int n) {
+    ping(n);
+}
+process main() -> Int {
+    return 0;
+}

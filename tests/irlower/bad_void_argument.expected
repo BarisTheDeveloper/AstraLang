@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/irlower/bad_void_argument.ast:6:10
+   |
+ 6 |     take(nothing());
+   |          ^^^^^^^  expected Int, found Void
+frontend-error

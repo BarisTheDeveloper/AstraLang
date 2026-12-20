@@ -1,0 +1,6 @@
+process nothing() {
+}
+process main() -> Int {
+    Int x = nothing();
+    return x;
+}

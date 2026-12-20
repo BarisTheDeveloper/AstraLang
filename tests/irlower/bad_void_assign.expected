@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/irlower/bad_void_assign.ast:4:13
+   |
+ 4 |     Int x = nothing();
+   |             ^^^^^^^  expected Int, found Void
+frontend-error

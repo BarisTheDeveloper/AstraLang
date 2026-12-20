@@ -276,3 +276,29 @@ Recursion is only represented; nothing runs the IR.
 
 Full unsplit `tests/run_tests.sh` with these changes: 842 passed, 0 failed,
 1865 s.
+
+## Stage 4.4: Void functions and calls
+
+Start `77b13fa`. No change to the IR tables or the validator: `ret` already
+allowed no operand in a `Void` function, and a `call` could already have type
+`Void`.
+
+* **Functions:** the return type may be `Void`.
+* **Return:** `return;` is a `ret` with no operand, only in a `Void` function;
+  `return e;` only in an `Int` or `Bool` one.
+* **Falling off the end** of a `Void` function returns, as in the language
+  today, so an open last block gets a `ret` (positioned at the function). No
+  `ret` or merge block is added when every path already returned.
+* **Calls:** a `Void` call emits `call:Void` and is allowed only as a
+  statement. In a value position it is `unsupported-type`; sema already rejects
+  those sources (`E0101`, `E0108`).
+
+Two earlier fixtures asserted that `Void` is rejected (`bad_void`,
+`bad_call_void`); they are now the positive cases `void_return` and
+`void_call_forward`. The `irlower` section has 100 results (86 before).
+
+Limitations: no builtin calls such as `io.println`, so a `Void` function has
+no effect to observe; nothing runs the IR.
+
+All checks of `tests/run_tests.sh`, run as parallel parts (not the unsplit
+script): 856 passed, 0 failed, 840 s.

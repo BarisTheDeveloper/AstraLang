@@ -1,0 +1,30 @@
+warning[W0001]: unused variable
+  --> tests/irlower/void_params.ast:2:9
+   |
+ 2 |     Int b = a + 1;
+   |         ^ prefix the name with '_' if it is intentional
+func one params=1 ret=Void locals=Int,Int
+block 0
+  %0 = load:Int local0 at 2:13
+  %1 = add:Int %0, Int:1 at 2:13
+  %2 = store:Void local1, %1 at 2:9
+  %3 = ret:Void at 1:9
+func many params=4 ret=Void locals=Int,Bool,Int,Bool
+block 0
+  %4 = load:Bool local1 at 5:9
+  %5 = load:Bool local3 at 5:14
+  %6 = cmpeq:Bool %4, %5 at 5:9
+  %7 = cbr:Void %6, b1, b2 at 5:5
+block 1
+  %8 = ret:Void at 5:17
+block 2
+  %9 = load:Int local2 at 6:9
+  %10 = store:Void local0, %9 at 7:1
+  %11 = ret:Void at 4:9
+func main params=0 ret=Void locals=
+block 0
+  %12 = call:Void fn0, Int:1 at 9:5
+  %13 = call:Void fn1, Int:1, Bool:1, Int:2, Bool:0 at 10:5
+  %14 = call:Void fn0, Int:2 at 11:5
+  %15 = ret:Void at 8:9
+verify ok
