@@ -1,0 +1,12 @@
+func main params=0 ret=Int locals=Int,Bool,Int
+block 0
+  %0 = store:Void local0, Int:2 at 2:9
+  %1 = load:Int local0 at 3:21
+  %2 = cmplt:Bool %1, Int:3 at 3:21
+  %3 = store:Void local1, %2 at 3:16
+  %4 = store:Void local2, Int:5 at 4:9
+  %5 = load:Int local0 at 5:9
+  %6 = store:Void local2, %5 at 6:5
+  %7 = load:Int local2 at 6:12
+  %8 = ret:Void %7 at 6:5
+verify ok

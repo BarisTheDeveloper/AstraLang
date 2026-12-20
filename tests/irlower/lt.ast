@@ -1,0 +1,6 @@
+process less() -> Bool {
+    return 1 < 2;
+}
+process main() -> Int {
+    return 0;
+}

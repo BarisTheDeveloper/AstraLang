@@ -1,0 +1,6 @@
+process flag() -> Bool {
+    return true;
+}
+process main() -> Int {
+    return 0;
+}

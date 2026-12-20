@@ -1,0 +1,5 @@
+process main() -> Int {
+    Int a = 2;
+    Int b = 3;
+    return (a + b) * (a - 1) + b * b - 4;
+}

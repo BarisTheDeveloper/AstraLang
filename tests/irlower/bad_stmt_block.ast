@@ -1,0 +1,6 @@
+process main() -> Int {
+    {
+        Int _x = 1;
+    }
+    return 0;
+}

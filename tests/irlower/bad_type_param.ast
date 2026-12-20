@@ -1,0 +1,6 @@
+process f(Float x) -> Int {
+    return 1;
+}
+process main() -> Int {
+    return 0;
+}

@@ -1,0 +1,9 @@
+process f(Int a) -> Int {
+    Int b = a;
+    return b;
+}
+process main() -> Int {
+    Int a = 9;
+    Int b = a;
+    return b;
+}

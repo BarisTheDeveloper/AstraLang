@@ -1,0 +1,4 @@
+process main() -> Int {
+    Float _f = 1.5;
+    return 0;
+}

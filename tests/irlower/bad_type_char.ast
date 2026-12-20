@@ -1,0 +1,4 @@
+process main() -> Int {
+    Char _c = 'a';
+    return 0;
+}

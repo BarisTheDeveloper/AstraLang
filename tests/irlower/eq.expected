@@ -1,0 +1,10 @@
+func same params=0 ret=Bool locals=Bool
+block 0
+  %0 = store:Void local0, Bool:1 at 2:10
+  %1 = load:Bool local0 at 3:12
+  %2 = cmpeq:Bool %1, Bool:0 at 3:12
+  %3 = ret:Void %2 at 3:5
+func main params=0 ret=Int locals=
+block 0
+  %4 = ret:Void Int:0 at 6:5
+verify ok

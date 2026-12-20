@@ -1,0 +1,7 @@
+process main() -> Int {
+    Int a = 2;
+    const Bool _b = a < 3;
+    Int c = 5;
+    c = a;
+    return c;
+}

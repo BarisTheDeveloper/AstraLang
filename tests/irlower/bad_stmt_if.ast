@@ -1,0 +1,7 @@
+process main() -> Int {
+    Int x = 3;
+    if (x < 4) {
+        x = 5;
+    }
+    return x;
+}

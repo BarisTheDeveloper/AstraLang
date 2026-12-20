@@ -1,0 +1,7 @@
+process pick(Int a, Int b, Bool c, Int d) -> Int {
+    a = a - d;
+    return a * b;
+}
+process main() -> Int {
+    return 0;
+}

@@ -1,0 +1,4 @@
+process main() -> Int {
+    Int x = 1;
+    return x = 2;
+}

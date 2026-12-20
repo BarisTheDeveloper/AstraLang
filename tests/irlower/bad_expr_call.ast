@@ -1,0 +1,6 @@
+process one() -> Int {
+    return 1;
+}
+process main() -> Int {
+    return one();
+}

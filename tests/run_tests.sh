@@ -330,6 +330,35 @@ else
   echo "FAIL ir/build"; head -10 "$tmp_err"; fail=$((fail+1))
 fi
 
+echo "== irlower =="
+if bash tools/build_irlower_test.sh >"$tmp_err" 2>&1; then
+  for src in tests/irlower/*.ast; do
+    n="irlower/$(basename "$src" .ast)"
+    exp="${src%.ast}.expected"
+    if [ ! -f "$exp" ]; then
+      echo "FAIL $n (no .expected)"; fail=$((fail+1)); continue
+    fi
+    low_out="$(timeout 30 build/irlower/lower_test.exe "$src" 2>&1)"; low_rc=$?
+    if [ $low_rc -eq 0 ] && [ "$(strip_cr "$low_out")" = "$(strip_cr "$(cat "$exp")")" ]; then
+      pass=$((pass+1)); note "$n"
+    else
+      echo "FAIL $n (exit $low_rc)"; fail=$((fail+1))
+      diff <(strip_cr "$low_out") <(strip_cr "$(cat "$exp")") | head -10
+    fi
+  done
+  # an IR table limit reached by real source: 65536 constants
+  low_gen="build/irlower/gen_consts.ast"
+  { printf 'process main() -> Int {\n    Int x = 0;\n'; printf '    x = 1;\n%.0s' $(seq 66000); printf '    return x;\n}\n'; } > "$low_gen"
+  low_out="$(timeout 60 build/irlower/lower_test.exe "$low_gen" 2>&1)"; low_rc=$?
+  if [ $low_rc -eq 0 ] && [ "$(strip_cr "$low_out")" = "error builder-limit at 65538:9" ]; then
+    pass=$((pass+1)); note "irlower/const-limit"
+  else
+    echo "FAIL irlower/const-limit (exit $low_rc)"; fail=$((fail+1))
+  fi
+else
+  echo "FAIL irlower/build"; head -10 "$tmp_err"; fail=$((fail+1))
+fi
+
 echo "== cli =="
 CLI=build/cli_tmp
 cli_clean() { rm -rf "$CLI"; rm -f build/cli_*; }

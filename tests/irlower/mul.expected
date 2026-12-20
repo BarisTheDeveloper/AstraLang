@@ -1,0 +1,5 @@
+func main params=0 ret=Int locals=
+block 0
+  %0 = mul:Int Int:6, Int:7 at 2:12
+  %1 = ret:Void %0 at 2:5
+verify ok

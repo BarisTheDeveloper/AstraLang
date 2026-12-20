@@ -1,0 +1,4 @@
+global Int g = 1;
+process main() -> Int {
+    return g;
+}

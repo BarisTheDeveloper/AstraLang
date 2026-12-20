@@ -7,3 +7,4 @@ build/compiler/
 tools/nasm.zip
 build/*.owner
 build/ir/
+build/irlower/

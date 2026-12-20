@@ -1,0 +1,7 @@
+process same() -> Bool {
+    Bool t = true;
+    return t == false;
+}
+process main() -> Int {
+    return 0;
+}

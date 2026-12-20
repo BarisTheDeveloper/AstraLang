@@ -1,0 +1,6 @@
+process f() -> Float {
+    return 1.5;
+}
+process main() -> Int {
+    return 0;
+}

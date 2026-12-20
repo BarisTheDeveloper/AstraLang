@@ -1,0 +1,6 @@
+process ok() -> Int {
+    return 1;
+}
+process main() -> Int {
+    return 9 % 4;
+}
