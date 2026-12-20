@@ -1,0 +1,7 @@
+process main() -> Int {
+    half(3);
+    return 0;
+}
+process half(Int n) -> Float {
+    return 1.5;
+}

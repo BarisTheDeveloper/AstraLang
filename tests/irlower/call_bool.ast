@@ -1,0 +1,10 @@
+process both(Bool a, Bool b) -> Bool {
+    return a == b;
+}
+process main() -> Int {
+    Bool x = both(true, false);
+    if (both(x, x)) {
+        return 1;
+    }
+    return 0;
+}

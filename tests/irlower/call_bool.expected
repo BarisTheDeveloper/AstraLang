@@ -1,0 +1,19 @@
+func both params=2 ret=Bool locals=Bool,Bool
+block 0
+  %0 = load:Bool local0 at 2:12
+  %1 = load:Bool local1 at 2:17
+  %2 = cmpeq:Bool %0, %1 at 2:12
+  %3 = ret:Void %2 at 2:5
+func main params=0 ret=Int locals=Bool
+block 0
+  %4 = call:Bool fn0, Bool:1, Bool:0 at 5:14
+  %5 = store:Void local0, %4 at 5:10
+  %6 = load:Bool local0 at 6:14
+  %7 = load:Bool local0 at 6:17
+  %8 = call:Bool fn0, %6, %7 at 6:9
+  %9 = cbr:Void %8, b1, b2 at 6:5
+block 1
+  %10 = ret:Void Int:1 at 7:9
+block 2
+  %11 = ret:Void Int:0 at 9:5
+verify ok

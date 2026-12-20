@@ -1,0 +1,20 @@
+func sub params=2 ret=Int locals=Int,Int
+block 0
+  %0 = load:Int local0 at 2:12
+  %1 = load:Int local1 at 2:16
+  %2 = sub:Int %0, %1 at 2:12
+  %3 = ret:Void %2 at 2:5
+func main params=0 ret=Int locals=Int
+block 0
+  %4 = store:Void local0, Int:7 at 5:9
+  %5 = load:Int local0 at 6:20
+  %6 = call:Int fn0, %5, Int:1 at 6:16
+  %7 = load:Int local0 at 6:27
+  %8 = load:Int local0 at 6:38
+  %9 = call:Int fn0, Int:2, %8 at 6:31
+  %10 = add:Int %7, %9 at 6:27
+  %11 = call:Int fn0, %6, %10 at 6:12
+  %12 = call:Int fn0, Int:1, Int:2 at 6:44
+  %13 = mul:Int %11, %12 at 6:12
+  %14 = ret:Void %13 at 6:5
+verify ok

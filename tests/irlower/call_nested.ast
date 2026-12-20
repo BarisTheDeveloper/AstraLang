@@ -1,0 +1,7 @@
+process sub(Int a, Int b) -> Int {
+    return a - b;
+}
+process main() -> Int {
+    Int x = 7;
+    return sub(sub(x, 1), x + sub(2, x)) * sub(1, 2);
+}

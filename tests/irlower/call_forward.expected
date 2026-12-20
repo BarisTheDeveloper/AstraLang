@@ -1,0 +1,10 @@
+func main params=0 ret=Int locals=
+block 0
+  %0 = call:Int fn1, Int:5 at 2:12
+  %1 = ret:Void %0 at 2:5
+func later params=1 ret=Int locals=Int
+block 0
+  %2 = load:Int local0 at 5:12
+  %3 = add:Int %2, Int:1 at 5:12
+  %4 = ret:Void %3 at 5:5
+verify ok

@@ -234,3 +234,45 @@ the IR, so tests check its shape, not computed results.
 
 Full unsplit `tests/run_tests.sh` with these changes: 828 passed, 0 failed,
 1740 s.
+
+## Stage 4.3: function calls
+
+Start `896c586`. Calls between functions of one module; `astra.exe` is
+unchanged and no IR is executed.
+
+### Supported
+
+* `Int`/`Bool` arguments (up to four) and results.
+* Calls to earlier, later and the same function, so direct and mutual
+  recursion; calls nested in arguments and expressions.
+* A call as a statement; its result is unused.
+
+### How
+
+`irl_lower` first declares every function with its signature, in program order,
+then lowers the bodies. A call finds its function by name among the program's
+functions, lowers the arguments left to right (each once), and emits
+`call` with a `FUNC` operand followed by the arguments. Parameter `n` is local
+`n` and takes argument `n`.
+
+### Checks
+
+Unknown names, wrong counts and wrong types are rejected by sema (`E0103`,
+`E0109`, `E0101`) before lowering. `ir_verify` already checked the target,
+argument count and types and the result type of every `call`; the validator was
+not changed. A call of a non-`Int`/`Bool` or `Void` function is
+`unsupported-type`; a builtin such as `io.println` is rejected.
+
+### Tests
+
+86 results in the `irlower` section (72 before), all from real source except
+the four `--as-if` cases of Stage 4.2. The Stage 4.1 fixture that asserted
+calls are rejected is now the positive case `call_one`.
+
+### Limitations
+
+No `Void` functions or calls, no builtins, no other argument or result types.
+Recursion is only represented; nothing runs the IR.
+
+Full unsplit `tests/run_tests.sh` with these changes: 842 passed, 0 failed,
+1865 s.

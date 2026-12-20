@@ -1,0 +1,4 @@
+process main() -> Int {
+    io.println(1);
+    return 0;
+}

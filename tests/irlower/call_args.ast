@@ -1,0 +1,9 @@
+process mix(Int a, Bool f, Int b, Int c) -> Int {
+    if (f) {
+        return a - b;
+    }
+    return c;
+}
+process main() -> Int {
+    return mix(10, true, 3, 4);
+}

@@ -61,11 +61,13 @@ o_cmpeq:    db "cmpeq", 0
 o_cmplt:    db "cmplt", 0
 o_load:     db "load", 0
 o_store:    db "store", 0
+o_call:     db "call", 0
+s_fn:       db "fn", 0
 
 section .data
 align 8
 opnames:    dq s_other, o_ret, o_br, o_cbr, o_add, o_sub, o_mul
-            dq o_cmpeq, o_cmplt, o_load, o_store, s_other
+            dq o_cmpeq, o_cmplt, o_load, o_store, o_call
 
 section .bss
 progs:      resq 4
@@ -197,11 +199,17 @@ put_operand:
         je      .const
         cmp     eax, IRK_BLOCK
         je      .blockref
+        cmp     eax, IRK_FUNC
+        je      .funcref
         cmp     eax, IRK_LOCAL
         je      .local
         cmp     eax, IRK_VALUE
         jne     .other
         lea     rcx, [s_value]
+        call    puts
+        jmp     .number
+.funcref:
+        lea     rcx, [s_fn]
         call    puts
         jmp     .number
 .blockref:

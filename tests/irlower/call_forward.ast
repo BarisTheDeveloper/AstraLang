@@ -1,0 +1,6 @@
+process main() -> Int {
+    return later(5);
+}
+process later(Int n) -> Int {
+    return n + 1;
+}

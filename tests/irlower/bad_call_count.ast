@@ -1,0 +1,6 @@
+process id(Int a) -> Int {
+    return a;
+}
+process main() -> Int {
+    return id(1, 2);
+}

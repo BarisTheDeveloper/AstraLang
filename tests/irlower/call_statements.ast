@@ -1,0 +1,11 @@
+process id(Int a) -> Int {
+    return a;
+}
+process main() -> Int {
+    Int i = 0;
+    id(1);
+    while (id(i) < id(3)) {
+        i = id(i) + id(1);
+    }
+    return i;
+}

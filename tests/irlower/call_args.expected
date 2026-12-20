@@ -1,0 +1,17 @@
+func mix params=4 ret=Int locals=Int,Bool,Int,Int
+block 0
+  %0 = load:Bool local1 at 2:9
+  %1 = cbr:Void %0, b1, b2 at 2:5
+block 1
+  %2 = load:Int local0 at 3:16
+  %3 = load:Int local2 at 3:20
+  %4 = sub:Int %2, %3 at 3:16
+  %5 = ret:Void %4 at 3:9
+block 2
+  %6 = load:Int local3 at 5:12
+  %7 = ret:Void %6 at 5:5
+func main params=0 ret=Int locals=
+block 0
+  %8 = call:Int fn0, Int:10, Bool:1, Int:3, Int:4 at 8:12
+  %9 = ret:Void %8 at 8:5
+verify ok

@@ -1,0 +1,6 @@
+error[E0103]: undefined function
+  --> tests/irlower/bad_call_unknown.ast:2:12
+   |
+ 2 |     return nowhere(1);
+   |            ^^^^^^^ not found in this scope
+frontend-error

@@ -1,0 +1,6 @@
+error[E0109]: wrong number of arguments
+  --> tests/irlower/bad_call_count.ast:5:12
+   |
+ 5 |     return id(1, 2);
+   |            ^^ argument count does not match the declaration
+frontend-error

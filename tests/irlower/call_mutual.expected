@@ -1,0 +1,28 @@
+func even params=1 ret=Bool locals=Int
+block 0
+  %0 = load:Int local0 at 2:9
+  %1 = cmpeq:Bool %0, Int:0 at 2:9
+  %2 = cbr:Void %1, b1, b2 at 2:5
+block 1
+  %3 = ret:Void Bool:1 at 3:9
+block 2
+  %4 = load:Int local0 at 5:16
+  %5 = sub:Int %4, Int:1 at 5:16
+  %6 = call:Bool fn1, %5 at 5:12
+  %7 = ret:Void %6 at 5:5
+func odd params=1 ret=Bool locals=Int
+block 0
+  %8 = load:Int local0 at 8:9
+  %9 = cmpeq:Bool %8, Int:0 at 8:9
+  %10 = cbr:Void %9, b1, b2 at 8:5
+block 1
+  %11 = ret:Void Bool:0 at 9:9
+block 2
+  %12 = load:Int local0 at 11:17
+  %13 = sub:Int %12, Int:1 at 11:17
+  %14 = call:Bool fn0, %13 at 11:12
+  %15 = ret:Void %14 at 11:5
+func main params=0 ret=Int locals=
+block 0
+  %16 = ret:Void Int:0 at 14:5
+verify ok

@@ -9,7 +9,8 @@
 ;
 ;  Subset: functions of up to four Int/Bool parameters returning Int or Bool;
 ;  bodies of initialised Int/Bool declarations, `x = e;` on locals, if, while,
-;  break, continue and `return e;`; expressions of literals, locals, + - * == <.
+;  break, continue, call statements and `return e;`; expressions of literals,
+;  locals, calls, + - * == <.
 ; ============================================================================
 
 default rel
@@ -49,6 +50,7 @@ irl_code:       resd 1          ; first failure, LOW_OK while none
 irl_nlocals:    resd 1          ; locals of the function being lowered
 vmap:           resd MAX_VARS   ; NA_VID -> IR local index + 1, 0 = not mapped
 irl_open:       resd 1          ; the newest block has no terminator
+irl_prog:       resq 1          ; the program being lowered
 loop_depth:     resd 1          ; loops around the current statement
 loop_cond:      resd 1          ; block that `continue` branches to
 loop_breaks:    resd 1          ; pending `break` targets, -1 = none
@@ -176,6 +178,8 @@ lower_expr:
         je      .ident
         cmp     eax, N_BINOP
         je      .binop
+        cmp     eax, N_CALL
+        je      .call
 .unsupported:
         REJECT  LOW_EXPR
 
@@ -222,6 +226,11 @@ lower_expr:
         mov     r8d, E_AIDX
         mov     edx, IRK_VALUE
         xor     eax, eax
+        leave
+        ret
+
+.call:
+        call    lower_call
         leave
         ret
 
@@ -300,6 +309,187 @@ lower_expr:
         REJECT  LOW_TYPE
 .internal:
         REJECT  LOW_INTERNAL
+.build:
+        REJECT  LOW_BUILD
+
+; find_fn(rcx = name token) -> eax = IR function index, or -1. Functions are
+; numbered in program order, so a later one can be called.
+find_fn:
+        PROLOG  48
+        mov     r8, [rcx+TK_PTR]
+        mov     [rbp-8], r8
+        mov     r9d, [rcx+TK_LEN]
+        mov     [rbp-16], r9
+        mov     rax, [irl_prog]
+        mov     rax, [rax+NA_A]
+        mov     dword [rbp-24], 0       ; index of the next function
+.item:
+        test    rax, rax
+        jz      .none
+        cmp     dword [rax+NA_KIND], N_FN
+        jne     .next
+        mov     [rbp-32], rax
+        mov     r8d, [rax+NA_LEN]
+        cmp     r8, [rbp-16]
+        jne     .other
+        mov     rcx, [rax+NA_A]
+        mov     rdx, [rbp-8]
+        xor     r9d, r9d
+.byte:
+        cmp     r9, [rbp-16]
+        jae     .found
+        mov     al, [rcx+r9]
+        cmp     al, [rdx+r9]
+        jne     .other
+        inc     r9
+        jmp     .byte
+.other:
+        inc     dword [rbp-24]
+        mov     rax, [rbp-32]
+.next:
+        mov     rax, [rax+NA_NEXT]
+        jmp     .item
+.found:
+        mov     eax, [rbp-24]
+        leave
+        ret
+.none:
+        mov     eax, -1
+        leave
+        ret
+
+; is_user_call(rcx = N_CALL) -> eax = 1 for a call of a named function, 0 for
+; a builtin such as io.println
+is_user_call:
+        xor     eax, eax
+        cmp     dword [rcx+NA_OP], 0
+        jne     .no
+        mov     rdx, [rcx+NA_A]
+        test    rdx, rdx
+        jz      .no
+        cmp     dword [rdx+NA_KIND], N_IDENT
+        jne     .no
+        mov     eax, 1
+.no:
+        ret
+
+; lower_call(rcx = N_CALL) -> eax = LOW_OK, edx = IRK_VALUE, r8d = index.
+; Arguments are lowered left to right, once each, then the call is emitted.
+; Signatures were checked by sema and are checked again by ir_verify.
+lower_call:
+        PROLOG  128
+%define C_NODE  qword [rbp-8]
+%define C_FN    dword [rbp-16]
+%define C_N     dword [rbp-24]
+%define C_ARG   qword [rbp-32]
+%define C_INST  dword [rbp-40]
+%define C_I     dword [rbp-48]
+%define C_VALS  rbp-112                 ; IR_MAX_PARAMS pairs of kind, index
+        mov     C_NODE, rcx
+        call    is_user_call
+        test    eax, eax
+        jz      .unsupported
+        mov     rcx, C_NODE
+        mov     ecx, [rcx+NA_TTYPE]
+        call    scalar_type
+        test    eax, eax
+        jz      .type
+        mov     rcx, C_NODE
+        mov     rcx, [rcx+NA_A]
+        mov     rcx, [rcx+NA_A]         ; the callee's name token
+        call    find_fn
+        cmp     eax, -1
+        je      .internal
+        mov     C_FN, eax
+        mov     rcx, C_NODE
+        mov     rax, [rcx+NA_B]
+        mov     C_ARG, rax
+        mov     C_N, 0
+.arg:
+        mov     rcx, C_ARG
+        test    rcx, rcx
+        jz      .emit
+        cmp     C_N, IR_MAX_PARAMS
+        jae     .unsupported
+        call    lower_expr
+        test    eax, eax
+        jnz     .out
+        mov     ecx, C_N
+        mov     [C_VALS+rcx*8], edx
+        mov     [C_VALS+4+rcx*8], r8d
+        inc     C_N
+        mov     rax, C_ARG
+        mov     rax, [rax+NA_NEXT]
+        mov     C_ARG, rax
+        jmp     .arg
+.emit:
+        mov     rcx, C_NODE
+        call    position
+        mov     ecx, IROP_CALL
+        mov     rdx, C_NODE
+        mov     edx, [rdx+NA_TTYPE]
+        call    ir_inst_new
+        BUILT
+        mov     C_INST, eax
+        mov     ecx, IRK_FUNC
+        mov     edx, C_FN
+        call    ir_operand
+        BUILT
+        mov     C_I, 0
+.operand:
+        mov     eax, C_I
+        cmp     eax, C_N
+        jae     .done
+        mov     ecx, [C_VALS+rax*8]
+        mov     edx, [C_VALS+4+rax*8]
+        call    ir_operand
+        BUILT
+        inc     C_I
+        jmp     .operand
+.done:
+        mov     r8d, C_INST
+        mov     edx, IRK_VALUE
+        xor     eax, eax
+.out:
+        leave
+        ret
+.unsupported:
+        REJECT  LOW_EXPR
+.type:
+        REJECT  LOW_TYPE
+.internal:
+        REJECT  LOW_INTERNAL
+.build:
+        REJECT  LOW_BUILD
+
+; declare_fn(rcx = N_FN) -> eax = LOW_OK or a code. Only the signature, as
+; written: lower_fn rejects what is not scalar, in program order.
+declare_fn:
+        PROLOG  48
+        mov     [rbp-8], rcx
+        mov     edx, [rcx+NA_LEN]
+        mov     r8d, [rcx+NA_D]
+        mov     rcx, [rcx+NA_A]
+        call    ir_func_new
+        BUILT
+        mov     [rbp-16], eax
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
+.param:
+        mov     [rbp-24], rax
+        test    rax, rax
+        jz      .done
+        mov     ecx, [rbp-16]
+        mov     edx, [rax+NA_TTYPE]
+        call    ir_func_param
+        BUILT
+        mov     rax, [rbp-24]
+        mov     rax, [rax+NA_NEXT]
+        jmp     .param
+.done:
+        xor     eax, eax
+        leave
+        ret
 .build:
         REJECT  LOW_BUILD
 
@@ -393,10 +583,12 @@ lower_stmt:
         mov     ecx, S_LOCAL
         jmp     .store
 
-.expr:                                  ; only `local = value;`
+.expr:                                  ; `local = value;` or a call
         mov     rcx, [rcx+NA_A]
         test    rcx, rcx
         jz      .unsupported
+        cmp     dword [rcx+NA_KIND], N_CALL
+        je      .discard
         cmp     dword [rcx+NA_KIND], N_ASSIGN
         jne     .unsupported
         cmp     dword [rcx+NA_OP], TT_ASSIGN
@@ -429,6 +621,16 @@ lower_stmt:
         mov     r9, S_NODE
         call    store_local
 .out:
+        leave
+        ret
+
+.discard:                               ; the result of a call statement is unused
+        call    is_user_call
+        test    eax, eax
+        jz      .unsupported
+        mov     rcx, S_NODE
+        mov     rcx, [rcx+NA_A]
+        call    lower_call
         leave
         ret
 
@@ -846,14 +1048,6 @@ lower_fn:
         call    scalar_type
         test    eax, eax
         jz      .type
-        mov     rax, F_NODE
-        mov     rcx, [rax+NA_A]
-        mov     edx, [rax+NA_LEN]
-        mov     r8d, [rax+NA_D]
-        call    ir_func_new
-        BUILT
-        cmp     eax, F_INDEX
-        jne     .internal
 
         mov     rax, F_NODE
         mov     rax, [rax+NA_B]
@@ -867,11 +1061,6 @@ lower_fn:
         call    scalar_type
         test    eax, eax
         jz      .param_type
-        mov     ecx, F_INDEX
-        mov     rdx, F_CUR
-        mov     edx, [rdx+NA_TTYPE]
-        call    ir_func_param
-        BUILT
         mov     rcx, F_CUR              ; parameter n is local n
         mov     edx, F_PNUM
         call    bind
@@ -930,6 +1119,7 @@ irl_lower:
         sub     rsp, 56
 %define L_CUR   qword [rbp-24]
 %define L_INDEX dword [rbp-32]
+        mov     [irl_prog], rcx
         mov     rax, [rcx+NA_A]
         mov     L_CUR, rax
         mov     L_INDEX, 0
@@ -937,6 +1127,27 @@ irl_lower:
         mov     dword [irl_err_line], 0
         mov     dword [irl_err_col], 0
         call    ir_reset
+
+        ; every signature first, so a call may refer forward
+.declare:
+        mov     rax, L_CUR
+        test    rax, rax
+        jz      .declared
+        cmp     dword [rax+NA_KIND], N_FN
+        jne     .declare_next
+        mov     rcx, rax
+        call    declare_fn
+        test    eax, eax
+        jnz     .fail
+.declare_next:
+        mov     rax, L_CUR
+        mov     rax, [rax+NA_NEXT]
+        mov     L_CUR, rax
+        jmp     .declare
+.declared:
+        mov     rax, [irl_prog]
+        mov     rax, [rax+NA_A]
+        mov     L_CUR, rax
 .item:
         mov     rcx, L_CUR
         test    rcx, rcx

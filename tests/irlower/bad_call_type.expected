@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/irlower/bad_call_type.ast:5:15
+   |
+ 5 |     return id(true);
+   |               ^^^^  expected Int, found Bool
+frontend-error
