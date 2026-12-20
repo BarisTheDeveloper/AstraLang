@@ -24,13 +24,14 @@ bits 64
 
 extern ir_blocks, ir_insts, ir_opnds, ir_locals
 
-global irframe_layout, local_off
+global irframe_layout, local_off, fr_skip
 
 %define FRAME_MAX   (0x2000000 + 0x12000)   ; 32 MiB and the scalar temporaries
 %define NONE        -1
 
 section .bss
 local_off:      resd IR_MAX_FNLOCALS
+fr_skip:        resb IR_MAX_FNLOCALS    ; input: 1 = lives in a register, no frame space
 l_start:        resd IR_MAX_FNLOCALS
 l_end:          resd IR_MAX_FNLOCALS
 l_size:         resq IR_MAX_FNLOCALS
@@ -331,6 +332,9 @@ place:
         cmp     ebx, [fr_nlocals]
         jae     .shared
         lea     rax, [l_flags]
+        lea     rcx, [fr_skip]
+        cmp     byte [rcx+rbx], 0
+        jne     .own_next
         cmp     byte [rax+rbx], 1
         je      .own_next
         lea     rax, [l_size]

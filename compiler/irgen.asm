@@ -25,7 +25,7 @@ bits 64
 extern ir_funcs, ir_globals, ir_consts, ir_locals, ir_blocks, ir_insts
 extern ir_opnds, ir_nfuncs, ir_nglobals, ir_nconsts, ir_ninsts
 
-extern irframe_layout, local_off
+extern irframe_layout, local_off, fr_skip
 extern sb_reset, sb_putc, sb_puts, sb_cstr, sb_i64, sb_ptr, buff_grow
 
 global irgen_run, irgen_line, irgen_col
@@ -161,6 +161,9 @@ t_itof:     db "    cvtsi2sd xmm0, rax", 10, "    movq rax, xmm0", 10, 0
 t_load_l:   db "    mov rax, [rbp-", 1, "]", 10, 0
 t_load_g:   db "    mov rax, [rel astra_g", 1, "]", 10, 0
 t_store_l:  db "    mov [rbp-", 1, "], rax", 10, 0
+t_load_reg: db "    mov rax, ", 2, 10, 0
+t_store_reg: db "    mov ", 2, ", rax", 10, 0
+t_param_reg: db "    mov ", 2, ", [rbp+", 1, "]", 10, 0
 t_store_g:  db "    mov [rel astra_g", 1, "], rax", 10, 0
 t_addr_l:   db "    lea rax, [rbp-", 1, "]", 10, 0
 t_addr_g:   db "    lea rax, [rel astra_g", 1, "]", 10, 0
@@ -235,6 +238,11 @@ opt_value:       resq IR_MAX_INSTS
 loc_of:         resd IR_MAX_INSTS
 last_use:       resd IR_MAX_INSTS
 free_slots:     resd IR_MAX_INSTS
+lreg:           resd IR_MAX_FNLOCALS
+lw:             resq IR_MAX_FNLOCALS
+l_esc:          resb IR_MAX_FNLOCALS
+bdepth:         resd IR_MAX_BLOCKS + 2
+g_pmask:        resd 1
 
 section .text
 
@@ -453,6 +461,237 @@ new_label:
         ret
 
 ; ---------------------------------------------------------------------------
+; promote() -- scalar locals whose address is never taken live in registers
+; for the whole function: lreg[l] = 1..NREGS (the register), or 0. The ones
+; named most often, weighted by loop depth, win; fr_skip keeps them out of the
+; frame. Float locals stay in memory for now.
+; ---------------------------------------------------------------------------
+promote:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        sub     rsp, 40
+        mov     dword [g_pmask], 0
+        mov     rax, [g_fn]
+        mov     r12d, [rax+IRF_NLOCAL]
+        xor     ebx, ebx
+.zero:
+        cmp     ebx, r12d
+        jae     .depth
+        lea     rax, [lreg]
+        mov     dword [rax+rbx*4], 0
+        lea     rax, [lw]
+        mov     qword [rax+rbx*8], 0
+        lea     rax, [l_esc]
+        mov     byte [rax+rbx], 0
+        lea     rax, [fr_skip]
+        mov     byte [rax+rbx], 0
+        mov     rax, [g_fn]
+        mov     ecx, [rax+IRF_LOCAL0]
+        add     ecx, ebx
+        lea     rdx, [ir_locals]
+        mov     ecx, [rdx+rcx*IRL_SIZE+IRL_TYPE]
+        mov     r13d, ecx
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        je      .agg
+        cmp     eax, TY_ARRAY
+        je      .agg
+        cmp     r13d, TY_FLOAT
+        jne     .zero_next
+.agg:
+        lea     rax, [l_esc]
+        mov     byte [rax+rbx], 1
+.zero_next:
+        inc     ebx
+        jmp     .zero
+
+        ; ---- loop depth of every block: a branch back to block t from block b
+        ; covers t..b
+.depth:
+        mov     rax, [g_fn]
+        mov     r13d, [rax+IRF_NBLOCK]
+        xor     ebx, ebx
+.dz:
+        cmp     ebx, r13d
+        ja      .dscan
+        lea     rax, [bdepth]
+        mov     dword [rax+rbx*4], 0
+        inc     ebx
+        jmp     .dz
+.dscan:
+        xor     ebx, ebx
+.dblock:
+        cmp     ebx, r13d
+        jae     .dsum
+        mov     rax, [g_fn]
+        mov     ecx, [rax+IRF_BLOCK0]
+        add     ecx, ebx
+        shl     rcx, 4
+        lea     rdx, [ir_blocks]
+        add     rdx, rcx
+        mov     ecx, [rdx+IRB_INST0]
+        add     ecx, [rdx+IRB_NINST]
+        dec     ecx                     ; the terminator
+        mov     eax, ecx
+        shl     rax, 5
+        lea     rdx, [ir_insts]
+        add     rdx, rax
+        mov     r14d, [rdx+IRI_NOPND]
+        mov     eax, [rdx+IRI_OPND0]
+        lea     rdx, [ir_opnds]
+        lea     r15, [rdx+rax*8]
+.dop:
+        test    r14d, r14d
+        jz      .dnext
+        cmp     dword [r15+IRO_KIND], IRK_BLOCK
+        jne     .dskip
+        mov     eax, [r15+IRO_INDEX]
+        cmp     eax, ebx
+        ja      .dskip
+        lea     rdx, [bdepth]
+        inc     dword [rdx+rax*4]
+        dec     dword [rdx+rbx*4+4]
+.dskip:
+        add     r15, IRO_SIZE
+        dec     r14d
+        jmp     .dop
+.dnext:
+        inc     ebx
+        jmp     .dblock
+.dsum:
+        xor     ebx, ebx
+        xor     eax, eax
+.dacc:
+        cmp     ebx, r13d
+        jae     .weights
+        lea     rdx, [bdepth]
+        add     eax, [rdx+rbx*4]
+        mov     [rdx+rbx*4], eax
+        inc     ebx
+        jmp     .dacc
+
+        ; ---- weights and escapes
+.weights:
+        xor     ebx, ebx                ; block
+.wblock:
+        cmp     ebx, r13d
+        jae     .choose
+        lea     rdx, [bdepth]
+        mov     ecx, [rdx+rbx*4]
+        cmp     ecx, 6
+        jbe     .wdepth
+        mov     ecx, 6
+.wdepth:
+        lea     ecx, [rcx*2+rcx]        ; 3 * depth
+        mov     r14d, 1
+        shl     r14d, cl                ; weight of one reference here
+        mov     rax, [g_fn]
+        mov     ecx, [rax+IRF_BLOCK0]
+        add     ecx, ebx
+        shl     rcx, 4
+        lea     rdx, [ir_blocks]
+        add     rdx, rcx
+        mov     r15d, [rdx+IRB_INST0]
+        mov     eax, [rdx+IRB_NINST]
+        add     eax, r15d
+        mov     [rbp-48], eax           ; end of the block
+.winst:
+        cmp     r15d, [rbp-48]
+        jae     .wnext
+        mov     eax, r15d
+        shl     rax, 5
+        lea     rdx, [ir_insts]
+        add     rdx, rax
+        mov     r8d, [rdx+IRI_OP]
+        mov     r9d, [rdx+IRI_NOPND]
+        mov     eax, [rdx+IRI_OPND0]
+        lea     rdx, [ir_opnds]
+        lea     rdx, [rdx+rax*8]
+        xor     ecx, ecx                ; operand number
+.wop:
+        cmp     ecx, r9d
+        jae     .winst_next
+        cmp     dword [rdx+IRO_KIND], IRK_LOCAL
+        jne     .wop_next
+        mov     eax, [rdx+IRO_INDEX]
+        test    ecx, ecx
+        jnz     .wescape
+        cmp     r8d, IROP_LOAD
+        je      .wcount
+        cmp     r8d, IROP_STORE
+        jne     .wescape
+.wcount:
+        lea     r10, [lw]
+        add     [r10+rax*8], r14
+        jmp     .wop_next
+.wescape:
+        lea     r10, [l_esc]
+        mov     byte [r10+rax], 1
+.wop_next:
+        add     rdx, IRO_SIZE
+        inc     ecx
+        jmp     .wop
+.winst_next:
+        inc     r15d
+        jmp     .winst
+.wnext:
+        inc     ebx
+        jmp     .wblock
+
+        ; ---- the NREGS best candidates
+.choose:
+        xor     r14d, r14d              ; register being assigned
+.pick:
+        cmp     r14d, NREGS
+        jae     .out
+        mov     r15d, -1
+        mov     r13d, 2                 ; a candidate must weigh more than this
+        xor     ebx, ebx
+.cand:
+        cmp     ebx, r12d
+        jae     .picked
+        lea     rax, [l_esc]
+        cmp     byte [rax+rbx], 0
+        jne     .cand_next
+        lea     rax, [lreg]
+        cmp     dword [rax+rbx*4], 0
+        jne     .cand_next
+        lea     rax, [lw]
+        mov     rax, [rax+rbx*8]
+        cmp     rax, r13
+        jbe     .cand_next
+        mov     r13, rax
+        mov     r15d, ebx
+.cand_next:
+        inc     ebx
+        jmp     .cand
+.picked:
+        cmp     r15d, -1
+        je      .out
+        lea     rax, [lreg]
+        lea     ecx, [r14+1]
+        mov     [rax+r15*4], ecx
+        lea     rax, [fr_skip]
+        mov     byte [rax+r15], 1
+        bts     dword [g_pmask], r14d
+        inc     r14d
+        jmp     .pick
+.out:
+        add     rsp, 40
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rbx
+        pop     rbp
+        ret
+
+; ---------------------------------------------------------------------------
 ; layout() -- place the locals of g_fn -> eax = 1, or 0 when too large
 ; ---------------------------------------------------------------------------
 layout:
@@ -533,7 +772,8 @@ allocate:
 
 .blocks:
         mov     dword [g_maxslots], 0
-        mov     dword [g_regs_used], 0
+        mov     eax, [g_pmask]
+        mov     [g_regs_used], eax
         mov     r15d, 0                 ; block
 .block:
         mov     rax, [g_fn]
@@ -548,7 +788,10 @@ allocate:
         mov     eax, [rdx+IRB_NINST]
         add     eax, ebx
         mov     [rbp-48], eax           ; end of the block
-        mov     dword [g_reg_free], (1 << NREGS) - 1
+        mov     eax, [g_pmask]
+        not     eax
+        and     eax, (1 << NREGS) - 1
+        mov     [g_reg_free], eax
         mov     dword [g_nslots], 0
         mov     dword [g_nfree], 0
 .inst:
@@ -880,6 +1123,20 @@ gen:
         jmp     .store
 
 .load:
+        mov     rax, A
+        cmp     dword [rax+IRO_KIND], IRK_LOCAL
+        jne     .load_mem
+        mov     ecx, [rax+IRO_INDEX]
+        lea     rdx, [lreg]
+        mov     eax, [rdx+rcx*4]
+        test    eax, eax
+        jz      .load_mem
+        lea     rdx, [regnames]
+        mov     rdx, [rdx+rax*8-8]
+        mov     L1, rdx
+        OUT     t_load_reg, L1
+        jmp     .store
+.load_mem:
         lea     rdx, [t_load_l]
         lea     r8, [t_load_g]
         jmp     .place
@@ -1052,6 +1309,16 @@ gen:
         mov     L1, rcx
         cmp     dword [rax+IRO_KIND], IRK_GLOBAL
         je      .store_global
+        lea     rdx, [lreg]
+        mov     eax, [rdx+rcx*4]
+        test    eax, eax
+        jz      .store_mem
+        lea     rdx, [regnames]
+        mov     rdx, [rdx+rax*8-8]
+        mov     L1, rdx
+        OUT     t_store_reg, L1
+        jmp     .done
+.store_mem:
         lea     rax, [local_off]
         mov     eax, [rax+rcx*4]
         mov     L1, rax
@@ -1215,6 +1482,7 @@ gen_func:
         mov     eax, [rdx+rcx+IRI_COL]
         mov     [irgen_col], eax
 
+        call    promote
         call    layout
         test    eax, eax
         jz      .large
@@ -1298,6 +1566,17 @@ gen_func:
         call    is_agg
         test    eax, eax
         jnz     .param_agg
+        mov     ecx, [rbp-16]
+        lea     rdx, [lreg]
+        mov     eax, [rdx+rcx*4]
+        test    eax, eax
+        jz      .param_mem
+        lea     rdx, [regnames]
+        mov     rdx, [rdx+rax*8-8]
+        mov     [rbp-56], rdx
+        OUT     t_param_reg, [rbp-56], [rbp-24]
+        jmp     .param_next
+.param_mem:
         OUT     t_param, [rbp-24], [rbp-40]
         jmp     .param_next
 .param_agg:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the executable fixtures through the IR backend (astra build --ir) and
 # compare stdout, stderr and the exit code with what the fixture expects.
-#   bash tools/run_ir_tests.sh [--release] [--verbose]
+#   bash tools/run_ir_tests.sh [--release|--no-opt] [--verbose]
 # tests/irrun programs run on the AST backend too, so the two are compared.
 # Eight workers, each in its own directory under build/irshard, because astra
 # writes to build\ relative to the current directory and holds a lock there.
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 ASTRA="$ROOT/build/astra.exe"
 MODE_FLAG=""; MODE_NAME=debug
-for a in "$@"; do [ "$a" = "--release" ] && { MODE_FLAG="--release"; MODE_NAME=release; }; done
+for a in "$@"; do [ "$a" = "--release" ] && { MODE_FLAG="--release"; MODE_NAME=release; }; [ "$a" = "--no-opt" ] && { MODE_FLAG="--no-opt"; MODE_NAME=noopt; }; done
 W="$ROOT/build/irshard-$MODE_NAME"
 rm -rf "$W"; mkdir -p "$W"
 ls "$ROOT"/tests/run/*.ast "$ROOT"/tests/runtime/*.ast "$ROOT"/tests/lifetime/pos/*.ast \
