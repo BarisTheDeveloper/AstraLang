@@ -368,3 +368,31 @@ lowered.
 All checks of `tests/run_tests.sh`, run as parallel parts (not the unsplit
 script): 889 passed, 0 failed, 270 s. A rebuilt `astra.exe` differs from the
 one before this stage only in its link timestamp.
+
+## Stage 4.7: unary minus
+
+Start `fcffe63`. No new opcodes and no validator change.
+
+`-a`, for an `Int`, is `sub Int:0, a`. The operand is lowered once; the zero
+is a constant, so it needs no temporary local even when the operand splits
+blocks. Nothing is folded: `-5` is also a `sub`.
+
+Arithmetic wraps, as in the language (`docs/LANGUAGE_SPEC.md`): negating the
+minimum `Int` gives itself. `-9223372036854775808` stays what the parser makes
+it, a unary minus on the literal whose bits are the minimum, so it lowers to
+`sub Int:0, <min>`. The test dumper prints constants unsigned, so the minimum
+appears there as `Int:9223372036854775808`.
+
+Tests: `neg_*` and `seq_neg` (identifier, literals including `-0`, `-1`, the
+maximum and the minimum, nesting, arithmetic, comparisons, arguments, logical
+operands) and `bad_neg_*` (`Bool`, `Float`, `!true` negated, `~`).
+`bad_expr_unary` is now the positive case `neg_local`. The `irlower` section
+has 144 results (133 before). The wrapped values themselves are not executed,
+since nothing runs the IR.
+
+Not lowered: `Float` negation, `/ %`, bit operators including `~`, `=== !==`,
+`for`, builtins and other types.
+
+All checks of `tests/run_tests.sh`, run as parallel parts (not the unsplit
+script): 900 passed, 0 failed, 827 s. A rebuilt `astra.exe` differs from the
+one before this stage only in its link timestamp.

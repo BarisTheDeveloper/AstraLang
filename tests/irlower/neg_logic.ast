@@ -1,0 +1,12 @@
+process g(Int n, Bool b) -> Int {
+    return n;
+}
+process f(Int a, Bool p, Bool q) -> Bool {
+    if (-a < 0 && -g(-a, p || q) > 1) {
+        return !(-a == 0) || p;
+    }
+    return -a == -g(1, p && q);
+}
+process main() -> Int {
+    return 0;
+}

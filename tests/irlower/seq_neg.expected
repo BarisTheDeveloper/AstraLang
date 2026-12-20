@@ -1,0 +1,115 @@
+func pick params=2 ret=Int locals=Int,Int
+block 0
+  %0 = load:Int local0 at 2:13
+  %1 = sub:Int Int:0, %0 at 2:15
+  %2 = load:Int local1 at 2:18
+  %3 = sub:Int Int:0, %2 at 2:19
+  %4 = add:Int %1, %3 at 2:15
+  %5 = ret:Void %4 at 2:5
+func f params=1 ret=Int locals=Int
+block 0
+  %6 = load:Int local0 at 5:19
+  %7 = sub:Int Int:0, %6 at 5:20
+  %8 = load:Int local0 at 5:32
+  %9 = sub:Int Int:0, %8 at 5:33
+  %10 = call:Int fn0, Int:1, %9 at 5:23
+  %11 = sub:Int Int:0, %10 at 5:34
+  %12 = call:Int fn0, %7, %11 at 5:13
+  %13 = sub:Int Int:0, %12 at 5:35
+  %14 = ret:Void %13 at 5:5
+func main params=0 ret=Int locals=
+block 0
+  %15 = ret:Void Int:0 at 8:5
+verify ok
+func g params=2 ret=Int locals=Int,Bool
+block 0
+  %0 = load:Int local0 at 2:12
+  %1 = ret:Void %0 at 2:5
+func f params=3 ret=Bool locals=Int,Bool,Bool,Bool,Int,Bool,Bool,Int,Bool
+block 0
+  %2 = load:Int local0 at 5:10
+  %3 = sub:Int Int:0, %2 at 5:12
+  %4 = cmplt:Bool %3, Int:0 at 5:12
+  %5 = store:Void local3, %4 at 5:12
+  %6 = cbr:Void %4, b1, b4 at 5:12
+block 1
+  %7 = load:Int local0 at 5:23
+  %8 = sub:Int Int:0, %7 at 5:24
+  %9 = store:Void local4, %8 at 5:24
+  %10 = load:Bool local1 at 5:26
+  %11 = store:Void local5, %10 at 5:26
+  %12 = cbr:Void %10, b3, b2 at 5:26
+block 2
+  %13 = load:Bool local2 at 5:31
+  %14 = store:Void local5, %13 at 5:26
+  %15 = br:Void b3 at 5:26
+block 3
+  %16 = load:Bool local5 at 5:26
+  %17 = load:Int local4 at 5:24
+  %18 = call:Int fn0, %17, %16 at 5:20
+  %19 = sub:Int Int:0, %18 at 5:34
+  %20 = cmplt:Bool Int:1, %19 at 5:34
+  %21 = store:Void local3, %20 at 5:12
+  %22 = br:Void b4 at 5:12
+block 4
+  %23 = load:Bool local3 at 5:12
+  %24 = cbr:Void %23, b5, b8 at 5:5
+block 5
+  %25 = load:Int local0 at 6:19
+  %26 = sub:Int Int:0, %25 at 6:21
+  %27 = cmpeq:Bool %26, Int:0 at 6:21
+  %28 = cmpeq:Bool %27, Bool:0 at 6:27
+  %29 = store:Void local6, %28 at 6:27
+  %30 = cbr:Void %28, b7, b6 at 6:27
+block 6
+  %31 = load:Bool local1 at 6:30
+  %32 = store:Void local6, %31 at 6:27
+  %33 = br:Void b7 at 6:27
+block 7
+  %34 = load:Bool local6 at 6:27
+  %35 = ret:Void %34 at 6:9
+block 8
+  %36 = load:Int local0 at 8:13
+  %37 = sub:Int Int:0, %36 at 8:15
+  %38 = store:Void local7, %37 at 8:15
+  %39 = load:Bool local1 at 8:24
+  %40 = store:Void local8, %39 at 8:24
+  %41 = cbr:Void %39, b9, b10 at 8:24
+block 9
+  %42 = load:Bool local2 at 8:29
+  %43 = store:Void local8, %42 at 8:24
+  %44 = br:Void b10 at 8:24
+block 10
+  %45 = load:Bool local8 at 8:24
+  %46 = call:Int fn0, Int:1, %45 at 8:19
+  %47 = sub:Int Int:0, %46 at 8:31
+  %48 = load:Int local7 at 8:15
+  %49 = cmpeq:Bool %48, %47 at 8:15
+  %50 = ret:Void %49 at 8:5
+func main params=0 ret=Int locals=
+block 0
+  %51 = ret:Void Int:0 at 11:5
+verify ok
+func pick params=2 ret=Int locals=Int,Int
+block 0
+  %0 = load:Int local0 at 2:13
+  %1 = sub:Int Int:0, %0 at 2:15
+  %2 = load:Int local1 at 2:18
+  %3 = sub:Int Int:0, %2 at 2:19
+  %4 = add:Int %1, %3 at 2:15
+  %5 = ret:Void %4 at 2:5
+func f params=1 ret=Int locals=Int
+block 0
+  %6 = load:Int local0 at 5:19
+  %7 = sub:Int Int:0, %6 at 5:20
+  %8 = load:Int local0 at 5:32
+  %9 = sub:Int Int:0, %8 at 5:33
+  %10 = call:Int fn0, Int:1, %9 at 5:23
+  %11 = sub:Int Int:0, %10 at 5:34
+  %12 = call:Int fn0, %7, %11 at 5:13
+  %13 = sub:Int Int:0, %12 at 5:35
+  %14 = ret:Void %13 at 5:5
+func main params=0 ret=Int locals=
+block 0
+  %15 = ret:Void Int:0 at 8:5
+verify ok

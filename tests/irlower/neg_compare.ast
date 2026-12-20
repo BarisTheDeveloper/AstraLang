@@ -1,0 +1,6 @@
+process f(Int a, Int b) -> Bool {
+    return -a < -b == (-a >= -(b + 1));
+}
+process main() -> Int {
+    return 0;
+}

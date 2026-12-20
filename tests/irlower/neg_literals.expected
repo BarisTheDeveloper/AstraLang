@@ -1,0 +1,29 @@
+func zero params=0 ret=Int locals=
+block 0
+  %0 = sub:Int Int:0, Int:0 at 2:14
+  %1 = ret:Void %0 at 2:5
+func one params=0 ret=Int locals=
+block 0
+  %2 = sub:Int Int:0, Int:1 at 5:14
+  %3 = ret:Void %2 at 5:5
+func five params=0 ret=Int locals=
+block 0
+  %4 = sub:Int Int:0, Int:5 at 8:16
+  %5 = ret:Void %4 at 8:5
+func max params=0 ret=Int locals=
+block 0
+  %6 = sub:Int Int:0, Int:9223372036854775807 at 11:32
+  %7 = ret:Void %6 at 11:5
+func min params=0 ret=Int locals=
+block 0
+  %8 = sub:Int Int:0, Int:9223372036854775808 at 14:32
+  %9 = ret:Void %8 at 14:5
+func twice_min params=0 ret=Int locals=
+block 0
+  %10 = sub:Int Int:0, Int:9223372036854775808 at 17:34
+  %11 = sub:Int Int:0, %10 at 17:34
+  %12 = ret:Void %11 at 17:5
+func main params=0 ret=Int locals=
+block 0
+  %13 = ret:Void Int:0 at 20:5
+verify ok

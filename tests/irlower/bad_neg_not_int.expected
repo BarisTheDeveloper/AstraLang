@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/irlower/bad_neg_not_int.ast:2:18
+   |
+ 2 |     return -!true;
+   |                  ^ operator - is not defined for Bool
+frontend-error

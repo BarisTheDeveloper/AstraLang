@@ -1,0 +1,9 @@
+process pick(Int a, Int b) -> Int {
+    return -a + -b;
+}
+process f(Int x) -> Int {
+    return -pick(-x, -pick(1, -x));
+}
+process main() -> Int {
+    return 0;
+}

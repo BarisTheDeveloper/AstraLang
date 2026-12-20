@@ -1,0 +1,21 @@
+process zero() -> Int {
+    return -0;
+}
+process one() -> Int {
+    return -1;
+}
+process five() -> Int {
+    return -(5);
+}
+process max() -> Int {
+    return -9223372036854775807;
+}
+process min() -> Int {
+    return -9223372036854775808;
+}
+process twice_min() -> Int {
+    return - -9223372036854775808;
+}
+process main() -> Int {
+    return 0;
+}

@@ -1,0 +1,7 @@
+func main params=0 ret=Int locals=Int
+block 0
+  %0 = store:Void local0, Int:3 at 2:9
+  %1 = load:Int local0 at 3:13
+  %2 = sub:Int Int:0, %1 at 3:14
+  %3 = ret:Void %2 at 3:5
+verify ok

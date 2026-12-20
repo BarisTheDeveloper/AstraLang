@@ -11,7 +11,7 @@
 ;  Void;
 ;  bodies of initialised Int/Bool declarations, `x = e;` on locals, if, while,
 ;  break, continue, call statements and `return e;`; expressions of literals,
-;  locals, calls, + - * == != < > <= >= ! && ||.
+;  locals, calls, + - * == != < > <= >= ! && || and unary minus.
 ; ============================================================================
 
 default rel
@@ -717,8 +717,62 @@ lower_logic:
 .build:
         REJECT  LOW_BUILD
 
-; lower_not(rcx = N_UNOP) -> eax, edx, r8d as lower_expr. `!a` is `a == false`.
+; lower_neg(rcx = `-a` on an Int) -> eax, edx, r8d as lower_expr. It is
+; `0 - a`, which wraps as `neg` does: the minimum Int gives itself.
+lower_neg:
+        PROLOG  48
+%define M_NODE  qword [rbp-8]
+%define M_KIND  dword [rbp-16]
+%define M_IDX   dword [rbp-24]
+%define M_ZERO  dword [rbp-32]
+%define M_RES   dword [rbp-40]
+        mov     M_NODE, rcx
+        cmp     dword [rcx+NA_TTYPE], TY_INT
+        jne     .type
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_TTYPE], TY_INT
+        jne     .type
+        call    lower_expr
+        test    eax, eax
+        jnz     .out
+        mov     M_KIND, edx
+        mov     M_IDX, r8d
+        mov     ecx, TY_INT
+        xor     edx, edx
+        call    ir_const_new
+        BUILT
+        mov     M_ZERO, eax
+        mov     rcx, M_NODE
+        call    position
+        mov     ecx, IROP_SUB
+        mov     edx, TY_INT
+        call    ir_inst_new
+        BUILT
+        mov     M_RES, eax
+        mov     ecx, IRK_CONST
+        mov     edx, M_ZERO
+        call    ir_operand
+        BUILT
+        mov     ecx, M_KIND
+        mov     edx, M_IDX
+        call    ir_operand
+        BUILT
+        mov     r8d, M_RES
+        mov     edx, IRK_VALUE
+        xor     eax, eax
+.out:
+        leave
+        ret
+.type:
+        REJECT  LOW_TYPE
+.build:
+        REJECT  LOW_BUILD
+
+; lower_not(rcx = N_UNOP) -> eax, edx, r8d as lower_expr. `!a` is `a == false`;
+; unary minus goes to lower_neg.
 lower_not:
+        cmp     dword [rcx+NA_OP], TT_MINUS
+        je      lower_neg
         PROLOG  48
 %define N_NODE  qword [rbp-8]
 %define N_KIND  dword [rbp-16]

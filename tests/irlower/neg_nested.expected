@@ -1,0 +1,14 @@
+func f params=1 ret=Int locals=Int
+block 0
+  %0 = load:Int local0 at 2:15
+  %1 = sub:Int Int:0, %0 at 2:16
+  %2 = sub:Int Int:0, %1 at 2:18
+  %3 = sub:Int Int:0, Int:5 at 2:26
+  %4 = sub:Int Int:0, %3 at 2:27
+  %5 = sub:Int Int:0, %4 at 2:28
+  %6 = add:Int %2, %5 at 2:18
+  %7 = ret:Void %6 at 2:5
+func main params=0 ret=Int locals=
+block 0
+  %8 = ret:Void Int:0 at 5:5
+verify ok

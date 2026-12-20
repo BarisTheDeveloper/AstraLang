@@ -1,0 +1,30 @@
+func f params=2 ret=Int locals=Int,Int,Int
+block 0
+  %0 = load:Int local0 at 2:15
+  %1 = load:Int local1 at 2:19
+  %2 = add:Int %0, %1 at 2:15
+  %3 = sub:Int Int:0, %2 at 2:21
+  %4 = store:Void local2, %3 at 2:9
+  %5 = load:Int local0 at 3:11
+  %6 = load:Int local1 at 3:15
+  %7 = mul:Int %5, %6 at 3:11
+  %8 = sub:Int Int:0, %7 at 3:18
+  %9 = load:Int local2 at 3:21
+  %10 = sub:Int Int:0, %9 at 3:22
+  %11 = sub:Int %8, %10 at 3:18
+  %12 = store:Void local2, %11 at 4:5
+  %13 = load:Int local0 at 4:13
+  %14 = sub:Int Int:0, %13 at 4:15
+  %15 = load:Int local1 at 4:18
+  %16 = sub:Int Int:0, %15 at 4:20
+  %17 = mul:Int %14, %16 at 4:15
+  %18 = load:Int local0 at 4:24
+  %19 = sub:Int Int:0, Int:1 at 4:30
+  %20 = sub:Int %18, %19 at 4:24
+  %21 = sub:Int Int:0, %20 at 4:31
+  %22 = add:Int %17, %21 at 4:15
+  %23 = ret:Void %22 at 4:5
+func main params=0 ret=Int locals=
+block 0
+  %24 = ret:Void Int:0 at 7:5
+verify ok

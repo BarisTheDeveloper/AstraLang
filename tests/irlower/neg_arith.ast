@@ -1,0 +1,8 @@
+process f(Int a, Int b) -> Int {
+    Int x = -(a + b);
+    x = -(a * b) - -x;
+    return -a * -b + -(a - -1);
+}
+process main() -> Int {
+    return 0;
+}
