@@ -9,6 +9,7 @@ default rel
 bits 64
 %include "astra.inc"
 
+%define IR_DEBUG_TEXT_MAX 524288 ; IR text above this is assembled without -g
 extern ExitProcess
 extern GetStdHandle
 extern WriteFile
@@ -40,6 +41,7 @@ owner_path:     times 256 db 0          ; build\<base>.owner
 owner_full:     times OWNER_MAX db 0    ; full path of the source being built
 build_mode:     dq MODE_DEBUG
 use_ir:         dq 0              ; --ir: build through the typed IR
+ir_text_len:    dq 0              ; bytes of IR-backend assembly (0 = other backend)
 tc_nasm_p:      dq 0
 tc_nasm_l:      dq 0
 tc_link_p:      dq 0
@@ -650,6 +652,11 @@ nasm_cmd:
         mov     rax, [build_mode]
         test    rax, rax
         jnz     .release
+        ; nasm -g is superlinear in the size of one function (15 s for 2.6 MB of
+        ; IR-backend text, 1 s without it), and the text has no source lines to
+        ; map back to: big IR output is assembled without debug information
+        cmp     qword [ir_text_len], IR_DEBUG_TEXT_MAX
+        ja      .release
         lea     rcx, [rel c_nasm_g]
         call    sb_cstr
         jmp     .paths
@@ -1292,6 +1299,8 @@ ir_codegen:
         cmp     qword [build_mode], MODE_DEBUG
         setne   cl                        ; --release and --ultra optimise
         call    irgen_run
+        mov     rdx, [sb_len]
+        mov     [ir_text_len], rdx        ; nasm_cmd decides on debug info by size
         test    eax, eax
         jz      .done
         lea     rcx, [rel msg_ir_frame]

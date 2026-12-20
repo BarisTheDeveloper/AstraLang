@@ -477,6 +477,10 @@ cli_true ir_big_ast_exe test -f build/cli_big.exe
 { printf 'process main() -> Int {\n    Bool b = true;\n'; line='    b = b'; for _t in $(seq 100); do line="$line && b"; done; for _s in $(seq 1400); do printf '%s;\n' "$line"; done; printf '    return 0;\n}\n'; } > "$CLI/cli_big.ast"
 cli ir_big_fails 1 "error: ir backend: builder-limit at line 1313 column 9" -- build --ir "$CLI/cli_big.ast"
 cli_true ir_big_no_stale_exe absent build/cli_big.exe
+# about 5 MB of generated text: assembled without -g (nasm -g took minutes), runs
+{ printf 'process main() -> Int {\n    Bool b = true;\n'; line='    b = b'; for _t in $(seq 100); do line="$line && b"; done; for _s in $(seq 200); do printf '%s;\n' "$line"; done; printf '    io.println(b);\n    return 0;\n}\n'; } > "$CLI/cli_text.ast"
+cli ir_text_5mb_run 0 "true" -- run --ir "$CLI/cli_text.ast"
+cli_true ir_text_5mb_size test "$(size_of build/cli_text.asm)" -gt 4000000
 cli ir_big_check_fails 1 "error: ir backend: builder-limit" -- check --ir "$CLI/cli_big.ast"
 
 # only a trailing .ast is stripped; other names are refused, never merged
