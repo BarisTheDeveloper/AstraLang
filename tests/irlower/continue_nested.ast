@@ -1,0 +1,15 @@
+process main() -> Int {
+    Int i = 0;
+    while (i < 3) {
+        i = i + 1;
+        Int j = 0;
+        while (j < 3) {
+            j = j + 1;
+            continue;
+        }
+        if (i == 2) {
+            continue;
+        }
+    }
+    return i;
+}

@@ -1,0 +1,41 @@
+func count params=1 ret=Int locals=Int,Int
+block 0
+  %0 = store:Void local1, Int:0 at 2:9
+  %1 = br:Void b1 at 3:5
+block 1
+  %2 = load:Int local1 at 3:12
+  %3 = load:Int local0 at 3:16
+  %4 = cmplt:Bool %2, %3 at 3:12
+  %5 = cbr:Void %4, b2, b3 at 3:5
+block 2
+  %6 = load:Int local1 at 4:13
+  %7 = add:Int %6, Int:1 at 4:13
+  %8 = store:Void local1, %7 at 5:5
+  %9 = br:Void b1 at 3:5
+block 3
+  %10 = load:Int local1 at 6:12
+  %11 = ret:Void %10 at 6:5
+func pick params=2 ret=Int locals=Bool,Int
+block 0
+  %12 = br:Void b1 at 9:5
+block 1
+  %13 = load:Bool local0 at 9:12
+  %14 = cbr:Void %13, b2, b5 at 9:5
+block 2
+  %15 = load:Int local1 at 10:13
+  %16 = cmpeq:Bool %15, Int:0 at 10:13
+  %17 = cbr:Void %16, b3, b4 at 10:9
+block 3
+  %18 = br:Void b5 at 10:21
+block 4
+  %19 = load:Int local1 at 11:13
+  %20 = sub:Int %19, Int:1 at 11:13
+  %21 = store:Void local1, %20 at 12:5
+  %22 = br:Void b1 at 9:5
+block 5
+  %23 = load:Int local1 at 13:12
+  %24 = ret:Void %23 at 13:5
+func main params=0 ret=Int locals=
+block 0
+  %25 = ret:Void Int:0 at 16:5
+verify ok

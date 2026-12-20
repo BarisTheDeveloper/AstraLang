@@ -58,6 +58,8 @@ operands are contiguous runs, in table order. So the builder only appends:
    parameter locals.
 3. `ir_local_new`, `ir_block_new`, `ir_inst_new`, `ir_operand` append to the
    open body, block and instruction.
+4. `ir_patch` is the one change to an existing record: it sets the target of a
+   `BLOCK` operand that was emitted before its block existed.
 
 The validator requires the runs to partition each table exactly, so overlap,
 gaps and orphan records are rejected in one linear pass without recursion.

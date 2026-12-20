@@ -1,0 +1,13 @@
+process main() -> Int {
+    Int i = 0;
+    Int sum = 0;
+    while (i < 3) {
+        Int j = 0;
+        while (j < 4) {
+            sum = sum + j;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return sum;
+}

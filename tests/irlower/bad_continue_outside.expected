@@ -1,0 +1,6 @@
+error[E0110]: break/continue outside of a loop
+  --> tests/irlower/bad_continue_outside.ast:2:5
+   |
+ 2 |     continue;
+   |     ^^^^^^^^ move it inside a while or for loop
+frontend-error

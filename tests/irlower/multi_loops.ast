@@ -1,0 +1,17 @@
+process count(Int n) -> Int {
+    Int i = 0;
+    while (i < n) {
+        i = i + 1;
+    }
+    return i;
+}
+process pick(Bool b, Int i) -> Int {
+    while (b) {
+        if (i == 0) break;
+        i = i - 1;
+    }
+    return i;
+}
+process main() -> Int {
+    return 0;
+}

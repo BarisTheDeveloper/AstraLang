@@ -1,0 +1,24 @@
+error unsupported-statement at 6:9
+func main params=0 ret=Int locals=Int
+block 0
+  %0 = store:Void local0, Int:0 at 2:9
+  %1 = br:Void b1 at 3:5
+block 1
+  %2 = load:Int local0 at 3:12
+  %3 = cmplt:Bool %2, Int:10 at 3:12
+  %4 = cbr:Void %3, b2, b5 at 3:5
+block 2
+  %5 = load:Int local0 at 4:13
+  %6 = cmpeq:Bool %5, Int:5 at 4:13
+  %7 = cbr:Void %6, b3, b4 at 4:9
+block 3
+  %8 = br:Void b5 at 5:13
+block 4
+  %9 = load:Int local0 at 7:13
+  %10 = add:Int %9, Int:1 at 7:13
+  %11 = store:Void local0, %10 at 8:5
+  %12 = br:Void b1 at 3:5
+block 5
+  %13 = load:Int local0 at 9:12
+  %14 = ret:Void %13 at 9:5
+verify ok

@@ -8,8 +8,8 @@
 ;  never accept it. Not part of astra.exe.
 ;
 ;  Subset: functions of up to four Int/Bool parameters returning Int or Bool;
-;  a straight-line body of initialised Int/Bool declarations, `x = e;` on
-;  locals and a final `return e;`; expressions of literals, locals, + - * == <.
+;  bodies of initialised Int/Bool declarations, `x = e;` on locals, if, while,
+;  break, continue and `return e;`; expressions of literals, locals, + - * == <.
 ; ============================================================================
 
 default rel
@@ -20,7 +20,7 @@ bits 64
 
 extern ir_reset, ir_func_new, ir_func_param, ir_const_new, ir_body_begin
 extern ir_local_new, ir_block_new, ir_inst_new, ir_operand, ir_verify
-extern ir_status, ir_line, ir_col
+extern ir_status, ir_line, ir_col, ir_patch, ir_opnds, ir_nopnds
 
 global irl_lower, irl_error_name, irl_err_line, irl_err_col
 
@@ -35,11 +35,12 @@ n_unreach:  db "unreachable-statement", 0
 n_build:    db "builder-limit", 0
 n_verify:   db "verify-failed", 0
 n_internal: db "internal", 0
+n_loop:     db "outside-loop", 0
 
 section .data
 align 8
 names:  dq n_ok, n_item, n_type, n_stmt, n_expr, n_noret, n_unreach
-        dq n_build, n_verify, n_internal
+        dq n_build, n_verify, n_internal, n_loop
 
 section .bss
 irl_err_line:   resd 1
@@ -47,13 +48,17 @@ irl_err_col:    resd 1
 irl_code:       resd 1          ; first failure, LOW_OK while none
 irl_nlocals:    resd 1          ; locals of the function being lowered
 vmap:           resd MAX_VARS   ; NA_VID -> IR local index + 1, 0 = not mapped
+irl_open:       resd 1          ; the newest block has no terminator
+loop_depth:     resd 1          ; loops around the current statement
+loop_cond:      resd 1          ; block that `continue` branches to
+loop_breaks:    resd 1          ; pending `break` targets, -1 = none
 
 section .text
 
 ; irl_error_name(ecx = code) -> rax = name
 irl_error_name:
         mov     eax, LOW_INTERNAL
-        cmp     ecx, LOW_INTERNAL
+        cmp     ecx, LOW_LAST
         cmova   ecx, eax
         lea     rax, [names]
         mov     rax, [rax+rcx*8]
@@ -345,6 +350,14 @@ lower_stmt:
         je      .expr
         cmp     eax, N_RETURN
         je      .ret
+        cmp     eax, N_IF
+        je      .if
+        cmp     eax, N_WHILE
+        je      .while
+        cmp     eax, N_BREAK
+        je      .jump
+        cmp     eax, N_CONTINUE
+        je      .jump
 .unsupported:
         REJECT  LOW_STMT
 
@@ -438,7 +451,20 @@ lower_stmt:
         mov     edx, S_IDX
         call    ir_operand
         BUILT
+        mov     dword [irl_open], 0
         xor     eax, eax
+        leave
+        ret
+.if:
+        call    lower_if
+        leave
+        ret
+.while:
+        call    lower_while
+        leave
+        ret
+.jump:
+        call    lower_jump
         leave
         ret
 .type:
@@ -449,8 +475,353 @@ lower_stmt:
         REJECT  LOW_BUILD
 
 ; ---------------------------------------------------------------------------
+; Basic blocks. The builder appends to the newest block only, so a block is
+; created when its first instruction is due, and a branch to a block that does
+; not exist yet is emitted with a placeholder and patched afterwards. irl_open
+; is 1 while the newest block has no terminator. A placeholder that was never
+; patched is -1, which ir_verify rejects.
+; ---------------------------------------------------------------------------
+
+; new_block() -> eax = index within the function, or -1
+new_block:
+        PROLOG  32
+        call    ir_block_new
+        cmp     eax, -1
+        je      .done
+        mov     dword [irl_open], 1
+.done:
+        leave
+        ret
+
+; emit_br(rcx = node, edx = target) -> eax = the target's operand number, or -1
+emit_br:
+        PROLOG  48
+        mov     [rbp-8], edx
+        call    position
+        mov     ecx, IROP_BR
+        mov     edx, TY_VOID
+        call    ir_inst_new
+        cmp     eax, -1
+        je      .done
+        mov     ecx, IRK_BLOCK
+        mov     edx, [rbp-8]
+        call    ir_operand
+        cmp     eax, -1
+        je      .done
+        mov     dword [irl_open], 0
+        mov     eax, [ir_nopnds]
+        dec     eax
+.done:
+        leave
+        ret
+
+; lower_cbr(rcx = node whose NA_A is the condition) -> eax = LOW_OK or a code,
+;   r8d = operand number of the true target; the false target is r8d + 1
+lower_cbr:
+        PROLOG  48
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        test    rcx, rcx
+        jz      .expr
+        cmp     dword [rcx+NA_TTYPE], TY_BOOL
+        jne     .type
+        call    lower_expr
+        test    eax, eax
+        jnz     .out
+        mov     [rbp-16], edx
+        mov     [rbp-24], r8d
+        mov     rcx, [rbp-8]
+        call    position
+        mov     ecx, IROP_CBR
+        mov     edx, TY_VOID
+        call    ir_inst_new
+        BUILT
+        mov     ecx, [rbp-16]
+        mov     edx, [rbp-24]
+        call    ir_operand
+        BUILT
+        mov     ecx, IRK_BLOCK
+        mov     edx, -1
+        call    ir_operand
+        BUILT
+        mov     ecx, IRK_BLOCK
+        mov     edx, -1
+        call    ir_operand
+        BUILT
+        mov     dword [irl_open], 0
+        mov     r8d, [ir_nopnds]
+        sub     r8d, 2
+        xor     eax, eax
+.out:
+        leave
+        ret
+.expr:
+        REJECT  LOW_EXPR
+.type:
+        REJECT  LOW_TYPE
+.build:
+        REJECT  LOW_BUILD
+
+; lower_body(rcx = body of a function, if or while; 0 = empty) -> eax
+lower_body:
+        PROLOG  32
+        test    rcx, rcx
+        jz      .empty
+        cmp     dword [rcx+NA_KIND], N_BLOCK
+        jne     .one
+        mov     rcx, [rcx+NA_A]
+        call    lower_list
+        leave
+        ret
+.one:
+        call    lower_stmt
+        leave
+        ret
+.empty:
+        xor     eax, eax
+        leave
+        ret
+
+; lower_list(rcx = first statement) -> eax. Nothing may follow a terminator.
+lower_list:
+        PROLOG  48
+        mov     [rbp-8], rcx
+.stmt:
+        mov     rcx, [rbp-8]
+        test    rcx, rcx
+        jz      .done
+        cmp     dword [irl_open], 0
+        je      .unreachable
+        call    lower_stmt
+        test    eax, eax
+        jnz     .out
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-8], rax
+        jmp     .stmt
+.done:
+        xor     eax, eax
+.out:
+        leave
+        ret
+.unreachable:
+        REJECT  LOW_UNREACHABLE
+
+; lower_if(rcx = N_IF) -> eax. Blocks: then, [else], [merge]. The merge block
+; exists only when some path reaches it.
+lower_if:
+        PROLOG  96
+%define I_NODE  qword [rbp-8]
+%define I_THEN  dword [rbp-16]          ; placeholders of the cbr
+%define I_ELSE  dword [rbp-24]
+%define I_M1    dword [rbp-32]          ; placeholders that lead to the merge
+%define I_M2    dword [rbp-40]
+%define I_BLK   dword [rbp-48]
+        mov     I_NODE, rcx
+        mov     I_M1, -1
+        mov     I_M2, -1
+        call    lower_cbr
+        test    eax, eax
+        jnz     .out
+        mov     I_THEN, r8d
+        inc     r8d
+        mov     I_ELSE, r8d
+
+        call    new_block
+        BUILT
+        mov     edx, eax
+        mov     ecx, I_THEN
+        call    ir_patch
+        BUILT
+        mov     rcx, I_NODE
+        mov     rcx, [rcx+NA_B]
+        call    lower_body
+        test    eax, eax
+        jnz     .out
+        cmp     dword [irl_open], 0
+        je      .else
+        mov     rcx, I_NODE
+        mov     edx, -1
+        call    emit_br
+        BUILT
+        mov     I_M1, eax
+.else:
+        mov     rcx, I_NODE
+        cmp     qword [rcx+NA_C], 0
+        jne     .has_else
+        mov     eax, I_ELSE             ; the false edge goes to the merge
+        mov     I_M2, eax
+        jmp     .merge
+.has_else:
+        call    new_block
+        BUILT
+        mov     edx, eax
+        mov     ecx, I_ELSE
+        call    ir_patch
+        BUILT
+        mov     rcx, I_NODE
+        mov     rcx, [rcx+NA_C]
+        call    lower_body
+        test    eax, eax
+        jnz     .out
+        cmp     dword [irl_open], 0
+        je      .merge
+        mov     rcx, I_NODE
+        mov     edx, -1
+        call    emit_br
+        BUILT
+        mov     I_M2, eax
+.merge:
+        cmp     I_M1, -1
+        jne     .make
+        cmp     I_M2, -1
+        je      .closed                 ; both branches ended: nothing follows
+.make:
+        call    new_block
+        BUILT
+        mov     I_BLK, eax
+        cmp     I_M1, -1
+        je      .second
+        mov     ecx, I_M1
+        mov     edx, I_BLK
+        call    ir_patch
+        BUILT
+.second:
+        cmp     I_M2, -1
+        je      .closed
+        mov     ecx, I_M2
+        mov     edx, I_BLK
+        call    ir_patch
+        BUILT
+.closed:
+        xor     eax, eax
+.out:
+        leave
+        ret
+.build:
+        REJECT  LOW_BUILD
+
+; lower_while(rcx = N_WHILE) -> eax. Blocks: condition, body, exit.
+; The loop context is (loop_depth, loop_cond, loop_breaks); each frame keeps
+; its parent's. loop_breaks heads a chain of unpatched `break` targets, linked
+; through the placeholder operands themselves.
+lower_while:
+        PROLOG  96
+%define W_NODE   qword [rbp-8]
+%define W_TRUE   dword [rbp-16]
+%define W_PCOND  dword [rbp-24]         ; the parent's context
+%define W_PBRK   dword [rbp-32]
+%define W_COND   dword [rbp-40]
+%define W_LINK   dword [rbp-48]
+%define W_EXIT   dword [rbp-56]
+        mov     W_NODE, rcx
+        mov     edx, -1
+        call    emit_br
+        BUILT
+        mov     W_LINK, eax
+        call    new_block
+        BUILT
+        mov     W_COND, eax
+        mov     ecx, W_LINK
+        mov     edx, eax
+        call    ir_patch
+        BUILT
+        mov     rcx, W_NODE
+        call    lower_cbr
+        test    eax, eax
+        jnz     .out
+        mov     W_TRUE, r8d
+
+        call    new_block
+        BUILT
+        mov     edx, eax
+        mov     ecx, W_TRUE
+        call    ir_patch
+        BUILT
+        mov     eax, [loop_cond]
+        mov     W_PCOND, eax
+        mov     eax, [loop_breaks]
+        mov     W_PBRK, eax
+        mov     eax, W_COND
+        mov     [loop_cond], eax
+        mov     dword [loop_breaks], -1
+        inc     dword [loop_depth]
+        mov     rcx, W_NODE
+        mov     rcx, [rcx+NA_B]
+        call    lower_body
+        test    eax, eax
+        jnz     .out                    ; the next function resets the context
+        dec     dword [loop_depth]
+        cmp     dword [irl_open], 0
+        je      .exit
+        mov     rcx, W_NODE
+        mov     edx, W_COND
+        call    emit_br                 ; the back edge
+        BUILT
+.exit:
+        call    new_block
+        BUILT
+        mov     W_EXIT, eax
+        mov     ecx, W_TRUE
+        inc     ecx
+        mov     edx, eax
+        call    ir_patch
+        BUILT
+        mov     eax, [loop_breaks]
+.break:
+        cmp     eax, -1
+        je      .restore
+        lea     rdx, [ir_opnds]
+        mov     ecx, eax
+        mov     eax, [rdx+rcx*IRO_SIZE+IRO_INDEX]
+        mov     W_LINK, eax             ; the next in the chain
+        mov     edx, W_EXIT
+        call    ir_patch
+        BUILT
+        mov     eax, W_LINK
+        jmp     .break
+.restore:
+        mov     eax, W_PCOND
+        mov     [loop_cond], eax
+        mov     eax, W_PBRK
+        mov     [loop_breaks], eax
+        xor     eax, eax
+.out:
+        leave
+        ret
+.build:
+        REJECT  LOW_BUILD
+
+; lower_jump(rcx = N_BREAK or N_CONTINUE) -> eax
+lower_jump:
+        PROLOG  48
+        mov     [rbp-8], rcx
+        cmp     dword [loop_depth], 0
+        je      .outside
+        cmp     dword [rcx+NA_KIND], N_CONTINUE
+        je      .continue
+        mov     edx, [loop_breaks]
+        call    emit_br
+        BUILT
+        mov     [loop_breaks], eax
+        xor     eax, eax
+        leave
+        ret
+.continue:
+        mov     edx, [loop_cond]
+        call    emit_br
+        BUILT
+        xor     eax, eax
+        leave
+        ret
+.outside:
+        REJECT  LOW_LOOP
+.build:
+        REJECT  LOW_BUILD
+
+; ---------------------------------------------------------------------------
 ; lower_fn(rcx = N_FN node, edx = function index) -> eax = LOW_OK or a code
-;   Declares the function and builds its single block.
+;   Declares the function and builds its blocks.
 ; ---------------------------------------------------------------------------
 lower_fn:
         PROLOG  96
@@ -461,6 +832,9 @@ lower_fn:
 %define F_PNUM  dword [rbp-40]
         mov     F_NODE, rcx
         mov     F_INDEX, edx
+        mov     dword [loop_depth], 0
+        mov     dword [loop_cond], -1
+        mov     dword [loop_breaks], -1
 
         lea     rdi, [vmap]             ; rdi is restored by irl_lower
         xor     eax, eax
@@ -514,49 +888,22 @@ lower_fn:
         mov     ecx, F_INDEX
         call    ir_body_begin
         BUILT
-        call    ir_block_new
+        call    new_block
         BUILT
 
         mov     rax, F_NODE
-        mov     rax, [rax+NA_C]         ; the body block
-        test    rax, rax
-        jz      .noreturn
-        mov     rax, [rax+NA_A]
-        mov     F_CUR, rax
-        mov     F_SEEN, 0
-.stmt:
-        mov     rcx, F_CUR
-        test    rcx, rcx
-        jz      .body_done
-        cmp     F_SEEN, 0
-        jne     .unreachable
-        call    lower_stmt
+        mov     rcx, [rax+NA_C]         ; the body block
+        call    lower_body
         test    eax, eax
         jnz     .out
-        mov     rax, F_CUR
-        cmp     dword [rax+NA_KIND], N_RETURN
-        jne     .next
-        mov     F_SEEN, 1
-.next:
-        mov     rax, [rax+NA_NEXT]
-        mov     F_CUR, rax
-        jmp     .stmt
-.body_done:
-        cmp     F_SEEN, 0
-        je      .noreturn
-        xor     eax, eax
+        cmp     dword [irl_open], 0     ; a path reaches the end of the function
+        jne     .noreturn
 .out:
         leave
         ret
 .noreturn:
         mov     ecx, LOW_NORETURN
         mov     rdx, F_NODE
-        call    irl_fail
-        leave
-        ret
-.unreachable:
-        mov     ecx, LOW_UNREACHABLE
-        mov     rdx, F_CUR
         call    irl_fail
         leave
         ret

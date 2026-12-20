@@ -14,7 +14,7 @@ global ir_funcs, ir_globals, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds
 global ir_nfuncs, ir_nglobals, ir_nconsts, ir_nlocals, ir_nblocks, ir_ninsts
 global ir_nopnds, ir_status, ir_line, ir_col
 global ir_reset, ir_func_new, ir_func_param, ir_global_new, ir_const_new
-global ir_body_begin, ir_local_new, ir_block_new, ir_inst_new, ir_operand
+global ir_body_begin, ir_local_new, ir_block_new, ir_inst_new, ir_operand, ir_patch
 
 section .bss
 alignb 16
@@ -316,3 +316,18 @@ ir_operand:
         FAIL    IRE_BUILD
 .full:
         FAIL    IRE_LIMIT_OPNDS
+
+; ir_patch(ecx = operand number, edx = block) -> eax = 0. Fills in a branch
+; target that was not yet known; only a BLOCK operand can be changed.
+ir_patch:
+        cmp     ecx, [ir_nopnds]
+        jae     .bad
+        lea     r10, [ir_opnds]
+        mov     eax, ecx
+        cmp     dword [r10+rax*IRO_SIZE+IRO_KIND], IRK_BLOCK
+        jne     .bad
+        mov     [r10+rax*IRO_SIZE+IRO_INDEX], edx
+        xor     eax, eax
+        ret
+.bad:
+        FAIL    IRE_BUILD

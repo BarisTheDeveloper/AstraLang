@@ -143,3 +143,94 @@ is bound before it is read.
 
 Full unsplit `tests/run_tests.sh` with these changes: 792 passed, 0 failed
 (756 earlier results from unchanged fixtures, 36 new), 1194 s.
+
+## Stage 4.2: control flow
+
+Start `41cda9e`. `irlower.asm` now builds more than one block. `astra.exe`
+still does not contain any of this.
+
+### Variable map
+
+Variable ids (`NA_VID`) are per function (`check_fn` restarts them at 0) and
+the map is indexed by them. `lower_fn` clears the whole map first, so no entry
+of an earlier or failed function is visible. The Stage 4.1 remark was that
+*removing* the clear changes nothing, because every variable is bound before it
+is read. No defect; same-process tests below cover it.
+
+### Status
+
+| Item | Status |
+|---|---|
+| `if`, `if`/`else`, `while`, `break`, `continue`, nested | **Implemented**, tested with actual source |
+| "outside a loop" check in the lowering | **Implemented**, tested with altered ASTs only |
+| `for`, `&& \|\| !`, standalone blocks, code generation from the IR | **Deferred** |
+
+### Blocks
+
+The builder appends to the newest block only, so blocks are numbered in the
+order they are filled and forward targets are patched afterwards with
+`ir_patch` (new; it changes only a `BLOCK` operand).
+
+| Source | Blocks, in order |
+|---|---|
+| `if` | current: `cbr then, merge`; then; merge |
+| `if`/`else` | current: `cbr then, else`; then; else; merge |
+| `while` | current: `br cond`; cond: `cbr body, exit`; body: `br cond`; exit |
+
+`NA_A` is the condition, `NA_B` the body and `NA_C` the `else`. A condition
+must be `Bool` and built from the expressions above.
+
+### Terminators
+
+`return`, `break`, `continue` and the branches close the newest block. A closed
+block gets no further instruction: a following statement is
+`unreachable-statement`. A branch that ended gets no `br` to the merge; when
+both ended, there is no merge block. An open block at the end of a function is
+`missing-return`. A `while` always has its exit block, even `while (true)`, so
+a function must still end in `return` after it.
+
+### Loop context
+
+`loop_cond`, `loop_breaks` and `loop_depth`; each `while` frame keeps its
+parent's values. `continue` branches to the condition block. `break` targets
+are not yet known, so they form a chain through their own placeholder operands
+and are patched when the exit block is created. `lower_fn` resets all three.
+Outside a loop the result is `outside-loop`; sema already rejects such source
+(`E0110`), so this is a second line of defence.
+
+### Tests
+
+72 results in the `irlower` section (36 before). The driver now takes several
+files, lowers every program twice and requires identical tables, and has a
+synthetic mode (`--as-if` turns the last top-level `while` of the first
+function into an `if`). `.cmd` files give the arguments for same-process
+sequences and synthetic cases.
+
+Two Stage 4.1 fixtures asserted that `if` and `while` are rejected. Their
+programs are now the positive cases `if_simple` and `while_empty`, and
+`bad_stmt_for` keeps the statement rejection covered.
+
+Ten deliberate breakages, each in a scratch copy, are all caught: swapped
+targets (`if`, `while`), no back edge, `continue` to exit, `break` to
+condition, instructions after a terminator, merge block always made, and three
+forms of stale loop context. The last two of those needed new synthetic cases.
+
+### Cost (i5-13400F, one `irl_lower`, mean of 200)
+
+| Program | Blocks / instructions | Time |
+|---|---|---|
+| nested arithmetic | 1 / 14 | 1.6 µs |
+| nested `if` | 6 / 17 | 1.8 µs |
+| nested `while` | 7 / 25 | 3.1 µs |
+| 32767 `if`s (the block limit) | 65535 / 131071 | 15 ms |
+
+One `if` more is `builder-limit`.
+
+### Limitations
+
+No check of reachability beyond the statement rule (the exit of `while (true)`
+without `break` is a block nothing branches to at run time). Nothing executes
+the IR, so tests check its shape, not computed results.
+
+Full unsplit `tests/run_tests.sh` with these changes: 828 passed, 0 failed,
+1740 s.

@@ -15,5 +15,7 @@
 %define LOW_BUILD       7       ; an IR table limit
 %define LOW_VERIFY      8       ; ir_verify rejected the result
 %define LOW_INTERNAL    9       ; the tree lacks what sema should have set
+%define LOW_LOOP        10      ; `break` or `continue` outside a loop
+%define LOW_LAST        10
 
 %endif

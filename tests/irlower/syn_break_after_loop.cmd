@@ -1,0 +1,1 @@
+--as-if tests/irlower/syn_after_loop.ast

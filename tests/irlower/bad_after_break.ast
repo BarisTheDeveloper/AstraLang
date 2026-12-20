@@ -1,0 +1,7 @@
+process main() -> Int {
+    while (true) {
+        break;
+        return 1;
+    }
+    return 3;
+}

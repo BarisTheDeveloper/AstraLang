@@ -1,0 +1,4 @@
+process main() -> Int {
+    continue;
+    return 0;
+}

@@ -1,0 +1,1 @@
+--as-if tests/irlower/bad_stmt_in_loop.ast tests/irlower/syn_continue.ast

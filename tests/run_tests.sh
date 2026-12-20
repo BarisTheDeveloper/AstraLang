@@ -332,29 +332,39 @@ fi
 
 echo "== irlower =="
 if bash tools/build_irlower_test.sh >"$tmp_err" 2>&1; then
-  for src in tests/irlower/*.ast; do
-    n="irlower/$(basename "$src" .ast)"
-    exp="${src%.ast}.expected"
+  # one result: run the driver on the given arguments, compare with a file.
+  # Exit 2 is accepted only where the expected output ends in frontend-error.
+  run_low() {
+    local n="$1" exp="$2" out rc want
+    shift 2
     if [ ! -f "$exp" ]; then
-      echo "FAIL $n (no .expected)"; fail=$((fail+1)); continue
+      echo "FAIL $n (no .expected)"; fail=$((fail+1)); return
     fi
-    low_out="$(timeout 30 build/irlower/lower_test.exe "$src" 2>&1)"; low_rc=$?
-    if [ $low_rc -eq 0 ] && [ "$(strip_cr "$low_out")" = "$(strip_cr "$(cat "$exp")")" ]; then
+    out="$(timeout 60 build/irlower/lower_test.exe "$@" 2>&1)"; rc=$?
+    out="$(strip_cr "$out")"; want="$(strip_cr "$(cat "$exp")")"
+    if [ "$out" = "$want" ] && { [ $rc -eq 0 ] || { [ $rc -eq 2 ] && [ "${want##*$'\n'}" = frontend-error ]; }; }; then
       pass=$((pass+1)); note "$n"
     else
-      echo "FAIL $n (exit $low_rc)"; fail=$((fail+1))
-      diff <(strip_cr "$low_out") <(strip_cr "$(cat "$exp")") | head -10
+      echo "FAIL $n (exit $rc)"; fail=$((fail+1))
+      diff <(printf '%s\n' "$out") <(printf '%s\n' "$want") | head -10
     fi
+  }
+  for src in tests/irlower/*.ast; do
+    run_low "irlower/$(basename "$src" .ast)" "${src%.ast}.expected" "$src"
   done
-  # an IR table limit reached by real source: 65536 constants
+  # several files in one process, or a flag
+  for cmd in tests/irlower/*.cmd; do
+    run_low "irlower/$(basename "$cmd" .cmd)" "${cmd%.cmd}.expected" $(strip_cr "$(cat "$cmd")")
+  done
+  # IR table limits reached by real source: 65536 constants, 65536 blocks
   low_gen="build/irlower/gen_consts.ast"
   { printf 'process main() -> Int {\n    Int x = 0;\n'; printf '    x = 1;\n%.0s' $(seq 66000); printf '    return x;\n}\n'; } > "$low_gen"
-  low_out="$(timeout 60 build/irlower/lower_test.exe "$low_gen" 2>&1)"; low_rc=$?
-  if [ $low_rc -eq 0 ] && [ "$(strip_cr "$low_out")" = "error builder-limit at 65538:9" ]; then
-    pass=$((pass+1)); note "irlower/const-limit"
-  else
-    echo "FAIL irlower/const-limit (exit $low_rc)"; fail=$((fail+1))
-  fi
+  echo "error builder-limit at 65538:9" > build/irlower/gen_consts.expected
+  run_low irlower/const-limit build/irlower/gen_consts.expected "$low_gen"
+  low_gen="build/irlower/gen_blocks.ast"
+  { printf 'process main() -> Int {\n    Int x = 0;\n'; printf '    if (x == 1) { }\n%.0s' $(seq 33000); printf '    return x;\n}\n'; } > "$low_gen"
+  echo "error builder-limit at 32770:5" > build/irlower/gen_blocks.expected
+  run_low irlower/block-limit build/irlower/gen_blocks.expected "$low_gen"
 else
   echo "FAIL irlower/build"; head -10 "$tmp_err"; fail=$((fail+1))
 fi

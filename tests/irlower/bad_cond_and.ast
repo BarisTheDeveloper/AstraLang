@@ -1,0 +1,5 @@
+process main() -> Int {
+    if (true && false) {
+    }
+    return 0;
+}

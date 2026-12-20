@@ -1,7 +1,7 @@
 ; ============================================================================
 ;  tests/irlower/lower_test.asm -- driver of the AST-to-IR lowering tests
 ;
-;  lower_test.exe <file.ast> runs the real lexer, parser and sema, lowers the
+;  lower_test.exe <file.ast>... runs the real lexer, parser and sema, lowers the
 ;  result and prints the IR. Exit 0 = lowered or cleanly rejected, 2 = the
 ;  front end refused the source, 3 = a contract of the lowering was broken.
 ; ============================================================================
@@ -15,12 +15,21 @@ bits 64
 extern ExitProcess, GetStdHandle, WriteFile
 extern irl_lower, irl_error_name, irl_err_line, irl_err_col, ir_verify
 extern ir_funcs, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds, ir_nfuncs
-extern sys_argc, sys_argv
+extern sys_argc, sys_argv, sys_argv_len
+extern ir_nconsts, ir_nlocals, ir_nblocks, ir_ninsts, ir_nopnds, ir_status
+extern QueryPerformanceCounter, QueryPerformanceFrequency
 
 global lower_test_entry
 
 section .rdata
-s_usage:    db "usage: lower_test <file.ast>", 10, 0
+s_usage:    db "usage: lower_test [--as-if | --bench] <file.ast>...", 10, 0
+s_unstable: db "BROKEN two-lowerings-differ", 10, 0
+s_blocks:   db " blocks=", 0
+s_insts:    db " insts=", 0
+s_ns:       db " ns=", 0
+s_bl:       db "b", 0
+o_br:       db "br", 0
+o_cbr:      db "cbr", 0
 s_front:    db "frontend-error", 10, 0
 s_modified: db "BROKEN ast-modified", 10, 0
 s_accepted: db "BROKEN rejected-module-verifies", 10, 0
@@ -55,12 +64,11 @@ o_store:    db "store", 0
 
 section .data
 align 8
-opnames:    dq s_other, o_ret, s_other, s_other, o_add, o_sub, o_mul
+opnames:    dq s_other, o_ret, o_br, o_cbr, o_add, o_sub, o_mul
             dq o_cmpeq, o_cmplt, o_load, o_store, s_other
 
 section .bss
-src_ptr:    resq 1
-src_len:    resq 1
+progs:      resq 4
 hash0:      resq 1
 used0:      resq 1
 written:    resd 1
@@ -187,11 +195,17 @@ put_operand:
         mov     [rbp-8], edx
         cmp     eax, IRK_CONST
         je      .const
+        cmp     eax, IRK_BLOCK
+        je      .blockref
         cmp     eax, IRK_LOCAL
         je      .local
         cmp     eax, IRK_VALUE
         jne     .other
         lea     rcx, [s_value]
+        call    puts
+        jmp     .number
+.blockref:
+        lea     rcx, [s_bl]
         call    puts
         jmp     .number
 .local:
@@ -381,29 +395,68 @@ dump:
         leave
         ret
 
-lower_test_entry:
-        cld
-        and     rsp, -16
-        sub     rsp, 64
-        call    ty_init
-        mov     rcx, 128*1024*1024
-        call    arena_init
-        call    sb_init
-        call    b2_init
-        call    sys_args
-        cmp     qword [sys_argc], 2
-        jne     .usage
-        mov     rax, [sys_argv]
-        mov     rcx, [rax+8]
+; table_hash() -> rax = FNV-1a over everything a lowering leaves behind
+table_hash:
+        ENTER_FN 48
+        mov     rax, 0xcbf29ce484222325
+        mov     [rbp-8], rax
+%macro MIX 2                            ; address, byte count in ecx
+        lea     r8, [%1]
+        mov     ecx, %2
+        call    mix
+%endmacro
+%macro TABLE 3                          ; table, count, record size
+        mov     eax, [%2]
+        imul    eax, eax, %3
+        mov     ecx, eax
+        lea     r8, [%1]
+        call    mix
+        lea     r8, [%2]
+        mov     ecx, 4
+        call    mix
+%endmacro
+        TABLE   ir_funcs, ir_nfuncs, IRF_SIZE
+        TABLE   ir_consts, ir_nconsts, IRC_SIZE
+        TABLE   ir_locals, ir_nlocals, IRL_SIZE
+        TABLE   ir_blocks, ir_nblocks, IRB_SIZE
+        TABLE   ir_insts, ir_ninsts, IRI_SIZE
+        TABLE   ir_opnds, ir_nopnds, IRO_SIZE
+        MIX     ir_status, 4
+        MIX     irl_err_line, 4
+        MIX     irl_err_col, 4
+        mov     rax, [rbp-8]
+        leave
+        ret
+
+; mix(r8 = address, ecx = length) into table_hash's running value
+mix:
+        mov     rax, [rbp-8]
+        mov     r10, 0x100000001b3
+        xor     r9d, r9d
+.byte:
+        cmp     r9d, ecx
+        jae     .done
+        movzx   edx, byte [r8+r9]
+        xor     rax, rdx
+        imul    rax, r10
+        inc     r9d
+        jmp     .byte
+.done:
+        mov     [rbp-8], rax
+        ret
+
+; front_end(rcx = path) -> rax = analysed program, or exits with code 2
+front_end:
+        ENTER_FN 64
         mov     [dg_filename], rcx
         call    sys_read_file
         test    rax, rax
         jz      .usage
-        mov     [src_ptr], rax
-        mov     [src_len], rdx
+        mov     [rbp-8], rax
+        mov     [rbp-16], rdx
         call    diag_reset
-        mov     rcx, [src_ptr]
-        mov     rdx, [src_len]
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
         call    lex_all
         cmp     qword [lx_errs], 0
         jne     .front
@@ -418,14 +471,64 @@ lower_test_entry:
         call    sema_run
         cmp     qword [dg_count], 0
         jne     .front
+        mov     rax, [ps_prog]
+        leave
+        ret
+.usage:
+        lea     rcx, [s_usage]
+        call    puts
+        mov     ecx, 3
+        call    finish
+.front:
+        lea     rcx, [s_front]
+        call    puts
+        mov     ecx, 2
+        call    finish
 
+; unloop(rcx = program) -- the SYNTHETIC case: the LAST `while` among the
+; first function's statements becomes an `if`, so that a `break` or `continue`
+; in it is outside every loop. sema never lets real source say that.
+unloop:
+        mov     rax, [rcx+NA_A]         ; first function
+        mov     rax, [rax+NA_C]         ; its body
+        mov     rax, [rax+NA_A]
+        xor     edx, edx                ; the last loop seen
+.next:
+        test    rax, rax
+        jz      .done
+        cmp     dword [rax+NA_KIND], N_WHILE
+        jne     .step
+        mov     rdx, rax
+.step:
+        mov     rax, [rax+NA_NEXT]
+        jmp     .next
+.done:
+        test    rdx, rdx
+        jz      .none
+        mov     dword [rdx+NA_KIND], N_IF
+.none:
+        ret
+
+; lower_one(rcx = program): lower twice, check the contract, print the result
+lower_one:
+        ENTER_FN 80
+        mov     [rbp-8], rcx
         mov     rax, [arena_used]
         mov     [used0], rax
         call    arena_hash
         mov     [hash0], rax
-        mov     rcx, [ps_prog]
+        mov     rcx, [rbp-8]
         call    irl_lower
-        mov     [rsp+48], eax
+        mov     [rbp-16], eax
+        call    table_hash
+        mov     [rbp-24], rax
+        mov     rcx, [rbp-8]
+        call    irl_lower
+        cmp     eax, [rbp-16]
+        jne     .unstable
+        call    table_hash
+        cmp     rax, [rbp-24]
+        jne     .unstable
         call    arena_hash
         cmp     rax, [hash0]
         jne     .modified
@@ -433,7 +536,7 @@ lower_test_entry:
         cmp     rax, [used0]
         jne     .modified
 
-        cmp     dword [rsp+48], LOW_OK
+        cmp     dword [rbp-16], LOW_OK
         jne     .rejected
         call    ir_verify
         test    eax, eax
@@ -441,8 +544,8 @@ lower_test_entry:
         call    dump
         lea     rcx, [s_verify]
         call    puts
-        xor     ecx, ecx
-        call    finish
+        leave
+        ret
 .rejected:
         call    ir_verify
         test    eax, eax
@@ -451,7 +554,7 @@ lower_test_entry:
         jne     .accepted
         lea     rcx, [s_error]
         call    puts
-        mov     ecx, [rsp+48]
+        mov     ecx, [rbp-16]
         call    irl_error_name
         mov     rcx, rax
         call    puts
@@ -465,30 +568,152 @@ lower_test_entry:
         call    putu
         mov     cl, 10
         call    putc
+        leave
+        ret
+%macro BROKEN 2
+%1:     lea     rcx, [%2]
+        call    puts
+        mov     ecx, 3
+        call    finish
+%endmacro
+BROKEN .unstable, s_unstable
+BROKEN .modified, s_modified
+BROKEN .invalid,  s_invalid
+BROKEN .accepted, s_accepted
+
+; bench(rcx = program): print the time of one irl_lower, averaged over 200 runs
+bench:
+        ENTER_FN 80
+        mov     [rbp-8], rcx
+        call    irl_lower
+        mov     [rbp-40], eax
+        lea     rcx, [rbp-16]
+        call    QueryPerformanceFrequency
+        lea     rcx, [rbp-24]
+        call    QueryPerformanceCounter
+        mov     dword [rbp-32], 200
+.run:
+        mov     rcx, [rbp-8]
+        call    irl_lower
+        dec     dword [rbp-32]
+        jnz     .run
+        lea     rcx, [rbp-48]
+        call    QueryPerformanceCounter
+        mov     rax, [rbp-48]
+        sub     rax, [rbp-24]
+        mov     r8, 1000000000 / 200
+        imul    rax, r8
+        xor     edx, edx
+        div     qword [rbp-16]
+        mov     [rbp-56], rax
+        mov     ecx, [rbp-40]
+        call    irl_error_name
+        mov     rcx, rax
+        call    puts
+        lea     rcx, [s_blocks]
+        call    puts
+        mov     ecx, [ir_nblocks]
+        call    putu
+        lea     rcx, [s_insts]
+        call    puts
+        mov     ecx, [ir_ninsts]
+        call    putu
+        lea     rcx, [s_ns]
+        call    puts
+        mov     rcx, [rbp-56]
+        call    putu
+        mov     cl, 10
+        call    putc
+        leave
+        ret
+
+; lower_test.exe [--as-if | --bench] <file.ast>...
+; Every file goes through the front end first; then each is lowered in turn, so
+; one lowering can be seen not to disturb the next.
+lower_test_entry:
+        cld
+        and     rsp, -16
+        sub     rsp, 112
+%define M_I     qword [rsp+48]
+%define M_N     qword [rsp+56]
+%define M_MODE  qword [rsp+64]
+        call    ty_init
+        mov     rcx, 128*1024*1024
+        call    arena_init
+        call    sb_init
+        call    b2_init
+        call    sys_args
+        mov     M_MODE, 0
+        mov     M_I, 1
+        mov     M_N, 0
+        cmp     qword [sys_argc], 2
+        jb      .usage
+        mov     rax, [sys_argv]
+        mov     rax, [rax+8]
+        cmp     word [rax], '--'
+        jne     .args
+        movzx   eax, byte [rax+2]
+        mov     M_MODE, rax             ; 'a' or 'b'
+        mov     M_I, 2
+.args:
+        ; arguments come with lengths, not terminators: terminate them in place
+        mov     ecx, 1
+.terminate:
+        cmp     rcx, [sys_argc]
+        jae     .terminated
+        mov     rax, [sys_argv]
+        mov     rax, [rax+rcx*8]
+        mov     rdx, [sys_argv_len]
+        mov     rdx, [rdx+rcx*8]
+        mov     byte [rax+rdx], 0
+        inc     rcx
+        jmp     .terminate
+.terminated:
+.load:
+        mov     rcx, M_I
+        cmp     rcx, [sys_argc]
+        jae     .loaded
+        cmp     M_N, 4
+        jae     .usage
+        mov     rax, [sys_argv]
+        mov     rcx, [rax+rcx*8]
+        call    front_end
+        mov     rcx, M_N
+        lea     rdx, [progs]
+        mov     [rdx+rcx*8], rax
+        inc     M_N
+        inc     M_I
+        jmp     .load
+.loaded:
+        cmp     M_N, 0
+        je      .usage
+        mov     M_I, 0
+.lower:
+        mov     rax, M_I
+        cmp     rax, M_N
+        jae     .end
+        lea     rdx, [progs]
+        mov     rcx, [rdx+rax*8]
+        cmp     M_MODE, 'b'
+        je      .bench
+        cmp     M_MODE, 'a'
+        jne     .plain
+        mov     [rsp+72], rcx
+        call    unloop
+        mov     rcx, [rsp+72]
+.plain:
+        call    lower_one
+        jmp     .step
+.bench:
+        call    bench
+.step:
+        inc     M_I
+        jmp     .lower
+.end:
         xor     ecx, ecx
         call    finish
 .usage:
         lea     rcx, [s_usage]
-        call    puts
-        mov     ecx, 3
-        call    finish
-.front:
-        lea     rcx, [s_front]
-        call    puts
-        mov     ecx, 2
-        call    finish
-.modified:
-        lea     rcx, [s_modified]
-        call    puts
-        mov     ecx, 3
-        call    finish
-.invalid:
-        lea     rcx, [s_invalid]
-        call    puts
-        mov     ecx, 3
-        call    finish
-.accepted:
-        lea     rcx, [s_accepted]
         call    puts
         mov     ecx, 3
         call    finish

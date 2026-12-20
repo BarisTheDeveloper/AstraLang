@@ -1,0 +1,11 @@
+process main() -> Int {
+    Int x = 3;
+    if (x == 1) {
+        x = 10;
+    } else if (x == 2) {
+        x = 20;
+    } else {
+        x = 30;
+    }
+    return x;
+}

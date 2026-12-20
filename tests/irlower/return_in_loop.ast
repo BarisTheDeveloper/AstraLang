@@ -1,0 +1,7 @@
+process main() -> Int {
+    Int i = 0;
+    while (i < 3) {
+        return i;
+    }
+    return 9;
+}

@@ -1,0 +1,10 @@
+process main() -> Int {
+    Int i = 0;
+    Int n = 0;
+    while (i < 10) {
+        i = i + 1;
+        if (i == 5) continue;
+        n = n + 1;
+    }
+    return n;
+}

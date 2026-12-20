@@ -1,0 +1,13 @@
+process main() -> Int {
+    Int i = 0;
+    while (i < 9) {
+        if (i == 1) break;
+        if (i == 2) break;
+        if (i == 3) {
+            break;
+        } else {
+            i = i + 1;
+        }
+    }
+    return i;
+}
