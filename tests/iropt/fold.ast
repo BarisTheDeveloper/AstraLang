@@ -1,0 +1,20 @@
+process main() {
+    Int x = 6;
+    Int y = x * 7;
+    Int z = y - 40 + (3 << 2) + (-9 >> 1) + 17 / 5 + 17 % 5 + (7 & 3) + (4 | 1) + (6 ^ 3);
+    io.println(z);
+    Bool lt = 3 < 4;
+    Bool eq = 5 == 6;
+    io.println(lt);
+    io.println(eq);
+    Int q = 0;
+    io.println(10 / (q + 1));
+    io.println(x + 0);
+    io.println(x * 1);
+    io.println(x - x);
+    io.println(x * 0);
+    io.println(x << 0);
+    io.println(x == x);
+    io.println(x < x);
+    io.println(x % 1);
+}

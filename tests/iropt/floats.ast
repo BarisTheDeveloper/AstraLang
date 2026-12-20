@@ -1,0 +1,13 @@
+process main() {
+    Float x = 0.0;
+    Float y = -x;
+    Float z = x + 0.0;
+    Float nan = 0.0 / 0.0;
+    io.println(y);
+    io.println(z);
+    io.println(nan == nan);
+    io.println(nan < nan);
+    Int i = 3;
+    Float c = i;
+    io.println(c * 1.0);
+}

@@ -1,0 +1,15 @@
+func main params=0 ret=Void locals=Float,Float,Float,Float,Int,Float
+block 0
+  %0 = neg:Float Float:0 at 3:17
+  %1 = add:Float Float:0, Float:0 at 4:15
+  %2 = div:Float Float:0, Float:0 at 5:17
+  %3 = print:Void Int:2, %0 at 6:5
+  %4 = print:Void Int:2, %1 at 7:5
+  %5 = cmpeq:Bool %2, %2 at 8:16
+  %6 = print:Void Int:2, %5 at 8:5
+  %7 = cmplt:Bool %2, %2 at 9:16
+  %8 = print:Void Int:2, %7 at 9:5
+  %9 = mul:Float Float:4613937818241073152, Float:4607182418800017408 at 12:16
+  %10 = print:Void Int:2, %9 at 12:5
+  %11 = ret:Void at 1:9
+verify ok

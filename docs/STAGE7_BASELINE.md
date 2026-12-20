@@ -41,8 +41,8 @@
   without `-g` (10 MB: 4 s, 27 MB: 10 s). The IR backend's text has no source
   lines to map to, so the debug information is of no use for it anyway.
 * **Run time: the IR backend is no faster than the AST backend on integer code.**
-  `arith`, `branch`, `calls`, `recur`, `loop` are within noise; only `float`
-  (1.1x to 5x depending on the run), `array` and `string` differ. The Stage 6
+  `arith`, `branch`, `calls`, `recur`, `loop`, `float` are within about 10 percent of each other (an early single run showed `float` at 4.6 s vs 1.7 s; that was first-run cost, medians show 884 vs 808 ms); only `array`, `string`
+  and `struct` are slower on the IR backend. The Stage 6
   generated code keeps every value in `rax` and spills locals to the frame, as
   the AST backend does.
 * **Code size.** The IR text is 10 to 80 percent larger than the AST text for

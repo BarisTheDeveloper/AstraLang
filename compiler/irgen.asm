@@ -24,7 +24,7 @@ bits 64
 
 extern ir_funcs, ir_globals, ir_consts, ir_locals, ir_blocks, ir_insts
 extern ir_opnds, ir_nfuncs, ir_nglobals, ir_nconsts, ir_ninsts
-extern iropt_run, opt_const, opt_dead, opt_value
+
 extern irframe_layout, local_off
 extern sb_reset, sb_putc, sb_puts, sb_cstr, sb_i64, sb_ptr, buff_grow
 
@@ -229,6 +229,9 @@ g_nslots:       resd 1          ; spill slots handed out in this block
 g_maxslots:     resd 1
 g_nfree:        resd 1
 g_spill_base:   resq 1
+opt_const:       resb IR_MAX_INSTS     ; transitional: the optimiser now rewrites the IR
+opt_dead:        resb IR_MAX_INSTS
+opt_value:       resq IR_MAX_INSTS
 loc_of:         resd IR_MAX_INSTS
 last_use:       resd IR_MAX_INSTS
 free_slots:     resd IR_MAX_INSTS
@@ -1215,10 +1218,6 @@ gen_func:
         call    layout
         test    eax, eax
         jz      .large
-        mov     ecx, [g_first]
-        mov     edx, [g_end]
-        mov     r8d, [g_opt]
-        call    iropt_run
         call    allocate
 
         mov     eax, [g_maxslots]

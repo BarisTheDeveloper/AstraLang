@@ -1,0 +1,11 @@
+process main() {
+    Int unused = 5 * 6;
+    Int a = 1;
+    Int b = a + 2;
+    Int c = b * 3;
+    Int dead = c + 1;
+    io.println(b);
+    Float f = 2.0;
+    Float g = f * f;
+    io.println(1);
+}

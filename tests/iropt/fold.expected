@@ -1,0 +1,16 @@
+func main params=0 ret=Void locals=Int,Int,Int,Bool,Bool,Int
+block 0
+  %0 = print:Void Int:2, Int:27 at 5:5
+  %1 = print:Void Int:2, Bool:1 at 8:5
+  %2 = print:Void Int:2, Bool:0 at 9:5
+  %3 = print:Void Int:2, Int:10 at 11:5
+  %4 = print:Void Int:2, Int:6 at 12:5
+  %5 = print:Void Int:2, Int:6 at 13:5
+  %6 = print:Void Int:2, Int:0 at 14:5
+  %7 = print:Void Int:2, Int:0 at 15:5
+  %8 = print:Void Int:2, Int:6 at 16:5
+  %9 = print:Void Int:2, Bool:1 at 17:5
+  %10 = print:Void Int:2, Bool:0 at 18:5
+  %11 = print:Void Int:2, Int:0 at 19:5
+  %12 = ret:Void at 1:9
+verify ok

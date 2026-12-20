@@ -1,0 +1,17 @@
+func main params=0 ret=Void locals=Int,Int,Int[8],Int,Int,Float,Float
+block 0
+  %0 = addr:Ptr[Int[8]] local2 at 4:12
+  %1 = zero:Void %0 at 4:12
+  %2 = index:Ptr[Int] %0, Int:2 at 5:5
+  %3 = stind:Void %2, Int:5 at 5:5
+  %4 = print:Void Int:2, Int:36 at 7:5
+  %5 = index:Ptr[Int] %0, Int:2 at 9:16
+  %6 = ldind:Int %5 at 9:16
+  %7 = ldind:Int %5 at 9:25
+  %8 = add:Int %6, %7 at 9:16
+  %9 = print:Void Int:2, %8 at 9:5
+  %10 = mul:Float Float:4609434218613702656, Float:4609434218613702656 at 11:15
+  %11 = add:Float %10, %10 at 11:15
+  %12 = print:Void Int:2, %11 at 12:5
+  %13 = ret:Void at 1:9
+verify ok

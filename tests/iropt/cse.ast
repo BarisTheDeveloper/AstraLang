@@ -1,0 +1,13 @@
+process main() {
+    Int a = 3;
+    Int b = 4;
+    Int[8] arr;
+    arr[2] = 5;
+    Int r = (a * b) + (a * b) + (a * b);
+    io.println(r);
+    Int i = 2;
+    io.println(arr[i] + arr[i]);
+    Float f = 1.5;
+    Float h = f * f + f * f;
+    io.println(h);
+}

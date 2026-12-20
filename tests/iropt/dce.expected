@@ -1,0 +1,21 @@
+warning[W0001]: unused variable
+  --> tests/iropt/dce.ast:2:9
+   |
+ 2 |     Int unused = 5 * 6;
+   |         ^^^^^^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/iropt/dce.ast:6:9
+   |
+ 6 |     Int dead = c + 1;
+   |         ^^^^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/iropt/dce.ast:9:11
+   |
+ 9 |     Float g = f * f;
+   |           ^ prefix the name with '_' if it is intentional
+func main params=0 ret=Void locals=Int,Int,Int,Int,Int,Float,Float
+block 0
+  %0 = print:Void Int:2, Int:3 at 7:5
+  %1 = print:Void Int:2, Int:1 at 10:5
+  %2 = ret:Void at 1:9
+verify ok

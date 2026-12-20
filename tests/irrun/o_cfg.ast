@@ -1,0 +1,9 @@
+process main() {
+    Int n = 3;
+    if (true) { io.println("yes"); } else { io.println("no"); }
+    if (false) { io.println("never"); }
+    while (false) { n = n + 1; }
+    if (n == 3) { } else { }
+    for (Int i = 0; i < 3; i++) { if (i == 1) { continue; } io.println(i); }
+    io.println(n);
+}

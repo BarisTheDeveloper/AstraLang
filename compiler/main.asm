@@ -20,7 +20,7 @@ extern lstrcmpiA
 
 global astra_compiler_entry
 global build_mode
-extern irl_lower, irl_error_name, irl_err_line, irl_err_col
+extern irl_lower, irl_error_name, irl_err_line, irl_err_col, iropt_module, ir_verify
 extern irgen_run, irgen_line, irgen_col
 
 %define MODE_DEBUG   0
@@ -41,6 +41,7 @@ owner_path:     times 256 db 0          ; build\<base>.owner
 owner_full:     times OWNER_MAX db 0    ; full path of the source being built
 build_mode:     dq MODE_DEBUG
 use_ir:         dq 0              ; --ir: build through the typed IR
+ir_opt:         dq 1              ; the IR optimiser runs unless --no-opt
 ir_text_len:    dq 0              ; bytes of IR-backend assembly (0 = other backend)
 tc_nasm_p:      dq 0
 tc_nasm_l:      dq 0
@@ -142,12 +143,14 @@ f_debug:   db "--debug"
 f_release: db "--release"
 f_ultra:   db "--ultra"
 f_ir:      db "--ir"
+f_noopt:   db "--no-opt"
 msg_ir_tag:  db " (ir backend)", 0
 msg_ir_err:  db "error: ir backend: ", 0
 msg_ir_at:   db " at line ", 0
 msg_ir_col:  db " column ", 0
 msg_ir_frame: db "stack frame of a function is too large", 0
 msg_ir_bad:  db "internal code generation error", 0
+msg_ir_opt:  db "the optimiser produced invalid IR", 0
 
 c_obj:       db ".obj", 0
 c_exe:       db ".exe", 0
@@ -1295,9 +1298,22 @@ ir_codegen:
         mov     [rbp-24], rax
         jmp     .report
 .lowered:
+        mov     ecx, 1
+        cmp     qword [ir_opt], 0
+        jne     .optimise
         xor     ecx, ecx
-        cmp     qword [build_mode], MODE_DEBUG
-        setne   cl                        ; --release and --ultra optimise
+.optimise:
+        call    iropt_module
+        call    ir_verify                 ; what the optimiser leaves must pass again
+        test    eax, eax
+        jz      .verified
+        lea     rcx, [rel msg_ir_opt]
+        mov     [rbp-8], rcx
+        mov     qword [rbp-16], 0
+        mov     qword [rbp-24], 0
+        jmp     .report
+.verified:
+        xor     ecx, ecx
         call    irgen_run
         mov     rdx, [sb_len]
         mov     [ir_text_len], rdx        ; nasm_cmd decides on debug info by size
@@ -1770,6 +1786,15 @@ scan_mode_flags:
         jmp     .next
 .not_ir:
         mov     ecx, r12d
+        lea     rdx, [rel f_noopt]
+        mov     r8d, 8
+        call    arg_is
+        test    eax, eax
+        jz      .not_noopt
+        mov     qword [ir_opt], 0
+        jmp     .next
+.not_noopt:
+        mov     ecx, r12d
         lea     rdx, [rel f_ultra]
         mov     r8d, 7
         call    arg_is
@@ -1858,6 +1883,12 @@ check_args:
         mov     ecx, [rbp-24]
         lea     rdx, [rel f_ir]
         mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jnz     .next
+        mov     ecx, [rbp-24]
+        lea     rdx, [rel f_noopt]
+        mov     r8d, 8
         call    arg_is
         test    eax, eax
         jnz     .next

@@ -1,0 +1,30 @@
+warning[W0001]: unused variable
+  --> tests/iropt/traps.ast:6:9
+   |
+ 6 |     Int d = 10 / z;
+   |         ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/iropt/traps.ast:7:9
+   |
+ 7 |     Int s = 1 << k;
+   |         ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/iropt/traps.ast:9:12
+   |
+ 9 |     Int[4] p;
+   |            ^ prefix the name with '_' if it is intentional
+func main params=0 ret=Void locals=Int,Int,Int,Int[4],Int,Int,Int[4],Ptr[Int]
+block 0
+  %0 = addr:Ptr[Int[4]] local3 at 5:12
+  %1 = zero:Void %0 at 5:12
+  %2 = div:Int Int:10, Int:0 at 6:13
+  %3 = shl:Int Int:1, Int:70 at 7:13
+  %4 = index:Ptr[Int] %0, Int:7 at 8:5
+  %5 = stind:Void %4, Int:1 at 8:5
+  %6 = addr:Ptr[Int[4]] local6 at 9:12
+  %7 = zero:Void %6 at 9:12
+  %8 = nonnull:Ptr[Int] Ptr[Int]:0 at 11:16
+  %9 = ldind:Int %8 at 11:16
+  %10 = print:Void Int:2, %9 at 11:5
+  %11 = ret:Void at 1:9
+verify ok

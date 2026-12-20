@@ -18,6 +18,7 @@ extern ir_funcs, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds, ir_nfuncs
 extern sys_argc, sys_argv, sys_argv_len
 extern ir_globals, ir_nglobals
 extern ir_cap_consts, ir_cap_blocks, ir_cap_fnlocals
+extern iropt_module
 extern ir_nconsts, ir_nlocals, ir_nblocks, ir_ninsts, ir_nopnds, ir_status
 extern QueryPerformanceCounter, QueryPerformanceFrequency
 
@@ -104,6 +105,7 @@ opnames:    dq s_other, o_ret, o_br, o_cbr, o_add, o_sub, o_mul
             dq o_stind_, o_copy_, o_zero_, o_new_, o_delete_, o_print_
 
 section .bss
+g_optmode:   resb 1
 progs:      resq 4
 hash0:      resq 1
 used0:      resq 1
@@ -726,6 +728,14 @@ lower_one:
         jne     .rejected
         call    ir_verify
         test    eax, eax
+        cmp     byte [g_optmode], 0
+        je      .nodump_opt
+        mov     ecx, 1
+        call    iropt_module
+        call    ir_verify
+        test    eax, eax
+        jnz     .invalid
+.nodump_opt:
         jnz     .invalid
         call    dump
         lea     rcx, [s_verify]
@@ -879,6 +889,8 @@ lower_test_entry:
         jne     .args
         movzx   eax, byte [rax+2]
         mov     M_MODE, rax             ; 'a' or 'b'
+        cmp     eax, 0x6F               ; --opt: optimise before the dump
+        sete    byte [g_optmode]
         mov     M_I, 2
 .args:
         ; arguments come with lengths, not terminators: terminate them in place

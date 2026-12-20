@@ -356,6 +356,10 @@ if bash tools/build_irlower_test.sh >"$tmp_err" 2>&1; then
   low_gen="build/irlower/gen_locals.ast"
   { printf 'process main() -> Int {\n    Bool b = true;\n'; printf '    Int _v%d;\n' $(seq 8188); printf '    b = b && b;\n%.0s' $(seq 8); printf '    return 0;\n}\n'; } > "$low_gen"
   echo "error builder-limit at 8194:9" > build/irlower/gen_locals.expected
+  # the optimiser: its output IR for each pass, validated (lower_test --opt verifies it)
+  for src in tests/iropt/*.ast; do
+    run_low "iropt/$(basename "$src" .ast)" "${src%.ast}.expected" --opt "$src"
+  done
   # several files in one process, or a flag
   for cmd in tests/irlower/*.cmd; do
     run_low "irlower/$(basename "$cmd" .cmd)" "${cmd%.cmd}.expected" $(strip_cr "$(cat "$cmd")")
@@ -390,7 +394,7 @@ fi
 echo "== ir backend =="
 # every executable fixture through `astra build --ir`, debug and release (the
 # tests/irrun programs on both backends); tools/run_ir_tests.sh runs them in parallel
-for irmode in "" --release; do
+for irmode in "" --no-opt; do
   ir_out="$(bash tools/run_ir_tests.sh $irmode 2>&1)"
   printf '%s\n' "$ir_out" | grep '^FAIL' 
   ir_p=$(printf '%s\n' "$ir_out" | sed -n 's/^passed: \([0-9]*\) .*/\1/p')

@@ -1,0 +1,12 @@
+process main() {
+    Int z = 0;
+    Int k = 70;
+    Int j = 7;
+    Int[4] a;
+    Int d = 10 / z;
+    Int s = 1 << k;
+    a[j] = 1;
+    Int[4] p;
+    Ptr[Int] q = null;
+    io.println(*q);
+}

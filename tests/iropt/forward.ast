@@ -1,0 +1,17 @@
+global Int g = 1;
+process touch() { g = g + 1; }
+process main() {
+    Int a = 5;
+    Int b = a;
+    Int c = a + b;
+    a = 7;
+    a = 9;
+    a = a;
+    io.println(a + b + c);
+    g = 10;
+    Int x = g;
+    Int y = g;
+    touch();
+    Int z = g;
+    io.println(x + y + z);
+}
