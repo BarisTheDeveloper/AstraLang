@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **870/870** expected (20 to 30 minutes) |
+| Tests | **889/889** expected (20 to 30 minutes) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stage 4.0: typed IR storage, validator and scalar, control-flow and call lowering, **not integrated** (`docs/STAGE4_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -54,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 870/870
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 889/889
 ```
 
 The build script used to skip the link step under Git Bash and report a stale

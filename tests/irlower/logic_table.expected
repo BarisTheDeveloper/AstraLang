@@ -1,0 +1,64 @@
+func f0 params=0 ret=Bool locals=Bool
+block 0
+  %0 = store:Void local0, Bool:1 at 2:12
+  %1 = cbr:Void Bool:1, b1, b2 at 2:12
+block 1
+  %2 = store:Void local0, Bool:1 at 2:12
+  %3 = br:Void b2 at 2:12
+block 2
+  %4 = load:Bool local0 at 2:12
+  %5 = ret:Void %4 at 2:5
+func f1 params=0 ret=Bool locals=Bool
+block 0
+  %6 = store:Void local0, Bool:1 at 5:12
+  %7 = cbr:Void Bool:1, b1, b2 at 5:12
+block 1
+  %8 = store:Void local0, Bool:0 at 5:12
+  %9 = br:Void b2 at 5:12
+block 2
+  %10 = load:Bool local0 at 5:12
+  %11 = ret:Void %10 at 5:5
+func f2 params=0 ret=Bool locals=Bool
+block 0
+  %12 = store:Void local0, Bool:0 at 8:12
+  %13 = cbr:Void Bool:0, b1, b2 at 8:12
+block 1
+  %14 = store:Void local0, Bool:1 at 8:12
+  %15 = br:Void b2 at 8:12
+block 2
+  %16 = load:Bool local0 at 8:12
+  %17 = ret:Void %16 at 8:5
+func f3 params=0 ret=Bool locals=Bool
+block 0
+  %18 = store:Void local0, Bool:1 at 11:12
+  %19 = cbr:Void Bool:1, b2, b1 at 11:12
+block 1
+  %20 = store:Void local0, Bool:0 at 11:12
+  %21 = br:Void b2 at 11:12
+block 2
+  %22 = load:Bool local0 at 11:12
+  %23 = ret:Void %22 at 11:5
+func f4 params=0 ret=Bool locals=Bool
+block 0
+  %24 = store:Void local0, Bool:0 at 14:12
+  %25 = cbr:Void Bool:0, b2, b1 at 14:12
+block 1
+  %26 = store:Void local0, Bool:1 at 14:12
+  %27 = br:Void b2 at 14:12
+block 2
+  %28 = load:Bool local0 at 14:12
+  %29 = ret:Void %28 at 14:5
+func f5 params=0 ret=Bool locals=Bool
+block 0
+  %30 = store:Void local0, Bool:0 at 17:12
+  %31 = cbr:Void Bool:0, b2, b1 at 17:12
+block 1
+  %32 = store:Void local0, Bool:0 at 17:12
+  %33 = br:Void b2 at 17:12
+block 2
+  %34 = load:Bool local0 at 17:12
+  %35 = ret:Void %34 at 17:5
+func main params=0 ret=Int locals=
+block 0
+  %36 = ret:Void Int:0 at 20:5
+verify ok

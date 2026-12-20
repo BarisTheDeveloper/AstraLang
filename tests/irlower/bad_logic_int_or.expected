@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/irlower/bad_logic_int_or.ast:2:12
+   |
+ 2 |     return 1 || 0;
+   |            ^^^^^^ operator || is not defined for Int
+frontend-error

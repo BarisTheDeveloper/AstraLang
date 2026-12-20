@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/irlower/bad_logic_mixed_and.ast:2:12
+   |
+ 2 |     return true && 1;
+   |            ^^^^^^^^^  expected Bool, found Int
+frontend-error

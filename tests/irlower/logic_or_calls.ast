@@ -1,0 +1,12 @@
+process left() -> Bool {
+    return true;
+}
+process right() -> Bool {
+    return false;
+}
+process f() -> Bool {
+    return left() || right();
+}
+process main() -> Int {
+    return 0;
+}

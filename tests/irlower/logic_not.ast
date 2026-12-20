@@ -1,0 +1,12 @@
+process f() -> Bool {
+    return !true;
+}
+process g() -> Bool {
+    return !false;
+}
+process h(Int a, Int b) -> Bool {
+    return !(a < b) == !!(a >= b);
+}
+process main() -> Int {
+    return 0;
+}

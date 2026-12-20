@@ -1,0 +1,6 @@
+process f() -> Bool {
+    return 1.0 < 2.0 && true;
+}
+process main() -> Int {
+    return 0;
+}

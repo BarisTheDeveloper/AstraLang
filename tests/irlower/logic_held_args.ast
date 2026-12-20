@@ -1,0 +1,12 @@
+process take(Int n, Bool p, Int m, Bool q) -> Int {
+    return n + m;
+}
+process f(Int x, Bool a, Bool b) -> Int {
+    return take(x + 1, a && b, x * 2, a || b) + take(x, a, 1, b);
+}
+process g(Int x, Bool a) -> Int {
+    return x + take(1, !a, x, a && a);
+}
+process main() -> Int {
+    return 0;
+}

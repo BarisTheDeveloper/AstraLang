@@ -1,0 +1,7 @@
+process f(Bool a) -> Bool {
+    io.println("x");
+    return a && true;
+}
+process main() -> Int {
+    return 0;
+}

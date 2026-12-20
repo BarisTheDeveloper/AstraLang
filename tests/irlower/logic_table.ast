@@ -1,0 +1,21 @@
+process f0() -> Bool {
+    return true && true;
+}
+process f1() -> Bool {
+    return true && false;
+}
+process f2() -> Bool {
+    return false && true;
+}
+process f3() -> Bool {
+    return true || false;
+}
+process f4() -> Bool {
+    return false || true;
+}
+process f5() -> Bool {
+    return false || false;
+}
+process main() -> Int {
+    return 0;
+}

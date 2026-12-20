@@ -1,0 +1,71 @@
+func take params=4 ret=Int locals=Int,Bool,Int,Bool
+block 0
+  %0 = load:Int local0 at 2:12
+  %1 = load:Int local2 at 2:16
+  %2 = add:Int %0, %1 at 2:12
+  %3 = ret:Void %2 at 2:5
+func f params=3 ret=Int locals=Int,Bool,Bool,Int,Bool,Bool,Int,Bool
+block 0
+  %4 = load:Int local0 at 5:17
+  %5 = add:Int %4, Int:1 at 5:17
+  %6 = store:Void local3, %5 at 5:17
+  %7 = load:Bool local1 at 5:24
+  %8 = store:Void local4, %7 at 5:24
+  %9 = cbr:Void %7, b1, b2 at 5:24
+block 1
+  %10 = load:Bool local2 at 5:29
+  %11 = store:Void local4, %10 at 5:24
+  %12 = br:Void b2 at 5:24
+block 2
+  %13 = load:Bool local4 at 5:24
+  %14 = store:Void local5, %13 at 5:24
+  %15 = load:Int local0 at 5:32
+  %16 = mul:Int %15, Int:2 at 5:32
+  %17 = store:Void local6, %16 at 5:32
+  %18 = load:Bool local1 at 5:39
+  %19 = store:Void local7, %18 at 5:39
+  %20 = cbr:Void %18, b4, b3 at 5:39
+block 3
+  %21 = load:Bool local2 at 5:44
+  %22 = store:Void local7, %21 at 5:39
+  %23 = br:Void b4 at 5:39
+block 4
+  %24 = load:Bool local7 at 5:39
+  %25 = load:Int local3 at 5:17
+  %26 = load:Bool local5 at 5:24
+  %27 = load:Int local6 at 5:32
+  %28 = call:Int fn0, %25, %26, %27, %24 at 5:12
+  %29 = load:Int local0 at 5:54
+  %30 = load:Bool local1 at 5:57
+  %31 = load:Bool local2 at 5:63
+  %32 = call:Int fn0, %29, %30, Int:1, %31 at 5:49
+  %33 = add:Int %28, %32 at 5:12
+  %34 = ret:Void %33 at 5:5
+func g params=2 ret=Int locals=Int,Bool,Int,Bool,Int,Bool
+block 0
+  %35 = load:Int local0 at 8:12
+  %36 = store:Void local2, %35 at 8:12
+  %37 = load:Bool local1 at 8:25
+  %38 = cmpeq:Bool %37, Bool:0 at 8:26
+  %39 = store:Void local3, %38 at 8:26
+  %40 = load:Int local0 at 8:28
+  %41 = store:Void local4, %40 at 8:28
+  %42 = load:Bool local1 at 8:31
+  %43 = store:Void local5, %42 at 8:31
+  %44 = cbr:Void %42, b1, b2 at 8:31
+block 1
+  %45 = load:Bool local1 at 8:36
+  %46 = store:Void local5, %45 at 8:31
+  %47 = br:Void b2 at 8:31
+block 2
+  %48 = load:Bool local5 at 8:31
+  %49 = load:Bool local3 at 8:26
+  %50 = load:Int local4 at 8:28
+  %51 = call:Int fn0, Int:1, %49, %50, %48 at 8:16
+  %52 = load:Int local2 at 8:12
+  %53 = add:Int %52, %51 at 8:12
+  %54 = ret:Void %53 at 8:5
+func main params=0 ret=Int locals=
+block 0
+  %55 = ret:Void Int:0 at 11:5
+verify ok

@@ -11,7 +11,7 @@
 ;  Void;
 ;  bodies of initialised Int/Bool declarations, `x = e;` on locals, if, while,
 ;  break, continue, call statements and `return e;`; expressions of literals,
-;  locals, calls, + - * == <.
+;  locals, calls, + - * == != < > <= >= ! && ||.
 ; ============================================================================
 
 default rel
@@ -167,6 +167,7 @@ lower_expr:
 %define E_TYPE  dword [rbp-56]
 %define E_LOCAL dword [rbp-64]
 %define E_FORM  dword [rbp-72]
+%define E_ALOC  dword [rbp-80]          ; left value saved across a split, -1
 %define CF_SWAP 1                       ; emit the operands right then left
 %define CF_NOT  2                       ; negate the comparison
         mov     E_NODE, rcx
@@ -183,6 +184,8 @@ lower_expr:
         je      .ident
         cmp     eax, N_BINOP
         je      .binop
+        cmp     eax, N_UNOP
+        je      .not
         cmp     eax, N_CALL
         je      .call
 .unsupported:
@@ -241,7 +244,21 @@ lower_expr:
         leave
         ret
 
+.not:
+        call    lower_not
+        leave
+        ret
+
 .binop:
+        cmp     dword [rcx+NA_OP], TT_ANDAND
+        je      .logic
+        cmp     dword [rcx+NA_OP], TT_OROR
+        jne     .simple
+.logic:
+        call    lower_logic
+        leave
+        ret
+.simple:
         ; There are two comparisons, cmpeq and cmplt. The others are built from
         ; them, exactly for Int and Bool:  a > b  is  b < a ;  a != b,  a >= b
         ; and  a <= b  are the `false ==` of  a == b,  a < b  and  b < a.
@@ -301,6 +318,22 @@ lower_expr:
         jnz     .out
         mov     E_AKIND, edx
         mov     E_AIDX, r8d
+        mov     E_ALOC, -1
+        cmp     E_AKIND, IRK_VALUE
+        jne     .right
+        mov     rcx, E_NODE
+        mov     rcx, [rcx+NA_B]
+        call    splits
+        test    eax, eax
+        jz      .right
+        mov     rcx, E_NODE
+        mov     rcx, [rcx+NA_A]
+        mov     edx, E_AKIND
+        mov     r8d, E_AIDX
+        call    spill
+        BUILT
+        mov     E_ALOC, eax
+.right:
         mov     rcx, E_NODE
         mov     rcx, [rcx+NA_B]
         call    lower_expr
@@ -308,6 +341,15 @@ lower_expr:
         jnz     .out
         mov     E_BKIND, edx
         mov     E_BIDX, r8d
+        cmp     E_ALOC, -1
+        je      .emit
+        mov     rcx, E_NODE
+        mov     rcx, [rcx+NA_A]
+        mov     edx, E_ALOC
+        call    reload
+        BUILT
+        mov     E_AIDX, eax
+.emit:
         mov     rcx, E_NODE
         call    position
         mov     ecx, E_OP
@@ -431,11 +473,308 @@ is_user_call:
 .no:
         ret
 
+; ---------------------------------------------------------------------------
+; Values do not cross blocks, and `&&` / `||` start new ones. What has to
+; survive a split goes through a temporary local.
+; ---------------------------------------------------------------------------
+
+; splits(rcx = expression or 0) -> eax = 1 if lowering it starts a new block
+splits:
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .done
+        cmp     dword [rcx+NA_KIND], N_UNOP
+        je      .unary
+        cmp     dword [rcx+NA_KIND], N_CALL
+        je      .call
+        cmp     dword [rcx+NA_KIND], N_BINOP
+        jne     .done
+        cmp     dword [rcx+NA_OP], TT_ANDAND
+        je      .yes
+        cmp     dword [rcx+NA_OP], TT_OROR
+        je      .yes
+        PROLOG  16
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        call    splits
+        test    eax, eax
+        jnz     .both
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_B]
+        call    splits
+.both:
+        leave
+        ret
+.unary:
+        mov     rcx, [rcx+NA_A]
+        jmp     splits
+.call:
+        mov     rcx, [rcx+NA_B]
+        jmp     splits_list
+.yes:
+        mov     eax, 1
+.done:
+        ret
+
+; splits_list(rcx = first argument or 0) -> eax = 1 if any of them splits
+splits_list:
+        PROLOG  16
+        mov     [rbp-8], rcx
+.next:
+        xor     eax, eax
+        mov     rcx, [rbp-8]
+        test    rcx, rcx
+        jz      .done
+        call    splits
+        test    eax, eax
+        jnz     .done
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-8], rax
+        jmp     .next
+.done:
+        leave
+        ret
+
+; spill(rcx = node the value came from, edx = kind, r8d = index)
+;   -> eax = a new local holding it, or -1
+spill:
+        PROLOG  48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], edx
+        mov     [rbp-24], r8d
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ir_local_new
+        cmp     eax, -1
+        je      .done
+        mov     [rbp-32], eax
+        mov     ecx, eax
+        mov     edx, [rbp-16]
+        mov     r8d, [rbp-24]
+        mov     r9, [rbp-8]
+        call    store_local
+        test    eax, eax
+        mov     eax, -1
+        jnz     .done
+        mov     eax, [rbp-32]
+.done:
+        leave
+        ret
+
+; reload(rcx = node giving type and position, edx = local) -> eax = the loaded
+; value's instruction, or -1
+reload:
+        PROLOG  48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], edx
+        call    position
+        mov     ecx, IROP_LOAD
+        mov     rdx, [rbp-8]
+        mov     edx, [rdx+NA_TTYPE]
+        call    ir_inst_new
+        cmp     eax, -1
+        je      .done
+        mov     [rbp-24], eax
+        mov     ecx, IRK_LOCAL
+        mov     edx, [rbp-16]
+        call    ir_operand
+        cmp     eax, -1
+        je      .done
+        mov     eax, [rbp-24]
+.done:
+        leave
+        ret
+
+; emit_cbr(rcx = node, edx = kind, r8d = index) -> eax = operand number of the
+; true target (the false one follows it), or -1. Both are placeholders.
+emit_cbr:
+        PROLOG  48
+        mov     [rbp-8], edx
+        mov     [rbp-16], r8d
+        call    position
+        mov     ecx, IROP_CBR
+        mov     edx, TY_VOID
+        call    ir_inst_new
+        cmp     eax, -1
+        je      .done
+        mov     ecx, [rbp-8]
+        mov     edx, [rbp-16]
+        call    ir_operand
+        cmp     eax, -1
+        je      .done
+        mov     ecx, IRK_BLOCK
+        mov     edx, -1
+        call    ir_operand
+        cmp     eax, -1
+        je      .done
+        mov     ecx, IRK_BLOCK
+        mov     edx, -1
+        call    ir_operand
+        cmp     eax, -1
+        je      .done
+        mov     dword [irl_open], 0
+        mov     eax, [ir_nopnds]
+        sub     eax, 2
+.done:
+        leave
+        ret
+
+; lower_logic(rcx = `a && b` or `a || b`) -> eax, edx, r8d as lower_expr.
+;   here:   t = a ; cbr a, ...    `&&` goes to rhs when true, `||` when false;
+;   rhs:    t = b ; br merge      the other edge goes straight to merge
+;   merge:  load t
+lower_logic:
+        PROLOG  80
+%define L_NODE  qword [rbp-8]
+%define L_TMP   dword [rbp-16]
+%define L_KIND  dword [rbp-24]
+%define L_IDX   dword [rbp-32]
+%define L_CBR   dword [rbp-40]          ; operand of the cbr's true target
+%define L_BR    dword [rbp-48]          ; operand of the branch ending rhs
+%define L_BLK   dword [rbp-56]
+        mov     L_NODE, rcx
+        cmp     dword [rcx+NA_TTYPE], TY_BOOL
+        jne     .type
+        mov     rax, [rcx+NA_A]
+        cmp     dword [rax+NA_TTYPE], TY_BOOL
+        jne     .type
+        mov     rax, [rcx+NA_B]
+        cmp     dword [rax+NA_TTYPE], TY_BOOL
+        jne     .type
+        mov     rcx, [rcx+NA_A]
+        call    lower_expr
+        test    eax, eax
+        jnz     .out
+        mov     L_KIND, edx
+        mov     L_IDX, r8d
+        mov     rcx, L_NODE
+        mov     rcx, [rcx+NA_A]
+        call    spill                   ; the result, if b is skipped
+        BUILT
+        mov     L_TMP, eax
+        mov     rcx, L_NODE
+        mov     edx, L_KIND
+        mov     r8d, L_IDX
+        call    emit_cbr
+        BUILT
+        mov     L_CBR, eax
+
+        call    new_block               ; rhs
+        BUILT
+        mov     edx, eax
+        mov     ecx, L_CBR
+        mov     rax, L_NODE
+        cmp     dword [rax+NA_OP], TT_OROR
+        jne     .enter
+        inc     ecx                     ; `||` evaluates b on the false edge
+.enter:
+        call    ir_patch
+        BUILT
+        mov     rcx, L_NODE
+        mov     rcx, [rcx+NA_B]
+        call    lower_expr
+        test    eax, eax
+        jnz     .out
+        mov     ecx, L_TMP
+        mov     r9, L_NODE
+        call    store_local
+        test    eax, eax
+        jnz     .out
+        mov     rcx, L_NODE
+        mov     edx, -1
+        call    emit_br
+        BUILT
+        mov     L_BR, eax
+
+        call    new_block               ; merge
+        BUILT
+        mov     L_BLK, eax
+        mov     edx, eax
+        mov     ecx, L_CBR
+        mov     rax, L_NODE
+        cmp     dword [rax+NA_OP], TT_OROR
+        je      .skip
+        inc     ecx                     ; `&&` skips b on the false edge
+.skip:
+        call    ir_patch
+        BUILT
+        mov     ecx, L_BR
+        mov     edx, L_BLK
+        call    ir_patch
+        BUILT
+        mov     rcx, L_NODE
+        mov     edx, L_TMP
+        call    reload
+        BUILT
+        mov     r8d, eax
+        mov     edx, IRK_VALUE
+        xor     eax, eax
+.out:
+        leave
+        ret
+.type:
+        REJECT  LOW_TYPE
+.build:
+        REJECT  LOW_BUILD
+
+; lower_not(rcx = N_UNOP) -> eax, edx, r8d as lower_expr. `!a` is `a == false`.
+lower_not:
+        PROLOG  48
+%define N_NODE  qword [rbp-8]
+%define N_KIND  dword [rbp-16]
+%define N_IDX   dword [rbp-24]
+%define N_FALSE dword [rbp-32]
+        mov     N_NODE, rcx
+        cmp     dword [rcx+NA_OP], TT_BANG
+        jne     .unsupported
+        cmp     dword [rcx+NA_TTYPE], TY_BOOL
+        jne     .type
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_TTYPE], TY_BOOL
+        jne     .type
+        call    lower_expr
+        test    eax, eax
+        jnz     .out
+        mov     N_KIND, edx
+        mov     N_IDX, r8d
+        mov     ecx, TY_BOOL
+        xor     edx, edx
+        call    ir_const_new
+        BUILT
+        mov     N_FALSE, eax
+        mov     rcx, N_NODE
+        call    position
+        mov     ecx, IROP_CMPEQ
+        mov     edx, TY_BOOL
+        call    ir_inst_new
+        BUILT
+        xchg    eax, N_KIND             ; N_KIND now holds the result
+        mov     ecx, eax
+        mov     edx, N_IDX
+        call    ir_operand
+        BUILT
+        mov     ecx, IRK_CONST
+        mov     edx, N_FALSE
+        call    ir_operand
+        BUILT
+        mov     r8d, N_KIND
+        mov     edx, IRK_VALUE
+        xor     eax, eax
+.out:
+        leave
+        ret
+.unsupported:
+        REJECT  LOW_EXPR
+.type:
+        REJECT  LOW_TYPE
+.build:
+        REJECT  LOW_BUILD
+
 ; lower_call(rcx = N_CALL) -> eax = LOW_OK, edx = IRK_VALUE, r8d = index.
 ; Arguments are lowered left to right, once each, then the call is emitted.
 ; Signatures were checked by sema and are checked again by ir_verify.
 lower_call:
-        PROLOG  128
+        PROLOG  160
 %define C_NODE  qword [rbp-8]
 %define C_FN    dword [rbp-16]
 %define C_N     dword [rbp-24]
@@ -443,6 +782,7 @@ lower_call:
 %define C_INST  dword [rbp-40]
 %define C_I     dword [rbp-48]
 %define C_VALS  rbp-112                 ; IR_MAX_PARAMS pairs of kind, index
+%define C_SAVE  rbp-144                 ; local holding each argument, or -1
         mov     C_NODE, rcx
         call    is_user_call
         test    eax, eax
@@ -478,12 +818,52 @@ lower_call:
         mov     ecx, C_N
         mov     [C_VALS+rcx*8], edx
         mov     [C_VALS+4+rcx*8], r8d
+        mov     dword [C_SAVE+rcx*4], -1
+        cmp     edx, IRK_VALUE
+        jne     .kept
+        mov     rcx, C_ARG
+        mov     rcx, [rcx+NA_NEXT]
+        call    splits_list             ; does a later argument split?
+        test    eax, eax
+        jz      .kept
+        mov     ecx, C_N
+        mov     edx, [C_VALS+rcx*8]
+        mov     r8d, [C_VALS+4+rcx*8]
+        mov     rcx, C_ARG
+        call    spill
+        BUILT
+        mov     ecx, C_N
+        mov     [C_SAVE+rcx*4], eax
+.kept:
         inc     C_N
         mov     rax, C_ARG
         mov     rax, [rax+NA_NEXT]
         mov     C_ARG, rax
         jmp     .arg
 .emit:
+        mov     rax, C_NODE             ; bring the saved arguments back
+        mov     rax, [rax+NA_B]
+        mov     C_ARG, rax
+        mov     C_I, 0
+.back:
+        mov     eax, C_I
+        cmp     eax, C_N
+        jae     .call
+        mov     edx, [C_SAVE+rax*4]
+        cmp     edx, -1
+        je      .there
+        mov     rcx, C_ARG
+        call    reload
+        BUILT
+        mov     ecx, C_I
+        mov     [C_VALS+4+rcx*8], eax
+.there:
+        mov     rax, C_ARG
+        mov     rax, [rax+NA_NEXT]
+        mov     C_ARG, rax
+        inc     C_I
+        jmp     .back
+.call:
         mov     rcx, C_NODE
         call    position
         mov     ecx, IROP_CALL
@@ -817,29 +1197,10 @@ lower_cbr:
         call    lower_expr
         test    eax, eax
         jnz     .out
-        mov     [rbp-16], edx
-        mov     [rbp-24], r8d
         mov     rcx, [rbp-8]
-        call    position
-        mov     ecx, IROP_CBR
-        mov     edx, TY_VOID
-        call    ir_inst_new
+        call    emit_cbr
         BUILT
-        mov     ecx, [rbp-16]
-        mov     edx, [rbp-24]
-        call    ir_operand
-        BUILT
-        mov     ecx, IRK_BLOCK
-        mov     edx, -1
-        call    ir_operand
-        BUILT
-        mov     ecx, IRK_BLOCK
-        mov     edx, -1
-        call    ir_operand
-        BUILT
-        mov     dword [irl_open], 0
-        mov     r8d, [ir_nopnds]
-        sub     r8d, 2
+        mov     r8d, eax
         xor     eax, eax
 .out:
         leave

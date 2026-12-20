@@ -1,0 +1,16 @@
+process left() -> Bool {
+    return true;
+}
+process right() -> Bool {
+    return false;
+}
+process sink(Bool b) {
+}
+process f(Bool a) {
+    sink(a && left());
+    if (a || right()) return;
+    sink(!a);
+}
+process main() -> Int {
+    return 0;
+}

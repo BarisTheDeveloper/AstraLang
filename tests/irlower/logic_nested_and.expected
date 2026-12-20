@@ -1,0 +1,32 @@
+func f params=4 ret=Bool locals=Bool,Bool,Bool,Bool,Bool,Bool,Bool
+block 0
+  %0 = load:Bool local0 at 2:12
+  %1 = store:Void local4, %0 at 2:12
+  %2 = cbr:Void %0, b1, b2 at 2:12
+block 1
+  %3 = load:Bool local1 at 2:17
+  %4 = store:Void local4, %3 at 2:12
+  %5 = br:Void b2 at 2:12
+block 2
+  %6 = load:Bool local4 at 2:12
+  %7 = store:Void local5, %6 at 2:12
+  %8 = cbr:Void %6, b3, b6 at 2:12
+block 3
+  %9 = load:Bool local2 at 2:23
+  %10 = store:Void local6, %9 at 2:23
+  %11 = cbr:Void %9, b4, b5 at 2:23
+block 4
+  %12 = load:Bool local3 at 2:28
+  %13 = store:Void local6, %12 at 2:23
+  %14 = br:Void b5 at 2:23
+block 5
+  %15 = load:Bool local6 at 2:23
+  %16 = store:Void local5, %15 at 2:12
+  %17 = br:Void b6 at 2:12
+block 6
+  %18 = load:Bool local5 at 2:12
+  %19 = ret:Void %18 at 2:5
+func main params=0 ret=Int locals=
+block 0
+  %20 = ret:Void Int:0 at 5:5
+verify ok

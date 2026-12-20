@@ -329,3 +329,42 @@ The `irlower` section has 114 results (100 before).
 All checks of `tests/run_tests.sh`, run as parallel parts (not the unsplit
 script): 870 passed, 0 failed, 403 s. A rebuilt `astra.exe` differs from the
 one before this stage only in its link timestamp.
+
+## Stage 4.6: logical operators
+
+Start `e5135ad`. No new opcodes and no validator change.
+
+`!a` is `cmpeq a, false`. `&&` and `||` are control flow, never an eager
+operation. Each uses a temporary `Bool` local `t`, because a value cannot
+cross blocks:
+
+```
+here:   a ; store t, a ; cbr a, ...      && : true -> rhs,   false -> merge
+                                         || : true -> merge, false -> rhs
+rhs:    b ; store t, b ; br merge
+merge:  load t
+```
+
+So `b` is emitted only in blocks reached from the edge that needs it, and on
+the other edge `t` already holds the answer (`false` for `&&`, `true` for
+`||`).
+
+The split also affects values computed *before* it: the left operand of an
+enclosing operator, and earlier call arguments. They are stored in temporary
+locals and reloaded after the merge, so evaluation order does not change.
+Constants need no temporary. The temporaries appear in the function's local
+list and count against the local limits.
+
+Tests: `logic_*` dumps pin the block structure (the `*_calls` cases show the
+right operand only in the `rhs` block); `logic_held_value` and
+`logic_held_args` cover the saved values. `bad_cond_and` and `bad_cond_not`
+are now the positive cases `logic_cond_and` and `logic_cond_not`. The
+`irlower` section has 133 results (114 before).
+
+Limitations: a later backend has to remove the extra loads and stores;
+`=== !==`, `/ %`, bit operators, unary minus, `for` and builtins are still not
+lowered.
+
+All checks of `tests/run_tests.sh`, run as parallel parts (not the unsplit
+script): 889 passed, 0 failed, 270 s. A rebuilt `astra.exe` differs from the
+one before this stage only in its link timestamp.

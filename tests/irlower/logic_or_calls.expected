@@ -1,0 +1,22 @@
+func left params=0 ret=Bool locals=
+block 0
+  %0 = ret:Void Bool:1 at 2:5
+func right params=0 ret=Bool locals=
+block 0
+  %1 = ret:Void Bool:0 at 5:5
+func f params=0 ret=Bool locals=Bool
+block 0
+  %2 = call:Bool fn0 at 8:12
+  %3 = store:Void local0, %2 at 8:12
+  %4 = cbr:Void %2, b2, b1 at 8:12
+block 1
+  %5 = call:Bool fn1 at 8:22
+  %6 = store:Void local0, %5 at 8:12
+  %7 = br:Void b2 at 8:12
+block 2
+  %8 = load:Bool local0 at 8:12
+  %9 = ret:Void %8 at 8:5
+func main params=0 ret=Int locals=
+block 0
+  %10 = ret:Void Int:0 at 11:5
+verify ok

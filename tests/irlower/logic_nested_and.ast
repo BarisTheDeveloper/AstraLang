@@ -1,0 +1,6 @@
+process f(Bool a, Bool b, Bool c, Bool d) -> Bool {
+    return a && b && (c && d);
+}
+process main() -> Int {
+    return 0;
+}

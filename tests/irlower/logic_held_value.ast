@@ -1,0 +1,18 @@
+process left() -> Bool {
+    return true;
+}
+process right() -> Bool {
+    return false;
+}
+process f(Int x, Bool a, Bool b) -> Bool {
+    return (x < 3) == (a && b);
+}
+process g(Int x, Bool a) -> Bool {
+    return (x + 1 == 2) != (a || left());
+}
+process h(Bool a) -> Bool {
+    return true == (a && right());
+}
+process main() -> Int {
+    return 0;
+}
