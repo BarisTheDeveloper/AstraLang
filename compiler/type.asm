@@ -38,13 +38,14 @@ global ty_named
 global ty_fixup_named
 global ty_recount_arrays
 global ty_total
-global ty_overflow
+global ty_overflow, ty_limit
 global ty_too_big
 
 section .data
 ty_count:   dq 0
 ; 0 = fine, 1 = the table filled up and nobody has reported it yet, 2 = reported
 ty_overflow: dd 0
+ty_limit:    dd TY_MAX
 
 ; primitives, registered in id order so index == TY_*
 ty_prims:
@@ -61,7 +62,7 @@ ty_prims:
 %define TY_PRIM_COUNT 10
 
 section .bss
-ty_tab:     resb TY_MAX * 32
+ty_tab:     resb TY_CAP * 32
 
 section .text
 
@@ -77,7 +78,7 @@ ty_init:
 
         lea     rdi, [rel ty_tab]
         xor     eax, eax
-        mov     ecx, TY_MAX * 4           ; 32-byte entries / 8 bytes per stosq
+        mov     ecx, TY_CAP * 4           ; 32-byte entries / 8 bytes per stosq
         rep     stosq
 
         xor     ebx, ebx
@@ -117,7 +118,7 @@ ty_add:
         mov     [rbp-32], r9d
 
         mov     rax, [ty_count]
-        cmp     rax, TY_MAX
+        cmp     eax, [rel ty_limit]     ; TY_MAX, or TY_CAP while lowering
         jae     .full
 
         mov     [rbp-40], rdi
@@ -201,7 +202,7 @@ ty_find:
 ; ---------------------------------------------------------------------------
 ty_kind:
         mov     eax, TY_ERROR
-        cmp     ecx, TY_MAX
+        cmp     ecx, TY_CAP
         jae     .out
         mov     eax, ecx
         shl     eax, 5
@@ -213,7 +214,7 @@ ty_kind:
 
 ty_size:
         xor     eax, eax
-        cmp     ecx, TY_MAX
+        cmp     ecx, TY_CAP
         jae     .out
         mov     eax, ecx
         shl     eax, 5
@@ -225,7 +226,7 @@ ty_size:
 
 ty_elem:
         xor     eax, eax
-        cmp     ecx, TY_MAX
+        cmp     ecx, TY_CAP
         jae     .out
         mov     eax, ecx
         shl     eax, 5
@@ -237,7 +238,7 @@ ty_elem:
 
 ty_len:
         xor     eax, eax
-        cmp     ecx, TY_MAX
+        cmp     ecx, TY_CAP
         jae     .out
         mov     eax, ecx
         shl     eax, 5
@@ -249,7 +250,7 @@ ty_len:
 
 ty_sid:
         xor     eax, eax
-        cmp     ecx, TY_MAX
+        cmp     ecx, TY_CAP
         jae     .out
         mov     eax, ecx
         shl     eax, 5
@@ -267,10 +268,10 @@ ty_eq:
         je      .yes
         ; structural comparison for composites
         mov     eax, ecx
-        cmp     eax, TY_MAX
+        cmp     eax, TY_CAP
         jae     .no
         mov     eax, edx
-        cmp     eax, TY_MAX
+        cmp     eax, TY_CAP
         jae     .no
         push    rbp
         mov     rbp, rsp

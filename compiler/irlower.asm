@@ -21,6 +21,7 @@ bits 64
 extern ir_reset, ir_func_new, ir_func_param, ir_body_begin, ir_block_new
 extern ir_global_new, ir_global_init, ir_const_new, ir_const_str, ir_verify
 extern ir_status, ir_patch, ir_opnds, ir_nopnds, ir_line, ir_col
+extern ty_limit
 
 extern lower_expr, lower_value, lower_call, lower_place
 extern emit, emit_opn, emit_value, zero_const
@@ -984,6 +985,7 @@ irl_lower:
         mov     dword [irl_code], LOW_OK
         mov     dword [irl_err_line], 0
         mov     dword [irl_err_col], 0
+        mov     dword [ty_limit], TY_CAP ; room for the pointer types added here
         call    ir_reset
 
         ; globals and signatures first, so that any body may name them

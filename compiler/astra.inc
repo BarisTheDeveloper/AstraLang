@@ -206,7 +206,8 @@
 %define TY_ARRAY        11
 %define TY_PTR          12
 %define TY_NAMED        13
-%define TY_MAX          256
+%define TY_MAX          256         ; types the front end may create
+%define TY_CAP          1024        ; table size; lowering adds pointer types
 ; largest type in bytes; a bigger one is stored as TY_MAX_BYTES+8 so that every
 ; later size check can still see that it was too big
 %define IDENT_MAX      1000        ; longest identifier, in bytes
