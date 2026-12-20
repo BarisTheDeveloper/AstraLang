@@ -1,0 +1,17 @@
+process even(Int n) -> Bool {
+    if (n == 0) { return true; }
+    return odd(n - 1);
+}
+process odd(Int n) -> Bool {
+    if (n == 0) { return false; }
+    return even(n - 1);
+}
+process count(Int n) -> Void {
+    if (n > 0) { count(n - 1); }
+    return;
+}
+process main() -> Int {
+    count(3);
+    even(4) && odd(3);
+    return 0;
+}

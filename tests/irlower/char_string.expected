@@ -1,0 +1,42 @@
+func pick params=2 ret=Bool locals=String,Char,Bool
+block 0
+  %0 = load:String local0 at 2:12
+  %1 = cmpeq:Bool %0, String:"a\n" at 2:12
+  %2 = store:Void local2, %1 at 2:12
+  %3 = cbr:Void %1, b2, b1 at 2:12
+block 1
+  %4 = load:Char local1 at 2:26
+  %5 = cmpeq:Bool %4, Char:120 at 2:26
+  %6 = cmpeq:Bool %5, Bool:0 at 2:26
+  %7 = store:Void local2, %6 at 2:12
+  %8 = br:Void b2 at 2:12
+block 2
+  %9 = load:Bool local2 at 2:12
+  %10 = ret:Void %9 at 2:5
+func main params=0 ret=Int locals=String,Char
+block 0
+  %11 = store:Void local0, String:"" at 5:12
+  %12 = store:Void local1, Char:0 at 6:10
+  %13 = store:Void local0, String:"hi" at 7:5
+  %14 = store:Void local1, Char:121 at 8:5
+  %15 = load:String local0 at 9:14
+  %16 = print:Void Int:1, %15 at 9:5
+  %17 = load:Char local1 at 10:16
+  %18 = print:Void Int:2, %17 at 10:5
+  %19 = print:Void Int:3, Float:4609434218613702656 at 11:5
+  %20 = print:Void Int:4, Bool:1 at 12:5
+  %21 = print:Void Int:2 at 13:5
+  %22 = load:String local0 at 14:14
+  %23 = load:Char local1 at 14:17
+  %24 = call:Bool fn0, %22, %23 at 14:9
+  %25 = cbr:Void %24, b1, b2 at 14:5
+block 1
+  %26 = load:String local0 at 14:34
+  %27 = load:String local0 at 14:39
+  %28 = cmpeq:Bool %26, %27 at 14:34
+  %29 = cmpeq:Bool %28, Bool:0 at 14:34
+  %30 = print:Void Int:2, %29 at 14:23
+  %31 = br:Void b2 at 14:5
+block 2
+  %32 = ret:Void Int:0 at 15:5
+verify ok

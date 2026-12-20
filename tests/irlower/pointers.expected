@@ -1,0 +1,72 @@
+func set params=2 ret=Void locals=Ptr[Int],Int
+block 0
+  %0 = load:Int local1 at 6:10
+  %1 = load:Ptr[Int] local0 at 6:6
+  %2 = nonnull:Ptr[Int] %1 at 6:5
+  %3 = stind:Void %2, %0 at 6:5
+  %4 = load:Ptr[Int] local0 at 7:6
+  %5 = nonnull:Ptr[Int] %4 at 7:5
+  %6 = ldind:Int %5 at 7:5
+  %7 = add:Int %6, Int:1 at 7:5
+  %8 = stind:Void %5, %7 at 7:5
+  %9 = load:Ptr[Int] local0 at 8:7
+  %10 = nonnull:Ptr[Int] %9 at 8:6
+  %11 = ldind:Int %10 at 8:11
+  %12 = add:Int %11, Int:1 at 8:11
+  %13 = stind:Void %10, %12 at 8:11
+  %14 = sub:Int %12, Int:1 at 8:11
+  %15 = ret:Void at 5:9
+func main params=0 ret=Int locals=Int,Ptr[Int],Ptr[Struct16],Bool,Ptr[Int]
+block 0
+  %16 = store:Void local0, Int:0 at 11:9
+  %17 = addr:Ptr[Int] local0 at 12:20
+  %18 = store:Void local1, %17 at 12:14
+  %19 = load:Ptr[Int] local1 at 13:9
+  %20 = call:Void fn0, %19, Int:3 at 13:5
+  %21 = addr:Ptr[Int] local0 at 14:10
+  %22 = call:Void fn0, %21, Int:4 at 14:5
+  %23 = new:Ptr[Struct16] at 15:22
+  %24 = store:Void local2, %23 at 15:15
+  %25 = load:Int local0 at 16:21
+  %26 = load:Ptr[Struct16] local2 at 16:7
+  %27 = nonnull:Ptr[Struct16] %26 at 16:6
+  %28 = field:Ptr[Int] %27, Int:0 at 16:13
+  %29 = stind:Void %28, %25 at 16:13
+  %30 = load:Ptr[Struct16] local2 at 17:7
+  %31 = nonnull:Ptr[Struct16] %30 at 17:6
+  %32 = field:Ptr[Ptr[Struct16]] %31, Int:8 at 17:13
+  %33 = stind:Void %32, Ptr[Struct16]:0 at 17:13
+  %34 = load:Ptr[Struct16] local2 at 18:11
+  %35 = nonnull:Ptr[Struct16] %34 at 18:10
+  %36 = field:Ptr[Ptr[Struct16]] %35, Int:8 at 18:17
+  %37 = ldind:Ptr[Struct16] %36 at 18:17
+  %38 = cmpeq:Bool %37, Ptr[Struct16]:0 at 18:17
+  %39 = store:Void local3, %38 at 18:17
+  %40 = cbr:Void %38, b1, b2 at 18:17
+block 1
+  %41 = load:Ptr[Int] local1 at 18:33
+  %42 = cmpeq:Bool %41, Ptr[Int]:0 at 18:33
+  %43 = cmpeq:Bool %42, Bool:0 at 18:33
+  %44 = store:Void local3, %43 at 18:17
+  %45 = br:Void b2 at 18:17
+block 2
+  %46 = load:Bool local3 at 18:17
+  %47 = cbr:Void %46, b3, b4 at 18:5
+block 3
+  %48 = load:Ptr[Struct16] local2 at 19:15
+  %49 = nonnull:Ptr[Struct16] %48 at 19:14
+  %50 = field:Ptr[Int] %49, Int:0 at 19:21
+  %51 = ldind:Int %50 at 19:21
+  %52 = store:Void local0, %51 at 19:9
+  %53 = br:Void b4 at 18:5
+block 4
+  %54 = store:Void local4, Ptr[Int]:0 at 21:14
+  %55 = store:Void local4, Ptr[Int]:0 at 22:5
+  %56 = call:Void fn0, Ptr[Int]:0, Int:1 at 23:5
+  %57 = load:Ptr[Struct16] local2 at 24:12
+  %58 = delete:Void %57 at 24:5
+  %59 = addr:Ptr[Int] local0 at 26:14
+  %60 = nonnull:Ptr[Int] %59 at 26:12
+  %61 = ldind:Int %60 at 26:12
+  %62 = ret:Void %61 at 26:5
+verify ok

@@ -15,7 +15,7 @@ mkdir -p "$OBJ"
 # never test a stale executable
 rm -f "${OBJ:?}/lower_test.exe"
 
-MODULES="mem lexer type parser sema diagnostics ir irverify irlower"
+MODULES="mem lexer type parser sema diagnostics ir irverify irlower irlexpr"
 for m in $MODULES; do
   "$NASM" -f win64 -I compiler/ -g -w-label-redef-late -o "$OBJ/$m.obj" "compiler/$m.asm"
 done

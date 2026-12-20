@@ -359,12 +359,17 @@ if bash tools/build_irlower_test.sh >"$tmp_err" 2>&1; then
   # IR table limits reached by real source: 65536 constants, 65536 blocks
   low_gen="build/irlower/gen_consts.ast"
   { printf 'process main() -> Int {\n    Int x = 0;\n'; printf '    x = 1;\n%.0s' $(seq 66000); printf '    return x;\n}\n'; } > "$low_gen"
-  echo "error builder-limit at 65538:9" > build/irlower/gen_consts.expected
+  echo "error builder-limit at 65537:5" > build/irlower/gen_consts.expected
   run_low irlower/const-limit build/irlower/gen_consts.expected "$low_gen"
   low_gen="build/irlower/gen_blocks.ast"
   { printf 'process main() -> Int {\n    Int x = 0;\n'; printf '    if (x == 1) { }\n%.0s' $(seq 33000); printf '    return x;\n}\n'; } > "$low_gen"
   echo "error builder-limit at 32770:5" > build/irlower/gen_blocks.expected
   run_low irlower/block-limit build/irlower/gen_blocks.expected "$low_gen"
+  # temporaries of the lowering count against the per-function local limit
+  low_gen="build/irlower/gen_locals.ast"
+  { printf 'process main() -> Int {\n    Bool b = true;\n'; printf '    Int _v%%d;\n' $(seq 8188); printf '    b = b && b;\n%%.0s' $(seq 8); printf '    return 0;\n}\n'; } > "$low_gen"
+  echo "error builder-limit at 8194:9" > build/irlower/gen_locals.expected
+  run_low irlower/locals-limit build/irlower/gen_locals.expected "$low_gen"
 else
   echo "FAIL irlower/build"; head -10 "$tmp_err"; fail=$((fail+1))
 fi

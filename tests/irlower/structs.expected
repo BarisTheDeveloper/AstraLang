@@ -1,0 +1,85 @@
+func make params=1 ret=Struct16 locals=Int,Struct16
+block 0
+  %0 = addr:Ptr[Struct16] local1 at 10:7
+  %1 = zero:Void %0 at 10:7
+  %2 = load:Int local0 at 11:11
+  %3 = addr:Ptr[Struct16] local1 at 11:5
+  %4 = field:Ptr[Int] %3, Int:0 at 11:7
+  %5 = stind:Void %4, %2 at 11:7
+  %6 = load:Int local0 at 12:11
+  %7 = itof:Float %6 at 12:11
+  %8 = addr:Ptr[Struct16] local1 at 12:5
+  %9 = field:Ptr[Float] %8, Int:8 at 12:7
+  %10 = stind:Void %9, %7 at 12:7
+  %11 = addr:Ptr[Struct16] local1 at 13:12
+  %12 = ret:Void %11 at 13:5
+func width params=2 ret=Int locals=Struct16,Struct16
+block 0
+  %13 = addr:Ptr[Struct16] local0 at 16:5
+  %14 = field:Ptr[Int] %13, Int:0 at 16:7
+  %15 = stind:Void %14, Int:0 at 16:7
+  %16 = addr:Ptr[Struct16] local1 at 17:12
+  %17 = field:Ptr[Int] %16, Int:0 at 17:14
+  %18 = ldind:Int %17 at 17:14
+  %19 = addr:Ptr[Struct16] local0 at 17:18
+  %20 = field:Ptr[Int] %19, Int:0 at 17:20
+  %21 = ldind:Int %20 at 17:20
+  %22 = sub:Int %18, %21 at 17:14
+  %23 = ret:Void %22 at 17:5
+func main params=0 ret=Int locals=Struct32,Struct16,Struct16,Struct16,Struct16,Struct16,Struct16,Int,Struct16
+block 0
+  %24 = addr:Ptr[Struct32] local0 at 20:9
+  %25 = zero:Void %24 at 20:9
+  %26 = call:Void fn0, local1, Int:1 at 21:12
+  %27 = addr:Ptr[Struct16] local1 at 21:12
+  %28 = addr:Ptr[Struct32] local0 at 21:5
+  %29 = field:Ptr[Struct16] %28, Int:0 at 21:7
+  %30 = copy:Void %29, %27 at 21:7
+  %31 = call:Void fn0, local2, Int:5 at 22:12
+  %32 = addr:Ptr[Struct16] local2 at 22:12
+  %33 = addr:Ptr[Struct32] local0 at 22:5
+  %34 = field:Ptr[Struct16] %33, Int:16 at 22:7
+  %35 = copy:Void %34, %32 at 22:7
+  %36 = addr:Ptr[Struct32] local0 at 23:14
+  %37 = field:Ptr[Struct16] %36, Int:0 at 23:16
+  %38 = addr:Ptr[Struct16] local3 at 23:7
+  %39 = copy:Void %38, %37 at 23:7
+  %40 = addr:Ptr[Struct16] local3 at 24:15
+  %41 = field:Ptr[Int] %40, Int:0 at 24:20
+  %42 = ldind:Int %41 at 24:20
+  %43 = addr:Ptr[Struct32] local0 at 24:5
+  %44 = field:Ptr[Struct16] %43, Int:16 at 24:7
+  %45 = field:Ptr[Int] %44, Int:0 at 24:10
+  %46 = ldind:Int %45 at 24:10
+  %47 = add:Int %46, %42 at 24:10
+  %48 = stind:Void %45, %47 at 24:10
+  %49 = addr:Ptr[Struct32] local0 at 25:5
+  %50 = field:Ptr[Struct16] %49, Int:16 at 25:7
+  %51 = field:Ptr[Int] %50, Int:0 at 25:10
+  %52 = ldind:Int %51 at 25:13
+  %53 = add:Int %52, Int:1 at 25:13
+  %54 = stind:Void %51, %53 at 25:13
+  %55 = sub:Int %53, Int:1 at 25:13
+  %56 = addr:Ptr[Struct32] local0 at 26:19
+  %57 = field:Ptr[Struct16] %56, Int:0 at 26:21
+  %58 = addr:Ptr[Struct16] local4 at 26:21
+  %59 = copy:Void %58, %57 at 26:21
+  %60 = call:Void fn0, local5, Int:2 at 26:25
+  %61 = addr:Ptr[Struct16] local5 at 26:25
+  %62 = addr:Ptr[Struct16] local6 at 26:25
+  %63 = copy:Void %62, %61 at 26:25
+  %64 = call:Int fn1, local4, local6 at 26:13
+  %65 = store:Void local7, %64 at 26:9
+  %66 = load:Int local7 at 27:12
+  %67 = call:Void fn0, local8, Int:3 at 27:16
+  %68 = addr:Ptr[Struct16] local8 at 27:16
+  %69 = field:Ptr[Int] %68, Int:0 at 27:24
+  %70 = ldind:Int %69 at 27:24
+  %71 = add:Int %66, %70 at 27:12
+  %72 = addr:Ptr[Struct32] local0 at 27:28
+  %73 = field:Ptr[Struct16] %72, Int:16 at 27:30
+  %74 = field:Ptr[Int] %73, Int:0 at 27:33
+  %75 = ldind:Int %74 at 27:33
+  %76 = add:Int %71, %75 at 27:12
+  %77 = ret:Void %76 at 27:5
+verify ok

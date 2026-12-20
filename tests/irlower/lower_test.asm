@@ -16,6 +16,7 @@ extern ExitProcess, GetStdHandle, WriteFile
 extern irl_lower, irl_error_name, irl_err_line, irl_err_col, ir_verify
 extern ir_funcs, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds, ir_nfuncs
 extern sys_argc, sys_argv, sys_argv_len
+extern ir_globals, ir_nglobals
 extern ir_nconsts, ir_nlocals, ir_nblocks, ir_ninsts, ir_nopnds, ir_status
 extern QueryPerformanceCounter, QueryPerformanceFrequency
 
@@ -63,11 +64,43 @@ o_load:     db "load", 0
 o_store:    db "store", 0
 o_call:     db "call", 0
 s_fn:       db "fn", 0
+s_gref:     db "global", 0
+s_float:    db "Float", 0
+s_char:     db "Char", 0
+s_string:   db "String", 0
+s_ptr:      db "Ptr[", 0
+s_struct:   db "Struct", 0
+s_global:   db "global ", 0
+s_const:    db " const", 0
+o_div_: db "div", 0
+o_mod_: db "mod", 0
+o_and_: db "and", 0
+o_or_: db "or", 0
+o_xor_: db "xor", 0
+o_shl_: db "shl", 0
+o_shr_: db "shr", 0
+o_cmple_: db "cmple", 0
+o_neg_: db "neg", 0
+o_itof_: db "itof", 0
+o_addr_: db "addr", 0
+o_field_: db "field", 0
+o_index_: db "index", 0
+o_nonnull_: db "nonnull", 0
+o_ldind_: db "ldind", 0
+o_stind_: db "stind", 0
+o_copy_: db "copy", 0
+o_zero_: db "zero", 0
+o_new_: db "new", 0
+o_delete_: db "delete", 0
+o_print_: db "print", 0
 
 section .data
 align 8
 opnames:    dq s_other, o_ret, o_br, o_cbr, o_add, o_sub, o_mul
             dq o_cmpeq, o_cmplt, o_load, o_store, o_call
+            dq o_div_, o_mod_, o_and_, o_or_, o_xor_, o_shl_, o_shr_, o_cmple_
+            dq o_neg_, o_itof_, o_addr_, o_field_, o_index_, o_nonnull_, o_ldind_
+            dq o_stind_, o_copy_, o_zero_, o_new_, o_delete_, o_print_
 
 section .bss
 progs:      resq 4
@@ -154,21 +187,167 @@ finish:
         mov     ecx, [rbp-8]
         call    ExitProcess
 
-; type_name_of(ecx = type id)
+; put_type(ecx = type id)
 put_type:
+        ENTER_FN 48
+        mov     [rbp-8], ecx
         lea     rax, [s_int]
         cmp     ecx, TY_INT
-        je      .go
+        je      .name
         lea     rax, [s_bool]
         cmp     ecx, TY_BOOL
-        je      .go
+        je      .name
         lea     rax, [s_void]
         cmp     ecx, TY_VOID
-        je      .go
+        je      .name
+        lea     rax, [s_float]
+        cmp     ecx, TY_FLOAT
+        je      .name
+        lea     rax, [s_char]
+        cmp     ecx, TY_CHAR
+        je      .name
+        lea     rax, [s_string]
+        cmp     ecx, TY_STRING
+        je      .name
+        call    ty_kind
+        cmp     eax, TY_PTR
+        je      .pointer
+        cmp     eax, TY_ARRAY
+        je      .array
+        cmp     eax, TY_STRUCT
+        je      .struct
         lea     rax, [s_other]
-.go:
+.name:
         mov     rcx, rax
-        jmp     puts
+        call    puts
+        leave
+        ret
+.pointer:
+        lea     rcx, [s_ptr]
+        call    puts
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     ecx, eax
+        call    put_type
+        mov     cl, ']'
+        call    putc
+        leave
+        ret
+.array:
+        mov     ecx, [rbp-8]
+        call    ty_elem
+        mov     ecx, eax
+        call    put_type
+        mov     cl, '['
+        call    putc
+        mov     ecx, [rbp-8]
+        call    ty_len
+        mov     rcx, rax
+        call    putu
+        mov     cl, ']'
+        call    putc
+        leave
+        ret
+.struct:
+        lea     rcx, [s_struct]
+        call    puts
+        mov     ecx, [rbp-8]
+        call    ty_size
+        mov     ecx, eax
+        call    putu
+        leave
+        ret
+
+; put_const(ecx = constant index)
+put_const:
+        ENTER_FN 64
+        mov     eax, ecx
+        shl     rax, 4
+        lea     rdx, [ir_consts]
+        add     rdx, rax
+        mov     [rbp-8], rdx
+        mov     ecx, [rdx+IRC_TYPE]
+        call    put_type
+        mov     cl, ':'
+        call    putc
+        mov     rdx, [rbp-8]
+        cmp     dword [rdx+IRC_TYPE], TY_STRING
+        je      .string
+        mov     rcx, [rdx+IRC_VALUE]
+        call    putu
+        leave
+        ret
+.string:                                ; "bytes", control bytes as \n
+        mov     cl, '"'
+        call    putc
+        mov     qword [rbp-16], 0
+.byte:
+        mov     rdx, [rbp-8]
+        mov     eax, [rdx+IRC_SLEN]
+        dec     eax
+        cmp     [rbp-16], rax
+        jae     .closed
+        mov     rax, [rdx+IRC_VALUE]
+        add     rax, [rbp-16]
+        mov     cl, [rax]
+        cmp     cl, 32
+        jae     .plain
+        mov     cl, 92
+        call    putc
+        mov     cl, 'n'
+.plain:
+        call    putc
+        inc     qword [rbp-16]
+        jmp     .byte
+.closed:
+        mov     cl, '"'
+        call    putc
+        leave
+        ret
+
+; dump_globals() -- one line per global
+dump_globals:
+        ENTER_FN 64
+        mov     dword [rbp-8], 0
+.next:
+        mov     eax, [rbp-8]
+        cmp     eax, [ir_nglobals]
+        jae     .done
+        shl     rax, IRG_SHIFT
+        lea     rdx, [ir_globals]
+        add     rdx, rax
+        mov     [rbp-16], rdx
+        lea     rcx, [s_global]
+        call    puts
+        mov     ecx, [rbp-8]
+        call    putu
+        mov     cl, ' '
+        call    putc
+        mov     rdx, [rbp-16]
+        mov     ecx, [rdx+IRG_TYPE]
+        call    put_type
+        mov     rdx, [rbp-16]
+        test    dword [rdx+IRG_FLAGS], IR_GF_CONST
+        jz      .init
+        lea     rcx, [s_const]
+        call    puts
+.init:
+        mov     rdx, [rbp-16]
+        cmp     dword [rdx+IRG_INIT], -1
+        je      .end
+        lea     rcx, [s_eq]
+        call    puts
+        mov     rdx, [rbp-16]
+        mov     ecx, [rdx+IRG_INIT]
+        call    put_const
+.end:
+        mov     cl, 10
+        call    putc
+        inc     dword [rbp-8]
+        jmp     .next
+.done:
+        leave
+        ret
 
 ; arena_hash() -> rax = FNV-1a over the used part of the arena (the AST)
 arena_hash:
@@ -201,6 +380,8 @@ put_operand:
         je      .blockref
         cmp     eax, IRK_FUNC
         je      .funcref
+        cmp     eax, IRK_GLOBAL
+        je      .global
         cmp     eax, IRK_LOCAL
         je      .local
         cmp     eax, IRK_VALUE
@@ -216,6 +397,10 @@ put_operand:
         lea     rcx, [s_bl]
         call    puts
         jmp     .number
+.global:
+        lea     rcx, [s_gref]
+        call    puts
+        jmp     .number
 .local:
         lea     rcx, [s_local]
         call    puts
@@ -225,18 +410,8 @@ put_operand:
         leave
         ret
 .const:
-        mov     eax, [rbp-8]
-        shl     rax, 4
-        lea     rdx, [ir_consts]
-        add     rdx, rax
-        mov     [rbp-16], rdx
-        mov     ecx, [rdx+IRC_TYPE]
-        call    put_type
-        mov     cl, ':'
-        call    putc
-        mov     rdx, [rbp-16]
-        mov     rcx, [rdx+IRC_VALUE]
-        call    putu
+        mov     ecx, [rbp-8]
+        call    put_const
         leave
         ret
 .other:
@@ -248,6 +423,7 @@ put_operand:
 ; dump() -- every function, block and instruction of the module
 dump:
         ENTER_FN 112
+        call    dump_globals
 %define D_F     dword [rbp-8]
 %define D_FREC  qword [rbp-16]
 %define D_B     dword [rbp-24]
@@ -429,6 +605,7 @@ table_hash:
         TABLE   ir_blocks, ir_nblocks, IRB_SIZE
         TABLE   ir_insts, ir_ninsts, IRI_SIZE
         TABLE   ir_opnds, ir_nopnds, IRO_SIZE
+        TABLE   ir_globals, ir_nglobals, IRG_SIZE
         MIX     ir_status, 4
         MIX     irl_err_line, 4
         MIX     irl_err_col, 4

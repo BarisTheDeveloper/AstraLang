@@ -1,0 +1,43 @@
+global 0 Int
+func next params=0 ret=Int locals=
+block 0
+  %0 = load:Int global0 at 4:5
+  %1 = add:Int %0, Int:1 at 4:5
+  %2 = store:Void global0, %1 at 4:5
+  %3 = load:Int global0 at 5:12
+  %4 = ret:Void %3 at 5:5
+func main params=0 ret=Int locals=Struct8[4],Struct8,Struct8,Ptr[Struct8]
+block 0
+  %5 = addr:Ptr[Struct8[4]] local0 at 8:10
+  %6 = zero:Void %5 at 8:10
+  %7 = addr:Ptr[Struct8[4]] local0 at 9:21
+  %8 = load:Int global0 at 9:27
+  %9 = index:Ptr[Struct8] %7, %8 at 9:21
+  %10 = addr:Ptr[Struct8] local1 at 9:5
+  %11 = copy:Void %10, %9 at 9:5
+  %12 = addr:Ptr[Struct8[4]] local0 at 9:5
+  %13 = call:Int fn0 at 9:11
+  %14 = index:Ptr[Struct8] %12, %13 at 9:5
+  %15 = addr:Ptr[Struct8] local1 at 9:5
+  %16 = copy:Void %14, %15 at 9:5
+  %17 = addr:Ptr[Struct8[4]] local0 at 10:16
+  %18 = call:Int fn0 at 10:22
+  %19 = index:Ptr[Struct8] %17, %18 at 10:16
+  %20 = addr:Ptr[Struct8[4]] local0 at 10:5
+  %21 = index:Ptr[Struct8] %20, Int:0 at 10:5
+  %22 = copy:Void %21, %19 at 10:5
+  %23 = addr:Ptr[Struct8] local2 at 11:7
+  %24 = zero:Void %23 at 11:7
+  %25 = addr:Ptr[Struct8] local2 at 12:18
+  %26 = store:Void local3, %25 at 12:12
+  %27 = addr:Ptr[Struct8[4]] local0 at 13:11
+  %28 = call:Int fn0 at 13:17
+  %29 = index:Ptr[Struct8] %27, %28 at 13:11
+  %30 = load:Ptr[Struct8] local3 at 13:6
+  %31 = nonnull:Ptr[Struct8] %30 at 13:5
+  %32 = copy:Void %31, %29 at 13:5
+  %33 = addr:Ptr[Struct8] local2 at 14:12
+  %34 = field:Ptr[Int] %33, Int:0 at 14:14
+  %35 = ldind:Int %34 at 14:14
+  %36 = ret:Void %35 at 14:5
+verify ok

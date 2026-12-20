@@ -1,0 +1,149 @@
+func f params=3 ret=Int locals=Int,Float,Bool
+block 0
+  %0 = load:Int local0 at 6:12
+  %1 = ret:Void %0 at 6:5
+func main params=0 ret=Int locals=Int[4],Struct16,Int,Bool,Int,Float,Bool,Int,Ptr[Int[4]],Int,Float,Bool,Int,Bool,Bool,Bool,Int,Int,Bool,Ptr[Int[4]],Float,Bool
+block 0
+  %2 = addr:Ptr[Int[4]] local0 at 9:12
+  %3 = zero:Void %2 at 9:12
+  %4 = addr:Ptr[Struct16] local1 at 10:7
+  %5 = zero:Void %4 at 10:7
+  %6 = store:Void local2, Int:1 at 11:9
+  %7 = store:Void local3, Bool:1 at 12:10
+  %8 = load:Int local2 at 13:35
+  %9 = store:Void local4, %8 at 13:35
+  %10 = itof:Float Int:3 at 13:38
+  %11 = store:Void local5, %10 at 13:38
+  %12 = load:Bool local3 at 13:41
+  %13 = store:Void local6, %12 at 13:41
+  %14 = cbr:Void %12, b2, b1 at 13:41
+block 1
+  %15 = addr:Ptr[Struct16] local1 at 13:46
+  %16 = field:Ptr[Bool] %15, Int:8 at 13:48
+  %17 = ldind:Bool %16 at 13:48
+  %18 = store:Void local6, %17 at 13:41
+  %19 = br:Void b2 at 13:41
+block 2
+  %20 = load:Bool local6 at 13:41
+  %21 = load:Int local4 at 13:35
+  %22 = load:Float local5 at 13:38
+  %23 = call:Int fn0, %21, %22, %20 at 13:33
+  %24 = store:Void local7, %23 at 13:33
+  %25 = addr:Ptr[Int[4]] local0 at 13:5
+  %26 = store:Void local8, %25 at 13:5
+  %27 = load:Int local2 at 13:7
+  %28 = store:Void local9, %27 at 13:7
+  %29 = itof:Float Int:2 at 13:16
+  %30 = store:Void local10, %29 at 13:16
+  %31 = load:Bool local3 at 13:19
+  %32 = store:Void local11, %31 at 13:19
+  %33 = cbr:Void %31, b3, b4 at 13:19
+block 3
+  %34 = addr:Ptr[Struct16] local1 at 13:24
+  %35 = field:Ptr[Bool] %34, Int:8 at 13:26
+  %36 = ldind:Bool %35 at 13:26
+  %37 = store:Void local11, %36 at 13:19
+  %38 = br:Void b4 at 13:19
+block 4
+  %39 = load:Bool local11 at 13:19
+  %40 = load:Float local10 at 13:16
+  %41 = call:Int fn0, Int:1, %40, %39 at 13:11
+  %42 = load:Int local9 at 13:7
+  %43 = add:Int %42, %41 at 13:7
+  %44 = load:Ptr[Int[4]] local8 at 13:5
+  %45 = index:Ptr[Int] %44, %43 at 13:5
+  %46 = load:Int local7 at 13:33
+  %47 = stind:Void %45, %46 at 13:5
+  %48 = addr:Ptr[Int[4]] local0 at 14:15
+  %49 = load:Int local2 at 14:17
+  %50 = index:Ptr[Int] %48, %49 at 14:15
+  %51 = ldind:Int %50 at 14:15
+  %52 = store:Void local12, %51 at 14:15
+  %53 = load:Bool local3 at 14:26
+  %54 = store:Void local13, %53 at 14:26
+  %55 = cbr:Void %53, b5, b6 at 14:26
+block 5
+  %56 = load:Bool local3 at 14:31
+  %57 = store:Void local13, %56 at 14:26
+  %58 = br:Void b6 at 14:26
+block 6
+  %59 = load:Bool local13 at 14:26
+  %60 = load:Int local12 at 14:15
+  %61 = call:Int fn0, %60, Float:4607182418800017408, %59 at 14:13
+  %62 = addr:Ptr[Int[4]] local0 at 14:5
+  %63 = load:Int local2 at 14:7
+  %64 = index:Ptr[Int] %62, %63 at 14:5
+  %65 = ldind:Int %64 at 14:5
+  %66 = add:Int %65, %61 at 14:5
+  %67 = stind:Void %64, %66 at 14:5
+  %68 = addr:Ptr[Int[4]] local0 at 15:14
+  %69 = load:Int local2 at 15:16
+  %70 = index:Ptr[Int] %68, %69 at 15:14
+  %71 = addr:Ptr[Int[4]] local0 at 15:23
+  %72 = index:Ptr[Int] %71, Int:0 at 15:23
+  %73 = cmpeq:Bool %70, %72 at 15:13
+  %74 = store:Void local14, %73 at 15:13
+  %75 = load:Bool local3 at 15:33
+  %76 = store:Void local15, %75 at 15:33
+  %77 = cbr:Void %75, b7, b8 at 15:33
+block 7
+  %78 = addr:Ptr[Struct16] local1 at 15:38
+  %79 = field:Ptr[Bool] %78, Int:8 at 15:40
+  %80 = ldind:Bool %79 at 15:40
+  %81 = store:Void local15, %80 at 15:33
+  %82 = br:Void b8 at 15:33
+block 8
+  %83 = load:Bool local15 at 15:33
+  %84 = load:Bool local14 at 15:13
+  %85 = cmpeq:Bool %84, %83 at 15:13
+  %86 = addr:Ptr[Struct16] local1 at 15:5
+  %87 = field:Ptr[Bool] %86, Int:8 at 15:7
+  %88 = stind:Void %87, %85 at 15:7
+  %89 = addr:Ptr[Struct16] local1 at 16:9
+  %90 = addr:Ptr[Struct16] local1 at 16:5
+  %91 = copy:Void %90, %89 at 16:5
+  %92 = load:Int local2 at 17:9
+  %93 = store:Void local16, %92 at 17:9
+  %94 = load:Int local2 at 17:15
+  %95 = add:Int %94, Int:1 at 17:15
+  %96 = store:Void local17, %95 at 17:15
+  %97 = load:Bool local3 at 17:28
+  %98 = cmpeq:Bool %97, Bool:0 at 17:30
+  %99 = store:Void local18, %98 at 17:30
+  %100 = cbr:Void %98, b10, b9 at 17:30
+block 9
+  %101 = load:Bool local3 at 17:33
+  %102 = store:Void local18, %101 at 17:30
+  %103 = br:Void b10 at 17:30
+block 10
+  %104 = load:Bool local18 at 17:30
+  %105 = load:Int local17 at 17:15
+  %106 = call:Int fn0, %105, Float:4612811918334230528, %104 at 17:13
+  %107 = load:Int local16 at 17:9
+  %108 = cmplt:Bool %107, %106 at 17:9
+  %109 = cbr:Void %108, b11, b12 at 17:5
+block 11
+  %110 = load:Int local2 at 17:50
+  %111 = print:Void Int:2, %110 at 17:39
+  %112 = br:Void b12 at 17:5
+block 12
+  %113 = addr:Ptr[Int[4]] local0 at 18:12
+  %114 = store:Void local19, %113 at 18:12
+  %115 = itof:Float Int:0 at 18:19
+  %116 = store:Void local20, %115 at 18:19
+  %117 = load:Bool local3 at 18:22
+  %118 = store:Void local21, %117 at 18:22
+  %119 = cbr:Void %117, b13, b14 at 18:22
+block 13
+  %120 = load:Bool local3 at 18:27
+  %121 = store:Void local21, %120 at 18:22
+  %122 = br:Void b14 at 18:22
+block 14
+  %123 = load:Bool local21 at 18:22
+  %124 = load:Float local20 at 18:19
+  %125 = call:Int fn0, Int:0, %124, %123 at 18:14
+  %126 = load:Ptr[Int[4]] local19 at 18:12
+  %127 = index:Ptr[Int] %126, %125 at 18:12
+  %128 = ldind:Int %127 at 18:12
+  %129 = ret:Void %128 at 18:5
+verify ok

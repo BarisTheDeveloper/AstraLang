@@ -27,7 +27,7 @@ block 7
 block 8
   %17 = load:Int local0 at 9:17
   %18 = add:Int %17, Int:1 at 9:17
-  %19 = store:Void local0, %18 at 10:9
+  %19 = store:Void local0, %18 at 9:13
   %20 = br:Void b9 at 6:9
 block 9
   %21 = br:Void b1 at 3:5

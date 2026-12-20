@@ -1,0 +1,20 @@
+global Int counter;
+const Int LIMIT = 10;
+global Float ratio = -2;
+global String label = "n=";
+global Bool flag = true;
+global Int[3] table;
+process bump() -> Void {
+    counter += 1;
+    counter++;
+    table[counter % 3] = LIMIT;
+}
+process main() -> Int {
+    while (counter < LIMIT) {
+        bump();
+    }
+    io.print(label);
+    io.println(ratio);
+    flag = !flag;
+    return table[0] + counter;
+}

@@ -21,7 +21,7 @@ block 6
 block 7
   %12 = load:Int local0 at 10:13
   %13 = add:Int %12, Int:1 at 10:13
-  %14 = store:Void local0, %13 at 11:5
+  %14 = store:Void local0, %13 at 10:9
   %15 = br:Void b1 at 3:5
 block 8
   %16 = load:Int local0 at 12:12

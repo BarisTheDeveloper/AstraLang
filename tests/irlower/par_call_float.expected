@@ -1,0 +1,8 @@
+func main params=0 ret=Int locals=
+block 0
+  %0 = call:Float fn1, Int:3 at 2:5
+  %1 = ret:Void Int:0 at 3:5
+func half params=1 ret=Float locals=Int
+block 0
+  %2 = ret:Void Float:4609434218613702656 at 6:5
+verify ok

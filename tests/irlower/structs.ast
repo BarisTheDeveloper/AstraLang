@@ -1,0 +1,28 @@
+struct P {
+    Int x;
+    Float y;
+}
+struct Box {
+    P lo;
+    P hi;
+}
+process make(Int x) -> P {
+    P p;
+    p.x = x;
+    p.y = x;
+    return p;
+}
+process width(P a, P b) -> Int {
+    a.x = 0;
+    return b.x - a.x;
+}
+process main() -> Int {
+    Box b;
+    b.lo = make(1);
+    b.hi = make(5);
+    P copy = b.lo;
+    b.hi.x += copy.x;
+    b.hi.x++;
+    Int w = width(b.lo, make(2));
+    return w + make(3).x + b.hi.x;
+}

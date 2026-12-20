@@ -1,0 +1,9 @@
+func main params=0 ret=Int locals=
+block 0
+  %0 = cmplt:Bool Float:4607182418800017408, Float:4611686018427387904 at 2:9
+  %1 = cbr:Void %0, b1, b2 at 2:5
+block 1
+  %2 = br:Void b2 at 2:5
+block 2
+  %3 = ret:Void Int:0 at 4:5
+verify ok

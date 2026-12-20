@@ -1,0 +1,16 @@
+func f params=1 ret=Bool locals=Bool,Bool
+block 0
+  %0 = print:Void Int:2, String:"x" at 2:5
+  %1 = load:Bool local0 at 3:12
+  %2 = store:Void local1, %1 at 3:12
+  %3 = cbr:Void %1, b1, b2 at 3:12
+block 1
+  %4 = store:Void local1, Bool:1 at 3:12
+  %5 = br:Void b2 at 3:12
+block 2
+  %6 = load:Bool local1 at 3:12
+  %7 = ret:Void %6 at 3:5
+func main params=0 ret=Int locals=
+block 0
+  %8 = ret:Void Int:0 at 6:5
+verify ok

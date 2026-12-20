@@ -12,7 +12,7 @@ block 0
   %9 = load:Int local2 at 3:21
   %10 = sub:Int Int:0, %9 at 3:22
   %11 = sub:Int %8, %10 at 3:18
-  %12 = store:Void local2, %11 at 4:5
+  %12 = store:Void local2, %11 at 3:5
   %13 = load:Int local0 at 4:13
   %14 = sub:Int Int:0, %13 at 4:15
   %15 = load:Int local1 at 4:18

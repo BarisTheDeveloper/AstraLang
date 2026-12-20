@@ -1,0 +1,12 @@
+func main params=0 ret=Int locals=
+block 0
+  %0 = br:Void b1 at 2:5
+block 1
+  %1 = cbr:Void Bool:0, b2, b4 at 2:5
+block 2
+  %2 = br:Void b1 at 3:9
+block 3
+  %3 = br:Void b1 at 4:9
+block 4
+  %4 = ret:Void Int:3 at 6:5
+verify ok

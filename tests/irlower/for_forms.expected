@@ -1,0 +1,74 @@
+func main params=0 ret=Int locals=Int,Int
+block 0
+  %0 = store:Void local0, Int:0 at 2:9
+  %1 = br:Void b1 at 3:5
+block 1
+  %2 = load:Int local0 at 3:12
+  %3 = cmplt:Bool %2, Int:3 at 3:12
+  %4 = cbr:Void %3, b2, b4 at 3:5
+block 2
+  %5 = load:Int local0 at 4:9
+  %6 = add:Int %5, Int:1 at 4:12
+  %7 = store:Void local0, %6 at 4:12
+  %8 = sub:Int %6, Int:1 at 4:12
+  %9 = br:Void b3 at 3:5
+block 3
+  %10 = br:Void b1 at 3:5
+block 4
+  %11 = store:Void local0, Int:0 at 6:10
+  %12 = br:Void b5 at 6:5
+block 5
+  %13 = br:Void b6 at 6:5
+block 6
+  %14 = load:Int local0 at 7:13
+  %15 = cmpeq:Bool %14, Int:2 at 7:13
+  %16 = cbr:Void %15, b7, b8 at 7:9
+block 7
+  %17 = br:Void b17 at 7:23
+block 8
+  %18 = load:Int local0 at 8:13
+  %19 = cmplt:Bool Int:4, %18 at 8:13
+  %20 = cbr:Void %19, b9, b10 at 8:9
+block 9
+  %21 = br:Void b18 at 8:22
+block 10
+  %22 = store:Void local1, Int:0 at 9:18
+  %23 = br:Void b11 at 9:9
+block 11
+  %24 = load:Int local1 at 9:25
+  %25 = load:Int local0 at 9:29
+  %26 = cmplt:Bool %24, %25 at 9:25
+  %27 = cbr:Void %26, b12, b16 at 9:9
+block 12
+  %28 = load:Int local1 at 10:17
+  %29 = cmpeq:Bool %28, Int:2 at 10:17
+  %30 = cbr:Void %29, b13, b14 at 10:13
+block 13
+  %31 = br:Void b16 at 10:27
+block 14
+  %32 = br:Void b15 at 11:13
+block 15
+  %33 = load:Int local1 at 9:32
+  %34 = add:Int %33, Int:2 at 9:32
+  %35 = store:Void local1, %34 at 9:32
+  %36 = br:Void b11 at 9:9
+block 16
+  %37 = br:Void b17 at 6:5
+block 17
+  %38 = load:Int local0 at 6:19
+  %39 = add:Int %38, Int:1 at 6:22
+  %40 = store:Void local0, %39 at 6:22
+  %41 = sub:Int %39, Int:1 at 6:22
+  %42 = br:Void b5 at 6:5
+block 18
+  %43 = br:Void b19 at 14:5
+block 19
+  %44 = br:Void b20 at 14:5
+block 20
+  %45 = load:Int local0 at 15:16
+  %46 = ret:Void %45 at 15:9
+block 21
+  %47 = br:Void b19 at 14:5
+block 22
+  %48 = ret:Void Int:0 at 1:9
+verify ok

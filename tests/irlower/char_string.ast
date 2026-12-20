@@ -1,0 +1,16 @@
+process pick(String s, Char c) -> Bool {
+    return s == "a\n" || c != 'x';
+}
+process main() -> Int {
+    String s;
+    Char c;
+    s = "hi";
+    c = 'y';
+    io.print(s);
+    io.println(c);
+    io.eprint(1.5);
+    io.eprintln(true);
+    io.println();
+    if (pick(s, c)) { io.println(s != s); }
+    return 0;
+}

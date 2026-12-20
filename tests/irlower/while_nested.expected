@@ -18,15 +18,15 @@ block 4
   %11 = load:Int local1 at 7:19
   %12 = load:Int local2 at 7:25
   %13 = add:Int %11, %12 at 7:19
-  %14 = store:Void local1, %13 at 8:13
+  %14 = store:Void local1, %13 at 7:13
   %15 = load:Int local2 at 8:17
   %16 = add:Int %15, Int:1 at 8:17
-  %17 = store:Void local2, %16 at 9:9
+  %17 = store:Void local2, %16 at 8:13
   %18 = br:Void b3 at 6:9
 block 5
   %19 = load:Int local0 at 10:13
   %20 = add:Int %19, Int:1 at 10:13
-  %21 = store:Void local0, %20 at 11:5
+  %21 = store:Void local0, %20 at 10:9
   %22 = br:Void b1 at 4:5
 block 6
   %23 = load:Int local1 at 12:12

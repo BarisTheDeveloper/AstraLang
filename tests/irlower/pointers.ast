@@ -1,0 +1,27 @@
+struct Node {
+    Int value;
+    Ptr[Node] next;
+}
+process set(Ptr[Int] p, Int v) -> Void {
+    *p = v;
+    *p += 1;
+    (*p)++;
+}
+process main() -> Int {
+    Int x = 0;
+    Ptr[Int] px = &x;
+    set(px, 3);
+    set(&x, 4);
+    Ptr[Node] head = new Node;
+    (*head).value = x;
+    (*head).next = null;
+    if ((*head).next == null && px != null) {
+        x = (*head).value;
+    }
+    Ptr[Int] q;
+    q = null;
+    set(null, 1);
+    delete head;
+    delete null;
+    return *&x;
+}

@@ -1,0 +1,25 @@
+func main params=0 ret=Int locals=Int
+block 0
+  %0 = store:Void local0, Int:0 at 2:9
+  %1 = br:Void b1 at 3:5
+block 1
+  %2 = load:Int local0 at 3:12
+  %3 = cmplt:Bool %2, Int:3 at 3:12
+  %4 = cbr:Void %3, b2, b6 at 3:5
+block 2
+  %5 = br:Void b3 at 4:9
+block 3
+  %6 = load:Int local0 at 4:16
+  %7 = cmplt:Bool %6, Int:2 at 4:16
+  %8 = cbr:Void %7, b4, b5 at 4:9
+block 4
+  %9 = load:Int local0 at 5:13
+  %10 = add:Int %9, Int:1 at 5:13
+  %11 = store:Void local0, %10 at 5:13
+  %12 = br:Void b3 at 4:9
+block 5
+  %13 = br:Void b6 at 7:9
+block 6
+  %14 = load:Int local0 at 9:12
+  %15 = ret:Void %14 at 9:5
+verify ok

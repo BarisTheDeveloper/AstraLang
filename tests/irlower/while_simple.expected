@@ -9,7 +9,7 @@ block 1
 block 2
   %5 = load:Int local0 at 4:13
   %6 = add:Int %5, Int:1 at 4:13
-  %7 = store:Void local0, %6 at 5:5
+  %7 = store:Void local0, %6 at 4:9
   %8 = br:Void b1 at 3:5
 block 3
   %9 = load:Int local0 at 6:12

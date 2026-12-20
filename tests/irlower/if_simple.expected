@@ -5,7 +5,7 @@ block 0
   %2 = cmplt:Bool %1, Int:4 at 3:9
   %3 = cbr:Void %2, b1, b2 at 3:5
 block 1
-  %4 = store:Void local0, Int:5 at 5:5
+  %4 = store:Void local0, Int:5 at 4:9
   %5 = br:Void b2 at 3:5
 block 2
   %6 = load:Int local0 at 6:12

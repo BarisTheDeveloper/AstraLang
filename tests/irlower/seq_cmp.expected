@@ -35,12 +35,12 @@ block 2
 block 3
   %9 = load:Int local0 at 5:17
   %10 = sub:Int %9, Int:2 at 5:17
-  %11 = store:Void local0, %10 at 6:9
+  %11 = store:Void local0, %10 at 5:13
   %12 = br:Void b5 at 4:9
 block 4
   %13 = load:Int local0 at 7:17
   %14 = sub:Int %13, Int:1 at 7:17
-  %15 = store:Void local0, %14 at 8:9
+  %15 = store:Void local0, %14 at 7:13
   %16 = br:Void b5 at 4:9
 block 5
   %17 = br:Void b6 at 9:9
@@ -57,7 +57,7 @@ block 7
 block 8
   %26 = load:Int local0 at 10:29
   %27 = sub:Int %26, Int:1 at 10:29
-  %28 = store:Void local0, %27 at 11:13
+  %28 = store:Void local0, %27 at 10:25
   %29 = br:Void b10 at 10:13
 block 9
   %30 = load:Int local0 at 11:25

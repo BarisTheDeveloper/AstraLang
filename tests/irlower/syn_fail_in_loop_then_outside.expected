@@ -1,2 +1,2 @@
-error unsupported-statement at 6:9
+error outside-loop at 7:9
 error outside-loop at 5:9

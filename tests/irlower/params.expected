@@ -3,7 +3,7 @@ block 0
   %0 = load:Int local0 at 2:9
   %1 = load:Int local3 at 2:13
   %2 = sub:Int %0, %1 at 2:9
-  %3 = store:Void local0, %2 at 3:5
+  %3 = store:Void local0, %2 at 2:5
   %4 = load:Int local0 at 3:12
   %5 = load:Int local1 at 3:16
   %6 = mul:Int %4, %5 at 3:12

@@ -1,0 +1,5 @@
+func main params=0 ret=Int locals=Float
+block 0
+  %0 = store:Void local0, Float:4609434218613702656 at 2:11
+  %1 = ret:Void Int:0 at 3:5
+verify ok

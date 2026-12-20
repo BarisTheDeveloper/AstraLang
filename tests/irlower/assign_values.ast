@@ -1,0 +1,18 @@
+struct P { Int x; }
+process take(P p) -> Int { return p.x; }
+process main() -> Int {
+    Int a;
+    Int b;
+    Float f;
+    a = b = 3;
+    f = a = 4;
+    P p;
+    P q;
+    p.x = 1;
+    Int n = take(p);
+    q = p;
+    Int[2] v;
+    Int k = 0;
+    v[k = 1] = (k += 2);
+    return a + b + n;
+}

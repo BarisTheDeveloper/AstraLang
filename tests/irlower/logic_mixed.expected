@@ -44,7 +44,7 @@ block 9
   %32 = br:Void b10 at 3:10
 block 10
   %33 = load:Bool local7 at 3:10
-  %34 = store:Void local5, %33 at 4:5
+  %34 = store:Void local5, %33 at 3:5
   %35 = load:Bool local5 at 4:12
   %36 = ret:Void %35 at 4:5
 func main params=0 ret=Int locals=

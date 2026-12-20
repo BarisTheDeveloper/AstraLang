@@ -1,4 +1,4 @@
-error unsupported-statement at 6:9
+error builder-limit at 49:17
 func main params=0 ret=Int locals=Int
 block 0
   %0 = store:Void local0, Int:0 at 2:9
@@ -16,7 +16,7 @@ block 3
 block 4
   %9 = load:Int local0 at 7:13
   %10 = add:Int %9, Int:1 at 7:13
-  %11 = store:Void local0, %10 at 8:5
+  %11 = store:Void local0, %10 at 7:9
   %12 = br:Void b1 at 3:5
 block 5
   %13 = load:Int local0 at 9:12

@@ -5,17 +5,17 @@ block 0
   %2 = cmpeq:Bool %1, Int:1 at 3:9
   %3 = cbr:Void %2, b1, b2 at 3:5
 block 1
-  %4 = store:Void local0, Int:10 at 5:5
+  %4 = store:Void local0, Int:10 at 4:9
   %5 = br:Void b6 at 3:5
 block 2
   %6 = load:Int local0 at 5:16
   %7 = cmpeq:Bool %6, Int:2 at 5:16
   %8 = cbr:Void %7, b3, b4 at 5:12
 block 3
-  %9 = store:Void local0, Int:20 at 7:5
+  %9 = store:Void local0, Int:20 at 6:9
   %10 = br:Void b5 at 5:12
 block 4
-  %11 = store:Void local0, Int:30 at 9:5
+  %11 = store:Void local0, Int:30 at 8:9
   %12 = br:Void b5 at 5:12
 block 5
   %13 = br:Void b6 at 3:5

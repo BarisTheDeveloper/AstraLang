@@ -1,0 +1,15 @@
+struct P { Int x; }
+global Int k;
+process next() -> Int {
+    k += 1;
+    return k;
+}
+process main() -> Int {
+    P[4] items;
+    items[next()] = items[k];
+    items[0] = items[next()];
+    P a;
+    Ptr[P] pa = &a;
+    *pa = items[next()];
+    return a.x;
+}

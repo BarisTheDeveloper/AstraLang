@@ -18,7 +18,7 @@ block 2
   %11 = call:Int fn0, %10 at 8:13
   %12 = call:Int fn0, Int:1 at 8:21
   %13 = add:Int %11, %12 at 8:13
-  %14 = store:Void local0, %13 at 9:5
+  %14 = store:Void local0, %13 at 8:9
   %15 = br:Void b1 at 7:5
 block 3
   %16 = load:Int local0 at 10:12

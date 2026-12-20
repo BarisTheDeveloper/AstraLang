@@ -1,0 +1,19 @@
+process scale(Float x, Float y) -> Float {
+    return x * y - x / y + -x;
+}
+process main() -> Int {
+    Float a = 2;
+    Float b = scale(a, 3);
+    Int n = 4;
+    Float c = a + n;
+    Bool p = a < b;
+    p = a <= b;
+    p = a > n;
+    p = n >= b;
+    p = a != b;
+    c += n;
+    c *= 1.5;
+    c++;
+    --c;
+    return 0;
+}

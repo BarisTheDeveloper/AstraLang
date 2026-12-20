@@ -1,0 +1,6 @@
+global 0 Int = Int:1
+func main params=0 ret=Int locals=
+block 0
+  %0 = load:Int global0 at 3:12
+  %1 = ret:Void %0 at 3:5
+verify ok

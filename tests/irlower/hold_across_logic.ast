@@ -1,0 +1,19 @@
+struct P {
+    Int x;
+    Bool ok;
+}
+process f(Int a, Float b, Bool c) -> Int {
+    return a;
+}
+process main() -> Int {
+    Int[4] a;
+    P p;
+    Int i = 1;
+    Bool t = true;
+    a[i + f(1, 2, t && p.ok)] = f(i, 3, t || p.ok);
+    a[i] += f(a[i], 1.0, t && t);
+    p.ok = (&a[i] == &a[0]) == (t && p.ok);
+    p = p;
+    if (i < f(i + 1, 2.5, !t || t)) { io.println(i); }
+    return a[f(0, 0, t && t)];
+}
