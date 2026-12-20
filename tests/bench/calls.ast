@@ -1,0 +1,7 @@
+process add(Int a, Int b) -> Int { return a + b; }
+process mix(Int a, Int b, Int c, Int d) -> Int { return add(a, b) * add(c, d) - a; }
+process main() {
+    Int s = 0;
+    for (Int i = 0; i < 12000000; i++) { s += mix(i, 1, 2, i & 7); }
+    io.println(s);
+}

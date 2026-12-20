@@ -1,0 +1,11 @@
+process main() {
+    Float x = 0.0; Float y = 1.0; Float z = 0.5;
+    for (Int i = 0; i < 40000000; i++) {
+        x = x + y * z - 0.25;
+        y = y * 0.999999 + x / 1000000.0;
+        z = z + (x - y) * 0.000001;
+        Float f = i;
+        x = x + f * 0.0000001;
+    }
+    io.println(x); io.println(y); io.println(z);
+}

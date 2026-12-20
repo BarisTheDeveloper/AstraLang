@@ -1,0 +1,9 @@
+struct Node { Int v; Ptr[Node] next; }
+process main() {
+    Ptr[Node] head = null;
+    for (Int i = 0; i < 100000; i++) { Ptr[Node] n = new Node; (*n).v = i; (*n).next = head; head = n; }
+    Int s = 0;
+    for (Int r = 0; r < 300; r++) { Ptr[Node] p = head; while (p != null) { s += (*p).v; p = (*p).next; } }
+    io.println(s);
+    while (head != null) { Ptr[Node] t = (*head).next; delete head; head = t; }
+}

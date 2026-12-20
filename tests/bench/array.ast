@@ -1,0 +1,14 @@
+global Int[4096] data;
+process main() {
+    for (Int i = 0; i < 4096; i++) { data[i] = (i * 2654435761) & 65535; }
+    Int s = 0;
+    for (Int r = 0; r < 20000; r++) {
+        for (Int i = 1; i < 4096; i++) { s += data[i] - data[i - 1]; data[i] = (data[i] + s) & 65535; }
+    }
+    Int[64][64] m;
+    for (Int r = 0; r < 200; r++) {
+        for (Int i = 0; i < 64; i++) { for (Int j = 0; j < 64; j++) { m[i][j] = i * j + r; } }
+        for (Int i = 0; i < 64; i++) { for (Int j = 0; j < 64; j++) { s += m[j][i]; } }
+    }
+    io.println(s);
+}

@@ -1,0 +1,12 @@
+process main() {
+    String a = "alpha"; String b = "beta"; String c = "alpha";
+    Int n = 0;
+    for (Int i = 0; i < 20000000; i++) {
+        if (a == c) { n += 1; }
+        if (a == b) { n += 100; }
+        if (b != c) { n += 2; }
+    }
+    io.println(n);
+    for (Int i = 0; i < 20000; i++) { io.print("x"); }
+    io.println("");
+}

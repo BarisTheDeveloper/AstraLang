@@ -1,0 +1,7 @@
+process fib(Int n) -> Int { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+process ack(Int m, Int n) -> Int {
+    if (m == 0) { return n + 1; }
+    if (n == 0) { return ack(m - 1, 1); }
+    return ack(m - 1, ack(m, n - 1));
+}
+process main() { io.println(fib(36)); io.println(ack(2, 2000)); io.println(ack(3, 8)); }

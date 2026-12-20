@@ -1,0 +1,7 @@
+process main() {
+    Int s = 0;
+    for (Int i = 0; i < 6000; i++) { for (Int j = 0; j < 6000; j++) { s += (i * j) & 15; } }
+    Int n = 0;
+    while (n < 100000000) { n += 3; s ^= n; }
+    io.println(s);
+}
