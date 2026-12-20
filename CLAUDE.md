@@ -31,8 +31,8 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **900/900** expected (20 to 30 minutes) |
-| Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stage 4.0: typed IR storage, validator and scalar, control-flow and call lowering, **not integrated** (`docs/STAGE4_PROGRESS.md`) |
+| Tests | **971/971** expected (25 to 35 minutes) |
+| Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 4 params), if/while/for/break/continue,
@@ -54,7 +54,7 @@ runtime info, modules, async, exceptions, IR, optimisation.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 900/900
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 971/971
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -107,8 +107,9 @@ compiler/codegen.asm    AST -> NASM text
 compiler/ir.inc         typed IR layout, limits, codes (not part of astra.exe)
 compiler/ir.asm         IR tables and builder
 compiler/irverify.asm   IR validator; tests in tests/ir, tools/build_ir_test.sh
-compiler/irlower.asm    AST-to-IR lowering: scalars, if/while, calls (not part of astra.exe); tests
+compiler/irlower.asm    AST-to-IR lowering: program, functions, statements (not part of astra.exe); tests
                         in tests/irlower, tools/build_irlower_test.sh
+compiler/irlexpr.asm    AST-to-IR lowering: expressions and addresses
 compiler/diagnostics.asm table of diagnostic codes + Rust-style rendering
 compiler/main.asm       CLI, toolchain config, build/run/check/clean
 runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic
