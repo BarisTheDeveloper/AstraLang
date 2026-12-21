@@ -1,0 +1,207 @@
+// The Astra compiler, written in Astra. The files in selfhost/ are
+// concatenated in name order and compiled as one program
+// (tools/build_selfhost.sh).
+#use std.io
+
+// ---------------------------------------------------------------- runtime ---
+process __argc() -> Int;
+process __argv(Int i) -> String;
+process __len(String s) -> Int;
+process __at(String s, Int i) -> Int;
+process __sub(String s, Int start, Int n) -> String;
+process __sb_reset(Int h);
+process __sb_putc(Int h, Int c);
+process __sb_puts(Int h, String s);
+process __sb_puti(Int h, Int v);
+process __sb_len(Int h) -> Int;
+process __sb_str(Int h) -> String;
+process __read(String path) -> String;
+process __write(String path, String data) -> Bool;
+process __ok() -> Bool;
+process __exists(String path) -> Bool;
+process __remove(String path) -> Bool;
+process __mkdir(String path) -> Bool;
+process __run(String cmd) -> Int;
+process __exit(Int code);
+process __self() -> String;
+
+// ------------------------------------------------------------ diagnostics ---
+global String FILE;
+global Int NERR = 0;
+global Int NWARN = 0;
+
+process code_title(Int code) -> String {
+    if (code == 1) { return "unexpected character"; }
+    if (code == 2) { return "unterminated literal"; }
+    if (code == 3) { return "unterminated block comment"; }
+    if (code == 100) { return "syntax error"; }
+    if (code == 101) { return "type mismatch"; }
+    if (code == 102) { return "undefined variable"; }
+    if (code == 103) { return "undefined function"; }
+    if (code == 104) { return "assignment to a constant"; }
+    if (code == 105) { return "duplicate declaration"; }
+    if (code == 106) { return "missing entry point"; }
+    if (code == 107) { return "type error in condition"; }
+    if (code == 108) { return "return type mismatch"; }
+    if (code == 109) { return "wrong number of arguments"; }
+    if (code == 110) { return "break/continue outside of a loop"; }
+    if (code == 111) { return "unknown type name"; }
+    if (code == 112) { return "this struct has no such field"; }
+    if (code == 113) { return "wrong kind of value for field or index access"; }
+    if (code == 114) { return "invalid index expression"; }
+    if (code == 115) { return "pointer type mismatch"; }
+    if (code == 116) { return "dereference of a non-pointer"; }
+    if (code == 117) { return "duplicate struct or field name"; }
+    if (code == 118) { return "recursive struct type"; }
+    if (code == 119) { return "operation not defined for this type"; }
+    if (code == 120) { return "invalid address-of"; }
+    if (code == 121) { return "invalid allocation or pointee type"; }
+    if (code == 122) { return "invalid use of null"; }
+    if (code == 123) { return "unsupported pointer operation"; }
+    if (code == 124) { return "delete needs a pointer"; }
+    if (code == 125) { return "shift count out of range"; }
+    if (code == 126) { return "invalid escape sequence"; }
+    if (code == 200) { return "unsupported: too many parameters"; }
+    if (code == 201) { return "too many local bytes in one function"; }
+    if (code == 202) { return "unsupported: struct used by value"; }
+    if (code == 203) { return "compiler limit exceeded"; }
+    return "not implemented in this build";
+}
+
+global String SRC;
+// byte offset of each source line; filled on the first diagnostic
+global Int[2][65536] LINES;
+global Int NLINES = 0;
+
+process index_lines() {
+    if (NLINES != 0) { return; }
+    NLINES = 1;
+    Int n = __len(SRC);
+    Int i = 0;
+    if (__at(SRC, 0) == 239 && __at(SRC, 1) == 187 && __at(SRC, 2) == 191) { i = 3; }
+    LINES[0][0] = i;
+    while (i < n) {
+        Int c = __at(SRC, i);
+        i += 1;
+        if (c == 10 || (c == 13 && __at(SRC, i) != 10)) {
+            if (NLINES >= 131072) { return; }
+            LINES[NLINES >> 16][NLINES & 65535] = i;
+            NLINES += 1;
+        }
+    }
+}
+
+// does byte i of the line continue a UTF-8 sequence?
+process utf8_tail(Int start, Int len, Int i) -> Int {
+    if (i <= 0 || i >= len) { return 0; }
+    if (__at(SRC, start + i - 1) < 128) { return 0; }
+    if ((__at(SRC, start + i) & 192) == 128) { return 1; }
+    return 0;
+}
+
+// a source position; col counts bytes
+struct Loc { Int line; Int col; Int span; }
+process loc(Int line, Int col, Int span) -> Loc {
+    Loc at;
+    at.line = line;
+    at.col = col;
+    at.span = span;
+    return at;
+}
+
+// write one diagnostic; a negative code is a warning
+process emit(Int code, Loc at, String label) {
+    Bool warn = code < 0;
+    if (warn) { code = -code; }
+    Int line = at.line;
+    Int col = at.col;
+    Int span = at.span;
+    index_lines();
+    __sb_reset(1);
+    if (warn) { __sb_puts(1, "warning[W"); }
+    else { __sb_puts(1, "error[E"); }
+    Int d = 1000;
+    for (Int k = 0; k < 4; k++) {
+        __sb_putc(1, 48 + code / d % 10);
+        d /= 10;
+    }
+    __sb_puts(1, "]: ");
+    if (warn) { __sb_puts(1, "unused variable"); }
+    else { __sb_puts(1, code_title(code)); }
+    __sb_putc(1, 10);
+    if (line <= 0 || line > NLINES) {
+        if (__len(label) != 0) { __sb_puts(1, "   "); __sb_puts(1, label); __sb_putc(1, 10); }
+        io.print(__sb_str(1));
+        return;
+    }
+    Int start = LINES[(line - 1) >> 16][(line - 1) & 65535];
+    Int len = 0;
+    while (__at(SRC, start + len) >= 0 && __at(SRC, start + len) != 10 && __at(SRC, start + len) != 13) {
+        len += 1;
+    }
+    if (col < 1) { col = 1; }
+    if (span < 1) { span = 1; }
+    Int cont = 0;
+    for (Int i = 0; i < col - 1 && i < len; i++) { cont += utf8_tail(start, len, i); }
+    Int width = 0;
+    for (Int i = col - 1; i < col - 1 + span && width < 200; i++) { width += 1 - utf8_tail(start, len, i); }
+    if (width == 0) { width = 1; }
+    __sb_puts(1, "  --> ");
+    __sb_puts(1, FILE);
+    __sb_putc(1, 58);
+    __sb_puti(1, line);
+    __sb_putc(1, 58);
+    __sb_puti(1, col - cont);
+    __sb_puts(1, "\n   |\n ");
+    __sb_puti(1, line);
+    __sb_puts(1, " | ");
+    for (Int i = 0; i < len && i < 400; i++) { __sb_putc(1, __at(SRC, start + i)); }
+    __sb_puts(1, "\n   | ");
+    for (Int i = 0; i < col - 1; i++) {
+        if (utf8_tail(start, len, i) == 0) {
+            if (i < len && __at(SRC, start + i) == 9) { __sb_putc(1, 9); }
+            else { __sb_putc(1, 32); }
+        }
+    }
+    for (Int i = 0; i < width; i++) { __sb_putc(1, 94); }
+    if (__len(label) != 0) { __sb_putc(1, 32); __sb_puts(1, label); }
+    __sb_putc(1, 10);
+    io.print(__sb_str(1));
+}
+
+process err_span(Int code, Loc at, String label) {
+    emit(code, at, label);
+    NERR += 1;
+    if (NERR >= 100) {
+        summary();
+        __exit(1);
+    }
+}
+
+process warn_span(Loc at, String label) {
+    emit(-1, at, label);
+    NWARN += 1;
+}
+
+process summary() {
+    __sb_reset(1);
+    if (NERR > 0) {
+        __sb_puts(1, "error: could not compile '");
+        __sb_puts(1, FILE);
+        __sb_puts(1, "' due to ");
+        __sb_puti(1, NERR);
+        __sb_puts(1, " previous error");
+        if (NERR != 1) { __sb_putc(1, 115); }
+    } else {
+        return;
+    }
+    io.println(__sb_str(1));
+}
+
+// a limit of this compiler: report and stop
+process fatal(String msg) {
+    emit(203, loc(0, 0, 0), msg);
+    NERR += 1;
+    summary();
+    __exit(1);
+}

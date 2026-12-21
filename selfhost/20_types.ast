@@ -1,0 +1,125 @@
+// ------------------------------------------------------------------ types ---
+const Int TY_INT = 1;
+const Int TY_FLOAT = 2;
+const Int TY_BOOL = 3;
+const Int TY_STRING = 4;
+const Int TY_CHAR = 5;
+const Int TY_VOID = 6;
+const Int TY_NULL = 7;
+const Int TY_ERR = 0;
+const Int TY_UNK = 8;        // names a type that does not exist
+const Int TY_ANY = 9;             // AnyType: parsed, rejected by the checker
+
+const Int TK_PRIM = 0;
+const Int TK_STRUCT = 1;
+const Int TK_ARRAY = 2;
+const Int TK_PTR = 3;
+
+const Int MAX_TYPE_BYTES = 16777216;
+
+struct Ty { Int kind; Int elem; Int len; Int sid; Int size; }
+global Ty[1024] TYS;
+const Int TY_VOIDARR = 10;        // Void[n]: parsed, rejected by the checker
+global Int NTYS = 11;
+
+struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; }
+global St[256] STRUCTS;
+global Int NSTRUCTS = 0;
+
+struct Fl { Int name; Int ty; Int off; Int tok; }
+global Fl[4096] FIELDS;
+global Int NFIELDS = 0;
+
+process ty_kind(Int t) -> Int { return TYS[t].kind; }
+process ty_elem(Int t) -> Int { return TYS[t].elem; }
+process ty_len(Int t) -> Int { return TYS[t].len; }
+process ty_sid(Int t) -> Int { return TYS[t].sid; }
+process ty_size(Int t) -> Int { return TYS[t].size; }
+process is_agg(Int t) -> Bool { return TYS[t].kind == TK_STRUCT || TYS[t].kind == TK_ARRAY; }
+process is_ptr(Int t) -> Bool { return TYS[t].kind == TK_PTR; }
+
+process types_init() {
+    for (Int i = 0; i < 11; i++) {
+        TYS[i].kind = TK_PRIM;
+        TYS[i].size = 8;
+    }
+}
+
+process ty_new(Int kind, Int elem, Int len) -> Int {
+    if (NTYS >= 1024) { fatal("too many distinct types"); }
+    TYS[NTYS].kind = kind;
+    TYS[NTYS].elem = elem;
+    TYS[NTYS].len = len;
+    TYS[NTYS].size = 8;
+    NTYS += 1;
+    return NTYS - 1;
+}
+
+// the array or pointer type of elem (one entry per distinct type)
+process ty_make(Int kind, Int elem, Int len) -> Int {
+    if (elem == TY_UNK || elem == TY_ANY || elem == TY_VOIDARR) { return elem; }
+    for (Int t = 11; t < NTYS; t++) {
+        if (TYS[t].kind == kind && TYS[t].elem == elem && TYS[t].len == len) { return t; }
+    }
+    Int t = ty_new(kind, elem, len);
+    if (kind == TK_ARRAY) { TYS[t].size = -1; }     // unsized until layout
+    return t;
+}
+
+// size in bytes of a type, laying out structs on the way; a type that
+// contains itself sets the struct's state to 3
+process ty_layout(Int t) -> Int {
+    if (TYS[t].kind == TK_ARRAY) {
+        if (TYS[t].size >= 0) { return TYS[t].size; }
+        Int e = ty_layout(TYS[t].elem);
+        Int n = e * TYS[t].len;
+        if (n > MAX_TYPE_BYTES || e > MAX_TYPE_BYTES) { n = MAX_TYPE_BYTES + 8; }
+        TYS[t].size = n;
+        return n;
+    }
+    if (TYS[t].kind != TK_STRUCT) { return 8; }
+    Int s = TYS[t].sid;
+    if (STRUCTS[s].state == 2) { return TYS[t].size; }
+    if (STRUCTS[s].state == 1 || STRUCTS[s].state == 3) {
+        STRUCTS[s].state = 3;
+        return 8;
+    }
+    STRUCTS[s].state = 1;
+    Int off = 0;
+    for (Int i = 0; i < STRUCTS[s].count; i++) {
+        Int f = STRUCTS[s].first + i;
+        Int size = (ty_layout(FIELDS[f].ty) + 7) / 8 * 8;
+        FIELDS[f].off = off;
+        off += size;
+        if (off > MAX_TYPE_BYTES) { off = MAX_TYPE_BYTES + 8; }
+    }
+    if (off < 8) { off = 8; }
+    TYS[t].size = off;
+    if (STRUCTS[s].state == 1) { STRUCTS[s].state = 2; }
+    return off;
+}
+
+process ty_puts(Int h, Int t) {
+    if (t == TY_INT) { __sb_puts(h, "Int"); }
+    else if (t == TY_FLOAT) { __sb_puts(h, "Float"); }
+    else if (t == TY_BOOL) { __sb_puts(h, "Bool"); }
+    else if (t == TY_STRING) { __sb_puts(h, "String"); }
+    else if (t == TY_CHAR) { __sb_puts(h, "Char"); }
+    else if (t == TY_VOID) { __sb_puts(h, "Void"); }
+    else if (t == TY_NULL) { __sb_puts(h, "null"); }
+    else if (TYS[t].kind == TK_STRUCT) { __sb_puts(h, NAMES[STRUCTS[TYS[t].sid].name]); }
+    else if (TYS[t].kind == TK_PTR) {
+        __sb_puts(h, "Ptr[");
+        ty_puts(h, TYS[t].elem);
+        __sb_putc(h, 93);
+    } else if (TYS[t].kind == TK_ARRAY) {
+        Int base = t;
+        while (TYS[base].kind == TK_ARRAY) { base = TYS[base].elem; }
+        ty_puts(h, base);
+        for (Int a = t; TYS[a].kind == TK_ARRAY; a = TYS[a].elem) {
+            __sb_putc(h, 91);
+            __sb_puti(h, TYS[a].len);
+            __sb_putc(h, 93);
+        }
+    } else { __sb_puts(h, "?"); }
+}

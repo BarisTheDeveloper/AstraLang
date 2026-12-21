@@ -1,0 +1,392 @@
+// ----------------------------------------------------------------- tokens ---
+const Int T_EOF = 0;
+const Int T_IDENT = 1;
+const Int T_INT = 2;
+const Int T_FLOAT = 3;
+const Int T_STR = 4;
+const Int T_CHAR = 5;
+// punctuation
+const Int T_LPAREN = 10;
+const Int T_RPAREN = 11;
+const Int T_LBRACE = 12;
+const Int T_RBRACE = 13;
+const Int T_LBRACK = 14;
+const Int T_RBRACK = 15;
+const Int T_COMMA = 16;
+const Int T_SEMI = 17;
+const Int T_DOT = 18;
+const Int T_ARROW = 19;
+const Int T_HASH = 20;
+const Int T_COLON = 21;
+const Int T_PLUS = 22;
+const Int T_MINUS = 23;
+const Int T_STAR = 24;
+const Int T_SLASH = 25;
+const Int T_PERCENT = 26;
+const Int T_AMP = 27;
+const Int T_PIPE = 28;
+const Int T_CARET = 29;
+const Int T_TILDE = 30;
+const Int T_BANG = 31;
+const Int T_ASSIGN = 32;
+const Int T_EQ = 33;
+const Int T_NE = 34;
+const Int T_LT = 35;
+const Int T_GT = 36;
+const Int T_LE = 37;
+const Int T_GE = 38;
+const Int T_ANDAND = 39;
+const Int T_OROR = 40;
+const Int T_SHL = 41;
+const Int T_SHR = 42;
+const Int T_INC = 43;
+const Int T_DEC = 44;
+const Int T_PLUSEQ = 45;
+const Int T_MINUSEQ = 46;
+const Int T_STAREQ = 47;
+const Int T_SLASHEQ = 48;
+const Int T_AMPEQ = 49;
+const Int T_PIPEEQ = 50;
+const Int T_CARETEQ = 51;
+const Int T_SHLEQ = 52;
+const Int T_SHREQ = 53;
+// keywords: 100 + the name id, in the order of kw_name
+const Int KW = 100;
+const Int K_process = 100;
+const Int K_type = 101;
+const Int K_Int = 102;
+const Int K_Float = 103;
+const Int K_Bool = 104;
+const Int K_String = 105;
+const Int K_Char = 106;
+const Int K_Void = 107;
+const Int K_AnyType = 108;
+const Int K_return = 109;
+const Int K_if = 110;
+const Int K_else = 111;
+const Int K_while = 112;
+const Int K_for = 113;
+const Int K_break = 114;
+const Int K_continue = 115;
+const Int K_const = 116;
+const Int K_global = 117;
+const Int K_priv = 118;
+const Int K_pub = 119;
+const Int K_prot = 120;
+const Int K_inline = 121;
+const Int K_async = 122;
+const Int K_await = 123;
+const Int K_true = 124;
+const Int K_false = 125;
+const Int K_struct = 126;
+const Int K_class = 127;
+const Int K_enum = 128;
+const Int K_switch = 129;
+const Int K_case = 130;
+const Int K_default = 131;
+const Int K_test = 132;
+const Int K_asm = 133;
+const Int K_unsafe = 134;
+const Int K_macro = 135;
+const Int K_namespace = 136;
+const Int K_module = 137;
+const Int K_each = 138;
+const Int K_init = 139;
+const Int K_override = 140;
+const Int K_types = 141;
+const Int K_operator = 142;
+const Int K_import = 143;
+const Int K_null = 144;
+const Int K_new = 145;
+const Int K_delete = 146;
+const Int NKEYWORDS = 47;
+
+process kw_name(Int i) -> String {
+    if (i < 10) {
+        if (i == 0) { return "process"; } if (i == 1) { return "type"; }
+        if (i == 2) { return "Int"; } if (i == 3) { return "Float"; }
+        if (i == 4) { return "Bool"; } if (i == 5) { return "String"; }
+        if (i == 6) { return "Char"; } if (i == 7) { return "Void"; }
+        if (i == 8) { return "AnyType"; } return "return";
+    }
+    if (i < 20) {
+        if (i == 10) { return "if"; } if (i == 11) { return "else"; }
+        if (i == 12) { return "while"; } if (i == 13) { return "for"; }
+        if (i == 14) { return "break"; } if (i == 15) { return "continue"; }
+        if (i == 16) { return "const"; } if (i == 17) { return "global"; }
+        if (i == 18) { return "priv"; } return "pub";
+    }
+    if (i < 30) {
+        if (i == 20) { return "prot"; } if (i == 21) { return "inline"; }
+        if (i == 22) { return "async"; } if (i == 23) { return "await"; }
+        if (i == 24) { return "true"; } if (i == 25) { return "false"; }
+        if (i == 26) { return "struct"; } if (i == 27) { return "class"; }
+        if (i == 28) { return "enum"; } return "switch";
+    }
+    if (i == 30) { return "case"; } if (i == 31) { return "default"; }
+    if (i == 32) { return "test"; } if (i == 33) { return "asm"; }
+    if (i == 34) { return "unsafe"; } if (i == 35) { return "macro"; }
+    if (i == 36) { return "namespace"; } if (i == 37) { return "module"; }
+    if (i == 38) { return "each"; } if (i == 39) { return "init"; }
+    if (i == 40) { return "override"; } if (i == 41) { return "types"; }
+    if (i == 42) { return "operator"; } if (i == 43) { return "import"; }
+    if (i == 44) { return "null"; } if (i == 45) { return "new"; }
+    return "delete";
+}
+
+// ------------------------------------------------------------------ names ---
+global String[65536] NAMES;
+global Int NNAMES = 0;
+global Int[65536] HTAB;             // name id + 1
+
+process intern(String s) -> Int {
+    Int h = 1469598103;
+    Int n = __len(s);
+    for (Int i = 0; i < n; i++) { h = (h ^ __at(s, i)) * 1099511 & 281474976710655; }
+    Int slot = (h ^ (h >> 16)) & 65535;
+    while (HTAB[slot] != 0) {
+        if (NAMES[HTAB[slot] - 1] == s) { return HTAB[slot] - 1; }
+        slot = (slot + 1) & 65535;
+    }
+    if (NNAMES >= 49152) { fatal("too many distinct names"); }
+    NAMES[NNAMES] = s;
+    NNAMES += 1;
+    HTAB[slot] = NNAMES;
+    return NNAMES - 1;
+}
+
+// ------------------------------------------------------------------ lexer ---
+struct Tok { Int kind; Int val; Int line; Int col; Int start; Int len; Int big; }
+
+global Tok[4][65536] TK;
+global Int NTOK = 0;
+global Int LPOS = 0;
+global Int LLINE = 1;
+global Int LCOL = 1;
+global String[32768] STRS;          // decoded string literals
+global Int NSTRS = 0;
+
+process tk_add(Int kind, Int val, Int start) {
+    if (NTOK >= 262144) { fatal("too many tokens"); }
+    Tok t;
+    t.kind = kind;
+    t.val = val;
+    t.start = start;
+    t.len = LPOS - start;
+    TK[NTOK >> 16][NTOK & 65535] = t;
+    NTOK += 1;
+}
+
+process peekc(Int k) -> Int { return __at(SRC, LPOS + k); }
+
+// consume one byte, tracking line and column (columns count bytes)
+process bump() {
+    Int c = __at(SRC, LPOS);
+    LPOS += 1;
+    if (c == 10 || (c == 13 && __at(SRC, LPOS) != 10)) {
+        LLINE += 1;
+        LCOL = 1;
+    } else {
+        LCOL += 1;
+    }
+}
+
+process is_alpha(Int c) -> Bool {
+    return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95;
+}
+process is_digit(Int c) -> Bool { return c >= 48 && c <= 57; }
+
+// the value of the escape after a backslash, or -1
+process escape_of(Int c) -> Int {
+    if (c == 110) { return 10; }
+    if (c == 116) { return 9; }
+    if (c == 114) { return 13; }
+    if (c == 48) { return 0; }
+    if (c == 92) { return 92; }
+    if (c == 34) { return 34; }
+    if (c == 39) { return 39; }
+    return -1;
+}
+
+process lex_quoted(Int quote) {
+    Int start = LPOS;
+    Int line = LLINE;
+    Int col = LCOL;
+    bump();
+    __sb_reset(3);
+    while (true) {
+        Int c = peekc(0);
+        if (c < 0 || c == 10 || c == 13) {
+            err_span(2, loc(line, col, 1), "");
+            break;
+        }
+        if (c == quote) { bump(); break; }
+        if (c == 92) {
+            Int e = peekc(1);
+            if (e < 0 || e == 10 || e == 13) { bump(); continue; }
+            Int v = escape_of(e);
+            if (v < 0) { err_span(126, loc(LLINE, LCOL, 2), "valid escapes are \\n \\t \\r \\0 \\\\ \\\" \\'"); v = e; }
+            bump();
+            bump();
+            __sb_putc(3, v);
+        } else {
+            __sb_putc(3, c);
+            bump();
+        }
+    }
+    if (quote == 34) {
+        if (NSTRS >= 32768) { fatal("too many string literals"); }
+        STRS[NSTRS] = __sb_str(3);
+        tk_add(T_STR, NSTRS, start);
+        NSTRS += 1;
+    } else {
+        if (__sb_len(3) != 1) { err_span(2, loc(line, col, 1), ""); }
+        tk_add(T_CHAR, __at(__sb_str(3), 0), start);
+    }
+    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].line = line;
+    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].col = col;
+}
+
+process lex_number() {
+    Int start = LPOS;
+    Int line = LLINE;
+    Int col = LCOL;
+    Int v = 0;
+    Bool over = false;          // does not fit even as 9223372036854775808
+    Bool top = false;           // exactly 9223372036854775808
+    while (is_digit(peekc(0))) {
+        Int d = peekc(0) - 48;
+        if (top || v > 922337203685477580) { over = true; }
+        else if (v == 922337203685477580 && d >= 8) {
+            if (d == 8) { top = true; } else { over = true; }
+        }
+        v = v * 10 + d;
+        bump();
+    }
+    Int kind = T_INT;
+    if (peekc(0) == 46 && is_digit(peekc(1))) {
+        kind = T_FLOAT;
+        bump();
+        while (is_digit(peekc(0))) { bump(); }
+        if (LPOS - start > 20) { err_span(203, loc(line, col, LPOS - start), "numeric literal has too many digits (the digits must fit in 64 bits)"); }
+    } else if (over) {
+        err_span(203, loc(line, col, LPOS - start), "integer literal out of range (Int holds -9223372036854775808 to 9223372036854775807)");
+    }
+    tk_add(kind, v, start);
+    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].line = line;
+    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].col = col;
+    // marks a literal that is valid only after a unary minus
+    if (top && kind == T_INT) { TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].big = 1; }
+}
+
+// longest punctuation at the cursor: returns the token kind or 0, sets PLEN
+global Int PLEN = 0;
+process punct(Int a, Int b, Int c) -> Int {
+    PLEN = 3;
+    if (a == 61 && b == 61 && c == 61) { return T_EQ; }
+    if (a == 33 && b == 61 && c == 61) { return T_NE; }
+    if (a == 60 && b == 60 && c == 61) { return T_SHLEQ; }
+    if (a == 62 && b == 62 && c == 61) { return T_SHREQ; }
+    PLEN = 2;
+    if (b == 61) {
+        if (a == 61) { return T_EQ; }
+        if (a == 33) { return T_NE; }
+        if (a == 60) { return T_LE; }
+        if (a == 62) { return T_GE; }
+        if (a == 43) { return T_PLUSEQ; }
+        if (a == 45) { return T_MINUSEQ; }
+        if (a == 42) { return T_STAREQ; }
+        if (a == 47) { return T_SLASHEQ; }
+        if (a == 38) { return T_AMPEQ; }
+        if (a == 124) { return T_PIPEEQ; }
+        if (a == 94) { return T_CARETEQ; }
+    }
+    if (a == 38 && b == 38) { return T_ANDAND; }
+    if (a == 124 && b == 124) { return T_OROR; }
+    if (a == 60 && b == 60) { return T_SHL; }
+    if (a == 62 && b == 62) { return T_SHR; }
+    if (a == 43 && b == 43) { return T_INC; }
+    if (a == 45 && b == 45) { return T_DEC; }
+    if (a == 45 && b == 62) { return T_ARROW; }
+    PLEN = 1;
+    if (a == 40) { return T_LPAREN; }
+    if (a == 41) { return T_RPAREN; }
+    if (a == 123) { return T_LBRACE; }
+    if (a == 125) { return T_RBRACE; }
+    if (a == 91) { return T_LBRACK; }
+    if (a == 93) { return T_RBRACK; }
+    if (a == 44) { return T_COMMA; }
+    if (a == 59) { return T_SEMI; }
+    if (a == 46) { return T_DOT; }
+    if (a == 35) { return T_HASH; }
+    if (a == 58) { return T_COLON; }
+    if (a == 43) { return T_PLUS; }
+    if (a == 45) { return T_MINUS; }
+    if (a == 42) { return T_STAR; }
+    if (a == 47) { return T_SLASH; }
+    if (a == 37) { return T_PERCENT; }
+    if (a == 38) { return T_AMP; }
+    if (a == 124) { return T_PIPE; }
+    if (a == 94) { return T_CARET; }
+    if (a == 126) { return T_TILDE; }
+    if (a == 33) { return T_BANG; }
+    if (a == 61) { return T_ASSIGN; }
+    if (a == 60) { return T_LT; }
+    if (a == 62) { return T_GT; }
+    return 0;
+}
+
+process lex_all() {
+    for (Int k = 0; k < NKEYWORDS; k++) { intern(kw_name(k)); }
+    if (peekc(0) == 239 && peekc(1) == 187 && peekc(2) == 191) { LPOS = 3; }
+    while (true) {
+        Int c = peekc(0);
+        if (c < 0) { break; }
+        if (c == 32 || c == 9 || c == 13 || c == 10) { bump(); }
+        else if (c == 47 && peekc(1) == 47) {
+            while (peekc(0) >= 0 && peekc(0) != 10 && peekc(0) != 13) { bump(); }
+        } else if (c == 47 && peekc(1) == 42) {
+            Int line = LLINE;
+            Int col = LCOL;
+            bump();
+            bump();
+            while (peekc(0) >= 0 && !(peekc(0) == 42 && peekc(1) == 47)) { bump(); }
+            if (peekc(0) < 0) { err_span(3, loc(line, col, 2), ""); }
+            else { bump(); bump(); }
+        } else if (is_alpha(c)) {
+            Int start = LPOS;
+            Int line = LLINE;
+            Int col = LCOL;
+            while (is_alpha(peekc(0)) || is_digit(peekc(0))) { bump(); }
+            if (LPOS - start > 1000) { fatal("identifier is too long (max 1000 bytes)"); }
+            Int id = intern(__sub(SRC, start, LPOS - start));
+            if (id < NKEYWORDS) { tk_add(KW + id, id, start); }
+            else { tk_add(T_IDENT, id, start); }
+            TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].line = line;
+            TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].col = col;
+        } else if (is_digit(c)) {
+            lex_number();
+        } else if (c == 34 || c == 39) {
+            lex_quoted(c);
+        } else {
+            Int kind = punct(c, peekc(1), peekc(2));
+            Int line = LLINE;
+            Int col = LCOL;
+            if (kind == 0) {
+                err_span(1, loc(line, col, 1), "");
+                bump();
+            } else {
+                Int start = LPOS;
+                for (Int i = 0; i < PLEN; i++) { bump(); }
+                tk_add(kind, 0, start);
+                TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].line = line;
+                TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].col = col;
+            }
+        }
+    }
+    Int line = LLINE;
+    Int col = LCOL;
+    tk_add(T_EOF, 0, LPOS);
+    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].line = line;
+    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].col = col;
+}
