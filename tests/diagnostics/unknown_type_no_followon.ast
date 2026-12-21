@@ -1,0 +1,17 @@
+struct H { Ptr[Int] p; }
+struct G { Ptr[Ptr[Int]] pp; Ptr[Nope] u; }
+global Ptr[Nope] slot;
+process f(Ptr[Nope] a) -> Nope {
+    Gone v;
+    v.p = 1;
+    Ptr[Int] q = slot;
+    Int x = a;
+    return v;
+}
+process main() {
+    Int x = 1;
+    Ptr[G] w = new G;
+    (*w).pp = &slot;
+    *(*w).pp = &x;
+    Ptr[Int] r = (*w).u;
+}

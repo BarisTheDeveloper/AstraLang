@@ -1,0 +1,10 @@
+struct S { Int a; }
+process f() {
+    S s;
+    Ptr[Int] p = null;
+    io.println(s, true + 1);
+    io.println(p, 1, nope);
+    io.println(null, s);
+    io.println(nope, s);
+}
+process main() { }

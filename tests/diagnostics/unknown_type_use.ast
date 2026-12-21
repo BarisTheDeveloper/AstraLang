@@ -1,0 +1,5 @@
+struct H { Ptr[Int] p; }
+global Ptr[Gone] gh = null;
+process f() -> Ptr[Nope] { Int x = 1; Ptr[Nope] h = new H; (*id(h)).p = &x; return h; }
+process id(Ptr[Nope] p) -> Ptr[Nope] { return p; }
+process main() { }

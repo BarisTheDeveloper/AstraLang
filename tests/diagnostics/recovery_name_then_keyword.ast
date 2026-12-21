@@ -1,0 +1,5 @@
+process main() {
+    Int t2 = 0;
+    t2 return 1;
+    t2 const x = 1;
+}

@@ -1,0 +1,5 @@
+global Ptr[Int] g;
+process f() { Int x = 1; }
+process f() { Int x = 1; g = &x; Bool b = 3; }
+process h() { Int y = 1; g = &y; }
+process main() { }

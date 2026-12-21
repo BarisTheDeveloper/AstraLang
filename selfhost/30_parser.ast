@@ -221,13 +221,13 @@ process parse_type_in() -> Int {
     else if (k == K_Char) { t = TY_CHAR; adv(); }
     else if (k == K_Void) { t = TY_VOID; adv(); }
     else if (k == K_AnyType) { adv(); t = TY_ANY; }
-    else if (k == T_IDENT && tk_val(PPOS) == K_Ptr_name && peek1() == T_LBRACK) {
+    else if (k == T_IDENT && tk_val(PPOS) == K_Ptr_name) {
         adv();
-        adv();
+        expect(T_LBRACK, "expected '['");
         enter();
         Int e = parse_type();
         PNEST -= 1;
-        if (!expect(T_RBRACK, "expected ']'")) { return TY_ERR; }
+        expect(T_RBRACK, "expected ']'");
         if (e == TY_ERR) { return TY_ERR; }
         if (e == TY_VOID || e == TY_ANY) { t = TY_BADPTR; }
         else { t = ty_make(TK_PTR, e, 0); }
@@ -292,6 +292,20 @@ process parse_type_in() -> Int {
 process parse_primary() -> Int {
     Int k = cur();
     Int t = PPOS;
+    // primary, so `.name`, `[i]` and `(...)` apply to it
+    if (k == K_new) {
+        adv();
+        Int ty_tok = PPOS;
+        IN_NEW = true;
+        Int ty = parse_type();
+        IN_NEW = false;
+        Int n = node(N_NEW, t);
+        set_d(n, ty);
+        if (ty == TY_UNK) { set_a(n, UNKNOWN_NAME); set_b(n, ty_tok); }
+        Int last = PPOS - 1;
+        if (tk_line(last) == tk_line(t)) { set_pos(n, tk_line(t), tk_col(t), tk_col(last) + tk_len(last) - tk_col(t)); }
+        return n;
+    }
     if (k == T_INT) {
         adv();
         Int n = node2(N_INT, t, tk_val(t), 0);
@@ -316,15 +330,26 @@ process parse_primary() -> Int {
             else if (NAMES[m] == "println") { mode = 2; }
             else if (NAMES[m] == "eprint") { mode = 3; }
             else if (NAMES[m] == "eprintln") { mode = 4; }
-            if (mode != 0) {
+            // without a `(` it is a field of a variable called io
+            if (mode != 0 && tk_kind(PPOS + 2) == T_LPAREN) {
                 adv();
                 adv();
-                expect(T_LPAREN, "expected '('");
-                Int arg = 0;
-                if (cur() != T_RPAREN) { arg = parse_expr(); }
+                adv();
+                Int head = 0;
+                Int tail = 0;
+                Int count = 0;
+                while (cur() != T_RPAREN && cur() != T_EOF) {
+                    Int arg = parse_expr();
+                    if (arg == 0) { break; }
+                    if (head == 0) { head = arg; } else { set_nx(tail, arg); }
+                    tail = arg;
+                    count += 1;
+                    if (!accept(T_COMMA)) { break; }
+                }
                 expect(T_RPAREN, "expected ')'");
-                Int n = node2(N_PRINT, t, arg, 0);
+                Int n = node2(N_PRINT, t, head, 0);
                 set_c(n, mode);
+                set_d(n, count);
                 return n;
             }
         }
@@ -372,11 +397,14 @@ process parse_postfix() -> Int {
             }
             expect(T_RPAREN, "expected ')'");
             Int base = e;
+            // `x.f(...)` reads as an unknown function, anything else as not callable
+            Int callee = -1;
+            if (nk(e) == N_FIELD && nk(na(e)) == N_VAR) { callee = -2; }
             while (nk(base) == N_FIELD) { base = na(base); }
-            e = node2(N_CALL, t, -1, 0);
+            e = node2(N_CALL, t, callee, 0);
             copy_pos(e, base);
         } else if (accept(T_DOT)) {
-            if (cur() != T_IDENT) { perr(100, "expected an identifier"); return 0; }
+            if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); break; }
             Int name = tk_val(PPOS);
             e = node2(N_FIELD, PPOS, e, name);
             adv();
@@ -440,19 +468,6 @@ process parse_unary() -> Int {
         else { set_pos(n, tk_line(PPOS), tk_col(PPOS), tk_len(PPOS)); }
         return n;
     }
-    if (k == K_new) {
-        adv();
-        Int ty_tok = PPOS;
-        IN_NEW = true;
-        Int ty = parse_type();
-        IN_NEW = false;
-        Int n = node(N_NEW, t);
-        set_d(n, ty);
-        if (ty == TY_UNK) { set_a(n, UNKNOWN_NAME); set_b(n, ty_tok); }
-        Int last = PPOS - 1;
-        if (tk_line(last) == tk_line(t)) { set_pos(n, tk_line(t), tk_col(t), tk_col(last) + tk_len(last) - tk_col(t)); }
-        return n;
-    }
     return parse_postfix();
 }
 
@@ -495,7 +510,7 @@ process parse_expr() -> Int {
             perr(100, "left side of assignment is not assignable");
             sync();
             PNEST -= 1;
-            return node(N_NULL, PPOS);
+            return left;
         }
         Int t = adv();
         Int right = parse_expr();
@@ -511,19 +526,27 @@ process parse_expr() -> Int {
 
 // ------------------------------------------------------------- statements ---
 // does a declaration start here?
+// a type keyword that may start a global without `global`
+process top_type(Int k) -> Bool {
+    return k == K_Int || k == K_Float || k == K_Bool || k == K_String || k == K_Char || k == K_AnyType;
+}
+
 process starts_decl() -> Bool {
     Int k = cur();
-    if (is_type_start(k)) { return true; }
+    if (top_type(k)) { return true; }
     if (k != T_IDENT) { return false; }
     if (peek1() == T_IDENT) { return true; }
-    if (tk_val(PPOS) == K_Ptr_name && peek1() == T_LBRACK) { return true; }
-    // S[3] name  against  xs[0] = 1
     if (peek1() != T_LBRACK) { return false; }
-    if (struct_of_name(tk_val(PPOS)) >= 0) { return true; }
-    // Name[2][3] x   declares; xs[1][2] = 4 does not
+    // `S[3] name` against `xs[0] = 1`: a name right after the brackets
+    Int depth = 0;
     Int i = PPOS + 1;
-    while (tk_kind(i) == T_LBRACK && tk_kind(i + 1) == T_INT && tk_kind(i + 2) == T_RBRACK) { i += 3; }
-    return i > PPOS + 1 && tk_kind(i) == T_IDENT;
+    while (tk_kind(i) != T_EOF && tk_kind(i) != T_SEMI) {
+        if (tk_kind(i) == T_LBRACK) { depth += 1; }
+        else if (tk_kind(i) == T_RBRACK) { depth -= 1; }
+        else if (depth == 0) { return tk_kind(i) == T_IDENT; }
+        i += 1;
+    }
+    return false;
 }
 
 // Type name [= expr]  (without the ';'); returns an N_VARDECL
@@ -576,15 +599,41 @@ process parse_cond() -> Int {
     return e;
 }
 
+// past a declaration this compiler does not have: a balanced block or up to ';'
+process skip_decl() {
+    Int depth = 0;
+    while (cur() != T_EOF) {
+        Int k = cur();
+        adv();
+        if (k == T_LBRACE) { depth += 1; }
+        else if (k == T_RBRACE) {
+            depth -= 1;
+            if (depth <= 0) { return; }
+        } else if (k == T_SEMI && depth == 0) { return; }
+    }
+}
+
+// after a construct this compiler does not have
+process unimplemented_stmt(String msg) -> Int {
+    perr(300, msg);
+    skip_decl();
+    return 0;
+}
+
 process parse_stmt_in() -> Int {
     Int k = cur();
     Int t = PPOS;
     if (k == T_LBRACE) { return parse_block(); }
-    if (k == T_SEMI) { adv(); return node2(N_BLOCK, t, 0, 0); }
+    if (starts_decl() || k == K_const) {
+        Int flags = 0;
+        if (k == K_const) { adv(); flags = F_CONST; }
+        Int n = parse_decl(flags);
+        if (n != 0) { expect(T_SEMI, "expected ';'"); }
+        return n;
+    }
     if (k == K_if) {
         adv();
         Int c = parse_cond();
-        if (c == 0) { return 0; }
         Int then = parse_stmt();
         Int n = node2(N_IF, t, c, then);
         if (accept(K_else)) { set_c(n, parse_stmt()); }
@@ -593,22 +642,24 @@ process parse_stmt_in() -> Int {
     if (k == K_while) {
         adv();
         Int c = parse_cond();
-        if (c == 0) { return 0; }
         Int body = parse_stmt();
         return node2(N_WHILE, t, c, body);
     }
     if (k == K_for) {
         adv();
+        if (cur() == K_each) { return unimplemented_stmt("switch is not implemented yet (planned: stage 5)"); }
         expect(T_LPAREN, "expected '('");
         Int n = node(N_FOR, t);
-        if (cur() != T_SEMI) {
-            if (starts_decl()) { set_a(n, parse_decl(0)); }
-            else {
-                Int e = parse_expr();
-                if (e != 0) { set_a(n, node2(N_EXPR, ntk(e), e, 0)); }
-            }
+        if (cur() == T_SEMI) { adv(); }
+        else if (starts_decl()) {
+            Int d = parse_decl(0);
+            if (d != 0) { expect(T_SEMI, "expected ';'"); }
+            set_a(n, d);
+        } else {
+            Int e = parse_expr();
+            if (e != 0) { set_a(n, node2(N_EXPR, ntk(e), e, 0)); }
+            expect(T_SEMI, "expected ';'");
         }
-        expect(T_SEMI, "expected ';'");
         if (cur() != T_SEMI) { set_b(n, parse_expr()); }
         expect(T_SEMI, "expected ';'");
         if (cur() != T_RPAREN) {
@@ -622,11 +673,7 @@ process parse_stmt_in() -> Int {
     if (k == K_return) {
         adv();
         Int n = node(N_RETURN, t);
-        if (cur() != T_SEMI) {
-            Int e = parse_expr();
-            if (e == 0) { return 0; }
-            set_a(n, e);
-        }
+        if (cur() != T_SEMI) { set_a(n, parse_expr()); }
         expect(T_SEMI, "expected ';'");
         return n;
     }
@@ -635,37 +682,16 @@ process parse_stmt_in() -> Int {
     if (k == K_delete) {
         adv();
         Int e = parse_expr();
-        if (e == 0) { return 0; }
         expect(T_SEMI, "expected ';'");
         return node2(N_DELETE, t, e, 0);
     }
-    if (k == K_switch || k == K_each || k == K_await || k == K_unsafe || k == K_asm
-        || k == K_class || k == K_enum || k == K_namespace || k == K_module || k == K_macro) {
-        perr(300, "this statement is not implemented");
-        adv();
-        return 0;
+    if (k == K_switch || k == K_unsafe || k == K_asm) {
+        return unimplemented_stmt("switch is not implemented yet (planned: stage 5)");
     }
-    if (k == K_const || k == K_global) {
-        adv();
-        Int flags = F_CONST;
-        if (k == K_global) {
-            flags = F_GLOBAL;
-            perr(100, "global is only allowed at the top level");
-        }
-        Int n = parse_decl(flags);
-        if (n == 0) { return 0; }
-        expect(T_SEMI, "expected ';'");
-        return n;
-    }
-    if (starts_decl()) {
-        Int n = parse_decl(0);
-        if (n == 0) { return 0; }
-        expect(T_SEMI, "expected ';'");
-        return n;
-    }
+    if (k == K_async) { return unimplemented_stmt("async functions are not implemented yet (planned: stage 6)"); }
     Int e = parse_expr();
-    if (e == 0) { return 0; }
     expect(T_SEMI, "expected ';'");
+    if (e == 0) { return 0; }
     return node2(N_EXPR, ntk(e), e, 0);
 }
 
@@ -698,37 +724,74 @@ process declare_struct_names() {
 
 global Int[4096] FUNK;               // the unknown type name of a field
 
+// every struct declaration in source order, duplicates included: the checker
+// looks at each one's fields
+global Int[128] SD_SID;
+global Int[128] SD_FIRST;
+global Int[128] SD_COUNT;
+global Int NSD = 0;
+global Int[64] DUP_TOK;             // duplicate names, reported by the checker
+global Bool[64] DUP_FIELD;
+global Int NDUP = 0;
+global Int NSPARE = 2048;           // fields of duplicate structs go up here
+
+process note_dup(Int tok, Bool field) {
+    if (NDUP < 64) {
+        DUP_TOK[NDUP] = tok;
+        DUP_FIELD[NDUP] = field;
+        NDUP += 1;
+    }
+}
+
 process parse_struct() {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
     Int t = adv();
     Int s = struct_of_name(tk_val(t));
-    if (STRUCTS[s].count >= 0) { err_tok(117, t, "a struct with this name already exists"); }
-    if (!expect(T_LBRACE, "expected '{'")) { sync(); return; }
+    Bool again = STRUCTS[s].count >= 0;
+    if (again) { note_dup(t, false); }
+    expect(T_LBRACE, "expected '{'");
     Int first = NFIELDS;
+    if (again) { first = NSPARE; }
+    Int count = 0;
     while (cur() != T_RBRACE && cur() != T_EOF) {
         Int ty = parse_type();
-        if (ty == TY_ERR || cur() != T_IDENT) {
+        if (cur() != T_IDENT) {
             perr(100, "expected an identifier");
             sync();
-            continue;
+            break;
         }
         Int f = adv();
-        for (Int i = first; i < NFIELDS; i++) {
-            if (FIELDS[i].name == tk_val(f)) { err_tok(117, f, "a field with this name already exists"); }
+        Int slot = first + count;
+        if (!again && NFIELDS >= 256) { err_tok(203, f, "more than 256 struct fields in total"); summary(); __exit(1); }
+        if (slot < 4096) {
+            Int dup = 0;
+            for (Int i = first; i < slot; i++) {
+                if (FIELDS[i].name == tk_val(f)) { dup = 1; }
+            }
+            if (dup != 0 && !again) { note_dup(f, true); }
+            FIELDS[slot].name = tk_val(f);
+            FIELDS[slot].ty = ty;
+            FIELDS[slot].tok = f;
+            FIELDS[slot].dup = dup;
+            if (ty == TY_UNK) { FUNK[slot] = UNKNOWN_NAME; }
+            count += 1;
+            if (again) { NSPARE += 1; } else { NFIELDS += 1; }
         }
-        if (NFIELDS >= 256) { err_tok(203, f, "more than 256 struct fields in total"); summary(); __exit(1); }
-        FIELDS[NFIELDS].name = tk_val(f);
-        FIELDS[NFIELDS].ty = ty;
-        FIELDS[NFIELDS].tok = f;
-        if (ty == TY_UNK) { FUNK[NFIELDS] = UNKNOWN_NAME; }
-        NFIELDS += 1;
         expect(T_SEMI, "expected ';'");
     }
     expect(T_RBRACE, "expected '}'");
-    accept(T_SEMI);
-    STRUCTS[s].first = first;
-    STRUCTS[s].count = NFIELDS - first;
+    if (count == 0) { perr(100, "a struct needs at least one field"); }
+    if (NSD < 128) {
+        SD_SID[NSD] = s;
+        SD_FIRST[NSD] = first;
+        SD_COUNT[NSD] = count;
+        NSD += 1;
+    }
+    if (!again) {
+        STRUCTS[s].first = first;
+        STRUCTS[s].count = count;
+    }
 }
 
 process parse_fn() -> Int {
@@ -736,13 +799,19 @@ process parse_fn() -> Int {
     if (cur() != T_IDENT) { perr(100, "expected a function name"); sync(); return 0; }
     Int t = adv();
     Int n = node2(N_FN, t, tk_val(t), 0);
-    if (cur() == K_type) { perr(300, "generics are not implemented"); sync(); return 0; }
-    if (!expect(T_LPAREN, "expected '('")) { sync(); return 0; }
+    if (cur() == K_type) {
+        perr(300, "generic parameters are not implemented yet (planned: stage 3)");
+        adv();
+        accept(T_LPAREN);
+        while (cur() != T_EOF && cur() != T_RPAREN) { adv(); }
+        if (cur() == T_RPAREN) { adv(); }
+    }
+    expect(T_LPAREN, "expected '('");
     Int head = 0;
     Int tail = 0;
     while (cur() != T_RPAREN && cur() != T_EOF) {
         Int ty = parse_type();
-        if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
+        if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); break; }
         Int pt = adv();
         Int p = node2(N_VARDECL, pt, tk_val(pt), 0);
         set_ty(p, ty);
@@ -767,6 +836,19 @@ process parse_fn() -> Int {
     return n;
 }
 
+
+
+process unimplemented_decl(Int k) -> String {
+    if (k == K_class) { return "classes are not implemented yet (planned: stage 4)"; }
+    if (k == K_enum) { return "enums are not implemented yet (planned: stage 4)"; }
+    if (k == K_namespace) { return "namespaces are not implemented yet (planned: stage 5)"; }
+    if (k == K_module) { return "module blocks are not implemented yet (planned: stage 5)"; }
+    if (k == K_macro) { return "macros are not implemented yet (planned: stage 5)"; }
+    if (k == K_types) { return "function type declarations are not implemented yet"; }
+    if (k == K_operator) { return "operator overloading is not implemented yet (planned: stage 5)"; }
+    return "";
+}
+
 process parse_program() {
     K_Ptr_name = intern("Ptr");
     declare_struct_names();
@@ -775,14 +857,13 @@ process parse_program() {
         Int before = PPOS;
         if (k == T_HASH) {
             adv();
-            if (cur() == T_IDENT && NAMES[tk_val(PPOS)] == "use") {
+            Bool used = cur() == T_IDENT && NAMES[tk_val(PPOS)] == "use";
+            if (used) { adv(); }
+            if (used && cur() == T_STR) { adv(); }
+            else if (used && cur() == T_IDENT) {
                 adv();
-                if (cur() == T_STR) { adv(); }
-                else {
-                    accept(T_IDENT);
-                    while (accept(T_DOT)) { accept(T_IDENT); }
-                }
-            } else { perr(100, "expected 'use'"); sync(); }
+                if (accept(T_DOT) && cur() != T_EOF) { adv(); }
+            } else { perr(100, "expected an identifier"); sync(); }
         } else if (k == K_process) {
             top_add(parse_fn());
         } else if (k == K_test) {
@@ -792,12 +873,10 @@ process parse_program() {
             parse_struct();
         } else if (k == K_priv || k == K_pub || k == K_prot || k == K_inline || k == K_async) {
             adv();
-        } else if (k == K_class || k == K_enum || k == K_namespace || k == K_module
-                   || k == K_macro || k == K_types) {
-            perr(300, "this declaration is not implemented");
-            adv();
-            sync();
-        } else if (k == K_const || k == K_global || starts_decl()) {
+        } else if (__len(unimplemented_decl(k)) != 0) {
+            perr(300, unimplemented_decl(k));
+            skip_decl();
+        } else if (k == K_const || k == K_global || top_type(k)) {
             Int flags = F_GLOBAL;
             if (accept(K_const)) { flags = F_GLOBAL | F_CONST; } else { accept(K_global); }
             Int n = parse_decl(flags);
@@ -806,7 +885,7 @@ process parse_program() {
                 expect(T_SEMI, "expected ';'");
             }
         } else {
-            perr(100, "expected a declaration");
+            perr(100, "expected a function name");
             sync();
         }
         if (PPOS == before) { adv(); }

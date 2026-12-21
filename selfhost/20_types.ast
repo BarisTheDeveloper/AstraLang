@@ -27,7 +27,7 @@ struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; }
 global St[256] STRUCTS;
 global Int NSTRUCTS = 0;
 
-struct Fl { Int name; Int ty; Int off; Int tok; }
+struct Fl { Int name; Int ty; Int off; Int tok; Int dup; }
 global Fl[4096] FIELDS;
 global Int NFIELDS = 0;
 
@@ -89,6 +89,7 @@ process ty_layout(Int t) -> Int {
     Int off = 0;
     for (Int i = 0; i < STRUCTS[s].count; i++) {
         Int f = STRUCTS[s].first + i;
+        if (FIELDS[f].dup != 0) { continue; }
         Int size = (ty_layout(FIELDS[f].ty) + 7) / 8 * 8;
         FIELDS[f].off = off;
         off += size;

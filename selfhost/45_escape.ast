@@ -94,6 +94,7 @@ process taint_of(Int n) -> Int {
         return taint_of(p);
     }
     if (k == N_CALL) {
+        if (nc(n) < 0) { return 0; }
         Int sum = FN_SUM2[nc(n)];
         Int marks = 0;
         if ((sum & 16) != 0) { marks = TM_OUT | TM_GLB; }
@@ -156,6 +157,7 @@ process alias_roots(Int n, Int v) -> Int {
             v = alias_roots(na(n), v);
             n = nb(n);
         } else if (k == N_CALL) {
+            if (nc(n) < 0) { return v; }
             Int sum = FN_SUM2[nc(n)];
             Int a = nb(n);
             Int i = 0;
@@ -330,7 +332,7 @@ process taint_walk(Int n) {
     if (n == 0) { return; }
     Int k = nk(n);
     if (k == N_BLOCK) { taint_list(na(n)); return; }
-    if (k == N_CALL) { taint_list(nb(n)); taint_call(n); return; }
+    if (k == N_CALL) { if (nc(n) >= 0) { taint_list(nb(n)); taint_call(n); } return; }
     if (k == N_VARDECL) {
         taint_walk(nb(n));
         if (has_ptr(nty(n), 0)) { alias_roots(nb(n), nc(n)); }
@@ -362,6 +364,9 @@ process taint_walk(Int n) {
         taint_walk(na(n));
         taint_walk(nb(n));
         if (nc(n) != T_ASSIGN) { return; }
+        // a target that is not a place (already reported) stores nowhere
+        Int root = nk(taint_root(na(n)));
+        if (root != N_VAR && root != N_DEREF) { return; }
         alias_assign(n);
         Int m = taint_of(nb(n));
         if (m == 0) { return; }
@@ -430,7 +435,7 @@ process escape_all() {
     SUM_CHANGED = true;
     while (SUM_CHANGED) {
         SUM_CHANGED = false;
-        for (Int f = 0; f < NFNS; f++) { escape_fn(f, false); }
+        for (Int f = 0; f < NFNS; f++) { if (NAME_FN[FNS[f].name] == f + 1) { escape_fn(f, false); } }
     }
-    for (Int f = 0; f < NFNS; f++) { escape_fn(f, true); }
+    for (Int f = 0; f < NFNS; f++) { if (NAME_FN[FNS[f].name] == f + 1) { escape_fn(f, true); } }
 }

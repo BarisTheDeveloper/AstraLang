@@ -1,0 +1,3 @@
+struct A { Int x; Int x; }
+struct A { Bogus y; Int y; }
+process main() { }

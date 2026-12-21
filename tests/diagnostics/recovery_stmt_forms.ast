@@ -1,0 +1,8 @@
+process main() {
+    ;
+    global Int g;
+    Void v;
+    Int x = 1 +;
+    x. = 2;
+    switch (x) { }
+}

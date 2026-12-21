@@ -1,0 +1,6 @@
+process main() {
+    io.println();
+    io.print();
+    io.println(1);
+    io.eprint();
+}

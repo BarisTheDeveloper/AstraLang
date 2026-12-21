@@ -1,0 +1,12 @@
+global Ptr[Int] g;
+process f() {
+    Int y = 2;
+    Ptr[Int] p = &y;
+    5(*p).q = &y;
+    5().a[0] = &y;
+    nope(g = &y);
+}
+process h() {
+    return nope();
+}
+process main() { }

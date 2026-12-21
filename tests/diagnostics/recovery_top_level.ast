@@ -1,0 +1,6 @@
+Ptr[Int] p;
+struct A { Int x; };
+class C { Int y; }
+xyz
+process (Int a) { }
+process main() { }

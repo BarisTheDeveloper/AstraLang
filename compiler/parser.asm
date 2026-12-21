@@ -1530,7 +1530,8 @@ parse_stmt_inner:
         cmp     eax, TT_IDENT
         je      .var
         cmp     eax, TT_LBRACKET
-        jne     .not_ident_decl
+        ; eax is the lookahead here: never dispatch on it
+        jne     .not_ident_decl_expr
         call    ps_is_array_decl
         test    eax, eax
         jnz     .var
@@ -1576,8 +1577,12 @@ parse_stmt_inner:
         call    ps_adv
         call    parse_var_decl2
         test    rax, rax
-        jz      .ret
+        jz      .const_bad               ; already reported and skipped
         or      dword [rax+NA_FLAGS], FL_CONST
+        leave
+        ret
+.const_bad:
+        xor     eax, eax
         leave
         ret
 .delete:
@@ -1941,7 +1946,8 @@ parse_expr_inner:
         lea     rdx, [rel t_assign_target]
         call    ps_err
         call    ps_sync
-        xor     eax, eax
+        ; never null: an enclosing assignment reads the node it gets
+        mov     rax, [rbp-8]
         leave
         ret
 .ok_target:

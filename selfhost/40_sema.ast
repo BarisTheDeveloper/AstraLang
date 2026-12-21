@@ -108,6 +108,13 @@ process bad_type(Int t, Int n) -> Bool {
     return false;
 }
 
+// the type itself, or "error" when bad_type would reject it
+process usable(Int t) -> Int {
+    if (t == TY_ERR || t == TY_UNK || t == TY_ANY || t == TY_VOIDARR || t == TY_BADPTR) { return TY_ERR; }
+    if (ty_layout(t) > MAX_TYPE_BYTES) { return TY_ERR; }
+    return t;
+}
+
 process close_scope(Int mark, Int seen) -> Bool {
     Bool kept = NKEPT != seen;          // an inner scope had one
     while (NSCOPE > mark) {
@@ -151,7 +158,9 @@ process check_call(Int n) -> Int {
     Int name = na(n);
     Int f = -1;
     if (name >= 0) { f = NAME_FN[name] - 1; }
-    if (name < 0) { err_node(103, n, "only a function name or io.print can be called"); return TY_ERR; }
+    // -1 marks a call whose arguments were never checked: later passes skip it
+    if (f < 0) { set_c(n, -1); }
+    if (name == -1) { err_node(103, n, "only a function name or io.print can be called"); return TY_ERR; }
     if (f < 0) { err_node(103, n, "not found in this scope"); return TY_ERR; }
     CALL_DEPTH += 1;
     if (CALL_DEPTH == 65) { err_node(203, n, "calls are nested more than 64 deep"); }
@@ -350,8 +359,8 @@ process check_target(Int n) -> Bool {
 process check_assign(Int n) -> Int {
     Int op = nc(n);
     Int target = na(n);
-    check_expr(target);
-    Bool ok = check_target(target);
+    // a target that is already wrong is not also "not assignable"
+    Bool ok = check_expr(target) != TY_ERR && check_target(target);
     check_expr(nb(n));
     Int tt = nty(target);
     Int vt = nty(nb(n));
@@ -418,11 +427,13 @@ process check_expr_in(Int n) -> Int {
     if (k == N_CALL) { return check_call(n); }
     if (k == N_PRINT) {
         Int a = na(n);
-        if (a == 0) { err_node(109, n, "argument count does not match the declaration"); return TY_VOID; }
+        if (a == 0) { return TY_VOID; }
         Int t = check_expr(a);
         if (t != TY_ERR && t != TY_INT && t != TY_FLOAT && t != TY_BOOL && t != TY_CHAR && t != TY_STRING) {
             err_node(119, a, "this value cannot be printed");
         }
+        // one argument only; the second is still checked, the rest are not
+        if (nd(n) > 1) { check_expr(nx(a)); err_node(109, n, "argument count does not match the declaration"); }
         return TY_VOID;
     }
     if (k == N_BINARY) { return check_binary(n); }
@@ -438,7 +449,7 @@ process check_expr_in(Int n) -> Int {
     }
     if (k == N_INCDEC) {
         Int t = check_expr(na(n));
-        if (!check_target(na(n)) || t == TY_ERR) { return TY_ERR; }
+        if (t == TY_ERR || !check_target(na(n))) { return TY_ERR; }
         if (is_ptr(t)) { err_node(123, n, "pointers support only == and !=; there is no pointer arithmetic"); return TY_ERR; }
         if (t != TY_INT && t != TY_FLOAT) { mismatch(n, t, t); return TY_ERR; }
         return t;
@@ -620,6 +631,7 @@ process check_simple(Int n, Int k) {
             return;
         }
         check_expr(e);
+        if (nty(e) == TY_ERR) { return; }
         if (CUR_RET == TY_VOID) { err_node(108, n, "returned value does not match the declared return type"); return; }
         if (nty(e) == TY_ERR || CUR_RET == TY_ERR) { return; }
         if (!converts(nty(e), CUR_RET)) {
@@ -653,9 +665,13 @@ process check_fn(Int f) {
     CUR_RET = FNS[f].ret;
     Int p = nb(n);
     while (p != 0) {
-        set_c(p, declare_var(na(p), nty(p), ntk(p), F_PARAM));
+        Int t = nty(p);
+        set_c(p, declare_var(na(p), usable(t), ntk(p), F_PARAM));
+        if (t == TY_VOID) { err_node(121, p, "Void is not a value type"); }
+        else if (t != TY_ERR && bad_type(t, p)) { set_ty(p, TY_ERR); }
         p = nx(p);
     }
+    if (nty(n) != TY_ERR && bad_type(nty(n), n)) { set_ty(n, TY_ERR); }
     check_stmt(nc(n));
     close_scope(0, NKEPT);
     FN_NVAR[f] = NVARS;
@@ -669,22 +685,23 @@ process check_fn(Int f) {
 
 process declare_fn(Int n) {
     Int name = na(n);
-    if (NAME_FN[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
+    Bool again = NAME_FN[name] != 0;
+    if (again) { err_node(105, n, "a variable with this name already exists in this scope"); }
     if (NFNS >= 2048) { err_node(203, n, "more than 2048 functions"); summary(); __exit(1); }
     Int f = NFNS;
     NFNS += 1;
-    NAME_FN[name] = f + 1;
+    if (!again) { NAME_FN[name] = f + 1; }
     FNS[f].name = name;
     FNS[f].node = n;
-    FNS[f].ret = nty(n);
+    // a bad type in the signature is reported by check_fn, as each body is
+    // checked; callers already see it as an error
+    FNS[f].ret = usable(nty(n));
     FNS[f].ext = nd(n) & F_EXTERN;
-    if (nty(n) != TY_ERR && nty(n) != TY_UNK) { ty_layout(nty(n)); }
+    ty_layout(FNS[f].ret);
     Int i = 0;
     Int p = nb(n);
     while (p != 0) {
-        Int t = nty(p);
-        if (bad_type(t, p)) { t = TY_ERR; set_ty(p, t); }
-        if (t == TY_VOID) { err_node(121, p, "Void is not a value type"); }
+        Int t = usable(nty(p));
         if (i == 0) { FNS[f].p0 = t; }
         if (i == 1) { FNS[f].p1 = t; }
         if (i == 2) { FNS[f].p2 = t; }
@@ -693,9 +710,12 @@ process declare_fn(Int n) {
         i += 1;
         p = nx(p);
     }
-    if (bad_type(FNS[f].ret, n)) { FNS[f].ret = TY_ERR; set_ty(n, TY_ERR); }
     if (i > 4) { err_node(200, n, "the backend supports at most 4 parameters"); i = 5; }
     FNS[f].np = i;
+    if (!again && name == intern("main")) {
+        if (i != 0) { err_node(109, n, "'main' takes no parameters"); }
+        if (is_agg(FNS[f].ret)) { err_node(202, n, "'main' cannot return a struct or array"); }
+    }
 }
 
 // a global initialiser is a literal, possibly negated; it is folded to the
@@ -713,6 +733,7 @@ process global_init(Int g, Int e) -> Int {
         return 0;
     }
     check_expr(lit);
+    if (ty == TY_ERR) { return 0; }      // its type was already reported
     if (!converts(nty(lit), ty)) { mismatch(GLOBALS[g].node, ty, nty(lit)); return 0; }
     if (negate) {
         if (k == N_INT) { set_a(lit, -na(lit)); }
@@ -810,14 +831,17 @@ process reaches(Int t, Int s) -> Bool {
     return false;
 }
 
-process check_struct(Int s) {
+process check_struct(Int d) {
+    Int s = SD_SID[d];
+    Int first = SD_FIRST[d];
+    Int count = SD_COUNT[d];
     Bool cycle = false;
     for (Int i = 0; i < 256; i++) { SEEN[i] = false; }
     for (Int i = 0; i < STRUCTS[s].count; i++) {
         if (reaches(FIELDS[STRUCTS[s].first + i].ty, s)) { cycle = true; }
     }
-    for (Int i = 0; i < STRUCTS[s].count; i++) {
-        Int f = STRUCTS[s].first + i;
+    for (Int i = 0; i < count; i++) {
+        Int f = first + i;
         Int t = FIELDS[f].ty;
         Int tok = FIELDS[f].tok;
         if (t == TY_UNK) { err_tok(111, tok, unknown_text(FUNK[f])); }
@@ -827,6 +851,10 @@ process check_struct(Int s) {
         if (t == TY_BADPTR) { err_tok(121, tok, "a pointer cannot point to Void or AnyType"); }
     }
     Int size = ty_layout(STRUCTS[s].ty);
+    // reported above: a use of the field must not be reported again
+    for (Int i = 0; i < count; i++) {
+        if (FIELDS[first + i].ty == TY_UNK) { FIELDS[first + i].ty = TY_ERR; }
+    }
     if (cycle) { err_tok(118, STRUCTS[s].tok, "this struct would contain itself"); }
     else if (size > MAX_TYPE_BYTES) { err_tok(203, STRUCTS[s].tok, "a type cannot be larger than 16 MiB"); }
 }
@@ -834,7 +862,11 @@ process check_struct(Int s) {
 process analyze() {
     depth_list(TOP_HEAD, 1);
     if (TOO_DEEP) { return; }
-    for (Int s = 0; s < NSTRUCTS; s++) { check_struct(s); }
+    for (Int i = 0; i < NDUP; i++) {
+        if (DUP_FIELD[i]) { err_tok(117, DUP_TOK[i], "a field with this name already exists"); }
+        else { err_tok(117, DUP_TOK[i], "a struct with this name already exists"); }
+    }
+    for (Int d = 0; d < NSD; d++) { check_struct(d); }
     Int n = TOP_HEAD;
     while (n != 0) {
         if (nk(n) == N_FN) { declare_fn(n); }
@@ -843,11 +875,7 @@ process analyze() {
     }
     Int m = intern("main");
     MAIN_FN = NAME_FN[m] - 1;
-    if (MAIN_FN < 0) { err_span(106, loc(0, 0, 0), "every program needs 'process main()'"); }
-    else {
-        if (FNS[MAIN_FN].np != 0) { err_node(109, FNS[MAIN_FN].node, "'main' takes no parameters"); }
-        if (is_agg(FNS[MAIN_FN].ret)) { err_node(202, FNS[MAIN_FN].node, "'main' cannot return a struct or array"); }
-    }
+    if (MAIN_FN < 0) { err_span(106, loc(1, 1, 1), "every program needs 'process main()'"); }
     for (Int f = 0; f < NFNS; f++) { check_fn(f); }
-    if (NERR == 0) { escape_all(); }
+    escape_all();
 }

@@ -2274,6 +2274,7 @@ sm_check_global:
         mov     rcx, r12
         mov     edx, E_TYPE_NAME
         call    err_node
+        mov     dword [r12+NA_TTYPE], TY_ERROR  ; reported once: no follow-ons
         jmp     .done
 .any:
         lea     rcx, [rel t_anytype]
@@ -2371,6 +2372,7 @@ check_fn:
         mov     rcx, r12
         mov     edx, E_TYPE_NAME
         call    err_node
+        mov     dword [r12+NA_TTYPE], TY_ERROR
         mov     rdi, [rbp-40]
 .type_ok:
         mov     rcx, r12
@@ -2424,6 +2426,8 @@ check_fn:
         mov     rcx, [rbp-32]
         mov     edx, E_TYPE_NAME
         call    err_node
+        mov     rcx, [rbp-32]
+        mov     dword [rcx+NA_D], TY_ERROR
 .ret_known:
         mov     rcx, [rbp-32]
         mov     edx, [rcx+NA_D]
@@ -2957,6 +2961,7 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, E_TYPE_NAME
         call    err_node
+        mov     dword [r12+NA_TTYPE], TY_ERROR
         mov     rdi, [rbp-40]
 .type_ok:
         mov     eax, [r12+NA_TTYPE]
@@ -3004,19 +3009,34 @@ types_assignable:
         je      .yes
         cmp     edx, TY_ERROR
         je      .yes
-        cmp     ecx, TY_FLOAT
-        jne     .maybe_agg
-        cmp     edx, TY_INT
-        jne     .no
-        jmp     .yes
-.maybe_agg:
-        ; two struct types are compatible when they describe the same struct,
-        ; even though each mention of the name has its own type index
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], ecx
         mov     [rbp-16], edx
+        ; a type naming something undeclared is already an error (E0111):
+        ; comparing against it would only add follow-on mismatches
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jnz     .yes_framed
+        mov     ecx, [rbp-16]
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jnz     .yes_framed
+        mov     ecx, [rbp-8]
+        ; two struct types are compatible when they describe the same struct,
+        ; even though each mention of the name has its own type index
+        cmp     ecx, TY_FLOAT
+        jne     .maybe_agg
+        cmp     dword [rbp-16], TY_INT
+        jne     .no_f
+.yes_framed:
+        mov     eax, 1
+        leave
+        ret
+.maybe_agg:
         call    ty_kind
         cmp     eax, TY_PTR
         jne     .not_ptr
@@ -3968,13 +3988,27 @@ sm_member:
         jz      .no_field
         mov     r12, rax
         mov     rcx, [rbp-24]
-        mov     edx, [r12+16]
-        mov     [rcx+NA_TTYPE], edx
         mov     edx, [r12+24]
         mov     [rcx+NA_SLOT], edx
-        mov     eax, [rcx+NA_TTYPE]
+        ; a field of an unknown type (reported at the struct) is an error
+        mov     ecx, [r12+16]
+        xor     r8d, r8d
+        call    ty_has_unknown
+        mov     edx, [r12+16]
+        test    eax, eax
+        jz      .field_type
+        mov     edx, TY_ERROR
+.field_type:
+        mov     rcx, [rbp-24]
+        mov     [rcx+NA_TTYPE], edx
+        mov     eax, edx
         jmp     .out
 .not_struct:
+        ; a value of an undeclared type was already reported (E0111)
+        mov     ecx, [rbp-32]
+        call    ty_kind
+        cmp     eax, TY_NAMED
+        je      .err
         mov     ecx, [rbp-32]
         call    ty_kind
         lea     rcx, [rel t_not_struct]

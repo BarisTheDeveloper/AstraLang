@@ -1,0 +1,8 @@
+struct S { Int a; }
+process main() {
+    S a;
+    a.foo(1);
+    io.printn(1);
+    io.println(1, 2);
+    io.print;
+}
