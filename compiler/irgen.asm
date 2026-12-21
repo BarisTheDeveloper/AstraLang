@@ -120,13 +120,20 @@ t_blk:      db ".b", 1, ":", 10, 0
 t_retl:     db ".ret:", 10, 0
 t_leave:    db "    leave", 10, "    ret", 10, 0
 
+t_addsd2:   db "    addsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
+t_subsd2:   db "    subsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
+t_mulsd2:   db "    mulsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
+t_divsd2:   db "    divsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
+t_addsd0:   db "    addsd ", 2, ", xmm0 ", 10, 0
+t_subsd0:   db "    subsd ", 2, ", xmm0 ", 10, 0
+t_mulsd0:   db "    mulsd ", 2, ", xmm0 ", 10, 0
+t_divsd0:   db "    divsd ", 2, ", xmm0 ", 10, 0
+t_movaps:   db "    movaps ", 2, ", ", 3, 10, 0
+t_movqd:    db "    movq ", 2, ", rax", 10, 0
+t_movq0:    db "    movq xmm0, rax", 10, 0
 t_mov_src:  db "    mov ", 2, ", ", 3, 10, 0
 t_movq:     db "    movq ", 2, ", ", 2, 10, 0
 t_movsd:    db "    movsd ", 2, ", ", 3, 10, 0
-t_addsd2:   db "    addsd ", 2, ", ", 3, 10, 0
-t_subsd2:   db "    subsd ", 2, ", ", 3, 10, 0
-t_mulsd2:   db "    mulsd ", 2, ", ", 3, 10, 0
-t_divsd2:   db "    divsd ", 2, ", ", 3, 10, 0
 t_lea_loc:  db "    lea ", 2, ", [rbp-", 1, "]", 10, 0
 t_lea_str:  db "    lea ", 2, ", [rel astra_s", 1, "]", 10, 0
 t_dest_reg: db "    mov ", 2, ", rax", 10, 0
@@ -193,7 +200,7 @@ t_streq:    db "    lea r8, [rax+8]", 10, "    mov r9, [rax]", 10
             db "    lea rcx, [r10+8]", 10, "    mov rdx, [r10]", 10
             db "    call astra_str_eq", 10, 0
 t_fneg:     db "    btc rax, 63", 10, 0
-t_itof:     db "    cvtsi2sd xmm0, rax", 10, "    movq rax, xmm0", 10, 0
+t_itof:     db "    pxor xmm0, xmm0", 10, "    cvtsi2sd xmm0, rax", 10, "    movq rax, xmm0", 10, 0
 t_load_l:   db "    mov rax, [rbp-", 1, "]", 10, 0
 t_load_g:   db "    mov rax, [rel astra_g", 1, "]", 10, 0
 t_store_l:  db "    mov [rbp-", 1, "], rax", 10, 0
@@ -1020,6 +1027,7 @@ allocate:
 %define L2      qword [rbp-64]
 %define L3      qword [rbp-72]
 %define OPC     dword [rbp-80]
+%define OPC2    dword [rbp-88]
 
 %macro LOAD 2                           ; LOAD r_reg, operand slot
         lea     rcx, [rel %1]
@@ -1070,6 +1078,16 @@ in_reg:
 .done:
         ret
 
+; loc_code_any(rcx = operand) -> rax = where a value lives, 0 for a constant
+loc_code_any:
+        xor     eax, eax
+        cmp     dword [rcx+IRO_KIND], IRK_VALUE
+        jne     .done
+        mov     eax, [rcx+IRO_INDEX]
+        lea     rdx, [loc_of]
+        mov     eax, [rdx+rax*4]
+.done:
+        ret
 ; loc_code(rcx = value operand) -> rax = where the value lives
 loc_code:
         mov     eax, [rcx+IRO_INDEX]
@@ -1334,24 +1352,12 @@ gen:
         cmp     eax, SLOT0
         jae     .fpair
         mov     L3, rax                 ; destination
-        mov     rcx, A
-        cmp     dword [rcx+IRO_KIND], IRK_VALUE
-        jne     .fpair
-        call    xmm_or_slot
-        test    eax, eax
-        jz      .fpair
         mov     rcx, B
-        cmp     dword [rcx+IRO_KIND], IRK_VALUE
-        jne     .fpair
-        call    xmm_or_slot
-        test    eax, eax
-        jz      .fpair
-        mov     rcx, B
-        call    loc_code
+        call    loc_code_any
         cmp     rax, L3
         jne     .fdirect
         mov     rcx, A
-        call    loc_code
+        call    loc_code_any
         cmp     rax, L3
         jne     .fpair                  ; the destination holds B
 .fdirect:
@@ -1360,11 +1366,31 @@ gen:
         mov     rax, [rdx+rax*8-8]
         mov     L1, rax
         mov     rcx, A
-        call    loc_code
+        call    loc_code_any
         cmp     rax, L3
         je      .fop
+        cmp     rax, XMMCODE
+        jb      .fa_gpr
+        cmp     rax, SLOT0
+        jae     .fa_slot
+        OUT     t_movaps, L1, A         ; the whole register: no false dependency
+        jmp     .fop
+.fa_slot:
         OUT     t_movsd, L1, A
+        jmp     .fop
+.fa_gpr:                                ; a constant or an integer register
+        LOAD    r_rax, A
+        OUT     t_movqd, L1
 .fop:
+        mov     rcx, B
+        call    loc_code_any
+        mov     OPC2, 0                 ; 1 = B was moved to xmm0 first
+        cmp     rax, XMMCODE
+        jae     .fop_emit
+        LOAD    r_rax, B
+        OUT     t_movq0
+        mov     OPC2, 1
+.fop_emit:
         mov     eax, OPC
         lea     rcx, [t_addsd2]
         cmp     eax, IROP_ADD
@@ -1377,6 +1403,16 @@ gen:
         je      .fgo
         lea     rcx, [t_divsd2]
 .fgo:
+        cmp     OPC2, 0
+        je      .fgo_src
+        lea     rax, [t_addsd2]
+        sub     rcx, rax
+        lea     rax, [t_addsd0]
+        add     rcx, rax
+        mov     rdx, L1
+        call    out_fmt
+        jmp     .done
+.fgo_src:
         mov     rdx, L1
         mov     r8, B
         call    out_fmt
