@@ -1,0 +1,21 @@
+process get(Ptr[Int] p) -> Int { return *p; }
+process main() {
+    Int total = 0;
+    Float f1 = 2.5;
+    for (Int i = 0; i < 6; i++) {
+        if (i % 2 == 0) {
+            Int a = i * 3; Int b = a + 1; Float x = f1 * 2.0;
+            total += get(&a) + b;
+            if (x > 4.0) { total += 1; }
+        } else {
+            Int c = i + 100; Int d = c * 2;
+            Ptr[Int] pc = &c;
+            total += get(pc) + d;
+        }
+        { Int e = total % 7; Float y; total += e; if (y == 0.0) { total += 2; } }
+        { Int g = 40 + i; Int h; total += g + h; }
+    }
+    Int k1 = 1; Int k2 = 2; Int k3 = 3; Int k4 = 4; Int k5 = 5; Int k6 = 6; Int k7 = 7; Int k8 = 8;
+    for (Int i = 0; i < 4; i++) { k1 += k2; k2 += k3; k3 += k4; k4 += k5; k5 += k6; k6 += k7; k7 += k8; k8 += k1 + get(&total); }
+    io.println(total); io.println(k1 + k2 + k3 + k4 + k5 + k6 + k7 + k8); io.println(f1);
+}

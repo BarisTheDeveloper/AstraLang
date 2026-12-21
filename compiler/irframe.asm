@@ -28,6 +28,7 @@ global irframe_layout, local_off, fr_skip
 
 %define FRAME_MAX   (0x2000000 + 0x12000)   ; 32 MiB and the scalar temporaries
 %define NONE        -1
+%define SHARE_SCALARS 1024      ; scalars share slots up to this many locals
 
 section .bss
 local_off:      resd IR_MAX_FNLOCALS
@@ -95,7 +96,9 @@ measure:
         cmp     eax, TY_STRUCT
         je      .agg
         cmp     eax, TY_ARRAY
-        jne     .size
+        je      .agg
+        cmp     dword [fr_nlocals], SHARE_SCALARS
+        ja      .size                   ; keep the fit (quadratic) small
 .agg:
         lea     rax, [l_flags]
         mov     byte [rax+rbx], 1
@@ -353,6 +356,9 @@ place:
 .fit:
         cmp     ebx, [fr_nlocals]
         jae     .done
+        lea     rax, [fr_skip]          ; in a register: no space
+        cmp     byte [rax+rbx], 0
+        jne     .fit_next
         lea     rax, [l_flags]
         cmp     byte [rax+rbx], 1
         jne     .fit_next
@@ -365,6 +371,9 @@ place:
 .other:
         cmp     ecx, ebx
         jae     .others_done
+        lea     rax, [fr_skip]
+        cmp     byte [rax+rcx], 0
+        jne     .other_next
         lea     rax, [l_flags]
         cmp     byte [rax+rcx], 1
         jne     .other_next
