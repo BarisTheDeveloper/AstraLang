@@ -518,9 +518,18 @@ cli_true noext_nothing_built absent build/cli.exe build/cli_zz1.exe build/cli_zz
 long200="cli_$(printf '%0196d' 0)"
 hello "build/$long200.ast" long200
 hello "build/${long200}1.ast" long201
-cli name_200 0 "long200" -- run "build/$long200.ast"
+# Windows limits a full path to 259 characters, so a deeply nested checkout
+# cannot hold a 200-byte name: it must be refused, and the longest name that
+# still fits (with its build\<name>.owner record) must work
+here="$(pwd -W 2>/dev/null || pwd)"
+room=$((259 - ${#here} - 13))
+[ $room -gt 200 ] && room=200
+longok="cli_$(printf '%0*d' $((room - 4)) 0)"
+[ "$longok" = "$long200" ] || { hello "build/$longok.ast" long200
+    cli name_200_too_deep 2 "Windows allows 259 characters" -- build "build/$long200.ast"; }
+cli name_200 0 "long200" -- run "build/$longok.ast"
 cli name_201 2 "file name too long" -- build "build/${long200}1.ast"
-cli_true name_200_not_overwritten test "$("build/$long200.exe" | strip_cr "$(cat)")" = long200
+cli_true name_200_not_overwritten test "$("build/$longok.exe" | strip_cr "$(cat)")" = long200
 cli path_too_long 2 "source path too long" -- check "$(printf '%01001d' 0).ast"
 
 # parser stops after 20 syntax errors and says so; many type errors exit 1

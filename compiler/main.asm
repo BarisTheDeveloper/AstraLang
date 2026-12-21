@@ -79,6 +79,7 @@ msg_version: db "astra 0.1.0 (stage 2, x86-64 Windows, compiler written in NASM)
 msg_nofile:  db "error: no input file (expected main.ast)", 10, 0
 msg_noread:  db "error: cannot read source file: ", 0
 msg_path_long: db "error: source path too long (max 1000 bytes)", 10, 0
+msg_path_win:  db "error: source path too long (Windows allows 259 characters for the full path)", 10, 0
 msg_name_long: db "error: source file name too long (max 200 bytes before '.ast')", 10, 0
 msg_not_ast:   db "error: source file name must be <name>.ast to build or run", 10, 0
 msg_many_args: db "error: too many arguments (max 64)", 10, 0
@@ -1093,7 +1094,7 @@ owner_check:
         leave
         ret
 .too_long:
-        lea     rcx, [rel msg_path_long]
+        lea     rcx, [rel msg_path_win]
         call    usage_fail
 
 ; ---------------------------------------------------------------------------
