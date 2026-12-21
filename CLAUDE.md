@@ -81,6 +81,12 @@ seed stays the reference implementation and the one the test suite runs: a
 change to the language or to a diagnostic goes into both. See
 `docs/STAGE8_SELF_HOSTING.md`. `tools/diff_test.sh` with `SELF=` compares them.
 
+**Stage 8.1 (done)**: the suite bootstraps and tests the self-hosted compiler
+(`SKIP_SELF=1` to leave it out), and its diagnostics must match the seed's byte
+for byte. `tools/diff_diag.sh` mutates fixtures and compares both;
+`tools/test_stress.sh` covers large, deep and malformed input. See
+`docs/STAGE8_1_HARDENING.md`.
+
 ## Ground rules that keep this project honest
 
 * One logical change per commit; full suite between commits.
@@ -170,8 +176,10 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 
 ## Known defects
 
-* `build/.astra-artifacts.txt` and `runtime/runtime.obj` are tracked and change
-  on every build; restore them before committing unless the runtime changed.
+* `runtime/runtime.obj` is tracked and changes on every build; restore it before
+  committing unless the runtime changed. `toolchain.conf` and
+  `build/.astra-artifacts.txt` are machine-specific and not tracked.
+* Full source paths are limited to 259 characters.
 * `E0120` is conservative: it rejects some safe code (marks are per variable and
   never cleared, aliases are grouped and never split, a value read through a
   parameter carries its mark) and does not detect use of a pointer after its

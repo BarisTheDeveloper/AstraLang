@@ -6,7 +6,7 @@
 # interleaved (seed, self, seed, self ...) and the median is printed.
 # Run it on an idle machine. Peak memory is sampled, so it is a lower bound.
 label=${1:?label}; C=${2:-build/self/astrac.exe}
-W=build/self/bench_$label; mkdir -p $W
+W=build/self/bench_$label; rm -rf $W; mkdir -p $W
 ms() { local a b; a=$(date +%s%N); "$@" >/dev/null 2>&1; b=$(date +%s%N); echo $(( (b - a) / 1000000 )); }
 med() { printf '%s\n' "$@" | sort -n | sed -n "$(( ($# + 1) / 2 ))p"; }
 # prints "peak-working-set-KiB cpu-ms" of one run

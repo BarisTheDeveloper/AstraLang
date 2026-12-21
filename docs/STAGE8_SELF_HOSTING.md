@@ -75,62 +75,9 @@ code from the same sources.
 
 ## Verification
 
-Measured on one Windows 11 machine, December 2026. "stage1" is the compiler
-as built by the seed, "final" the one the bootstrap produces (stage3, identical
-to stage2).
-
-| Check | Result |
-|---|---|
-| Seed test suite, fresh build, unsplit (`tests/run_tests.sh`) | 1842 passed, 0 failed |
-| Seed executable fixtures: default, `--release`, `--no-opt` (`tools/run_ir_tests.sh`) | 288/288 each |
-| Seed executable fixtures, `--ast` | 263/263 |
-| Executable fixtures built by stage1 and by final | 263/263 each |
-| The same built by final with `--no-opt` | 263/263 |
-| Diagnostic fixtures: first code and exit code equal to the seed's, stage1 | 330/330 |
-| Diagnostic fixtures: output identical byte for byte, stage1 and final | 299/330 |
-| Random programs, seeds 2000-2079 with `EXT=1`, stage1 and final | 80 each, no mismatch, 24 end in a trap |
-| Random programs, seeds 1-60, final | no mismatch |
-
-```bash
-bash tools/test_selfhost.sh                      # fixtures and diagnostics
-bash tools/test_selfhost.sh --no-opt
-SELF=build/self/astrac.exe bash tools/diff_test.sh 1 60
-SELF=build/self/astrac.exe EXT=1 bash tools/diff_test.sh 2000 80
-```
-
-The random programs compare the seed's `--ast`, IR and IR `--no-opt` builds
-with the Astra compiler, optimized and not. `EXT=1` adds strings, heap structs,
-aggregate arguments and results, and runtime traps. These scripts are not part
-of `tests/run_tests.sh`.
-
-Until this stage `diff_test.sh` recorded the exit code of `tr`, not of the
-program, so exit codes were not compared. The runs above are made with the fix.
-
-## Performance
-
-Medians in milliseconds; "seed" is `build/astra.exe`. Programs: `tests/bench`.
-
-| | seed | astrac |
-|---|---|---|
-| startup (`version`) | 153 | 151 |
-| `check`, any benchmark | about 150 | about 150 |
-| `build`, small programs | 242-275 | 236-253 |
-| `build`, the compiler's own source | about 213 000 | about 9 400 |
-| `build`, 4000-statement function | 257 | 1265 |
-| `build`, 6000 variables | 612 | 2402 |
-| run time of generated code | baseline | 0.9x to 2.4x the seed's (worst: float loops) |
-
-* Times near 150 ms are mostly process start in Git Bash.
-* The seed's time on a large source is spent in `nasm`, which `astrac` runs
-  with `-O1`.
-* `astrac` keeps every value in a stack slot and has no register allocator, so
-  its code is larger and slower than the seed's. The two large generated
-  programs above give 411 KB and 895 KB executables against 7 KB and 85 KB.
-  They were measured before zeroed globals moved to `.bss`, which changes the
-  compiler's own size (67 MB to 226 KB), not these two.
-* Peak working set compiling the compiler: seed about 19 MiB, `astrac` about
-  14 MiB (the compiler process only, without `nasm` and `link`).
-* There is no per-phase timer. `tokens` and `check` give the front end.
+The test suite (`bash tests/run_tests.sh`) now includes this compiler. Current
+results, differential coverage and performance figures are in
+`docs/STAGE8_1_HARDENING.md`.
 
 ## Limits
 
@@ -141,24 +88,13 @@ functions, 1024 globals, 64 structs, 256 fields, 64 type names, 256 types,
 frame.
 
 Its own table sizes (262144 tokens and IR instructions per function, 65536
-blocks, constants and locals per function, 4 MiB-class node tables) stop with
-`E0203` and no location.
+blocks, constants and locals per function, the node tables) stop with `E0203`,
+a location and the capacity.
 
 ## Known differences from the seed
 
-31 diagnostic fixtures differ, none in acceptance or first error code:
-
-* `astrac` sometimes goes on to report follow-on errors where the seed stops
-  after the first.
-* Caret positions differ for unary operators, some `new` errors, shift counts
-  and one unused-variable warning.
-* Some 16 MiB limit errors name no line.
-
-`astrac` has no `--ast`, `explain` or `clean`, does not guard against two
-sources of the same name sharing `build\<name>.exe`, and does not check file
-name length or code page.
-
-## Not verified
-
-* A clean machine: all runs used one toolchain installation.
-* Stress beyond the generated limit programs above.
+Diagnostic output is identical on every fixture. `astrac` has no `--ast`,
+`explain` or `clean`, does not guard against two sources of the same name
+sharing `build\<name>.exe`, does not check file name length or code page, and
+reports a path over 259 characters as "cannot read source file". The code it
+generates differs from the seed's.
