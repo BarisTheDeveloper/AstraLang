@@ -40,7 +40,7 @@ exe_path:       times 512 db 0
 owner_path:     times 256 db 0          ; build\<base>.owner
 owner_full:     times OWNER_MAX db 0    ; full path of the source being built
 build_mode:     dq MODE_DEBUG
-use_ir:         dq 0              ; --ir: build through the typed IR
+use_ir:         dq 1              ; --ast: build through the old AST backend
 ir_opt:         dq 1              ; the IR optimiser runs unless --no-opt
 ir_text_len:    dq 0              ; bytes of IR-backend assembly (0 = other backend)
 tc_nasm_p:      dq 0
@@ -66,7 +66,8 @@ msg_usage:
         db "  astra build [--debug|--release|--ultra] [file.ast]", 10
         db "  astra run   [--release] [file.ast]", 10
         db "  astra check [file.ast]", 10
-        db "  (build, run, check: --ir selects the IR backend)", 10
+        db "  (build, run, check: --ast selects the old AST backend; the default is", 10
+        db "   the IR backend, --no-opt turns its optimiser off)", 10
         db "  astra clean", 10
         db "  astra explain <E0101>", 10
         db "  astra tokens [file.ast]     (developer: dump the token stream)", 10
@@ -143,8 +144,10 @@ f_debug:   db "--debug"
 f_release: db "--release"
 f_ultra:   db "--ultra"
 f_ir:      db "--ir"
+f_ast:     db "--ast"
 f_noopt:   db "--no-opt"
 msg_ir_tag:  db " (ir backend)", 0
+msg_ast_tag: db " (ast backend)", 0
 msg_ir_err:  db "error: ir backend: ", 0
 msg_ir_at:   db " at line ", 0
 msg_ir_col:  db " column ", 0
@@ -1225,8 +1228,12 @@ build_steps:
         lea     rcx, [rel exe_path]
         call    out_c
         cmp     qword [use_ir], 0
-        je      .untagged
+        je      .ast_tag
         lea     rcx, [rel msg_ir_tag]
+        call    out_c
+        jmp     .untagged
+.ast_tag:
+        lea     rcx, [rel msg_ast_tag]
         call    out_c
 .untagged:
         lea     rcx, [rel NL]
@@ -1786,6 +1793,15 @@ scan_mode_flags:
         jmp     .next
 .not_ir:
         mov     ecx, r12d
+        lea     rdx, [rel f_ast]
+        mov     r8d, 5
+        call    arg_is
+        test    eax, eax
+        jz      .not_ast
+        mov     qword [use_ir], 0
+        jmp     .next
+.not_ast:
+        mov     ecx, r12d
         lea     rdx, [rel f_noopt]
         mov     r8d, 8
         call    arg_is
@@ -1889,6 +1905,12 @@ check_args:
         mov     ecx, [rbp-24]
         lea     rdx, [rel f_noopt]
         mov     r8d, 8
+        call    arg_is
+        test    eax, eax
+        jnz     .next
+        mov     ecx, [rbp-24]
+        lea     rdx, [rel f_ast]
+        mov     r8d, 5
         call    arg_is
         test    eax, eax
         jnz     .next

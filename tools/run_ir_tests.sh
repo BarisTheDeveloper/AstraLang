@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the executable fixtures through the IR backend (astra build --ir) and
 # compare stdout, stderr and the exit code with what the fixture expects.
-#   bash tools/run_ir_tests.sh [--release|--no-opt] [--verbose]
+#   bash tools/run_ir_tests.sh [--release|--no-opt|--ast] [--verbose]
 # tests/irrun programs run on the AST backend too, so the two are compared.
 # Eight workers, each in its own directory under build/irshard, because astra
 # writes to build\ relative to the current directory and holds a lock there.
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 ASTRA="$ROOT/build/astra.exe"
 MODE_FLAG=""; MODE_NAME=debug
-for a in "$@"; do [ "$a" = "--release" ] && { MODE_FLAG="--release"; MODE_NAME=release; }; [ "$a" = "--no-opt" ] && { MODE_FLAG="--no-opt"; MODE_NAME=noopt; }; done
+for a in "$@"; do [ "$a" = "--release" ] && { MODE_FLAG="--release"; MODE_NAME=release; }; [ "$a" = "--no-opt" ] && { MODE_FLAG="--no-opt"; MODE_NAME=noopt; }; [ "$a" = "--ast" ] && { MODE_FLAG=""; MODE_NAME=ast; }; done
 W="$ROOT/build/irshard-$MODE_NAME"
 rm -rf "$W"; mkdir -p "$W"
 ls "$ROOT"/tests/run/*.ast "$ROOT"/tests/runtime/*.ast "$ROOT"/tests/lifetime/pos/*.ast \
@@ -22,8 +22,9 @@ worker() {
   awk -v i="$i" -v n=$WORKERS 'NR%n==i' "$W/list.txt" | while read -r f; do
     b=$(basename "${f%.ast}")
     backends="ir"; case $f in */tests/irrun/*) backends="ast ir";; esac
+    [ $MODE_NAME = ast ] && backends="ast"
     for be in $backends; do
-      flag=""; [ $be = ir ] && flag="--ir $MODE_FLAG"
+      flag="--ast"; [ $be = ir ] && flag="--ir $MODE_FLAG"
       out=$(timeout 120 "$ASTRA" build $flag "$(cygpath -w "$f")" 2>&1 </dev/null) \
         || { echo "FAIL ir/$MODE_NAME/$be/$b (build: $(echo "$out" | head -2 | tr '\n' ' '))"; continue; }
       timeout 60 "build/$b.exe" >out.txt 2>err.txt </dev/null; rc=$?; got=$(tr -d "\r" < out.txt)
