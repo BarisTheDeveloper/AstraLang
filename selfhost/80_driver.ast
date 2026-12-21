@@ -1,0 +1,220 @@
+// --------------------------------------------------------------- driver -----
+global String CF_NASM;
+global String CF_LINK;
+global String CF_LIBS;
+global String CF_RUNTIME;
+global String CF_DIR;               // where toolchain.conf was found
+
+process usage() {
+    io.println("astrac: the Astra compiler written in Astra");
+    io.println("usage: astrac <build|run|check|tokens|version> <file.ast> [--no-opt]");
+}
+
+process die(String a, String b) {
+    io.eprint(a);
+    io.eprintln(b);
+    __exit(2);
+}
+
+process cat2(String a, String b) -> String {
+    __sb_reset(5);
+    __sb_puts(5, a);
+    __sb_puts(5, b);
+    return __sb_str(5);
+}
+process cat3(String a, String b, String c) -> String {
+    __sb_reset(5);
+    __sb_puts(5, a);
+    __sb_puts(5, b);
+    __sb_puts(5, c);
+    return __sb_str(5);
+}
+
+process is_sep(Int c) -> Bool { return c == 92 || c == 47 || c == 58; }
+
+process dir_of(String path) -> String {
+    Int n = __len(path);
+    while (n > 0 && !is_sep(__at(path, n - 1))) { n -= 1; }
+    return __sub(path, 0, n);
+}
+
+// the file name without directory and extension
+process base_of(String path) -> String {
+    Int start = __len(path);
+    while (start > 0 && !is_sep(__at(path, start - 1))) { start -= 1; }
+    Int end = __len(path);
+    for (Int i = end - 1; i > start; i--) {
+        if (__at(path, i) == 46) {
+            end = i;
+            break;
+        }
+    }
+    return __sub(path, start, end - start);
+}
+
+process config_value(String text, String key) -> String {
+    Int n = __len(text);
+    Int i = 0;
+    Int k = __len(key);
+    while (i < n) {
+        Int e = i;
+        while (e < n && __at(text, e) != 10 && __at(text, e) != 13) { e += 1; }
+        if (e - i > k && __at(text, i + k) == 61 && __sub(text, i, k) == key) {
+            return __sub(text, i + k + 1, e - i - k - 1);
+        }
+        i = e + 1;
+    }
+    die("error: toolchain.conf lacks the key ", key);
+    return "";
+}
+
+// toolchain.conf: next to this program, one level up, or in the current folder
+process load_config() {
+    String self = dir_of(__self());
+    CF_DIR = self;
+    if (!__exists(cat2(CF_DIR, "toolchain.conf"))) { CF_DIR = cat2(self, "..\\"); }
+    if (!__exists(cat2(CF_DIR, "toolchain.conf"))) { CF_DIR = cat2(self, "..\\..\\"); }
+    if (!__exists(cat2(CF_DIR, "toolchain.conf"))) { CF_DIR = ""; }
+    String text = __read(cat2(CF_DIR, "toolchain.conf"));
+    if (!__ok()) { die("error: cannot read toolchain.conf; run tools/setup_toolchain.py", ""); }
+    CF_NASM = config_value(text, "nasm");
+    CF_LINK = config_value(text, "link");
+    CF_LIBS = config_value(text, "libs");
+    CF_RUNTIME = config_value(text, "runtime");
+}
+
+process quoted(Int h, String s) {
+    __sb_putc(h, 34);
+    __sb_puts(h, s);
+    __sb_putc(h, 34);
+}
+
+process assemble(String asm_path, String obj) {
+    __sb_reset(6);
+    quoted(6, CF_NASM);
+    __sb_puts(6, " -O1 -f win64 -o ");
+    quoted(6, obj);
+    __sb_putc(6, 32);
+    quoted(6, asm_path);
+    if (__run(__sb_str(6)) != 0) { die("error: NASM failed on ", asm_path); }
+}
+
+process link_exe(String obj, String exe) {
+    String runtime = cat2(CF_DIR, CF_RUNTIME);
+    __sb_reset(6);
+    quoted(6, CF_LINK);
+    __sb_puts(6, " /NOLOGO /Brepro /STACK:67108864 /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib ");
+    quoted(6, obj);
+    __sb_putc(6, 32);
+    quoted(6, runtime);
+    __sb_puts(6, " /OUT:");
+    quoted(6, exe);
+    Int n = __len(CF_LIBS);
+    Int start = 0;
+    for (Int i = 0; i <= n; i++) {
+        if (i == n || __at(CF_LIBS, i) == 59) {
+            if (i > start) {
+                __sb_puts(6, " /LIBPATH:");
+                quoted(6, __sub(CF_LIBS, start, i - start));
+            }
+            start = i + 1;
+        }
+    }
+    if (__run(__sb_str(6)) != 0) { die("error: link failed for ", exe); }
+}
+
+process read_source() {
+    SRC = __read(FILE);
+    if (!__ok()) {
+        io.eprint("error: cannot read source file: ");
+        io.eprintln(FILE);
+        __exit(2);
+    }
+}
+
+process front_end() {
+    types_init();
+    read_source();
+    lex_all();
+    if (NERR != 0) { summary(); __exit(1); }
+    parse_program();
+    if (NERR != 0) { summary(); __exit(1); }
+    analyze();
+    summary();
+    if (NERR != 0) { __exit(1); }
+}
+
+process print_tokens() {
+    for (Int i = 0; i < NTOK; i++) {
+        __sb_reset(4);
+        __sb_puti(4, tk_line(i));
+        __sb_putc(4, 58);
+        __sb_puti(4, tk_col(i));
+        __sb_putc(4, 32);
+        __sb_puti(4, tk_kind(i));
+        __sb_putc(4, 32);
+        __sb_puts(4, __sub(SRC, TK[i >> 16][i & 65535].start, tk_len(i)));
+        io.println(__sb_str(4));
+    }
+}
+
+// compile FILE to build\<name>.exe and return its path
+process compile_exe() -> String {
+    load_config();
+    front_end();
+    generate();
+    String base = base_of(FILE);
+    __mkdir("build");
+    String stem = cat2("build\\", base);
+    String asm_path = cat2(stem, ".asm");
+    if (!__write(asm_path, __sb_str(2))) { die("error: cannot write ", asm_path); }
+    String obj = cat2(stem, ".obj");
+    String exe = cat2(stem, ".exe");
+    assemble(asm_path, obj);
+    link_exe(obj, exe);
+    __remove(obj);
+    return exe;
+}
+
+process main() -> Int {
+    if (__argc() < 2) { usage(); return 2; }
+    String cmd = __argv(1);
+    if (cmd == "version") { io.println("astrac 0.8 (written in Astra)"); return 0; }
+    for (Int i = 2; i < __argc(); i++) {
+        String a = __argv(i);
+        if (a == "--no-opt") { OPTIMIZE = false; }
+        else if (__at(a, 0) == 45) { io.eprintln(cat2("warning: unknown option ignored: ", a)); }
+        else if (__len(FILE) == 0) { FILE = a; }
+    }
+    if (__len(FILE) == 0) { usage(); return 2; }
+    if (cmd == "tokens") {
+        types_init();
+        read_source();
+        lex_all();
+        print_tokens();
+        if (NERR != 0) { return 1; }
+        return 0;
+    }
+    if (cmd == "check") {
+        front_end();
+        io.print("ok: ");
+        io.println(FILE);
+        return 0;
+    }
+    if (cmd == "build") {
+        String exe = compile_exe();
+        io.print("built ");
+        io.println(exe);
+        return 0;
+    }
+    if (cmd == "run") {
+        String exe = compile_exe();
+        __sb_reset(6);
+        quoted(6, exe);
+        Int rc = __run(__sb_str(6));
+        if (rc == -1 && !__exists(exe)) { die("error: cannot run ", exe); }
+        return rc;
+    }
+    usage();
+    return 2;
+}
