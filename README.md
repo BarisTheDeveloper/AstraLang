@@ -39,11 +39,11 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 900 automated tests (`bash tests/run_tests.sh`)
+* 1837 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
-exceptions, IR and optimisation.
+exceptions, inlining and loop optimisation.
 
 Known limitations are listed in `CLAUDE.md`.
 
@@ -73,8 +73,9 @@ Details and troubleshooting: `docs/BUILDING.md`.
 ## Honest notes
 
 * Windows x86-64 only. There is no ARM64 backend and none is claimed.
-* No optimisation passes: `--release` and `--ultra` currently only drop debug
-  information. `--ultra` does not optimise anything.
+* The default backend optimises within basic-block chains and allocates
+  registers (`--no-opt` turns the optimiser off, `--ast` selects the old
+  backend). `--release` and `--ultra` only drop debug information.
 * Frames are sized per function (up to 32 MiB of locals, 64 MiB of stack).
   Running out of stack prints `astra: stack overflow` and exits 101.
   See `docs/COMPILER_ARCHITECTURE.md` and `docs/ABI_HARDENING.md`.

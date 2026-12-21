@@ -435,5 +435,4 @@ blocks, macros, `switch`, `each` loops, `async`/`await`, `unsafe`, `asm`
 blocks, function type declarations, operator overloading.
 
 Also absent, and documented separately in `ROADMAP.md`: heap arrays, pointer arithmetic, references,
-closures/lambdas, exceptions, threads, the standard library beyond `std.io`,
-an IR, and any optimisation pass.
+closures/lambdas, exceptions, threads and the standard library beyond `std.io`.
