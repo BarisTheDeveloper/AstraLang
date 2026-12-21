@@ -496,18 +496,22 @@ process emit_header() {
     line("extern astra_bounds_fail");
 }
 
+process starts_zero(Int g) -> Bool {
+    Int ini = GLOBALS[g].ini;
+    return ini == 0 || nk(ini) == N_NULL;
+}
+
 process emit_data() {
     line("\nsection .data");
     line("align 8");
     for (Int g = 0; g < NGLOBALS; g++) {
+        if (starts_zero(g)) { continue; }
         out("astra_g");
         out_i(g);
         line(":");
         Int ini = GLOBALS[g].ini;
         Int ty = GLOBALS[g].ty;
-        if (ini == 0 || nk(ini) == N_NULL) {
-            num_line("    times ", (TYS[ty].size + 7) / 8 * 8, " db 0");
-        } else if (nk(ini) == N_STR) {
+        if (nk(ini) == N_STR) {
             num_line("    dq astra_s", na(ini), "");
         } else if (nk(ini) == N_FLOAT || (ty == TY_FLOAT && nk(ini) == N_INT)) {
             out("    dq __float64__(");
@@ -522,6 +526,15 @@ process emit_data() {
         } else {
             num_line("    dq ", na(ini), "");
         }
+    }
+    // zeroed globals take no room in the executable
+    line("\nsection .bss");
+    line("alignb 8");
+    for (Int g = 0; g < NGLOBALS; g++) {
+        if (!starts_zero(g)) { continue; }
+        out("astra_g");
+        out_i(g);
+        num_line(": resb ", (TYS[GLOBALS[g].ty].size + 7) / 8 * 8, "");
     }
     line("\nsection .rdata");
     line("align 8");
