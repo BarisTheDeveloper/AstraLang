@@ -39,7 +39,7 @@ global irgen_run, irgen_line, irgen_col
 %define FRAME_MAX       (0x2000000 + 0x12000) ; as irframe.asm
 %define NCALLEE         5               ; rbx, r12-r15: survive calls
 %define NREGS           9               ; and r8-r11, which do not
-%define NPROMO          4               ; callee-saved registers given to locals
+
 %define SLOT0           16              ; location codes >= this are spill slots
 
 %macro ENTER 1
@@ -200,6 +200,7 @@ t_nonnull:  db "    test rax, rax", 10, "    jnz .t", 1, 10
 t_ldind:    db "    mov rax, [rax]", 10, 0
 t_stind:    db "    mov [rax], rcx", 10, 0
 t_copy:     db "    mov ecx, ", 1, 10, "    rep movsb", 10, 0
+t_copyq:    db "    mov rcx, [rsi+", 1, "]", 10, "    mov [rdi+", 1, "], rcx", 10, 0
 t_zero:     db "    xor eax, eax", 10, "    mov ecx, ", 1, 10, "    rep stosb", 10, 0
 t_new:      db "    mov ecx, ", 1, 10, "    call astra_halloc", 10, 0
 t_delete:   db "    call astra_hfree", 10, 0
@@ -254,6 +255,7 @@ g_hidden:       resd 1          ; 1 = the result is returned through memory
 g_regs_used:    resd 1          ; bit per allocatable register
 g_clobn:        resd 1          ; calls seen so far
 g_fused:        resd 1          ; the branch reads the flags of a compare
+g_hascall:      resd 1
 clob_cum:       resd IR_MAX_INSTS
 clob_kind:      resb IR_MAX_INSTS ; 1 calls, 2 calls after loading r10
 g_reg_free:     resd 1
@@ -505,6 +507,7 @@ promote:
         push    r15
         sub     rsp, 40
         mov     dword [g_pmask], 0
+        mov     dword [g_hascall], 0
         mov     rax, [g_fn]
         mov     r12d, [rax+IRF_NLOCAL]
         xor     ebx, ebx
@@ -637,6 +640,10 @@ promote:
         lea     rdx, [ir_insts]
         add     rdx, rax
         mov     r8d, [rdx+IRI_OP]
+        cmp     r8d, IROP_CALL
+        jne     .nocall
+        mov     dword [g_hascall], 1
+.nocall:
         mov     r9d, [rdx+IRI_NOPND]
         mov     eax, [rdx+IRI_OPND0]
         lea     rdx, [ir_opnds]
@@ -676,7 +683,9 @@ promote:
 .choose:
         xor     r14d, r14d              ; register being assigned
 .pick:
-        cmp     r14d, NPROMO
+        mov     eax, NCALLEE            ; all of them when nothing is called
+        sub     eax, [g_hascall]
+        cmp     r14d, eax
         jae     .out
         mov     r15d, -1
         mov     r13d, 2                 ; a candidate must weigh more than this
@@ -1523,6 +1532,20 @@ gen:
         mov     rcx, A
         call    pointee_size
         mov     L1, rax
+        mov     rax, L1
+        cmp     rax, 64
+        ja      .copy_rep
+        test    al, 7
+        jnz     .copy_rep
+        mov     L2, 0                   ; a few quadwords: moves beat rep
+.copy_q:
+        mov     rax, L2
+        cmp     rax, L1
+        jae     .done
+        OUT     t_copyq, L2, L2
+        add     L2, 8
+        jmp     .copy_q
+.copy_rep:
         OUT     t_copy, L1
         jmp     .done
 .zero:
