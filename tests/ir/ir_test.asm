@@ -1677,7 +1677,7 @@ case_parameter_after_body:
 case_limit_functions:
         mov     dword [broken], 0
         call    reset
-        mov ebx, 256
+        mov ebx, IR_MAX_FUNCS
 .a:
         FUNC 6
         dec ebx
@@ -1716,7 +1716,7 @@ case_limit_parameters:
 case_limit_globals:
         mov     dword [broken], 0
         call    reset
-        mov ebx, 256
+        mov ebx, IR_MAX_GLOBALS
 .a:
         CALL3 ir_global_new, 1, 0
         dec ebx
