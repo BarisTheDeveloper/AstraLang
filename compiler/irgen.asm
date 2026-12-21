@@ -126,7 +126,27 @@ t_ret_agg:  db "    mov rdi, [rbp-64]", 10, "    mov ecx, ", 1, 10
             db "    rep movsb", 10, "    mov rax, [rbp-64]", 10, 0
 t_to_xmm0:  db "    movq xmm0, rax", 10, 0
 t_jmp:      db "    jmp .b", 1, 10, 0
-t_cbr:      db "    test rax, rax", 10, "    jnz .b", 1, 10, "    jmp .b", 1, 10, 0
+t_test:     db "    test ", 2, ", ", 2, 10, 0
+t_testax:   db "    test rax, rax", 10, 0
+t_cmp2:     db "    cmp ", 2, ", ", 3, 10, 0
+t_shli:     db "    shl rax, ", 3, 10, 0
+t_sari:     db "    sar rax, ", 3, 10, 0
+t_idiv:     db "    cqo", 10, "    idiv rcx", 10, 0
+t_jne:      db "    jnz .b", 1, 10, 0
+t_je:       db "    jz .b", 1, 10, 0
+t_jl:       db "    jl .b", 1, 10, 0
+t_jge:      db "    jge .b", 1, 10, 0
+t_jle:      db "    jle .b", 1, 10, 0
+t_jg:       db "    jg .b", 1, 10, 0
+jcc_yes:    dq t_jne, t_je, t_jl, t_jle
+jcc_not:    dq t_je, t_jne, t_jge, t_jg
+t_add2:     db "    add ", 2, ", ", 3, 10, 0
+t_sub2:     db "    sub ", 2, ", ", 3, 10, 0
+t_mul2:     db "    imul ", 2, ", ", 3, 10, 0
+t_and2:     db "    and ", 2, ", ", 3, 10, 0
+t_or2:      db "    or ", 2, ", ", 3, 10, 0
+t_xor2:     db "    xor ", 2, ", ", 3, 10, 0
+t_mov_rr:   db "    mov ", 2, ", ", 2, 10, 0
 t_add:      db "    add rax, rcx", 10, 0
 t_sub:      db "    sub rax, rcx", 10, 0
 t_mul:      db "    imul rax, rcx", 10, 0
@@ -233,6 +253,7 @@ g_block:        resd 1          ; block being generated (function relative)
 g_hidden:       resd 1          ; 1 = the result is returned through memory
 g_regs_used:    resd 1          ; bit per allocatable register
 g_clobn:        resd 1          ; calls seen so far
+g_fused:        resd 1          ; the branch reads the flags of a compare
 clob_cum:       resd IR_MAX_INSTS
 clob_kind:      resb IR_MAX_INSTS ; 1 calls, 2 calls after loading r10
 g_reg_free:     resd 1
@@ -966,6 +987,49 @@ allocate:
         call    load
 %endmacro
 
+; simple_src(rcx = operand address) -> eax = 1 when an ALU instruction can take
+; it as it is: a value in a register or slot, or an immediate of 32 bits
+simple_src:
+        mov     eax, [rcx+IRO_INDEX]
+        cmp     dword [rcx+IRO_KIND], IRK_VALUE
+        je      .value
+        cmp     dword [rcx+IRO_KIND], IRK_CONST
+        jne     .no
+        shl     rax, 4
+        lea     rdx, [ir_consts]
+        add     rdx, rax
+        cmp     dword [rdx+IRC_TYPE], TY_STRING
+        je      .no
+        mov     rax, [rdx+IRC_VALUE]
+        movsxd  rdx, eax
+        cmp     rdx, rax
+        jne     .no
+        mov     eax, 1
+        ret
+.value:
+        lea     rdx, [loc_of]
+        cmp     dword [rdx+rax*4], 0
+        je      .no
+        mov     eax, 1
+        ret
+.no:
+        xor     eax, eax
+        ret
+
+; in_reg(rcx = operand address) -> eax = the register code of the value, or 0
+in_reg:
+        xor     eax, eax
+        cmp     dword [rcx+IRO_KIND], IRK_VALUE
+        jne     .done
+        mov     eax, [rcx+IRO_INDEX]
+        lea     rdx, [loc_of]
+        mov     eax, [rdx+rax*4]
+        cmp     eax, SLOT0
+        jb      .done
+        xor     eax, eax
+.done:
+        ret
+
 gen:
         ENTER   128
         mov     I, ecx
@@ -1018,8 +1082,6 @@ gen:
 .br:
         mov     rax, A
         mov     eax, [rax+IRO_INDEX]
-        cmp     dword [g_opt], 0
-        je      .br_emit
         mov     ecx, [g_block]
         inc     ecx
         cmp     eax, ecx
@@ -1032,33 +1094,127 @@ gen:
 .cbr:
         mov     rax, B
         mov     ecx, [rax+IRO_INDEX]
-        mov     L1, rcx
+        mov     L1, rcx                 ; taken
         mov     ecx, [rax+IRO_SIZE+IRO_INDEX]
-        mov     L2, rcx
-        mov     rcx, A                  ; a folded condition picks its target
-        mov     eax, [rcx+IRO_INDEX]
-        cmp     dword [rcx+IRO_KIND], IRK_VALUE
-        jne     .cbr_test
-        lea     rdx, [opt_const]
-        cmp     byte [rdx+rax], 0
-        je      .cbr_test
-        lea     rdx, [opt_value]
-        cmp     qword [rdx+rax*8], 0
-        jne     .cbr_known
-        mov     rax, L2
-        mov     L1, rax
-.cbr_known:
-        OUT     t_jmp, L1
-        jmp     .done
-.cbr_test:
+        mov     L2, rcx                 ; not taken
+        mov     eax, [g_fused]          ; 1 + the condition of a compare just made
+        mov     dword [g_fused], 0
+        test    eax, eax
+        jnz     .cbr_cond
+        mov     rcx, A
+        call    in_reg
+        test    eax, eax
+        jz      .cbr_load
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     L3, rax
+        OUT     t_test, L3, L3
+        mov     eax, 1
+        jmp     .cbr_cond
+.cbr_load:
         LOAD    r_rax, A
-        OUT     t_cbr, L1, L2
+        OUT     t_testax
+        mov     eax, 1
+.cbr_cond:                              ; eax = 1 ne, 2 e, 3 l, 4 le
+        dec     eax
+        mov     T, eax
+        mov     ecx, [g_block]
+        inc     ecx
+        cmp     L1, rcx
+        jne     .cbr_taken
+        mov     eax, T                  ; fall into the taken block
+        lea     rdx, [jcc_not]
+        mov     rcx, [rdx+rax*8]
+        mov     rdx, L2
+        call    out_fmt
+        jmp     .done
+.cbr_taken:
+        mov     eax, T
+        lea     rdx, [jcc_yes]
+        mov     rcx, [rdx+rax*8]
+        mov     rdx, L1
+        call    out_fmt
+        mov     ecx, [g_block]
+        inc     ecx
+        cmp     L2, rcx
+        je      .done
+        OUT     t_jmp, L2
         jmp     .done
 
 .arith:                                 ; add sub mul div mod and or xor
         mov     rax, IP
         mov     eax, [rax+IRI_TYPE]
         mov     T, eax
+        cmp     T, TY_FLOAT
+        je      .arith_rax
+        mov     eax, OPC
+        lea     rdx, [t_add2]
+        cmp     eax, IROP_ADD
+        je      .direct
+        lea     rdx, [t_mul2]
+        cmp     eax, IROP_MUL
+        je      .direct
+        lea     rdx, [t_and2]
+        cmp     eax, IROP_AND
+        je      .direct
+        lea     rdx, [t_or2]
+        cmp     eax, IROP_OR
+        je      .direct
+        lea     rdx, [t_xor2]
+        cmp     eax, IROP_XOR
+        je      .direct
+        lea     rdx, [t_sub2]
+        cmp     eax, IROP_SUB
+        jne     .arith_rax
+.direct:                                ; rdx = "op reg, src"
+        mov     L2, rdx
+        mov     ecx, I
+        lea     rdx, [loc_of]
+        mov     eax, [rdx+rcx*4]
+        test    eax, eax
+        jz      .arith_rax
+        cmp     eax, SLOT0
+        jae     .arith_rax
+        mov     L3, rax                 ; destination register
+        mov     rcx, A
+        call    simple_src
+        test    eax, eax
+        jz      .arith_rax
+        mov     rcx, B
+        call    simple_src
+        test    eax, eax
+        jz      .arith_rax
+        mov     rcx, B
+        call    in_reg
+        cmp     rax, L3
+        jne     .direct_ok
+        mov     rcx, A
+        call    in_reg
+        cmp     rax, L3
+        je      .direct_ok
+        cmp     OPC, IROP_SUB          ; the destination holds B
+        je      .arith_rax
+        mov     rax, A
+        mov     rcx, B
+        mov     A, rcx
+        mov     B, rax
+.direct_ok:
+        mov     rax, L3
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     L1, rax
+        mov     rcx, A
+        call    in_reg
+        cmp     rax, L3
+        je      .direct_op
+        OUT     t_mov_src, L1, A
+.direct_op:
+        mov     rdx, L1
+        mov     r8, B
+        mov     rcx, L2
+        call    out_fmt
+        jmp     .done
+.arith_rax:
         LOAD    r_rax, A
         LOAD    r_rcx, B
         cmp     T, TY_FLOAT
@@ -1082,6 +1238,19 @@ gen:
         lea     rdx, [t_xor]
         cmp     eax, IROP_XOR
         je      .emit_int
+        mov     rcx, B
+        cmp     dword [rcx+IRO_KIND], IRK_CONST
+        jne     .div_checked
+        mov     eax, [rcx+IRO_INDEX]
+        shl     rax, 4
+        lea     rdx, [ir_consts]
+        mov     rax, [rdx+rax+IRC_VALUE]
+        inc     rax
+        cmp     rax, 1                  ; -1 -> 0, 0 -> 1
+        jbe     .div_checked
+        OUT     t_idiv
+        jmp     .div_result
+.div_checked:
         call    new_label               ; div, mod
         mov     L1, rax
         call    new_label
@@ -1092,6 +1261,7 @@ gen:
         OUT     t_idiv_a, L1, L1, L2
         OUT     t_idiv_b, L3
         OUT     t_idiv2, L2, L3
+.div_result:
         cmp     OPC, IROP_MOD
         jne     .store
         OUT     t_rem
@@ -1118,6 +1288,25 @@ gen:
         jmp     .internal
 
 .shift:
+        mov     rcx, B
+        cmp     dword [rcx+IRO_KIND], IRK_CONST
+        jne     .shift_checked
+        mov     eax, [rcx+IRO_INDEX]
+        shl     rax, 4
+        lea     rdx, [ir_consts]
+        cmp     qword [rdx+rax+IRC_VALUE], 63
+        ja      .shift_checked
+        LOAD    r_rax, A
+        cmp     OPC, IROP_SHL
+        lea     rdx, [t_shli]
+        je      .shift_imm
+        lea     rdx, [t_sari]
+.shift_imm:
+        mov     rcx, rdx
+        mov     rdx, B
+        call    out_fmt
+        jmp     .store
+.shift_checked:
         LOAD    r_rax, A
         LOAD    r_rcx, B
         call    new_label
@@ -1137,11 +1326,55 @@ gen:
         mov     T, eax
         cmp     eax, TY_STRING
         je      .streq
+        cmp     T, TY_FLOAT
+        je      .fload
+        ; a register compared with what an instruction takes as it is
+        mov     rcx, A
+        call    in_reg
+        test    eax, eax
+        jz      .cmp_rax
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     L1, rax
+        mov     rcx, B
+        call    simple_src
+        test    eax, eax
+        jz      .cmp_rax
+        OUT     t_cmp2, L1, B
+        jmp     .cmp_done
+.cmp_rax:
         LOAD    r_rax, A
         LOAD    r_rcx, B
-        cmp     T, TY_FLOAT
-        je      .fcmp
         OUT     t_cmp
+.cmp_done:
+        ; only the branch that follows reads it: leave the flags to it
+        mov     eax, I
+        inc     eax
+        mov     ecx, eax
+        shl     rax, 5
+        lea     rdx, [ir_insts]
+        add     rdx, rax
+        cmp     dword [rdx+IRI_OP], IROP_CBR
+        jne     .cmp_value
+        mov     eax, [rdx+IRI_OPND0]
+        lea     rdx, [ir_opnds]
+        cmp     dword [rdx+rax*8+IRO_KIND], IRK_VALUE
+        jne     .cmp_value
+        mov     ecx, I
+        cmp     [rdx+rax*8+IRO_INDEX], ecx
+        jne     .cmp_value
+        mov     eax, OPC
+        mov     ecx, 2
+        cmp     eax, IROP_CMPEQ
+        je      .fuse
+        mov     ecx, 3
+        cmp     eax, IROP_CMPLT
+        je      .fuse
+        mov     ecx, 4
+.fuse:
+        mov     [g_fused], ecx
+        jmp     .done
+.cmp_value:
         mov     eax, OPC
         lea     rdx, [t_sete]
         cmp     eax, IROP_CMPEQ
@@ -1151,6 +1384,9 @@ gen:
         je      .emit_int
         lea     rdx, [t_setle]
         jmp     .emit_int
+.fload:
+        LOAD    r_rax, A
+        LOAD    r_rcx, B
 .fcmp:
         OUT     t_fpair
         mov     eax, OPC
@@ -1192,6 +1428,19 @@ gen:
         lea     rdx, [regnames]
         mov     rdx, [rdx+rax*8-8]
         mov     L1, rdx
+        mov     ecx, I
+        lea     rdx, [loc_of]
+        mov     eax, [rdx+rcx*4]
+        test    eax, eax
+        jz      .done
+        cmp     eax, SLOT0
+        jae     .load_slot
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     L2, rax
+        OUT     t_mov_rr, L2, L1
+        jmp     .done
+.load_slot:
         OUT     t_load_reg, L1
         jmp     .store
 .load_mem:
@@ -1361,6 +1610,24 @@ gen:
         call    dest
         jmp     .done
 .do_store:
+        mov     rax, A
+        cmp     dword [rax+IRO_KIND], IRK_LOCAL
+        jne     .store_any
+        mov     ecx, [rax+IRO_INDEX]
+        lea     rdx, [lreg]
+        mov     eax, [rdx+rcx*4]
+        test    eax, eax
+        jz      .store_any
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     L1, rax
+        mov     rcx, B
+        call    simple_src
+        test    eax, eax
+        jz      .store_any
+        OUT     t_mov_src, L1, B
+        jmp     .done
+.store_any:
         LOAD    r_rax, B
         mov     rax, A
         mov     ecx, [rax+IRO_INDEX]
