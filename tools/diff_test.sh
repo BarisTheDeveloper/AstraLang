@@ -8,7 +8,10 @@
 #   SELF=build/self/astrac.exe  also compare the compiler written in Astra,
 #                               optimized and with --no-opt
 #   EXT=1                       longer programs: strings, heap, aggregate
-#                               arguments and results, runtime traps
+#                               arguments and results, recursion, short-circuit
+#                               side effects, nested struct copies, deep
+#                               expressions, float edge values, runtime traps
+# stdout, stderr and the exit code are compared separately.
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 ASTRA="$ROOT/build/astra.exe"
@@ -110,7 +113,7 @@ stmt() {
 # the EXT statements and the trap a program may end with
 ext_stmt() {
   local n m
-  r 7
+  r 12
   case $R in
     0) r 2; n=$R; r 4; m=$R; int_expr 1
        case $m in 0) OUT+="    t$n = \"alpha\";"$'\n' ;; 1) OUT+="    t$n = \"\";"$'\n' ;;
@@ -122,6 +125,13 @@ ext_stmt() {
     4) int_expr 1; OUT+="    { Int[4] c = twist(arr, $E); io.println(total(arr)); io.println(total(c)); arr = twist(c, 1); }"$'\n' ;;
     5) int_expr 2; OUT+="    { Char ch = 'k'; if (($E) % 2 == 0) { ch = 'm'; } io.println(ch); io.println(ch == 'm'); }"$'\n' ;;
     6) r 2; n=$R; int_expr 2; OUT+="    { S[3] many; many[2] = s; many[1] = bump(many[2], $E); g$n = many[1].f0; io.println(many[1].f1); }"$'\n' ;;
+    7) int_expr 1; OUT+="    io.println(rec((($E) % 40 + 40) % 40, 1));"$'\n' ;;
+    8) bool_expr 1; local a=$E; bool_expr 1; r 2
+       if [ $R = 0 ]; then n="&&"; else n="||"; fi
+       OUT+="    { Bool c = (tick($a)) $n (tick($E)); io.println(c); io.println(g0); }"$'\n' ;;
+    9) int_expr 2; OUT+="    { T a; a.in = s; a.list[1] = $E; T b = a; b.in.f0 += 1; b.list[1] -= 1; io.println(a.in.f0 - b.in.f0); io.println(a.list[1] - b.list[1]); Ptr[T] q = new T; *q = b; (*q).in = bump(b.in, 1); io.println((*q).in.f1); io.println(b.in.f1); delete q; }"$'\n' ;;
+    10) int_expr 1; m=$E; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do m="($m * 3 - (v1 + $n))"; done; OUT+="    io.println($m);"$'\n' ;;
+    11) r 3; n=$R; float_expr 2; OUT+="    { Float big = $E / 0.0; Float nan = 0.0 / 0.0; io.println(big); io.println(-big); io.println(nan == nan); io.println(x$n < nan); io.println(x$n / (x$n - x$n)); io.println(-0.0); io.eprintln(x$n); }"$'\n' ;;
   esac
 }
 ext_trap() {
@@ -159,6 +169,9 @@ process main() {
 }'
   if [ -n "$EXT" ]; then
     OUT+='
+struct T { S in; Int[3] list; }
+process rec(Int n, Int acc) -> Int { if (n <= 0) { return acc; } return rec(n - 1, acc * 31 + n) ^ n; }
+process tick(Bool b) -> Bool { g0 += 1000; io.eprintln(g0); return b; }
 process pick(Int k) -> String { if (k % 2 == 0) { return "even"; } return "odd"; }
 process bump(S s, Int k) -> S { s.f0 += k; s.f1 ^= s.f0; return s; }
 process poke(Ptr[Int] p, Int k) { *p = *p + k; }
@@ -180,8 +193,8 @@ worker() {
       if ! timeout 120 "$cc" build $fl "$src" > build.log 2>&1; then
         echo "FAIL seed $seed: build $be: $(head -3 build.log | tr '\n' ' ')"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
       fi
-      got="$(set -o pipefail; timeout 60 build/p.exe 2>&1 </dev/null | tr -d '\r')"; rc=$?
-      got="$rc|$got"
+      got="$(set -o pipefail; timeout 60 build/p.exe 2>err.txt </dev/null | tr -d '\r')"; rc=$?
+      got="$rc|$got|$(tr -d '\r' < err.txt)"
       if [ -z "$ref" ]; then ref="$got"
       elif [ "$got" != "$ref" ]; then
         echo "FAIL seed $seed: $be differs from --ast"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
