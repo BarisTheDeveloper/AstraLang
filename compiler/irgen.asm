@@ -124,13 +124,16 @@ t_addsd2:   db "    addsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
 t_subsd2:   db "    subsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
 t_mulsd2:   db "    mulsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
 t_divsd2:   db "    divsd ", 2, ", ", 3, 10, 0, 0, 0, 0, 0
-t_addsd0:   db "    addsd ", 2, ", xmm0 ", 10, 0
-t_subsd0:   db "    subsd ", 2, ", xmm0 ", 10, 0
-t_mulsd0:   db "    mulsd ", 2, ", xmm0 ", 10, 0
-t_divsd0:   db "    divsd ", 2, ", xmm0 ", 10, 0
 t_movaps:   db "    movaps ", 2, ", ", 3, 10, 0
 t_movqd:    db "    movq ", 2, ", rax", 10, 0
-t_movq0:    db "    movq xmm0, rax", 10, 0
+t_addsd1:   db "    addsd ", 2, ", xmm1 ", 10, 0
+t_subsd1:   db "    subsd ", 2, ", xmm1 ", 10, 0
+t_mulsd1:   db "    mulsd ", 2, ", xmm1 ", 10, 0
+t_divsd1:   db "    divsd ", 2, ", xmm1 ", 10, 0
+t_movq1:    db "    movq xmm1, rax", 10, 0
+t_movaps_x0:db "    movaps ", 2, ", xmm0", 10, 0
+t_from_x0:  db "    movq rax, xmm0", 10, 0
+r_x0:       db "xmm0", 0
 t_mov_src:  db "    mov ", 2, ", ", 3, 10, 0
 t_movq:     db "    movq ", 2, ", ", 2, 10, 0
 t_movsd:    db "    movsd ", 2, ", ", 3, 10, 0
@@ -173,10 +176,6 @@ t_and:      db "    and rax, rcx", 10, 0
 t_or:       db "    or rax, rcx", 10, 0
 t_xor:      db "    xor rax, rcx", 10, 0
 t_fpair:    db "    movq xmm0, rax", 10, "    movq xmm1, rcx", 10, 0
-t_addsd:    db "    addsd xmm0, xmm1", 10, "    movq rax, xmm0", 10, 0
-t_subsd:    db "    subsd xmm0, xmm1", 10, "    movq rax, xmm0", 10, 0
-t_mulsd:    db "    mulsd xmm0, xmm1", 10, "    movq rax, xmm0", 10, 0
-t_divsd:    db "    divsd xmm0, xmm1", 10, "    movq rax, xmm0", 10, 0
 t_idiv2:    db ".t", 1, ":", 10, "    cqo", 10, "    idiv rcx", 10, ".t", 1, ":", 10, 0
 t_rem:      db "    mov rax, rdx", 10, 0
 t_shiftchk: db "    cmp rcx, 63", 10, "    jbe .t", 1, 10
@@ -1343,32 +1342,45 @@ gen:
         call    out_fmt
         jmp     .store
 .farith:
-        ; xmm to xmm when the destination and both operands allow it
+        ; work in the destination when it is an xmm register that B is not in,
+        ; else in xmm0; B goes through xmm1 when SSE cannot read it where it is
         mov     ecx, I
         lea     rdx, [loc_of]
         mov     eax, [rdx+rcx*4]
+        xor     ecx, ecx
         cmp     eax, XMMCODE
-        jb      .fpair
+        jb      .fdest
         cmp     eax, SLOT0
-        jae     .fpair
-        mov     L3, rax                 ; destination
+        jae     .fdest
+        mov     ecx, eax
+.fdest:
+        mov     L3, rcx                 ; the xmm destination, or 0
+        lea     rax, [r_x0]
+        mov     L1, rax
+        test    rcx, rcx
+        jz      .fwork
         mov     rcx, B
         call    loc_code_any
         cmp     rax, L3
-        jne     .fdirect
+        jne     .fown
         mov     rcx, A
         call    loc_code_any
         cmp     rax, L3
-        jne     .fpair                  ; the destination holds B
-.fdirect:
+        jne     .fwork                  ; the destination holds B
+.fown:
         mov     rax, L3
         lea     rdx, [regnames]
         mov     rax, [rdx+rax*8-8]
         mov     L1, rax
+.fwork:
         mov     rcx, A
         call    loc_code_any
+        lea     rdx, [r_x0]
+        cmp     L1, rdx
+        je      .fa
         cmp     rax, L3
-        je      .fop
+        je      .fop                    ; A is already there
+.fa:
         cmp     rax, XMMCODE
         jb      .fa_gpr
         cmp     rax, SLOT0
@@ -1384,11 +1396,11 @@ gen:
 .fop:
         mov     rcx, B
         call    loc_code_any
-        mov     OPC2, 0                 ; 1 = B was moved to xmm0 first
+        mov     OPC2, 0
         cmp     rax, XMMCODE
         jae     .fop_emit
         LOAD    r_rax, B
-        OUT     t_movq0
+        OUT     t_movq1
         mov     OPC2, 1
 .fop_emit:
         mov     eax, OPC
@@ -1402,39 +1414,33 @@ gen:
         cmp     eax, IROP_MUL
         je      .fgo
         lea     rcx, [t_divsd2]
+        cmp     eax, IROP_DIV
+        jne     .internal
 .fgo:
-        cmp     OPC2, 0
-        je      .fgo_src
-        lea     rax, [t_addsd2]
-        sub     rcx, rax
-        lea     rax, [t_addsd0]
-        add     rcx, rax
-        mov     rdx, L1
-        call    out_fmt
-        jmp     .done
-.fgo_src:
         mov     rdx, L1
         mov     r8, B
+        cmp     OPC2, 0
+        je      .fgo_emit
+        lea     rax, [t_addsd2]
+        sub     rcx, rax
+        lea     rax, [t_addsd1]
+        add     rcx, rax
+.fgo_emit:
         call    out_fmt
+        lea     rax, [r_x0]
+        cmp     L1, rax
+        jne     .done                   ; computed in place
+        cmp     L3, 0
+        je      .fres
+        mov     rax, L3
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     L1, rax
+        OUT     t_movaps_x0, L1
         jmp     .done
-.fpair:
-        LOAD    r_rax, A
-        LOAD    r_rcx, B
-        OUT     t_fpair
-        mov     eax, OPC
-        lea     rdx, [t_addsd]
-        cmp     eax, IROP_ADD
-        je      .emit_int
-        lea     rdx, [t_subsd]
-        cmp     eax, IROP_SUB
-        je      .emit_int
-        lea     rdx, [t_mulsd]
-        cmp     eax, IROP_MUL
-        je      .emit_int
-        lea     rdx, [t_divsd]
-        cmp     eax, IROP_DIV
-        je      .emit_int
-        jmp     .internal
+.fres:
+        OUT     t_from_x0
+        jmp     .store
 
 .shift:
         mov     rcx, B
