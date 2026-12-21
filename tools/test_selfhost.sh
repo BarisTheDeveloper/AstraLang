@@ -5,8 +5,8 @@
 # 1. every executable fixture is built by the compiler and run: stdout, stderr
 #    and exit code must match;
 # 2. every diagnostic fixture is checked by it and by build/astra.exe: the
-#    first error or warning code and the exit code must be the same. How many
-#    outputs are identical byte for byte is reported, not required.
+#    whole output and the exit code must be identical byte for byte;
+# 3. the compiler's own capacity limits (tools/test_selfhost_limits.sh).
 cd "$(dirname "$0")/.."
 C=build/self/astrac.exe
 if [ -n "$1" ] && [ "${1#-}" = "$1" ]; then C=$1; shift; fi
@@ -31,15 +31,14 @@ for f in tests/run/*.ast tests/lifetime/pos/*.ast tests/runtime/*.ast tests/irru
 done
 echo "executable fixtures: passed $pass, failed $fail"
 
-codes=0; badcodes=0; same=0
-first() { printf '%s\n' "$1" | grep -m1 -o '^[a-z]*\[[EW][0-9]*\]'; }
+same=0; differ=0
 for f in tests/diagnostics/*.ast tests/lifetime/neg/*.ast tests/warnings/*.ast; do
     [ -f $f ] || continue
     a=$(build/astra.exe check $f 2>&1; echo "rc=$?")
     b=$(timeout 60 $C check $f 2>&1; echo "rc=$?")
-    [ "$a" = "$b" ] && same=$((same+1))
-    if [ "$(first "$a")" = "$(first "$b")" ] && [ "${a##*rc=}" = "${b##*rc=}" ]; then codes=$((codes+1))
-    else badcodes=$((badcodes+1)); echo "DIAG $f: seed $(first "$a"), self $(first "$b")"; fi
+    if [ "$a" = "$b" ]; then same=$((same+1))
+    else differ=$((differ+1)); echo "DIAG $f differs from the seed"; fi
 done
-echo "diagnostic fixtures: same code $codes, different $badcodes, identical output $same"
-[ $fail = 0 ] && [ $badcodes = 0 ]
+echo "diagnostic fixtures: identical to the seed $same, different $differ"
+bash tools/test_selfhost_limits.sh $C || fail=$((fail+1))
+[ $fail = 0 ] && [ $differ = 0 ]

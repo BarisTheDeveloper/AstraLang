@@ -47,7 +47,7 @@ process types_init() {
 }
 
 process ty_new(Int kind, Int elem, Int len) -> Int {
-    if (NTYS >= 1024) { fatal("too many distinct types"); }
+    if (NTYS >= 1024) { fatal("too many distinct types (capacity 1024)"); }
     TYS[NTYS].kind = kind;
     TYS[NTYS].elem = elem;
     TYS[NTYS].len = len;

@@ -130,6 +130,15 @@ process emit(Int code, Loc at, String label) {
     else { __sb_puts(1, code_title(code)); }
     __sb_putc(1, 10);
     if (line <= 0 || line > NLINES) {
+        if (line > 0) {
+            __sb_puts(1, "  --> ");
+            __sb_puts(1, FILE);
+            __sb_putc(1, 58);
+            __sb_puti(1, line);
+            __sb_putc(1, 58);
+            __sb_puti(1, col);
+            __sb_putc(1, 10);
+        }
         if (__len(label) != 0) { __sb_puts(1, "   "); __sb_puts(1, label); __sb_putc(1, 10); }
         io.print(__sb_str(1));
         return;
@@ -199,9 +208,10 @@ process summary() {
 }
 
 // a limit of this compiler: report and stop
-process fatal(String msg) {
-    emit(203, loc(0, 0, 0), msg);
+process fatal_at(Loc at, String msg) {
+    emit(203, at, msg);
     NERR += 1;
     summary();
     __exit(1);
 }
+process fatal(String msg) { fatal_at(loc(0, 0, 0), msg); }

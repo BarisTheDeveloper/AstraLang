@@ -130,7 +130,7 @@ process expect(Int kind, String what) -> Bool {
 }
 
 process node(Int k, Int tok) -> Int {
-    if (NNODES >= 262144) { fatal("program too large (syntax tree)"); }
+    if (NNODES >= 262144) { fatal_at(loc(tk_line(tok), tk_col(tok), tk_len(tok)), "program too large (capacity 262144 syntax tree nodes)"); }
     Int n = NNODES;
     NNODES += 1;
     set_k(n, k);
@@ -270,11 +270,15 @@ process parse_type_in() -> Int {
             sync();
             return TY_ERR;
         }
-        if (nd_ >= 16) { fatal("too many array dimensions"); }
         dims[nd_] = tk_val(PPOS);
         nd_ += 1;
         adv();
         if (!expect(T_RBRACK, "expected ']'")) { return TY_ERR; }
+        if (nd_ > 8) {
+            perr(114, "array length must be an integer literal from 1 to 65536");
+            sync();
+            return TY_ERR;
+        }
     }
     if (nd_ > 0 && t == TY_VOID) { return TY_VOIDARR; }
     while (nd_ > 0 && t != TY_ERR) {

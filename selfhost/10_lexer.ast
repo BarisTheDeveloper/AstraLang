@@ -148,7 +148,7 @@ process intern(String s) -> Int {
         if (NAMES[HTAB[slot] - 1] == s) { return HTAB[slot] - 1; }
         slot = (slot + 1) & 65535;
     }
-    if (NNAMES >= 49152) { fatal("too many distinct names"); }
+    if (NNAMES >= 49152) { fatal_at(loc(LLINE, LCOL, 1), "too many distinct names (capacity 49152)"); }
     NAMES[NNAMES] = s;
     NNAMES += 1;
     HTAB[slot] = NNAMES;
@@ -167,7 +167,7 @@ global String[32768] STRS;          // decoded string literals
 global Int NSTRS = 0;
 
 process tk_add(Int kind, Int val, Int start) {
-    if (NTOK >= 262144) { fatal("too many tokens"); }
+    if (NTOK >= 262144) { fatal_at(loc(LLINE, LCOL, 1), "too many tokens (capacity 262144)"); }
     Tok t;
     t.kind = kind;
     t.val = val;
@@ -238,7 +238,7 @@ process lex_quoted(Int quote) {
         }
     }
     if (quote == 34) {
-        if (NSTRS >= 32768) { fatal("too many string literals"); }
+        if (NSTRS >= 32768) { fatal_at(loc(line, col, 1), "too many string literals (capacity 32768)"); }
         STRS[NSTRS] = __sb_str(3);
         tk_add(T_STR, NSTRS, start);
         NSTRS += 1;
@@ -365,7 +365,10 @@ process lex_all() {
             Int line = LLINE;
             Int col = LCOL;
             while (is_alpha(peekc(0)) || is_digit(peekc(0))) { bump(); }
-            if (LPOS - start > 1000) { fatal("identifier is too long (max 1000 bytes)"); }
+            if (LPOS - start > 1000) {
+                err_span(203, loc(line, col, LPOS - start), "identifier is too long (max 1000 bytes)");
+                break;
+            }
             Int id = intern(__sub(SRC, start, LPOS - start));
             if (id < NKEYWORDS) { tk_add(KW + id, id, start); }
             else { tk_add(T_IDENT, id, start); }

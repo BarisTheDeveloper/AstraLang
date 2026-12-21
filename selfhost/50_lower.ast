@@ -78,8 +78,14 @@ process okind(Int v) -> Int { return v >> 32; }
 process oidx(Int v) -> Int { return v & 4294967295; }
 process operand(Int kind, Int index) -> Int { return kind << 32 | index; }
 
+global Int AT_NODE = 0;           // the statement being lowered
+process fatal_node(String msg) {
+    if (AT_NODE == 0) { fatal(msg); }
+    fatal_at(loc(nline(AT_NODE), ncol(AT_NODE), nsp(AT_NODE)), msg);
+}
+
 process emit_inst(Int op, Int ty) -> Int {
-    if (NINST >= 262144) { fatal("function too large (IR instructions)"); }
+    if (NINST >= 262144) { fatal_node("function too large (capacity 262144 IR instructions)"); }
     Inst x;
     x.op = op;
     x.ty = ty;
@@ -104,7 +110,7 @@ process emit2(Int op, Int ty, Int a, Int b) -> Int {
 }
 
 process new_block() -> Int {
-    if (NBLOCK >= 65536) { fatal("function too large (IR blocks)"); }
+    if (NBLOCK >= 65536) { fatal_node("function too large (capacity 65536 basic blocks)"); }
     BFIRST[NBLOCK] = NINST;
     BCOUNT[NBLOCK] = 0;
     NBLOCK += 1;
@@ -152,7 +158,7 @@ process new_const(Int ty, Int value) -> Int {
         // 0 and 1 of the common types are asked for over and over
         if (i < NCONST && CTYPE[i] == ty && CVAL[i] == value) { return operand(OK_CONST, i); }
     }
-    if (NCONST >= 65536) { fatal("too many constants"); }
+    if (NCONST >= 65536) { fatal_node("too many constants (capacity 65536 in one function)"); }
     CTYPE[NCONST] = ty;
     CVAL[NCONST] = value;
     NCONST += 1;
@@ -167,12 +173,12 @@ process zero_const(Int ty) -> Int {
 }
 
 process new_local(Int ty) -> Int {
-    if (NLOCAL >= 65536) { fatal("too many locals and temporaries in one function"); }
+    if (NLOCAL >= 65536) { fatal_node("too many locals and temporaries in one function (capacity 65536)"); }
     LOCTY[NLOCAL] = ty;
     Int size = (TYS[ty].size + 7) / 8 * 8;
     if (size < 8) { size = 8; }
     TOP += size;
-    if (TOP > 56000000) { fatal("a function needs too much stack for its locals"); }
+    if (TOP > 56000000) { fatal_node("a function needs too much stack for its locals (capacity 56000000 bytes)"); }
     if (TOP > TOPMAX) { TOPMAX = TOP; }
     LOFF[NLOCAL] = TOP;
     NLOCAL += 1;
@@ -497,7 +503,7 @@ process lower_call(Int n) -> Int {
     Int i = emit_inst(OP_CALL, ty);
     set_ia(i, f);
     set_ib(i, out);
-    if (NOPNDS + 4 > 65536) { fatal("function too large (call arguments)"); }
+    if (NOPNDS + 4 > 65536) { fatal_node("function too large (capacity 65536 call arguments)"); }
     IR[i >> 16][i & 65535].args = NOPNDS;
     IR[i >> 16][i & 65535].nargs = count;
     for (Int k = 0; k < count; k++) {
@@ -569,6 +575,7 @@ process emit_ret(Int v) {
 }
 
 process lower_stmt(Int n) {
+    AT_NODE = n;
     Int k = nk(n);
     if (k == N_VARDECL) { lower_decl(n); return; }
     if (k == N_BLOCK) { lower_body(n); return; }
@@ -703,6 +710,7 @@ process lower_fn(Int f) {
     NINST = 0;
     NBLOCK = 0;
     NOPNDS = 0;
+    NCONST = 0;
     NLOCAL = 0;
     TOP = 0;
     TOPMAX = 0;
