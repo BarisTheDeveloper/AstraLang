@@ -739,8 +739,12 @@ process generate() {
     for (Int f = 0; f < NFNS; f++) {
         if (FNS[f].ext != 0) { continue; }
         lower_fn(f);
+        verify_or_die("after lowering");
         for (Int i = 0; i < NINST; i++) { USES[i >> 16][i & 65535] = 0; }
-        if (OPTIMIZE) { optimize_fn(); }
+        if (OPTIMIZE) {
+            optimize_fn();
+            verify_or_die("after optimization");
+        }
         gen_fn(f);
     }
     emit_data();

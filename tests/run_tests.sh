@@ -1089,6 +1089,11 @@ else
   rm -f build/self/stage1.exe build/self/stage3.exe build/self/astrac.exe
   if bash tools/bootstrap.sh > build/bootstrap.log 2>&1; then
     pass=$((pass + 1)); note "self/bootstrap_stage2_equals_stage3"
+    if bash tools/test_selfhost_verify.sh build/self/stage3.exe > build/verify.log 2>&1; then
+      pass=$((pass + 1)); note "self/ir_verifier_rejects_broken_ir"
+    else
+      fail=$((fail + 1)); echo "FAIL self/ir_verifier_rejects_broken_ir"; tail -20 build/verify.log
+    fi
     self_suite stage3 build/self/stage3.exe "exec diag limits"
     self_suite stage3-no-opt build/self/stage3.exe exec --no-opt
     # no debug info is ever emitted, so --release must not change the code

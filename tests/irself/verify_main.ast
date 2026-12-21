@@ -1,0 +1,374 @@
+// Negative tests of selfhost/65_verify.ast. Appended to the compiler's sources
+// by tools/test_selfhost_verify.sh, which renames the compiler's own main.
+// Each case builds a small broken function and names the rule it breaks.
+global Int VT_FAILED = 0;
+global Int VT_RUN = 0;
+
+process vt_start(Int ret) {
+    NINST = 0;
+    NBLOCK = 0;
+    NOPNDS = 0;
+    NCONST = 0;
+    NLOCAL = 0;
+    TOP = 0;
+    TOPMAX = 0;
+    CUR_FN = 0;
+    FNS[0].ret = ret;
+    FNS[0].np = 0;
+    new_block();
+}
+
+process vt_expect(String name, String want) {
+    VT_RUN += 1;
+    String got = verify_fn();
+    if (got != want) {
+        VT_FAILED += 1;
+        io.print("FAIL ");
+        io.print(name);
+        io.print(": got '");
+        io.print(got);
+        io.println("'");
+    }
+}
+
+process vt_int() -> Int { return const_int(7); }
+process vt_float() -> Int { return new_const(TY_FLOAT, -1); }
+process vt_bool() -> Int { return new_const(TY_BOOL, 1); }
+process vt_ret() { emit1(OP_RET, TY_VOID, 0); }
+process vt_void2(Int op, Int a, Int b) { emit2(op, TY_VOID, a, b); }
+process vt_local(Int ty) -> Int { return operand(OK_LOCAL, new_local(ty)); }
+
+process main() -> Int {
+    types_init();
+    NFNS = 1;
+    NGLOBALS = 1;
+    GLOBALS[0].ty = TY_INT;
+    GLOBALS[0].isconst = 1;
+    Int pint = ty_make(TK_PTR, TY_INT, 0);
+    Int pfloat = ty_make(TK_PTR, TY_FLOAT, 0);
+    Int arr = ty_make(TK_ARRAY, TY_INT, 4);
+    TYS[arr].size = 32;
+    Int parr = ty_make(TK_PTR, arr, 0);
+
+    // a correct function passes
+    vt_start(TY_VOID);
+    Int x = vt_local(TY_INT);
+    store_place(x, emit2(OP_ADD, TY_INT, vt_int(), vt_int()));
+    vt_ret();
+    vt_expect("valid", "");
+
+    vt_start(TY_VOID);
+    NBLOCK = 0;
+    vt_expect("no block", "function without a block");
+
+    vt_start(TY_VOID);
+    vt_ret();
+    BCOUNT[0] = 5;
+    vt_expect("block range", "inconsistent block range");
+
+    vt_start(TY_VOID);
+    vt_ret();
+    BCOUNT[0] = 0;
+    vt_expect("empty block", "block without a terminator");
+
+    vt_start(TY_VOID);
+    emit2(OP_ADD, TY_INT, vt_int(), vt_int());
+    vt_expect("no terminator", "block without a terminator");
+
+    vt_start(TY_VOID);
+    vt_ret();
+    vt_ret();
+    vt_expect("early terminator", "terminator inside a block");
+
+    vt_start(TY_VOID);
+    vt_void2(99, 0, 0);
+    vt_ret();
+    vt_expect("opcode", "invalid opcode");
+
+    vt_start(TY_VOID);
+    emit2(OP_ADD, TY_INT, operand(OK_CONST, 40), vt_int());
+    vt_ret();
+    vt_expect("constant index", "constant index out of range");
+
+    vt_start(TY_VOID);
+    emit2(OP_ADD, TY_INT, vt_local(TY_INT), vt_int());
+    vt_ret();
+    vt_expect("local as value", "operand is not a value");
+
+    vt_start(TY_VOID);
+    emit2(OP_ADD, TY_INT, operand(OK_VALUE, 0), vt_int());
+    vt_ret();
+    vt_expect("own result", "value is not an earlier result of this block");
+
+    vt_start(TY_VOID);
+    Int v = emit2(OP_ADD, TY_INT, vt_int(), vt_int());
+    emit_br(1);
+    new_block();
+    emit2(OP_SUB, TY_INT, v, vt_int());
+    vt_ret();
+    vt_expect("across blocks", "value is not an earlier result of this block");
+
+    vt_start(TY_VOID);
+    v = emit2(OP_ADD, TY_INT, vt_int(), vt_int());
+    emit2(OP_SUB, TY_INT, v, vt_int());
+    IR[0][0].op = OP_NOP;
+    vt_ret();
+    vt_expect("removed value", "value of a removed instruction");
+
+    vt_start(TY_VOID);
+    store_place(vt_local(TY_INT), vt_int());
+    emit2(OP_SUB, TY_INT, operand(OK_VALUE, 0), vt_int());
+    vt_ret();
+    vt_expect("no result", "value of an instruction without a result");
+
+    vt_start(TY_VOID);
+    emit2(OP_ADD, TY_INT, vt_int(), vt_float());
+    vt_ret();
+    vt_expect("mixed operands", "operand type mismatch");
+
+    vt_start(TY_VOID);
+    emit2(OP_MOD, TY_FLOAT, vt_float(), vt_float());
+    vt_ret();
+    vt_expect("float modulo", "operand type mismatch");
+
+    vt_start(TY_VOID);
+    emit2(OP_ADD, TY_FLOAT, vt_int(), vt_int());
+    vt_ret();
+    vt_expect("sum type", "wrong result type");
+
+    vt_start(TY_VOID);
+    emit2(OP_CMPLT, TY_INT, vt_int(), vt_int());
+    vt_ret();
+    vt_expect("comparison type", "wrong result type");
+
+    vt_start(TY_VOID);
+    emit2(OP_CMPEQ, TY_INT, vt_int(), vt_int());
+    vt_ret();
+    vt_expect("equality type", "wrong result type");
+
+    vt_start(TY_INT);
+    vt_ret();
+    vt_expect("missing return value", "return type mismatch");
+
+    vt_start(TY_VOID);
+    emit1(OP_RET, TY_VOID, vt_int());
+    vt_expect("value from Void", "return type mismatch");
+
+    vt_start(TY_INT);
+    emit1(OP_RET, TY_VOID, vt_float());
+    vt_expect("return type", "return type mismatch");
+
+    vt_start(TY_VOID);
+    emit_br(3);
+    vt_expect("branch target", "branch to a missing block");
+
+    vt_start(TY_VOID);
+    emit_cbr(vt_bool());
+    vt_expect("unpatched branch", "branch to a missing block");
+
+    vt_start(TY_VOID);
+    emit_cbr(vt_int());
+    set_ia(0, 0);
+    set_ib(0, 0);
+    vt_expect("condition", "condition is not a Bool");
+
+    vt_start(TY_VOID);
+    emit1(OP_LOAD, TY_INT, operand(OK_LOCAL, 3));
+    vt_ret();
+    vt_expect("local index", "local index out of range");
+
+    vt_start(TY_VOID);
+    emit1(OP_LOAD, TY_INT, operand(OK_GLOBAL, 3));
+    vt_ret();
+    vt_expect("global index", "global index out of range");
+
+    vt_start(TY_VOID);
+    emit1(OP_LOAD, TY_INT, vt_int());
+    vt_ret();
+    vt_expect("load of a constant", "operand is not a local or global");
+
+    vt_start(TY_VOID);
+    emit1(OP_LOAD, TY_FLOAT, vt_local(TY_INT));
+    vt_ret();
+    vt_expect("load type", "wrong result type");
+
+    vt_start(TY_VOID);
+    emit1(OP_LOAD, TY_INT, vt_local(arr));
+    vt_ret();
+    vt_expect("load array", "load of an aggregate");
+
+    vt_start(TY_VOID);
+    store_place(vt_local(arr), vt_int());
+    vt_ret();
+    vt_expect("store array", "store to an aggregate");
+
+    vt_start(TY_VOID);
+    store_place(vt_local(TY_INT), vt_float());
+    vt_ret();
+    vt_expect("store type", "operand type mismatch");
+
+    vt_start(TY_VOID);
+    store_place(operand(OK_GLOBAL, 0), vt_int());
+    vt_ret();
+    vt_expect("store constant", "store to a constant");
+
+    // calls: function 1 takes one Int and returns an Int
+    NFNS = 2;
+    FNS[1].ret = TY_INT;
+    FNS[1].np = 1;
+    FNS[1].p0 = TY_INT;
+
+    vt_start(TY_VOID);
+    Int c = emit_inst(OP_CALL, TY_INT);
+    set_ia(c, 9);
+    vt_ret();
+    vt_expect("callee", "call of a missing function");
+
+    vt_start(TY_VOID);
+    c = emit_inst(OP_CALL, TY_INT);
+    set_ia(c, 1);
+    vt_ret();
+    vt_expect("argument count", "wrong argument count");
+
+    vt_start(TY_VOID);
+    c = emit_inst(OP_CALL, TY_INT);
+    set_ia(c, 1);
+    IR[0][0].nargs = 1;
+    IR[0][0].args = 5;
+    vt_ret();
+    vt_expect("argument range", "call arguments out of range");
+
+    vt_start(TY_VOID);
+    c = emit_inst(OP_CALL, TY_INT);
+    set_ia(c, 1);
+    OPNDS[0] = vt_float();
+    NOPNDS = 1;
+    IR[0][0].nargs = 1;
+    vt_ret();
+    vt_expect("argument type", "argument type mismatch");
+
+    vt_start(TY_VOID);
+    c = emit_inst(OP_CALL, TY_FLOAT);
+    set_ia(c, 1);
+    OPNDS[0] = vt_int();
+    NOPNDS = 1;
+    IR[0][0].nargs = 1;
+    vt_ret();
+    vt_expect("call type", "wrong result type");
+
+    FNS[1].ret = arr;
+    FNS[1].np = 0;
+    vt_start(TY_VOID);
+    c = emit_inst(OP_CALL, TY_VOID);
+    set_ia(c, 1);
+    vt_ret();
+    vt_expect("aggregate result", "aggregate result needs a local of the return type");
+
+    FNS[1].ret = TY_VOID;
+    FNS[1].np = 1;
+    FNS[1].p0 = arr;
+    vt_start(TY_VOID);
+    c = emit_inst(OP_CALL, TY_VOID);
+    set_ia(c, 1);
+    OPNDS[0] = vt_int();
+    NOPNDS = 1;
+    IR[0][0].nargs = 1;
+    vt_ret();
+    vt_expect("aggregate argument", "aggregate argument needs a local of the parameter type");
+
+    vt_start(TY_VOID);
+    emit1(OP_NEG, TY_FLOAT, vt_int());
+    vt_ret();
+    vt_expect("negate Int", "operand type mismatch");
+
+    vt_start(TY_VOID);
+    emit1(OP_ITOF, TY_FLOAT, vt_float());
+    vt_ret();
+    vt_expect("convert Float", "operand type mismatch");
+
+    vt_start(TY_VOID);
+    emit1(OP_ADDR, pfloat, vt_local(TY_INT));
+    vt_ret();
+    vt_expect("address type", "wrong result type");
+
+    vt_start(TY_VOID);
+    Int p = emit1(OP_ADDR, pint, vt_local(TY_INT));
+    emit2(OP_FIELD, pint, p, const_int(0));
+    vt_ret();
+    vt_expect("field of Int", "field of something that is not a struct");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, pint, vt_local(TY_INT));
+    emit2(OP_INDEX, pint, p, vt_int());
+    vt_ret();
+    vt_expect("index of Int", "index of something that is not an array");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, parr, vt_local(arr));
+    emit2(OP_INDEX, pint, p, vt_float());
+    vt_ret();
+    vt_expect("Float index", "index is not an Int");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, parr, vt_local(arr));
+    emit2(OP_INDEX, pfloat, p, vt_int());
+    vt_ret();
+    vt_expect("element type", "wrong result type");
+
+    vt_start(TY_VOID);
+    emit1(OP_NONNULL, pint, vt_int());
+    vt_ret();
+    vt_expect("check of Int", "operand is not a pointer");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, pint, vt_local(TY_INT));
+    emit1(OP_LDIND, TY_FLOAT, p);
+    vt_ret();
+    vt_expect("load through", "wrong result type");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, pint, vt_local(TY_INT));
+    vt_void2(OP_STIND, p, vt_float());
+    vt_ret();
+    vt_expect("store through", "operand type mismatch");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, pint, vt_local(TY_INT));
+    vt_void2(OP_COPY, p, p);
+    vt_ret();
+    vt_expect("copy scalar", "copy of something that is not an aggregate");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, pint, vt_local(TY_INT));
+    emit1(OP_ZERO, TY_VOID, p);
+    vt_ret();
+    vt_expect("zero scalar", "zeroing something that is not an aggregate");
+
+    vt_start(TY_VOID);
+    emit_inst(OP_NEW, TY_INT);
+    vt_ret();
+    vt_expect("new type", "wrong result type");
+
+    vt_start(TY_VOID);
+    emit1(OP_DELETE, TY_VOID, vt_int());
+    vt_ret();
+    vt_expect("delete Int", "operand is not a pointer");
+
+    vt_start(TY_VOID);
+    vt_void2(OP_PRINT, const_int(9), 0);
+    vt_ret();
+    vt_expect("print mode", "bad print mode");
+
+    vt_start(TY_VOID);
+    p = emit1(OP_ADDR, pint, vt_local(TY_INT));
+    vt_void2(OP_PRINT, const_int(1), p);
+    vt_ret();
+    vt_expect("print pointer", "value cannot be printed");
+
+    io.print("verifier cases: run ");
+    io.print(VT_RUN);
+    io.print(", failed ");
+    io.println(VT_FAILED);
+    if (VT_FAILED != 0) { return 1; }
+    return 0;
+}

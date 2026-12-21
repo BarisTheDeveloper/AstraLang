@@ -1,0 +1,253 @@
+// --------------------------------------------------------- IR verifier ------
+// Checks the IR of one function, after lowering and again after the optimizer.
+// The rules are those of the seed's compiler/irverify.asm. A violation is a
+// compiler bug, never an error in the program being compiled.
+// verify_fn() returns "" or what is wrong; VERR_AT is the instruction (-1: none).
+global String VERR = "";
+global Int VERR_AT = -1;
+global Int VFIRST = 0;              // first instruction of the block being checked
+
+process vbad(String why) {
+    if (__len(VERR) == 0) { VERR = why; }
+}
+
+process ir_scalar_type(Int t) -> Bool {
+    if (t >= TY_INT && t <= TY_CHAR) { return true; }
+    return t >= 12 && t < NTYS && TYS[t].kind == TK_PTR;
+}
+process ir_agg_type(Int t) -> Bool { return t >= 12 && t < NTYS && is_agg(t); }
+process ir_any_ptr(Int t) -> Bool { return t >= 12 && t < NTYS && TYS[t].kind == TK_PTR; }
+process ir_pointer_to(Int t, Int elem) -> Bool { return ir_any_ptr(t) && TYS[t].elem == elem; }
+
+// the type of value operand v of instruction i (a constant, or an earlier
+// result of the same block); 0 when it is not one
+process ir_value_of(Int v, Int i) -> Int {
+    if (okind(v) == OK_CONST) {
+        if (oidx(v) >= NCONST) { vbad("constant index out of range"); return 0; }
+        return CTYPE[oidx(v)];
+    }
+    if (okind(v) != OK_VALUE) { vbad("operand is not a value"); return 0; }
+    Int d = oidx(v);
+    if (d < VFIRST || d >= i) { vbad("value is not an earlier result of this block"); return 0; }
+    if (iop(d) == OP_NOP) { vbad("value of a removed instruction"); return 0; }
+    if (!ir_scalar_type(ity(d))) { vbad("value of an instruction without a result"); return 0; }
+    return ity(d);
+}
+
+// the pointee of pointer operand v, or -1
+process ir_pointee(Int v, Int i) -> Int {
+    Int t = ir_value_of(v, i);
+    if (!ir_any_ptr(t)) { vbad("operand is not a pointer"); return -1; }
+    return TYS[t].elem;
+}
+
+// the type of a local or global operand, or -1
+process ir_place_of(Int v) -> Int {
+    if (okind(v) == OK_LOCAL) {
+        if (oidx(v) >= NLOCAL) { vbad("local index out of range"); return -1; }
+        return LOCTY[oidx(v)];
+    }
+    if (okind(v) == OK_GLOBAL) {
+        if (oidx(v) >= NGLOBALS) { vbad("global index out of range"); return -1; }
+        return GLOBALS[oidx(v)].ty;
+    }
+    vbad("operand is not a local or global");
+    return -1;
+}
+
+process ir_check_block_ref(Int b) {
+    if (b < 0 || b >= NBLOCK) { vbad("branch to a missing block"); }
+}
+
+process ir_param_type(Int f, Int k) -> Int {
+    if (k == 0) { return FNS[f].p0; }
+    if (k == 1) { return FNS[f].p1; }
+    if (k == 2) { return FNS[f].p2; }
+    return FNS[f].p3;
+}
+
+process ir_is_agg_local(Int v, Int t) -> Bool {
+    return okind(v) == OK_LOCAL && oidx(v) < NLOCAL && LOCTY[oidx(v)] == t;
+}
+
+process ir_check_call(Int i) {
+    Int f = ia(i);
+    if (f < 0 || f >= NFNS) { vbad("call of a missing function"); return; }
+    if (inargs(i) != FNS[f].np || inargs(i) > 4) { vbad("wrong argument count"); return; }
+    if (iargs(i) < 0 || iargs(i) + inargs(i) > NOPNDS) { vbad("call arguments out of range"); return; }
+    Int ret = FNS[f].ret;
+    if (ir_agg_type(ret)) {
+        if (ity(i) != TY_VOID) { vbad("wrong result type"); }
+        if (!ir_is_agg_local(ib(i), ret)) { vbad("aggregate result needs a local of the return type"); }
+    } else {
+        if (ity(i) != ret) { vbad("wrong result type"); }
+        if (ib(i) != 0) { vbad("result local on a call that returns no aggregate"); }
+    }
+    for (Int k = 0; k < inargs(i); k++) {
+        Int v = OPNDS[iargs(i) + k];
+        Int want = ir_param_type(f, k);
+        if (ir_agg_type(want)) {
+            if (!ir_is_agg_local(v, want)) { vbad("aggregate argument needs a local of the parameter type"); }
+        } else if (ir_value_of(v, i) != want) {
+            vbad("argument type mismatch");
+        }
+    }
+}
+
+// two values of one type
+process ir_check_binary(Int i, Int op) {
+    Int t = ir_value_of(ia(i), i);
+    if (ir_value_of(ib(i), i) != t) { vbad("operand type mismatch"); return; }
+    if (op == OP_CMPEQ) {
+        if (ity(i) != TY_BOOL) { vbad("wrong result type"); }
+        return;
+    }
+    Bool int_only = op == OP_MOD || op == OP_AND || op == OP_OR || op == OP_XOR
+        || op == OP_SHL || op == OP_SHR;
+    if (t != TY_INT && (t != TY_FLOAT || int_only)) { vbad("operand type mismatch"); return; }
+    if (op == OP_CMPLT || op == OP_CMPLE) {
+        if (ity(i) != TY_BOOL) { vbad("wrong result type"); }
+    } else if (ity(i) != t) {
+        vbad("wrong result type");
+    }
+}
+
+process ir_check_inst(Int i) {
+    Int op = iop(i);
+    Int ty = ity(i);
+    if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD || op == OP_AND
+        || op == OP_OR || op == OP_XOR || op == OP_SHL || op == OP_SHR || op == OP_CMPEQ
+        || op == OP_CMPLT || op == OP_CMPLE) {
+        ir_check_binary(i, op);
+    } else if (op == OP_RET) {
+        Int rt = FNS[CUR_FN].ret;
+        if (ty != TY_VOID) { vbad("wrong result type"); }
+        if (rt == TY_VOID) {
+            if (ia(i) != 0) { vbad("return type mismatch"); }
+        } else if (ia(i) == 0) {
+            vbad("return type mismatch");
+        } else if (ir_agg_type(rt)) {
+            if (ir_pointee(ia(i), i) != rt) { vbad("return type mismatch"); }
+        } else if (ir_value_of(ia(i), i) != rt) {
+            vbad("return type mismatch");
+        }
+    } else if (op == OP_BR) {
+        ir_check_block_ref(ia(i));
+    } else if (op == OP_CBR) {
+        if (ir_value_of(iargs(i), i) != TY_BOOL) { vbad("condition is not a Bool"); }
+        ir_check_block_ref(ia(i));
+        ir_check_block_ref(ib(i));
+    } else if (op == OP_LOAD) {
+        Int t = ir_place_of(ia(i));
+        if (!ir_scalar_type(t)) { vbad("load of an aggregate"); }
+        else if (t != ty) { vbad("wrong result type"); }
+    } else if (op == OP_STORE) {
+        Int t = ir_place_of(ia(i));
+        if (!ir_scalar_type(t)) { vbad("store to an aggregate"); }
+        else if (ir_value_of(ib(i), i) != t) { vbad("operand type mismatch"); }
+        if (okind(ia(i)) == OK_GLOBAL && oidx(ia(i)) < NGLOBALS && GLOBALS[oidx(ia(i))].isconst != 0) {
+            vbad("store to a constant");
+        }
+    } else if (op == OP_CALL) {
+        ir_check_call(i);
+    } else if (op == OP_NEG) {
+        if (ty != TY_FLOAT) { vbad("wrong result type"); }
+        if (ir_value_of(ia(i), i) != TY_FLOAT) { vbad("operand type mismatch"); }
+    } else if (op == OP_ITOF) {
+        if (ty != TY_FLOAT) { vbad("wrong result type"); }
+        if (ir_value_of(ia(i), i) != TY_INT) { vbad("operand type mismatch"); }
+    } else if (op == OP_ADDR) {
+        if (!ir_pointer_to(ty, ir_place_of(ia(i)))) { vbad("wrong result type"); }
+    } else if (op == OP_FIELD) {
+        Int s = ir_pointee(ia(i), i);
+        if (s < 12 || TYS[s].kind != TK_STRUCT) { vbad("field of something that is not a struct"); return; }
+        if (okind(ib(i)) != OK_CONST || ir_value_of(ib(i), i) != TY_INT) { vbad("field offset is not a constant"); return; }
+        if (!ir_any_ptr(ty)) { vbad("wrong result type"); return; }
+        Int off = CVAL[oidx(ib(i))];
+        if (off < 0 || off + TYS[TYS[ty].elem].size > TYS[s].size) { vbad("field outside the struct"); }
+    } else if (op == OP_INDEX) {
+        Int a = ir_pointee(ia(i), i);
+        if (a < 12 || TYS[a].kind != TK_ARRAY) { vbad("index of something that is not an array"); return; }
+        if (ir_value_of(ib(i), i) != TY_INT) { vbad("index is not an Int"); }
+        if (!ir_pointer_to(ty, TYS[a].elem)) { vbad("wrong result type"); }
+    } else if (op == OP_NONNULL) {
+        Int t = ir_value_of(ia(i), i);
+        if (!ir_any_ptr(t)) { vbad("operand is not a pointer"); }
+        else if (t != ty) { vbad("wrong result type"); }
+    } else if (op == OP_LDIND) {
+        Int e = ir_pointee(ia(i), i);
+        if (!ir_scalar_type(e)) { vbad("load of an aggregate"); }
+        else if (e != ty) { vbad("wrong result type"); }
+    } else if (op == OP_STIND) {
+        if (ty != TY_VOID) { vbad("wrong result type"); }
+        Int e = ir_pointee(ia(i), i);
+        if (ir_value_of(ib(i), i) != e) { vbad("operand type mismatch"); }
+    } else if (op == OP_COPY) {
+        if (ty != TY_VOID) { vbad("wrong result type"); }
+        Int d = ir_pointee(ia(i), i);
+        if (ir_pointee(ib(i), i) != d) { vbad("operand type mismatch"); }
+        if (!ir_agg_type(d)) { vbad("copy of something that is not an aggregate"); }
+    } else if (op == OP_ZERO) {
+        if (ty != TY_VOID) { vbad("wrong result type"); }
+        if (!ir_agg_type(ir_pointee(ia(i), i))) { vbad("zeroing something that is not an aggregate"); }
+    } else if (op == OP_NEW) {
+        if (!ir_any_ptr(ty)) { vbad("wrong result type"); }
+    } else if (op == OP_DELETE) {
+        if (ty != TY_VOID) { vbad("wrong result type"); }
+        ir_pointee(ia(i), i);
+    } else if (op == OP_PRINT) {
+        if (ty != TY_VOID) { vbad("wrong result type"); }
+        if (ir_value_of(ia(i), i) != TY_INT || okind(ia(i)) != OK_CONST
+            || CVAL[oidx(ia(i))] < 1 || CVAL[oidx(ia(i))] > 4) {
+            vbad("bad print mode");
+        }
+        if (ib(i) != 0) {
+            Int t = ir_value_of(ib(i), i);
+            if (t < TY_INT || t > TY_CHAR) { vbad("value cannot be printed"); }
+        }
+    } else {
+        vbad("invalid opcode");
+    }
+}
+
+process verify_fn() -> String {
+    VERR = "";
+    VERR_AT = -1;
+    if (NBLOCK == 0) { vbad("function without a block"); return VERR; }
+    Int next = 0;                   // blocks must cover the instructions in order
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (BFIRST[b] != next || BCOUNT[b] < 0 || next + BCOUNT[b] > NINST) {
+            vbad("inconsistent block range");
+            return VERR;
+        }
+        next += BCOUNT[b];
+        VFIRST = BFIRST[b];
+        Bool ended = false;
+        for (Int i = BFIRST[b]; i < next; i++) {
+            Int op = iop(i);
+            if (op == OP_NOP) { continue; }
+            if (ended) { vbad("terminator inside a block"); }
+            else { ir_check_inst(i); }
+            if (op == OP_RET || op == OP_BR || op == OP_CBR) { ended = true; }
+            if (__len(VERR) != 0) { VERR_AT = i; return VERR; }
+        }
+        if (!ended) { vbad("block without a terminator"); return VERR; }
+    }
+    if (next != NINST) { vbad("instructions outside every block"); }
+    return VERR;
+}
+
+process verify_or_die(String when) {
+    String why = verify_fn();
+    if (__len(why) == 0) { return; }
+    __sb_reset(4);
+    __sb_puts(4, "internal: invalid IR ");
+    __sb_puts(4, when);
+    __sb_puts(4, " in ");
+    __sb_puts(4, NAMES[FNS[CUR_FN].name]);
+    __sb_puts(4, ", instruction ");
+    __sb_puti(4, VERR_AT);
+    __sb_puts(4, ": ");
+    __sb_puts(4, why);
+    fatal(__sb_str(4));
+}
