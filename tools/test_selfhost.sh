@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test a compiler written in Astra against the fixtures and the seed.
-#   bash tools/test_selfhost.sh [compiler] [--no-opt]
+#   bash tools/test_selfhost.sh [compiler] [flags for its builds]
+# PARTS selects what runs (default "exec diag limits").
 # (default compiler: build/self/astrac.exe, made by tools/bootstrap.sh)
 # 1. every executable fixture is built by the compiler and run: stdout, stderr
 #    and exit code must match;
@@ -12,7 +13,10 @@ C=build/self/astrac.exe
 if [ -n "$1" ] && [ "${1#-}" = "$1" ]; then C=$1; shift; fi
 [ -x "$C" ] || { echo "no compiler at $C (run tools/bootstrap.sh)"; exit 2; }
 W=build/self/test; mkdir -p $W
-pass=0; fail=0
+PARTS=${PARTS:-exec diag limits}
+part() { case " $PARTS " in *" $1 "*) return 0 ;; esac; return 1; }
+pass=0; fail=0; differ=0
+if part exec; then
 for f in tests/run/*.ast tests/lifetime/pos/*.ast tests/runtime/*.ast tests/irrun/*.ast tests/warnings/*.ast; do
     [ -f $f ] || continue
     b=${f%.ast}; name=$(basename $b)
@@ -29,9 +33,18 @@ for f in tests/run/*.ast tests/lifetime/pos/*.ast tests/runtime/*.ast tests/irru
     [ "$(tr -d '\r' < $W/stderr)" = "$want_err" ] || ok=0
     if [ $ok = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "RUN $f: exit $rc, expected $want_rc"; fi
 done
+# an executable that just ran can be rebuilt at once
+f=tests/run/$(ls tests/run | grep -m1 '\.ast$'); ok=1
+for i in 1 2 3 4 5; do
+    $C run $f "$@" >/dev/null 2>&1 || ok=0
+    $C build $f "$@" >/dev/null 2>&1 || ok=0
+done
+if [ $ok = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "RUN relink after run: a rebuild failed"; fi
 echo "executable fixtures: passed $pass, failed $fail"
+fi
 
-same=0; differ=0
+if part diag; then
+same=0
 for f in tests/diagnostics/*.ast tests/lifetime/neg/*.ast tests/warnings/*.ast; do
     [ -f $f ] || continue
     a=$(build/astra.exe check $f 2>&1; echo "rc=$?")
@@ -40,5 +53,6 @@ for f in tests/diagnostics/*.ast tests/lifetime/neg/*.ast tests/warnings/*.ast; 
     else differ=$((differ+1)); echo "DIAG $f differs from the seed"; fi
 done
 echo "diagnostic fixtures: identical to the seed $same, different $differ"
-bash tools/test_selfhost_limits.sh $C || fail=$((fail+1))
+fi
+if part limits; then bash tools/test_selfhost_limits.sh $C || fail=$((fail+1)); fi
 [ $fail = 0 ] && [ $differ = 0 ]

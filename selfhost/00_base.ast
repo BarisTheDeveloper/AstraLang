@@ -20,6 +20,7 @@ process __write(String path, String data) -> Bool;
 process __ok() -> Bool;
 process __exists(String path) -> Bool;
 process __remove(String path) -> Bool;
+process __sleep(Int milliseconds);
 process __mkdir(String path) -> Bool;
 process __run(String cmd) -> Int;
 process __exit(Int code);

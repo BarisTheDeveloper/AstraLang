@@ -120,6 +120,14 @@ process link_exe(String obj, String exe) {
             start = i + 1;
         }
     }
+    // An executable that just ran may still be held for a moment (a virus
+    // scanner, for one), and the linker then fails: wait up to 5 s for the name.
+    Int tries = 0;
+    while (!__remove(exe)) {
+        tries += 1;
+        if (tries >= 100) { die("error: cannot replace the running executable ", exe); }
+        __sleep(50);
+    }
     if (__run(__sb_str(6)) != 0) { die("error: link failed for ", exe); }
 }
 
@@ -183,6 +191,8 @@ process main() -> Int {
     for (Int i = 2; i < __argc(); i++) {
         String a = __argv(i);
         if (a == "--no-opt") { OPTIMIZE = false; }
+        // the seed's build modes differ in debug info, which is never emitted here
+        else if (a == "--debug" || a == "--release" || a == "--ultra") { }
         else if (__at(a, 0) == 45) { io.eprintln(cat2("warning: unknown option ignored: ", a)); }
         else if (__len(FILE) == 0) { FILE = a; }
     }

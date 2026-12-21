@@ -884,6 +884,7 @@ extern GetExitCodeProcess
 extern GetModuleFileNameA
 extern CreateDirectoryA
 extern DeleteFileA
+extern Sleep
 extern GetFileAttributesA
 extern MoveFileExA
 
@@ -907,6 +908,7 @@ global astra_fn___self
 global astra_fn___mkdir
 global astra_fn___remove
 global astra_fn___exists
+global astra_fn___sleep
 
 %define HS_NSB      16                  ; string builders
 %define HS_MAXARG   256
@@ -1530,6 +1532,13 @@ astra_fn___remove:                      ; (path) -> Bool: no such file remains
         sete    al
         movzx   eax, al
         leave
+        ret
+
+astra_fn___sleep:                       ; (milliseconds)
+        sub     rsp, 40
+        call    Sleep
+        add     rsp, 40
+        xor     eax, eax
         ret
 
 astra_fn___exists:                      ; (path) -> Bool
