@@ -191,8 +191,9 @@ t_mainw1:   db 10, "astra_main:", 10, "    sub rsp, 40", 10, "    call astra_fn_
 t_mainw2:   db "    add rsp, 40", 10, "    ret", 10, 0
 
 t_dq:       db "    dq ", 0
-t_times:    db "    times ", 0
-t_times_tail: db " db 0", 0
+t_bss:      db "section .bss", 10, "alignb 8", 10, 0
+t_resb:     db "    resb ", 0
+t_resb_tail: db 10, "section .data", 0
 t_db:       db "    db ", 0
 t_comma:    db ",", 0
 
@@ -2936,6 +2937,14 @@ emit_globals:
         mov     eax, [r12+NA_FLAGS]
         test    eax, FL_GLOBAL
         jz      .gnext
+        ; an aggregate global is zeroed: it goes to .bss
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_size
+        cmp     eax, 8
+        jle     .glabel
+        lea     rcx, [rel t_bss]
+        call    F_STR
+.glabel:
         ; label
         lea     rcx, [rel gname_prefix]
         call    F_STR
@@ -2998,11 +3007,11 @@ emit_globals:
         jmp     .gend
 .gsized:
         mov     [rbp-40], eax
-        lea     rcx, [rel t_times]
+        lea     rcx, [rel t_resb]
         call    F_STR
         mov     ecx, [rbp-40]
         call    F_INT
-        lea     rcx, [rel t_times_tail]
+        lea     rcx, [rel t_resb_tail]
         call    F_STR
 .gend:
         call    F_NL

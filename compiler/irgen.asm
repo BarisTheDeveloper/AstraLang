@@ -242,7 +242,9 @@ t_data:     db 10, "section .data", 10, "align 8", 10, 0
 t_global:   db "astra_g", 1, ":", 10, 0
 t_gint:     db "    dq ", 1, 10, 0
 t_gstr:     db "    dq astra_s", 1, 10, 0
-t_gzero:    db "    times ", 1, " db 0", 10, 0
+; a zeroed global takes no room in the executable
+t_bss:      db "section .bss", 10, "alignb 8", 10, 0
+t_gzero:    db "    resb ", 1, 10, "section .data", 10, 0
 t_rdata:    db 10, "section .rdata", 10, 0
 t_string:   db "align 8", 10, "astra_s", 1, ":", 10, "    dq ", 1, 10, 0
 t_db:       db "    db ", 0
@@ -2195,7 +2197,6 @@ data:
         mov     ecx, [rbp-8]
         cmp     ecx, [ir_nglobals]
         jae     .strings
-        OUT     t_global, [rbp-8]
         mov     rax, [rbp-8]
         shl     rax, IRG_SHIFT
         lea     rdx, [ir_globals]
@@ -2204,6 +2205,8 @@ data:
         cmp     ecx, -1
         je      .zero
         mov     [rbp-16], rcx           ; constant
+        OUT     t_global, [rbp-8]
+        mov     rcx, [rbp-16]
         shl     rcx, 4
         lea     rdx, [ir_consts]
         add     rcx, rdx
@@ -2217,6 +2220,12 @@ data:
         OUT     t_gstr, [rbp-16]
         jmp     .global_next
 .zero:
+        OUT     t_bss
+        OUT     t_global, [rbp-8]
+        mov     rax, [rbp-8]
+        shl     rax, IRG_SHIFT
+        lea     rdx, [ir_globals]
+        add     rax, rdx
         mov     ecx, [rax+IRG_TYPE]
         call    ty_size
         add     rax, 7

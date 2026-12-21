@@ -1,0 +1,59 @@
+// Zeroed globals live in .bss and initialised ones in .data: neighbours of
+// every shape must keep their own bytes and their initial values.
+#use std.io
+
+struct One { Int a; }
+struct Wide { Int a; Int b; Int c; Char d; }
+
+global Int first = 11;
+global Char[9] chars;
+global Int zero;
+global Int explicit_zero = 0;
+global One one;
+global Wide wide;
+global Int[1] single;
+global Bool flag = true;
+global Int[4][65536] big;
+global Float ratio = 2.5;
+global Float zf;
+global String text = "data";
+global String empty;
+global Wide[3] wides;
+global Ptr[Int] nothing = null;
+global Bool[13] bits;
+global Char letter = 'q';
+global Int last = -7;
+
+process sum() -> Int {
+    Int s = zero + explicit_zero + one.a + wide.a + wide.b + wide.c + single[0];
+    for (Int i = 0; i < 9; i++) { if (chars[i] != '\0') { s += 1; } }
+    for (Int i = 0; i < 13; i++) { if (bits[i]) { s += 1; } }
+    for (Int i = 0; i < 262144; i++) { s += big[i / 65536][i % 65536]; }
+    for (Int i = 0; i < 3; i++) { s += wides[i].a + wides[i].b + wides[i].c; }
+    return s;
+}
+
+process show() {
+    io.println(first); io.println(flag); io.println(ratio); io.println(text);
+    io.println(letter); io.println(last); io.println(zf); io.println(empty == "");
+    io.println(nothing == null); io.println(sum());
+}
+
+process main() {
+    show();
+    zero = 1;
+    explicit_zero = 2;
+    one.a = 3;
+    wide.a = 4; wide.b = 5; wide.c = 6; wide.d = 'w';
+    single[0] = 7;
+    for (Int i = 0; i < 9; i++) { chars[i] = 'c'; }
+    for (Int i = 0; i < 13; i++) { bits[i] = true; }
+    big[0][0] = 8; big[3][65535] = 9;
+    wides[2].c = 10;
+    zf = 1.25;
+    empty = "set";
+    nothing = &first;
+    *nothing += 1;
+    show();
+    io.println(wide.d); io.println(chars[8]); io.println(empty);
+}
