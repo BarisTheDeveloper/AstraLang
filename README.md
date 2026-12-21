@@ -39,7 +39,7 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* 1837 automated tests (`bash tests/run_tests.sh`)
+* about 1800 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
@@ -56,7 +56,8 @@ std/          standard library modules (std.io implemented via the runtime)
 examples/     sample programs
 tests/        run + diagnostics test suites
 docs/         specification, architecture, memory model, roadmap
-tools/        NASM, toolchain discovery, build script
+selfhost/     the compiler written in Astra
+tools/        NASM, toolchain discovery, build and bootstrap scripts
 lsp/ debugger/ formatter/ vscode-extension/   skeleton only, no code yet
 ```
 
@@ -86,7 +87,10 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Float printing is 6 fractional digits, not shortest round-trip.
 * Runtime failures (division by zero, index out of bounds, null dereference, bad `delete`, out of memory, stack overflow) print to stderr and exit
   with code 101. There is no unwinding.
-* The compiler is not self-hosting. Self-hosting is stage 10.
+* A second compiler, written in Astra (`selfhost/`), is built by the NASM one
+  and then builds itself to identical output (`bash tools/bootstrap.sh`). The
+  runtime stays NASM, and `nasm.exe` and `link.exe` are still needed. See
+  `docs/STAGE8_SELF_HOSTING.md`.
 
 ## Documentation
 
@@ -98,6 +102,7 @@ Details and troubleshooting: `docs/BUILDING.md`.
 | `docs/ABI_HARDENING.md` | compiler limits and a classification of every known limitation |
 | `docs/SEMANTICS_AUDIT.md` | edge-case behaviour: findings, fixes and what is unresolved |
 | `docs/LIFETIME_ANALYSIS.md` | the `E0120` pointer-escape analysis and its limits |
+| `docs/STAGE8_SELF_HOSTING.md` | the compiler written in Astra: bootstrap, verification, limits |
 | `docs/MEMORY_MODEL.md` | stack/global layout, what allocation exists |
 | `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what is unsafe |
 | `docs/STANDARD_LIBRARY.md` | implemented runtime surface and gaps |

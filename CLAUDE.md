@@ -73,7 +73,13 @@ Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
 known defects below, a missing-return diagnostic.
 
 **Out of scope until explicitly asked:** classes, generics, modules, async,
-exceptions, `AnyType` runtime type info, self-hosting (Stage 8).
+exceptions, `AnyType` runtime type info.
+
+**Stage 8 (done)**: `selfhost/` is a second compiler written in Astra, built by
+the seed and then by itself (`bash tools/bootstrap.sh`, stage2 == stage3). The
+seed stays the reference implementation and the one the test suite runs: a
+change to the language or to a diagnostic goes into both. See
+`docs/STAGE8_SELF_HOSTING.md`. `tools/diff_test.sh` with `SELF=` compares them.
 
 ## Ground rules that keep this project honest
 

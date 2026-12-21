@@ -46,10 +46,8 @@ then constant folding, dead code elimination, and register allocation. The
 current backend emits straight from the AST, which is fine for stage 2 but will
 not scale.
 
-**Stage 10 — self-hosting.** Compile the compiler with itself. This requires
-arrays, structs, strings with allocation, file I/O, and a substantially larger
-language surface than exists today. It is a long-term goal, not a near-term
-one.
+**Stage 10 — self-hosting.** Done early, under the name "Stage 8" in the stage
+logs: see `docs/STAGE8_SELF_HOSTING.md`. The runtime is still NASM.
 
 ## Known gaps to close before stage 3
 
