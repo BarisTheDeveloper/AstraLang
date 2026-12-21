@@ -38,7 +38,9 @@ global irgen_run, irgen_line, irgen_col
 %define OUTGOING        48              ; shadow space and a fifth argument
 %define FRAME_MAX       (0x2000000 + 0x12000) ; as irframe.asm
 %define NCALLEE         5               ; rbx, r12-r15: survive calls
-%define NREGS           9               ; and r8-r11, which do not
+%define NREGS           13              ; r8-r11, which do not, and xmm2-xmm5
+%define XMMCODE         10              ; location codes 10..13 are xmm2..xmm5
+%define XMMMASK         0x1E00
 
 %define SLOT0           16              ; location codes >= this are spill slots
 
@@ -87,6 +89,10 @@ r_rcx:  db "rcx", 0
 r_rdx:  db "rdx", 0
 r_r8:   db "r8", 0
 r_r9:   db "r9", 0
+r_x2:   db "xmm2", 0
+r_x3:   db "xmm3", 0
+r_x4:   db "xmm4", 0
+r_x5:   db "xmm5", 0
 r_r10:  db "r10", 0
 r_r11:  db "r11", 0
 r_rbx:  db "rbx", 0
@@ -115,6 +121,12 @@ t_retl:     db ".ret:", 10, 0
 t_leave:    db "    leave", 10, "    ret", 10, 0
 
 t_mov_src:  db "    mov ", 2, ", ", 3, 10, 0
+t_movq:     db "    movq ", 2, ", ", 2, 10, 0
+t_movsd:    db "    movsd ", 2, ", ", 3, 10, 0
+t_addsd2:   db "    addsd ", 2, ", ", 3, 10, 0
+t_subsd2:   db "    subsd ", 2, ", ", 3, 10, 0
+t_mulsd2:   db "    mulsd ", 2, ", ", 3, 10, 0
+t_divsd2:   db "    divsd ", 2, ", ", 3, 10, 0
 t_lea_loc:  db "    lea ", 2, ", [rbp-", 1, "]", 10, 0
 t_lea_str:  db "    lea ", 2, ", [rel astra_s", 1, "]", 10, 0
 t_dest_reg: db "    mov ", 2, ", rax", 10, 0
@@ -232,6 +244,7 @@ t_zerobyte: db "0", 10, 0
 
 align 8
 regnames:   dq r_rbx, r_r12, r_r13, r_r14, r_r15, r_r8, r_r9, r_r10, r_r11
+            dq r_x2, r_x3, r_x4, r_x5
 caller_pref: dd 0x1E0, 0x180, 0x100  ; r8-r11; r10/r11; r11
 argregs:    dq r_rcx, r_rdx, r_r8, r_r9
 optable:    dq gen.ret, gen.br, gen.cbr, gen.arith, gen.arith, gen.arith
@@ -388,6 +401,23 @@ load:
         cmp     dword [rdx+rax+IRC_TYPE], TY_STRING
         je      .string
 .plain:
+        mov     rdx, [rbp-16]
+        cmp     dword [rdx+IRO_KIND], IRK_VALUE
+        jne     .plain_go
+        mov     eax, [rdx+IRO_INDEX]
+        lea     rdx, [loc_of]
+        mov     eax, [rdx+rax*4]
+        cmp     eax, XMMCODE
+        jb      .plain_go
+        cmp     eax, SLOT0
+        jae     .plain_go
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     [rbp-24], rax
+        OUT     t_movq, [rbp-8], [rbp-24]
+        leave
+        ret
+.plain_go:
         OUT     t_mov_src, [rbp-8], [rbp-16]
         leave
         ret
@@ -412,6 +442,16 @@ dest:
         jz      .done
         cmp     eax, SLOT0
         jae     .slot
+        lea     rdx, [regnames]
+        mov     rdx, [rdx+rax*8-8]
+        cmp     eax, XMMCODE
+        jb      .gpr
+        mov     [rbp-8], rdx
+        lea     rax, [r_rax]
+        mov     [rbp-16], rax
+        OUT     t_movq, [rbp-8], [rbp-16]
+        jmp     .done
+.gpr:
         lea     rdx, [regnames]
         mov     rax, [rdx+rax*8-8]
         mov     [rbp-8], rax
@@ -919,6 +959,20 @@ allocate:
         ; a value alive across a call needs a callee-saved register; one
         ; read by the call itself may sit in r10/r11
         mov     ecx, [rax+rbx*4]        ; its last reader
+        cmp     dword [r12+IRI_TYPE], TY_FLOAT
+        jne     .int_class
+        lea     rax, [clob_cum]         ; a float nothing destroys on the
+        mov     edx, [rax+rcx*4-4]      ; way takes an xmm register
+        cmp     edx, [rax+rbx*4]
+        jne     .int_class
+        lea     rax, [clob_kind]
+        cmp     byte [rax+rcx], 0
+        jne     .int_class
+        mov     eax, [g_reg_free]
+        and     eax, XMMMASK
+        bsf     eax, eax
+        jnz     .take
+.int_class:
         lea     rax, [clob_cum]
         mov     edx, [rax+rcx*4-4]
         cmp     edx, [rax+rbx*4]
@@ -1037,6 +1091,20 @@ in_reg:
         jb      .done
         xor     eax, eax
 .done:
+        ret
+
+; loc_code(rcx = value operand) -> rax = where the value lives
+loc_code:
+        mov     eax, [rcx+IRO_INDEX]
+        lea     rdx, [loc_of]
+        mov     eax, [rdx+rax*4]
+        ret
+; xmm_or_slot(rcx = value operand) -> eax = 1 when an SSE instruction takes it
+xmm_or_slot:
+        call    loc_code
+        cmp     eax, XMMCODE
+        setae   al
+        movzx   eax, al
         ret
 
 gen:
@@ -1224,10 +1292,10 @@ gen:
         call    out_fmt
         jmp     .done
 .arith_rax:
-        LOAD    r_rax, A
-        LOAD    r_rcx, B
         cmp     T, TY_FLOAT
         je      .farith
+        LOAD    r_rax, A
+        LOAD    r_rcx, B
         mov     eax, OPC
         lea     rdx, [t_add]
         cmp     eax, IROP_ADD
@@ -1280,6 +1348,65 @@ gen:
         call    out_fmt
         jmp     .store
 .farith:
+        ; xmm to xmm when the destination and both operands allow it
+        mov     ecx, I
+        lea     rdx, [loc_of]
+        mov     eax, [rdx+rcx*4]
+        cmp     eax, XMMCODE
+        jb      .fpair
+        cmp     eax, SLOT0
+        jae     .fpair
+        mov     L3, rax                 ; destination
+        mov     rcx, A
+        cmp     dword [rcx+IRO_KIND], IRK_VALUE
+        jne     .fpair
+        call    xmm_or_slot
+        test    eax, eax
+        jz      .fpair
+        mov     rcx, B
+        cmp     dword [rcx+IRO_KIND], IRK_VALUE
+        jne     .fpair
+        call    xmm_or_slot
+        test    eax, eax
+        jz      .fpair
+        mov     rcx, B
+        call    loc_code
+        cmp     rax, L3
+        jne     .fdirect
+        mov     rcx, A
+        call    loc_code
+        cmp     rax, L3
+        jne     .fpair                  ; the destination holds B
+.fdirect:
+        mov     rax, L3
+        lea     rdx, [regnames]
+        mov     rax, [rdx+rax*8-8]
+        mov     L1, rax
+        mov     rcx, A
+        call    loc_code
+        cmp     rax, L3
+        je      .fop
+        OUT     t_movsd, L1, A
+.fop:
+        mov     eax, OPC
+        lea     rcx, [t_addsd2]
+        cmp     eax, IROP_ADD
+        je      .fgo
+        lea     rcx, [t_subsd2]
+        cmp     eax, IROP_SUB
+        je      .fgo
+        lea     rcx, [t_mulsd2]
+        cmp     eax, IROP_MUL
+        je      .fgo
+        lea     rcx, [t_divsd2]
+.fgo:
+        mov     rdx, L1
+        mov     r8, B
+        call    out_fmt
+        jmp     .done
+.fpair:
+        LOAD    r_rax, A
+        LOAD    r_rcx, B
         OUT     t_fpair
         mov     eax, OPC
         lea     rdx, [t_addsd]
