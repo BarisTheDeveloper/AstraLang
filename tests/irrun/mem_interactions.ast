@@ -1,0 +1,57 @@
+// Aggregate copies, zeroed storage and pointers working together.
+struct In { String name; Int[3] v; }
+struct Out { In a; In b; Float f; Bool ok; }
+global Out g;
+global In[2] table;
+
+process show(In x) {
+    io.print(x.name);
+    io.print("/");
+    io.println(x.v[0] * 100 + x.v[1] * 10 + x.v[2]);
+}
+
+process fill(In x, Int k) -> In {
+    x.name = "filled";          // the caller's copy is untouched
+    for (Int i = 0; i < 3; i++) { x.v[i] = k + i; }
+    return x;
+}
+
+process main() -> Int {
+    show(g.a);                  // zeroed global: empty String
+    io.println(g.f);
+    io.println(g.ok);
+    if (g.a.name == "") { io.println("empty"); }
+
+    Ptr[Out] h = new Out;       // zeroed heap block
+    show((*h).b);
+    if ((*h).a.name == g.b.name) { io.println("same"); }
+
+    (*h).a = fill((*h).a, 1);
+    show((*h).a);
+    (*h).a = (*h).a;                  // copy onto itself
+    show((*h).a);
+    (*h).b = (*h).a;
+    (*h).b.v[0] = 9;
+    show((*h).a);
+    show((*h).b);
+
+    g = *h;                     // heap to global
+    delete h;
+    show(g.b);
+
+    table[0] = g.b;
+    table[1] = fill(table[0], 4);
+    show(table[0]);
+    show(table[1]);
+
+    Int i = 0;
+    table[i] = table[i + 1];
+    show(table[0]);
+
+    Ptr[In] p = &table[1];
+    *p = fill(*p, 7);           // source and result are the same place
+    show(table[1]);
+    for (Int k = 0; k < 3; k++) { (*p).v[k] = table[0].v[k]; }
+    show(*p);
+    return 0;
+}
