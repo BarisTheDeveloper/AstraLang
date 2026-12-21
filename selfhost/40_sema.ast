@@ -1,0 +1,823 @@
+// ------------------------------------------------------- semantic analysis ---
+struct Fn { Int name; Int node; Int ret; Int np; Int p0; Int p1; Int p2; Int p3; Int ext; }
+global Fn[2048] FNS;
+global Int NFNS = 0;
+global Int[65536] NAME_FN;          // name id -> function index + 1
+
+struct Gl { Int name; Int ty; Int isconst; Int ini; Int node; }
+global Gl[1024] GLOBALS;
+global Int NGLOBALS = 0;
+global Int[65536] NAME_GL;          // name id -> global index + 1
+
+struct Var { Int name; Int ty; Int used; Int isconst; Int tok; Int param; Int addr; }
+global Var[8192] VARS;
+global Int NVARS = 0;
+global Int[65536] NAME_LC;          // name id -> variable of the open scopes + 1
+global Int[8192] SCOPE;             // variables declared, innermost last
+global Int NSCOPE = 0;
+global Int NKEPT = 0;               // scopes closed with a kept address so far
+
+global Int CUR_RET = 0;
+global Int LOOP_DEPTH = 0;
+global Int FRAME_BYTES = 0;      // bytes of locals and call blocks live now
+global Int MAIN_FN = -1;
+
+// an error naming two types
+process mismatch_code(Int want, Int got, Int fallback) -> Int {
+    if (is_ptr(want)) { return 115; }
+    if (got == TY_NULL) { return 122; }
+    if (is_ptr(got)) { return 115; }
+    return fallback;
+}
+
+process mismatch(Int n, Int want, Int got) {
+    __sb_reset(4);
+    __sb_puts(4, " expected ");
+    ty_puts(4, want);
+    __sb_puts(4, ", found ");
+    ty_puts(4, got);
+    err_node(mismatch_code(want, got, 101), n, __sb_str(4));
+}
+
+// can a value of type `from` initialise or be assigned to `to`?
+process converts(Int from, Int to) -> Bool {
+    if (from == to) { return true; }
+    if (from == TY_INT && to == TY_FLOAT) { return true; }
+    return from == TY_NULL && is_ptr(to);
+}
+
+// the node to use where a value of type `to` is wanted; reports a mismatch
+process coerce(Int n, Int to) -> Int {
+    Int from = nty(n);
+    if (from == TY_ERR || to == TY_ERR || from == to) { return n; }
+    if (from == TY_INT && to == TY_FLOAT) {
+        Int c = node2(N_ITOF, ntk(n), n, 0);
+        set_ty(c, TY_FLOAT);
+        set_nx(c, nx(n));
+        set_nx(n, 0);
+        return c;
+    }
+    if (from == TY_NULL && is_ptr(to)) { set_ty(n, to); return n; }
+    mismatch(n, to, from);
+    return n;
+}
+
+process declare_var(Int name, Int ty, Int tok, Int flags) -> Int {
+    if (NAME_LC[name] != 0) { err_tok(105, tok, "a variable with this name already exists in this scope"); }
+    if (NVARS >= 8192) {
+        err_tok(201, tok, "this function declares too many variables");
+        return 0;
+    }
+    VARS[NVARS].name = name;
+    VARS[NVARS].ty = ty;
+    VARS[NVARS].used = 0;
+    VARS[NVARS].addr = 0;
+    VARS[NVARS].isconst = flags & F_CONST;
+    VARS[NVARS].tok = tok;
+    VARS[NVARS].param = flags & F_PARAM;
+    NAME_LC[name] = NVARS + 1;
+    SCOPE[NSCOPE] = NVARS;
+    NSCOPE += 1;
+    NVARS += 1;
+    return NVARS - 1;
+}
+
+process slot_bytes(Int t) -> Int {
+    Int n = (ty_layout(t) + 7) / 8 * 8;
+    if (n < 8) { return 8; }
+    return n;
+}
+
+process frame_add(Int bytes, Int at) {
+    FRAME_BYTES += bytes;
+    if (FRAME_BYTES > 33554432) {
+        err_node(201, at, "this function needs more than 32 MiB of locals");
+        FRAME_BYTES = 0;
+    }
+}
+
+// returns true when a variable of the scope had its address taken (its slot
+// is then not reused)
+// a type that parsed but cannot be used, reported at the declared name
+process bad_type(Int t, Int n) -> Bool {
+    if (t == TY_UNK) { err_node(111, n, "unknown type name"); return true; }
+    if (t == TY_ANY) { err_node(300, n, "AnyType needs runtime type info (planned: stage 3)"); return true; }
+    if (t == TY_VOIDARR) { err_node(121, n, "Void is not a value type"); return true; }
+    return false;
+}
+
+process close_scope(Int mark, Int seen) -> Bool {
+    Bool kept = NKEPT != seen;          // an inner scope had one
+    while (NSCOPE > mark) {
+        NSCOPE -= 1;
+        Int v = SCOPE[NSCOPE];
+        NAME_LC[VARS[v].name] = 0;
+        if (VARS[v].addr != 0) { kept = true; }
+    }
+    if (kept) { NKEPT += 1; }
+    return kept;
+}
+
+// is the expression a place (something that can be assigned or addressed)?
+process is_place(Int n) -> Bool {
+    Int k = nk(n);
+    if (k == N_VAR || k == N_DEREF) { return true; }
+    if (k == N_INDEX || k == N_FIELD) { return is_place(na(n)); }
+    return false;
+}
+// the variable a place is rooted in, or 0 when it goes through a pointer
+process place_root(Int n) -> Int {
+    while (nk(n) == N_INDEX || nk(n) == N_FIELD) { n = na(n); }
+    if (nk(n) == N_VAR) { return n; }
+    return 0;
+}
+process root_is_const(Int n) -> Bool {
+    Int r = place_root(n);
+    if (r == 0) { return false; }
+    if (nd(r) == 1) { return GLOBALS[nc(r)].isconst != 0; }
+    return VARS[nc(r)].isconst != 0;
+}
+process is_local_address(Int n) -> Bool {
+    if (nk(n) != N_ADDR) { return false; }
+    Int r = place_root(na(n));
+    return r != 0 && nd(r) == 0;
+}
+
+global Int CALL_DEPTH = 0;
+
+process check_call(Int n) -> Int {
+    Int name = na(n);
+    Int f = -1;
+    if (name >= 0) { f = NAME_FN[name] - 1; }
+    if (name < 0) { err_node(103, n, "only a function name or io.print can be called"); return TY_ERR; }
+    if (f < 0) { err_node(103, n, "not found in this scope"); return TY_ERR; }
+    CALL_DEPTH += 1;
+    if (CALL_DEPTH == 65) { err_node(203, n, "calls are nested more than 64 deep"); }
+    Int prev = 0;
+    Int i = 0;
+    Int arg = nb(n);
+    while (arg != 0) {
+        Int after = nx(arg);
+        check_expr(arg);
+        require_place(arg);
+        if (f >= 0 && i < FNS[f].np) {
+            Int want = FNS[f].p0;
+            if (i == 1) { want = FNS[f].p1; }
+            if (i == 2) { want = FNS[f].p2; }
+            if (i == 3) { want = FNS[f].p3; }
+            Int c = coerce(arg, want);
+            if (c != arg) {
+                if (prev == 0) { set_b(n, c); } else { set_nx(prev, c); }
+                arg = c;
+            }
+        }
+        prev = arg;
+        arg = after;
+        i += 1;
+    }
+    CALL_DEPTH -= 1;
+    if (i != FNS[f].np) { err_node(109, n, "argument count does not match the declaration"); }
+    else {
+        // the block that holds an aggregate result and aggregate argument copies
+        Int bytes = 0;
+        if (is_agg(FNS[f].ret)) { bytes = slot_bytes(FNS[f].ret); }
+        for (Int a = nb(n); a != 0; a = nx(a)) {
+            if (is_agg(nty(a))) { bytes += slot_bytes(nty(a)); }
+        }
+        if (bytes != 0) { frame_add(bytes, n); }
+    }
+    set_c(n, f);
+    return FNS[f].ret;
+}
+
+process arith_common(Int n, Int lt, Int rt) -> Int {
+    // Int and Float mix by widening the Int side
+    if (lt == rt) { return lt; }
+    if (lt == TY_INT && rt == TY_FLOAT) { set_a(n, coerce(na(n), TY_FLOAT)); return TY_FLOAT; }
+    if (lt == TY_FLOAT && rt == TY_INT) { set_b(n, coerce(nb(n), TY_FLOAT)); return TY_FLOAT; }
+    return TY_ERR;
+}
+
+process op_text(Int op) -> String {
+    if (op == T_PLUS) { return "+"; }
+    if (op == T_MINUS) { return "-"; }
+    if (op == T_STAR) { return "*"; }
+    if (op == T_SLASH) { return "/"; }
+    if (op == T_PERCENT) { return "%"; }
+    if (op == T_EQ) { return "=="; }
+    if (op == T_NE) { return "!="; }
+    if (op == T_GT) { return ">"; }
+    if (op == T_LT) { return "<"; }
+    if (op == T_GE) { return ">="; }
+    if (op == T_LE) { return "<="; }
+    if (op == T_ANDAND) { return "&&"; }
+    if (op == T_OROR) { return "||"; }
+    if (op == T_BANG) { return "!"; }
+    if (op == T_AMP) { return "&"; }
+    if (op == T_PIPE) { return "|"; }
+    if (op == T_CARET) { return "^"; }
+    if (op == T_TILDE) { return "~"; }
+    if (op == T_SHL) { return "<<"; }
+    if (op == T_SHR) { return ">>"; }
+    if (op == T_INC) { return "++"; }
+    if (op == T_DEC) { return "--"; }
+    return "";
+}
+
+process undefined_op(Int n, Int op, Int t) -> Int {
+    __sb_reset(4);
+    String text = op_text(op);
+    if (__len(text) != 0) {
+        __sb_puts(4, "operator ");
+        __sb_puts(4, text);
+        __sb_puts(4, " is not defined for ");
+    } else {
+        __sb_puts(4, "this operator is not defined for ");
+    }
+    ty_puts(4, t);
+    err_node(101, n, __sb_str(4));
+    return TY_ERR;
+}
+
+// both sides the same type: the operator is the problem
+process bad_operands(Int n, Int lt, Int rt) -> Int {
+    if (lt != rt) { mismatch(n, lt, rt); return TY_ERR; }
+    return undefined_op(n, nc(n), lt);
+}
+
+process type_error(Int n) -> Int {
+    err_node(101, n, "this operator is not defined for this type");
+    return TY_ERR;
+}
+
+process check_shift_count(Int n) {
+    Int v = 0;
+    if (nk(n) == N_INT) { v = na(n); }
+    else if (nk(n) == N_UNARY && nc(n) == T_MINUS && nk(na(n)) == N_INT) { v = -na(na(n)); }
+    else { return; }
+    if (v < 0 || v > 63) { err_node(125, n, "shift counts must be between 0 and 63"); }
+}
+
+process pointer_binary(Int n, Int lt, Int rt) -> Int {
+    Int op = nc(n);
+    if (op != T_EQ && op != T_NE) {
+        if (is_ptr(lt) || is_ptr(rt)) {
+            err_node(123, n, "pointers support only == and !=; there is no pointer arithmetic");
+        } else {
+            err_node(122, n, "null is only usable where a pointer is expected");
+        }
+        return TY_ERR;
+    }
+    if (lt == TY_NULL && is_ptr(rt)) { set_ty(na(n), rt); return TY_BOOL; }
+    if (rt == TY_NULL && is_ptr(lt)) { set_ty(nb(n), lt); return TY_BOOL; }
+    if (lt == TY_NULL || rt == TY_NULL) {
+        err_node(122, n, "null is only usable where a pointer is expected");
+        return TY_ERR;
+    }
+    if (lt != rt) {
+        __sb_reset(4);
+        __sb_puts(4, " expected ");
+        ty_puts(4, lt);
+        __sb_puts(4, ", found ");
+        ty_puts(4, rt);
+        err_node(115, n, __sb_str(4));
+        return TY_ERR;
+    }
+    return TY_BOOL;
+}
+
+process check_binary(Int n) -> Int {
+    Int op = nc(n);
+    check_expr(na(n));
+    check_expr(nb(n));
+    Int lt = nty(na(n));
+    Int rt = nty(nb(n));
+    if (lt == TY_ERR || rt == TY_ERR) { return TY_ERR; }
+    if (is_ptr(lt) || is_ptr(rt) || lt == TY_NULL || rt == TY_NULL) { return pointer_binary(n, lt, rt); }
+    if (op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH) {
+        Int c = arith_common(n, lt, rt);
+        if (c != TY_INT && c != TY_FLOAT) { return bad_operands(n, lt, rt); }
+        return c;
+    }
+    if (op == T_ANDAND || op == T_OROR) {
+        if (lt != TY_BOOL || rt != TY_BOOL) { return bad_operands(n, lt, rt); }
+        return TY_BOOL;
+    }
+    Bool equality = op == T_EQ || op == T_NE;
+    if (equality || op == T_LT || op == T_GT || op == T_LE || op == T_GE) {
+        if (lt == TY_BOOL || lt == TY_CHAR) {
+            if (lt != rt) { return bad_operands(n, lt, rt); }
+            if (!equality) { return type_error(n); }
+            return TY_BOOL;
+        }
+        if (lt == TY_STRING) {
+            if (rt != TY_STRING || !equality) { return bad_operands(n, lt, rt); }
+            return TY_BOOL;
+        }
+        Int c = arith_common(n, lt, rt);
+        if (c != TY_INT && c != TY_FLOAT) { return bad_operands(n, lt, rt); }
+        return TY_BOOL;
+    }
+    // % and the bit operators: Int only
+    if (lt != TY_INT || rt != TY_INT) { return bad_operands(n, lt, rt); }
+    if (op == T_SHL || op == T_SHR) { check_shift_count(nb(n)); }
+    return TY_INT;
+}
+
+process compound_base(Int op) -> Int {
+    if (op == T_PLUSEQ) { return T_PLUS; }
+    if (op == T_MINUSEQ) { return T_MINUS; }
+    if (op == T_STAREQ) { return T_STAR; }
+    if (op == T_SLASHEQ) { return T_SLASH; }
+    if (op == T_AMPEQ) { return T_AMP; }
+    if (op == T_PIPEEQ) { return T_PIPE; }
+    if (op == T_CARETEQ) { return T_CARET; }
+    if (op == T_SHLEQ) { return T_SHL; }
+    if (op == T_SHREQ) { return T_SHR; }
+    return 0;
+}
+
+process check_target(Int n) -> Bool {
+    if (!is_place(n)) { err_node(100, n, "this expression cannot be assigned"); return false; }
+    if (root_is_const(n)) { err_node(104, n, "constants cannot be reassigned"); return false; }
+    return true;
+}
+
+process check_assign(Int n) -> Int {
+    Int op = nc(n);
+    Int target = na(n);
+    check_expr(target);
+    Bool ok = check_target(target);
+    check_expr(nb(n));
+    Int tt = nty(target);
+    Int vt = nty(nb(n));
+    if (!ok || tt == TY_ERR || vt == TY_ERR) { return TY_ERR; }
+    if (op != T_ASSIGN) {
+        if (is_ptr(tt) || is_ptr(vt)) {
+            err_node(123, n, "pointers support only == and !=; there is no pointer arithmetic");
+            return TY_ERR;
+        }
+        if (vt == TY_NULL) {
+            err_node(122, nb(n), "null is only usable where a pointer is expected");
+            return TY_ERR;
+        }
+    }
+    if (!converts(vt, tt)) { mismatch(nb(n), tt, vt); return TY_ERR; }
+    if (TYS[tt].kind == TK_ARRAY && (op != T_ASSIGN || nk(nb(n)) != N_CALL)) {
+        err_node(119, n, "a whole array can only be assigned from a function call");
+        return TY_ERR;
+    }
+    Int base = compound_base(op);
+    if (op != T_ASSIGN && tt != TY_INT
+        && (tt != TY_FLOAT || (base != T_PLUS && base != T_MINUS && base != T_STAR && base != T_SLASH))) {
+        return type_error(n);
+    }
+    require_place(nb(n));
+    set_b(n, coerce(nb(n), tt));
+    if (base == T_SHL || base == T_SHR) { check_shift_count(nb(n)); }
+    return tt;
+}
+
+// check an expression, set and return its type
+process check_expr(Int n) -> Int {
+    Int t = check_expr_in(n);
+    set_ty(n, t);
+    return t;
+}
+
+process check_expr_in(Int n) -> Int {
+    Int k = nk(n);
+    if (k == N_INT) { return TY_INT; }
+    if (k == N_FLOAT) { return TY_FLOAT; }
+    if (k == N_STR) { return TY_STRING; }
+    if (k == N_CHAR) { return TY_CHAR; }
+    if (k == N_BOOL) { return TY_BOOL; }
+    if (k == N_NULL) { return TY_NULL; }
+    if (k == N_VAR) {
+        Int name = na(n);
+        Int v = NAME_LC[name] - 1;
+        if (v >= 0) {
+            VARS[v].used = 1;
+            set_c(n, v);
+            set_d(n, 0);
+            return VARS[v].ty;
+        }
+        Int g = NAME_GL[name] - 1;
+        if (g >= 0) {
+            set_c(n, g);
+            set_d(n, 1);
+            return GLOBALS[g].ty;
+        }
+        err_node(102, n, "not found in this scope");
+        return TY_ERR;
+    }
+    if (k == N_CALL) { return check_call(n); }
+    if (k == N_PRINT) {
+        Int a = na(n);
+        if (a == 0) { err_node(109, n, "argument count does not match the declaration"); return TY_VOID; }
+        Int t = check_expr(a);
+        if (t != TY_ERR && t != TY_INT && t != TY_FLOAT && t != TY_BOOL && t != TY_CHAR && t != TY_STRING) {
+            err_node(119, a, "this value cannot be printed");
+        }
+        return TY_VOID;
+    }
+    if (k == N_BINARY) { return check_binary(n); }
+    if (k == N_UNARY) {
+        Int t = check_expr(na(n));
+        Int op = nc(n);
+        if (t == TY_ERR) { return TY_ERR; }
+        if (op == T_BANG && t == TY_BOOL) { return TY_BOOL; }
+        if (op == T_MINUS && (t == TY_INT || t == TY_FLOAT)) { return t; }
+        if (op == T_TILDE && t == TY_INT) { return TY_INT; }
+        if (is_ptr(t)) { err_node(123, na(n), "pointers support only == and !=; there is no pointer arithmetic"); return TY_ERR; }
+        return undefined_op(na(n), op, t);
+    }
+    if (k == N_INCDEC) {
+        Int t = check_expr(na(n));
+        if (!check_target(na(n)) || t == TY_ERR) { return TY_ERR; }
+        if (is_ptr(t)) { err_node(123, n, "pointers support only == and !=; there is no pointer arithmetic"); return TY_ERR; }
+        if (t != TY_INT && t != TY_FLOAT) { mismatch(n, t, t); return TY_ERR; }
+        return t;
+    }
+    if (k == N_ASSIGN) { return check_assign(n); }
+    if (k == N_INDEX) {
+        Int bt = check_expr(na(n));
+        Int it = check_expr(nb(n));
+        if (bt == TY_ERR) { return TY_ERR; }
+        if (is_ptr(bt)) { err_node(123, n, "a pointer cannot be indexed; use *p"); return TY_ERR; }
+        if (TYS[bt].kind != TK_ARRAY) { err_node(113, n, "indexing needs an array"); return TY_ERR; }
+        if (it != TY_INT && it != TY_ERR) { err_node(114, nb(n), "the index must be an Int"); }
+        Int i = nb(n);
+        Bool lit = false;
+        Int v = 0;
+        if (nk(i) == N_INT) { lit = true; v = na(i); }
+        else if (nk(i) == N_UNARY && nc(i) == T_MINUS && nk(na(i)) == N_INT) { lit = true; v = -na(na(i)); }
+        if (lit && (v < 0 || v >= TYS[bt].len)) { err_node(114, n, "index out of bounds"); }
+        require_place(na(n));
+        return TYS[bt].elem;
+    }
+    if (k == N_FIELD) {
+        Int bt = check_expr(na(n));
+        if (bt == TY_ERR) { return TY_ERR; }
+        if (is_ptr(bt)) { err_node(113, n, "use (*p).name to reach a field through a pointer"); return TY_ERR; }
+        if (TYS[bt].kind != TK_STRUCT) { err_node(113, n, "field access needs a struct value"); return TY_ERR; }
+        require_place(na(n));
+        Int s = TYS[bt].sid;
+        for (Int i = 0; i < STRUCTS[s].count; i++) {
+            Int f = STRUCTS[s].first + i;
+            if (FIELDS[f].name == nb(n)) { set_c(n, f); return FIELDS[f].ty; }
+        }
+        err_node(112, n, "this struct has no such field");
+        return TY_ERR;
+    }
+    if (k == N_DEREF) {
+        Int t = check_expr(na(n));
+        if (t == TY_ERR) { return TY_ERR; }
+        if (t == TY_NULL) { err_node(122, n, "null is only usable where a pointer is expected"); return TY_ERR; }
+        if (!is_ptr(t)) { err_node(116, n, "only a Ptr[T] can be dereferenced"); return TY_ERR; }
+        return TYS[t].elem;
+    }
+    if (k == N_ADDR) {
+        Int t = check_expr(na(n));
+        if (t == TY_ERR) { return TY_ERR; }
+        if (!is_place(na(n))) {
+            err_node(120, n, "only a variable, field, element or *p has an address");
+            return TY_ERR;
+        }
+        if (root_is_const(na(n))) {
+            err_node(120, n, "there is no pointer to a constant");
+            return TY_ERR;
+        }
+        Int r = place_root(na(n));
+        if (r != 0 && nd(r) == 0) { VARS[nc(r)].addr = 1; }
+        return ty_make(TK_PTR, t, 0);
+    }
+    if (k == N_NEW) {
+        Int t = nd(n);
+        if (t == TY_ANY) { err_node(121, n, "a pointer cannot point to Void or AnyType"); return TY_ERR; }
+        if (t == TY_UNK) { err_tok(111, nb(n), unknown_text(na(n))); return TY_ERR; }
+        if (t == TY_ERR) { return TY_ERR; }
+        if (t == TY_VOID) { err_node(121, n, "a pointer cannot point to Void or AnyType"); return TY_ERR; }
+        if (TYS[t].kind == TK_ARRAY) { err_node(121, n, "heap arrays are not supported; new allocates one value"); return TY_ERR; }
+        ty_layout(t);
+        return ty_make(TK_PTR, t, 0);
+    }
+    fatal("unknown expression");
+    return TY_ERR;
+}
+
+process check_cond(Int n) {
+    Int t = check_expr(n);
+    if (t != TY_BOOL && t != TY_ERR) { err_node(107, n, "conditions must be Bool"); }
+}
+
+process check_list(Int s) {
+    while (s != 0) {
+        check_stmt(s);
+        s = nx(s);
+    }
+}
+
+process check_scoped(Int s) {
+    if (nk(s) == N_VARDECL) { err_node(100, s, "a declaration needs a { } block here"); }
+    Int mark = NSCOPE;
+    Int seen = NKEPT;
+    Int frame = FRAME_BYTES;
+    check_stmt(s);
+    if (!close_scope(mark, seen)) { FRAME_BYTES = frame; }
+    else { NP[s >> 16][s & 65535].kept = 1; }
+}
+
+process check_local_decl(Int n) {
+    Int ty = nty(n);
+    if (bad_type(ty, n)) { ty = TY_ERR; }
+    if (ty == TY_VOID) { err_node(121, n, "Void is not a value type"); ty = TY_ERR; }
+    Int ini = nb(n);
+    if (ini != 0) {
+        check_expr(ini);
+        if (ty != TY_ERR && nty(ini) != TY_ERR) {
+            if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
+            else if (TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL) {
+                err_node(300, n, "an array can only be initialised from a function call");
+            } else {
+                require_place(ini);
+                set_b(n, coerce(ini, ty));
+            }
+        }
+    }
+    Int v = declare_var(na(n), ty, ntk(n), nd(n));
+    set_c(n, v);
+    if (ty != TY_ERR) { frame_add(slot_bytes(ty), n); }
+}
+
+process check_stmt(Int n) {
+    Int k = nk(n);
+    if (k == N_VARDECL) { check_local_decl(n); return; }
+    if (k == N_BLOCK) {
+        Int mark = NSCOPE;
+        Int seen = NKEPT;
+        Int frame = FRAME_BYTES;
+        check_list(na(n));
+        if (!close_scope(mark, seen)) { FRAME_BYTES = frame; }
+        else { NP[n >> 16][n & 65535].kept = 1; }
+        return;
+    }
+    Int before = FRAME_BYTES;
+    check_simple(n, k);
+    // call blocks die with their statement
+    if (k != N_FOR) { FRAME_BYTES = before; }
+}
+
+process check_simple(Int n, Int k) {
+    if (k == N_EXPR) { check_expr(na(n)); return; }
+    if (k == N_IF) {
+        check_cond(na(n));
+        check_scoped(nb(n));
+        if (nc(n) != 0) { check_scoped(nc(n)); }
+        return;
+    }
+    if (k == N_WHILE) {
+        check_cond(na(n));
+        LOOP_DEPTH += 1;
+        check_scoped(nb(n));
+        LOOP_DEPTH -= 1;
+        return;
+    }
+    if (k == N_FOR) {
+        Int mark = NSCOPE;
+        Int seen = NKEPT;
+        Int frame = FRAME_BYTES;
+        if (na(n) != 0) { check_stmt(na(n)); }
+        if (nb(n) != 0) { check_cond(nb(n)); }
+        if (nc(n) != 0) { check_stmt(nc(n)); }
+        LOOP_DEPTH += 1;
+        check_scoped(nd(n));
+        LOOP_DEPTH -= 1;
+        if (!close_scope(mark, seen)) { FRAME_BYTES = frame; }
+        else { NP[n >> 16][n & 65535].kept = 1; }
+        return;
+    }
+    if (k == N_RETURN) {
+        Int e = na(n);
+        if (e == 0) {
+            if (CUR_RET != TY_VOID) { err_node(108, n, "returned value does not match the declared return type"); }
+            return;
+        }
+        check_expr(e);
+        if (CUR_RET == TY_VOID) { err_node(108, n, "returned value does not match the declared return type"); return; }
+        if (nty(e) == TY_ERR) { return; }
+        if (!converts(nty(e), CUR_RET)) {
+            Int code = mismatch_code(CUR_RET, nty(e), 108);
+            if (code == 108) { err_node(108, e, "returned value does not match the declared return type"); }
+            else { mismatch(e, CUR_RET, nty(e)); }
+            return;
+        }
+        require_place(e);
+        set_a(n, coerce(e, CUR_RET));
+        return;
+    }
+    if (k == N_BREAK || k == N_CONTINUE) {
+        if (LOOP_DEPTH == 0) { err_node(110, n, "move it inside a while or for loop"); }
+        return;
+    }
+    if (k == N_DELETE) {
+        Int t = check_expr(na(n));
+        if (t != TY_ERR && t != TY_NULL && !is_ptr(t)) { err_node(124, na(n), "only a Ptr[T] or null can be deleted"); }
+        return;
+    }
+    fatal("unknown statement");
+}
+
+process check_fn(Int f) {
+    Int n = FNS[f].node;
+    NVARS = 0;
+    NSCOPE = 0;
+    FRAME_BYTES = 0;
+    LOOP_DEPTH = 0;
+    CUR_RET = FNS[f].ret;
+    Int p = nb(n);
+    while (p != 0) {
+        set_c(p, declare_var(na(p), nty(p), ntk(p), F_PARAM));
+        p = nx(p);
+    }
+    check_stmt(nc(n));
+    close_scope(0, NKEPT);
+    FN_NVAR[f] = NVARS;
+    if (FNS[f].ext != 0) { return; }
+    for (Int v = 0; v < NVARS; v++) {
+        if (VARS[v].used == 0 && VARS[v].param == 0 && __at(NAMES[VARS[v].name], 0) != 95) {
+            warn_span(loc(tk_line(VARS[v].tok), tk_col(VARS[v].tok), tk_len(VARS[v].tok)), "prefix the name with '_' if it is intentional");
+        }
+    }
+}
+
+process declare_fn(Int n) {
+    Int name = na(n);
+    if (NAME_FN[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
+    if (NFNS >= 2048) { err_node(203, n, "more than 2048 functions"); __exit(1); }
+    Int f = NFNS;
+    NFNS += 1;
+    NAME_FN[name] = f + 1;
+    FNS[f].name = name;
+    FNS[f].node = n;
+    FNS[f].ret = nty(n);
+    FNS[f].ext = nd(n) & F_EXTERN;
+    if (nty(n) != TY_ERR && nty(n) != TY_UNK) { ty_layout(nty(n)); }
+    Int i = 0;
+    Int p = nb(n);
+    while (p != 0) {
+        Int t = nty(p);
+        if (bad_type(t, p)) { t = TY_ERR; set_ty(p, t); }
+        if (t == TY_VOID) { err_node(121, p, "Void is not a value type"); }
+        if (i == 0) { FNS[f].p0 = t; }
+        if (i == 1) { FNS[f].p1 = t; }
+        if (i == 2) { FNS[f].p2 = t; }
+        if (i == 3) { FNS[f].p3 = t; }
+        ty_layout(t);
+        i += 1;
+        p = nx(p);
+    }
+    if (bad_type(FNS[f].ret, n)) { FNS[f].ret = TY_ERR; set_ty(n, TY_ERR); }
+    if (i > 4) { err_node(200, n, "the backend supports at most 4 parameters"); i = 4; }
+    FNS[f].np = i;
+}
+
+// a global initialiser is a literal, possibly negated; it is folded to the
+// literal node holding the final value
+process global_init(Int g, Int e) -> Int {
+    Int ty = GLOBALS[g].ty;
+    Bool negate = false;
+    Int lit = e;
+    if (nk(e) == N_UNARY && nc(e) == T_MINUS) { negate = true; lit = na(e); }
+    Int k = nk(lit);
+    if (is_agg(ty) || (k != N_INT && k != N_FLOAT && k != N_STR && k != N_CHAR && k != N_BOOL && k != N_NULL)
+        || (negate && k != N_INT && k != N_FLOAT)) {
+        if (is_agg(ty)) { err_node(300, GLOBALS[g].node, "global struct initialisers are not supported yet"); }
+        else { err_node(300, GLOBALS[g].node, "a global initialiser must be a literal"); }
+        return 0;
+    }
+    check_expr(lit);
+    if (!converts(nty(lit), ty)) { mismatch(GLOBALS[g].node, ty, nty(lit)); return 0; }
+    if (negate) {
+        if (k == N_INT) { set_a(lit, -na(lit)); }
+        else { set_d(lit, 1); }
+    }
+    set_ty(lit, nty(lit));
+    return lit;
+}
+
+process declare_global(Int n) {
+    Int name = na(n);
+    if (NAME_GL[name] != 0 || NAME_FN[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
+    if (NGLOBALS >= 1024) { err_node(203, n, "more than 1024 globals"); __exit(1); }
+    Int g = NGLOBALS;
+    NGLOBALS += 1;
+    NAME_GL[name] = g + 1;
+    GLOBALS[g].name = name;
+    GLOBALS[g].ty = nty(n);
+    if (bad_type(nty(n), n)) { GLOBALS[g].ty = TY_ERR; }
+    GLOBALS[g].isconst = nd(n) & F_CONST;
+    GLOBALS[g].node = n;
+    if (nty(n) == TY_VOID) { err_node(121, n, "Void is not a value type"); GLOBALS[g].ty = TY_INT; }
+    ty_layout(GLOBALS[g].ty);
+    if (nb(n) != 0) { GLOBALS[g].ini = global_init(g, nb(n)); }
+}
+
+// the tree must be shallow enough for every later pass to recurse over, and
+// the program may not hold more string literals than the seed accepts
+global Int NLITS = 0;
+global Bool TOO_DEEP = false;
+process depth_walk(Int n, Int depth) {
+    if (n == 0 || TOO_DEEP) { return; }
+    if (depth > 1000) {
+        TOO_DEEP = true;
+        err_node(203, n, "expression or statement tree is too deep (limit: 1000 levels, e.g. a chain of about 1000 operators)");
+        return;
+    }
+    Int k = nk(n);
+    Int d = depth + 1;
+    if (k == N_BLOCK) { depth_list(na(n), d); }
+    else if (k == N_CALL) { depth_list(nb(n), d); }
+    else if (k == N_FN) { depth_walk(nc(n), d); }
+    else if (k == N_VARDECL) { depth_walk(nb(n), d); }
+    else if (k == N_RETURN || k == N_EXPR || k == N_DELETE || k == N_UNARY || k == N_INCDEC
+             || k == N_FIELD || k == N_ADDR || k == N_DEREF || k == N_ITOF || k == N_PRINT) { depth_walk(na(n), d); }
+    else if (k == N_BINARY || k == N_INDEX || k == N_ASSIGN || k == N_WHILE) {
+        depth_walk(nb(n), d);
+        depth_walk(na(n), d);
+    } else if (k == N_IF) {
+        depth_walk(nc(n), d);
+        depth_walk(nb(n), d);
+        depth_walk(na(n), d);
+    } else if (k == N_FOR) {
+        depth_walk(nd(n), d);
+        depth_walk(nc(n), d);
+        depth_walk(nb(n), d);
+        depth_walk(na(n), d);
+    } else if (k == N_STR) {
+        NLITS += 1;
+        if (NLITS == 4097) {
+            TOO_DEEP = true;
+            err_node(203, n, "too many string literals (limit: 4096 in one program)");
+        }
+    }
+}
+process depth_list(Int n, Int depth) {
+    while (n != 0 && !TOO_DEEP) {
+        depth_walk(n, depth);
+        n = nx(n);
+    }
+}
+
+// an aggregate value is read through its address, so it needs a place
+process require_place(Int n) {
+    if (n == 0 || !is_agg(nty(n))) { return; }
+    Int r = n;
+    while (nk(r) == N_INDEX || nk(r) == N_FIELD) { r = na(r); }
+    Int k = nk(r);
+    if (k == N_VAR || k == N_CALL || k == N_DEREF) { return; }
+    err_node(202, r, "a struct or array value must be read from a variable or field");
+}
+
+process analyze() {
+    depth_list(TOP_HEAD, 1);
+    if (TOO_DEEP) { return; }
+    for (Int s = 0; s < NSTRUCTS; s++) {
+        ty_layout(STRUCTS[s].ty);
+        if (STRUCTS[s].state == 3) {
+            Int f = STRUCTS[s].first;
+            err_tok(118, STRUCTS[s].tok, "this struct would contain itself");
+            STRUCTS[s].state = 2;
+        }
+    }
+    for (Int t = 8; t < NTYS; t++) {
+        if (ty_layout(t) > MAX_TYPE_BYTES) {
+            for (Int k = 0; k < NSTRUCTS; k++) {
+                if (ty_layout(STRUCTS[k].ty) > MAX_TYPE_BYTES) {
+                    err_tok(203, STRUCTS[k].tok, "a type cannot be larger than 16 MiB");
+                    return;
+                }
+            }
+            fatal("a type cannot be larger than 16 MiB");
+        }
+    }
+    Int n = TOP_HEAD;
+    while (n != 0) {
+        if (nk(n) == N_FN) { declare_fn(n); }
+        n = nx(n);
+    }
+    n = TOP_HEAD;
+    while (n != 0) {
+        if (nk(n) == N_VARDECL) { declare_global(n); }
+        n = nx(n);
+    }
+    Int m = intern("main");
+    MAIN_FN = NAME_FN[m] - 1;
+    if (MAIN_FN < 0) { err_span(106, loc(0, 0, 0), "every program needs 'process main()'"); }
+    else {
+        if (FNS[MAIN_FN].np != 0) { err_node(109, FNS[MAIN_FN].node, "'main' takes no parameters"); }
+        if (is_agg(FNS[MAIN_FN].ret)) { err_node(202, FNS[MAIN_FN].node, "'main' cannot return a struct or array"); }
+    }
+    for (Int f = 0; f < NFNS; f++) { check_fn(f); }
+    if (NERR == 0) { escape_all(); }
+}
