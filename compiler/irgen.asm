@@ -37,7 +37,9 @@ global irgen_run, irgen_line, irgen_col
 %define SAVE_AREA       64              ; saved registers and result address
 %define OUTGOING        48              ; shadow space and a fifth argument
 %define FRAME_MAX       (0x2000000 + 0x12000) ; as irframe.asm
-%define NREGS           5
+%define NCALLEE         5               ; rbx, r12-r15: survive calls
+%define NREGS           9               ; and r8-r11, which do not
+%define NPROMO          4               ; callee-saved registers given to locals
 %define SLOT0           16              ; location codes >= this are spill slots
 
 %macro ENTER 1
@@ -85,6 +87,8 @@ r_rcx:  db "rcx", 0
 r_rdx:  db "rdx", 0
 r_r8:   db "r8", 0
 r_r9:   db "r9", 0
+r_r10:  db "r10", 0
+r_r11:  db "r11", 0
 r_rbx:  db "rbx", 0
 r_r12:  db "r12", 0
 r_r13:  db "r13", 0
@@ -206,7 +210,8 @@ t_byte:     db 1, ",", 0
 t_zerobyte: db "0", 10, 0
 
 align 8
-regnames:   dq r_rbx, r_r12, r_r13, r_r14, r_r15
+regnames:   dq r_rbx, r_r12, r_r13, r_r14, r_r15, r_r8, r_r9, r_r10, r_r11
+caller_pref: dd 0x1E0, 0x180, 0x100  ; r8-r11; r10/r11; r11
 argregs:    dq r_rcx, r_rdx, r_r8, r_r9
 optable:    dq gen.ret, gen.br, gen.cbr, gen.arith, gen.arith, gen.arith
             dq gen.cmp, gen.cmp, gen.load, gen.store, gen.call, gen.arith
@@ -227,6 +232,9 @@ g_end:          resd 1
 g_block:        resd 1          ; block being generated (function relative)
 g_hidden:       resd 1          ; 1 = the result is returned through memory
 g_regs_used:    resd 1          ; bit per allocatable register
+g_clobn:        resd 1          ; calls seen so far
+clob_cum:       resd IR_MAX_INSTS
+clob_kind:      resb IR_MAX_INSTS ; 1 calls, 2 calls after loading r10
 g_reg_free:     resd 1
 g_nslots:       resd 1          ; spill slots handed out in this block
 g_maxslots:     resd 1
@@ -647,7 +655,7 @@ promote:
 .choose:
         xor     r14d, r14d              ; register being assigned
 .pick:
-        cmp     r14d, NREGS
+        cmp     r14d, NPROMO
         jae     .out
         mov     r15d, -1
         mov     r13d, 2                 ; a candidate must weigh more than this
@@ -735,6 +743,7 @@ allocate:
         mov     dword [rax+rbx*4], -1
         inc     ebx
         jmp     .reset
+        mov     dword [g_clobn], 0
 .scan:                                  ; the last instruction reading a value
         mov     ebx, [g_first]
 .use:
@@ -754,6 +763,37 @@ allocate:
         mov     r14d, [r12+IRI_OPND0]
         lea     rax, [ir_opnds]
         lea     r14, [rax+r14*8]
+        ; which instructions destroy r8-r11
+        mov     eax, [r12+IRI_OP]
+        xor     ecx, ecx
+        cmp     eax, IROP_CALL
+        je      .clob_call
+        cmp     eax, IROP_PRINT
+        je      .clob_call
+        cmp     eax, IROP_NEW
+        je      .clob_call
+        cmp     eax, IROP_DELETE
+        je      .clob_call
+        cmp     eax, IROP_CMPEQ
+        jne     .clob_set
+        mov     rcx, r14
+        call    op_type
+        xor     ecx, ecx
+        cmp     eax, TY_STRING
+        jne     .clob_set
+        mov     ecx, 2
+        jmp     .clob_set
+.clob_call:
+        mov     ecx, 1
+.clob_set:
+        lea     rax, [clob_kind]
+        mov     [rax+rbx], cl
+        cmp     ecx, 1
+        cmc
+        adc     dword [g_clobn], 0
+        mov     edx, [g_clobn]
+        lea     rax, [clob_cum]
+        mov     [rax+rbx*4], edx
 .use_op:
         test    r13d, r13d
         jz      .use_next
@@ -846,8 +886,26 @@ allocate:
         lea     rax, [last_use]
         cmp     dword [rax+rbx*4], -1
         je      .inst_next              ; never read
-        bsf     eax, [g_reg_free]
+        ; a value alive across a call needs a callee-saved register; one
+        ; read by the call itself may sit in r10/r11
+        mov     ecx, [rax+rbx*4]        ; its last reader
+        lea     rax, [clob_cum]
+        mov     edx, [rax+rcx*4-4]
+        cmp     edx, [rax+rbx*4]
+        jne     .callee
+        lea     rax, [clob_kind]
+        movzx   ecx, byte [rax+rcx]
+        lea     rax, [caller_pref]
+        mov     eax, [rax+rcx*4]
+        and     eax, [g_reg_free]
+        bsf     eax, eax
+        jnz     .take
+.callee:
+        mov     eax, [g_reg_free]
+        and     eax, (1 << NCALLEE) - 1
+        bsf     eax, eax
         jz      .spill
+.take:
         btr     dword [g_reg_free], eax
         bts     dword [g_regs_used], eax
         inc     eax
@@ -1655,7 +1713,7 @@ save_registers:
         mov     qword [rbp-16], 0
 .next:
         mov     ecx, [rbp-16]
-        cmp     ecx, NREGS
+        cmp     ecx, NCALLEE
         jae     .moves
         bt      dword [g_regs_used], ecx
         jnc     .skip
