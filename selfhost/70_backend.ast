@@ -10,6 +10,118 @@ global Int HIDDEN = 0;              // offset of the saved result address
 global Bool[65536] REACH;
 global Int[65536] WORK;
 
+// The optimized build keeps the most used scalar locals in callee-saved
+// registers (rsi and rdi are taken by the block moves).
+global Int[65536] REGOF;            // local -> register number 1..5, 0: memory
+global Int[65536] WEIGHT;           // uses, weighted by loop depth
+global Int[65536] DEPTH;            // loop depth of a block
+global Int NSAVED = 0;              // registers in use
+global Int SAVEBASE = 0;            // their save slots follow this offset
+
+process reg_name(Int r) -> String {
+    if (r == 1) { return "rbx"; }
+    if (r == 2) { return "r12"; }
+    if (r == 3) { return "r13"; }
+    if (r == 4) { return "r14"; }
+    return "r15";
+}
+
+process weigh(Int v, Int by) {
+    if (okind(v) == OK_LOCAL) { WEIGHT[oidx(v)] += by; }
+}
+
+process choose_registers() {
+    NSAVED = 0;
+    for (Int l = 0; l < NLOCAL; l++) { REGOF[l] = 0; WEIGHT[l] = 0; }
+    if (!OPTIMIZE) { return; }
+    // a branch backwards closes a loop over the blocks in between
+    for (Int b = 0; b < NBLOCK; b++) { DEPTH[b] = 0; }
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (!REACH[b] || BCOUNT[b] == 0) { continue; }
+        Int last = BFIRST[b] + BCOUNT[b] - 1;
+        Int t = b + 1;
+        if (iop(last) == OP_BR) { t = ia(last); }
+        if (iop(last) == OP_CBR) {
+            t = ia(last);
+            if (ib(last) < t) { t = ib(last); }
+        }
+        for (Int j = t; j <= b; j++) {
+            if (DEPTH[j] < 4) { DEPTH[j] += 1; }
+        }
+    }
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (!REACH[b]) { continue; }
+        Int by = 1 << 3 * DEPTH[b];
+        for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+            Int op = iop(i);
+            if (op == OP_NOP || op == OP_BR) { continue; }
+            if (op == OP_CBR) { weigh(iargs(i), by); continue; }
+            if (op == OP_CALL) {
+                for (Int k = 0; k < inargs(i); k++) { weigh(OPNDS[iargs(i) + k], by); }
+                continue;
+            }
+            weigh(ia(i), by);
+            weigh(ib(i), by);
+        }
+    }
+    while (NSAVED < 5) {
+        Int best = -1;
+        Int most = 2;               // saving and restoring costs this much
+        for (Int l = 0; l < NLOCAL; l++) {
+            if (REGOF[l] == 0 && !TAKEN[l] && WEIGHT[l] > most) {
+                best = l;
+                most = WEIGHT[l];
+            }
+        }
+        if (best < 0) { return; }
+        NSAVED += 1;
+        REGOF[best] = NSAVED;
+    }
+}
+
+// a loaded value that is read straight from its local: the local is not
+// stored to between the load and the value's last use
+global Int[4][65536] SRC_OF;        // value -> local + 1, or 0
+global Bool IN_XMM = false;         // a Float result is in xmm0, not in rax
+global Bool IN_XMM_NEXT = false;    // the current one stays there
+
+process uses_value(Int j, Int v) -> Int {
+    Int op = iop(j);
+    if (op == OP_NOP || op == OP_BR) { return 0; }
+    if (op == OP_CBR) {
+        if (iargs(j) == v) { return 1; }
+        return 0;
+    }
+    Int n = 0;
+    if (op == OP_CALL) {
+        for (Int k = 0; k < inargs(j); k++) {
+            if (OPNDS[iargs(j) + k] == v) { n += 1; }
+        }
+        return n;
+    }
+    if (ia(j) == v) { n += 1; }
+    if (ib(j) == v) { n += 1; }
+    return n;
+}
+
+process propagate_copies(Int b) {
+    Int end = BFIRST[b] + BCOUNT[b];
+    for (Int i = BFIRST[b]; i < end; i++) {
+        SRC_OF[i >> 16][i & 65535] = 0;
+        if (!OPTIMIZE || iop(i) != OP_LOAD || okind(ia(i)) != OK_LOCAL) { continue; }
+        Int l = oidx(ia(i));
+        if (TAKEN[l]) { continue; }
+        Int left = uses_of(i);
+        Int me = operand(OK_VALUE, i);
+        // a long way to the last use is not worth the scan
+        for (Int j = i + 1; j < end && j < i + 64 && left > 0; j++) {
+            left -= uses_value(j, me);
+            if (left > 0 && iop(j) == OP_STORE && ia(j) == ia(i)) { break; }
+        }
+        if (left == 0) { SRC_OF[i >> 16][i & 65535] = l + 1; }
+    }
+}
+
 process out(String s) { __sb_puts(2, s); }
 process out_i(Int v) { __sb_puti(2, v); }
 process line(String s) { __sb_puts(2, s); __sb_putc(2, 10); }
@@ -28,6 +140,14 @@ process emit_float(Int tok, String reg) {
 // load an operand into a 64-bit register
 process load(String reg, Int v) {
     Int k = okind(v);
+    if (k == OK_VALUE) {
+        Int i = oidx(v);
+        Int l = SRC_OF[i >> 16][i & 65535];
+        if (l != 0) {
+            v = operand(OK_LOCAL, l - 1);
+            k = OK_LOCAL;
+        }
+    }
     if (k == OK_CONST) {
         Int c = oidx(v);
         Int ty = CTYPE[c];
@@ -55,7 +175,10 @@ process load(String reg, Int v) {
     out("    mov ");
     out(reg);
     if (k == OK_VALUE) { num_line(", [rbp-", val_off(oidx(v)), "]"); }
-    else if (k == OK_LOCAL) { num_line(", [rbp-", LOFF[oidx(v)], "]"); }
+    else if (k == OK_LOCAL) {
+        if (REGOF[oidx(v)] != 0) { out(", "); line(reg_name(REGOF[oidx(v)])); }
+        else { num_line(", [rbp-", LOFF[oidx(v)], "]"); }
+    }
     else { num_line(", [rel astra_g", oidx(v), "]"); }
 }
 
@@ -132,13 +255,13 @@ process compare_flags(Int op, Int ty, Int i) {
 
 process arith(Int i, Int op, Int ty) {
     if (ty == TY_FLOAT) {
-        line("    movq xmm0, rax");
+        if (!IN_XMM) { line("    movq xmm0, rax"); }
         line("    movq xmm1, rcx");
         if (op == OP_ADD) { line("    addsd xmm0, xmm1"); }
         else if (op == OP_SUB) { line("    subsd xmm0, xmm1"); }
         else if (op == OP_MUL) { line("    mulsd xmm0, xmm1"); }
         else { line("    divsd xmm0, xmm1"); }
-        line("    movq rax, xmm0");
+        if (!IN_XMM_NEXT) { line("    movq rax, xmm0"); }
         return;
     }
     if (op == OP_ADD) { line("    add rax, rcx"); }
@@ -233,6 +356,8 @@ process size_of_target(Int v) -> Int { return TYS[TYS[operand_type(v)].elem].siz
 
 process emit_block(Int b) {
     num_line(".b", b, ":");
+    propagate_copies(b);
+    IN_XMM = false;
     Int first = BFIRST[b];
     Int end = first + BCOUNT[b];
     Int in_rax = -1;                // value left in rax and nowhere else
@@ -245,7 +370,7 @@ process emit_block(Int b) {
         // is this result used only as the first operand of the next one?
         Int forward = -1;
         Int fuse = -1;
-        if (OPTIMIZE && uses_of(i) == 1) {
+        if (OPTIMIZE && uses_of(i) == 1 && SRC_OF[i >> 16][i & 65535] == 0) {
             Int n = next_inst(i, end);
             if (n >= 0) {
                 Int no = iop(n);
@@ -262,12 +387,17 @@ process emit_block(Int b) {
             }
         }
         if (op == OP_LOAD) {
+            if (SRC_OF[i >> 16][i & 65535] != 0) { continue; }
             load("rax", a);
             result(i, forward);
         } else if (op == OP_STORE) {
             load_rax(bb, in_rax);
             if (okind(a) == OK_GLOBAL) { num_line("    mov [rel astra_g", oidx(a), "], rax"); }
-            else { num_line("    mov [rbp-", LOFF[oidx(a)], "], rax"); }
+            else if (REGOF[oidx(a)] != 0) {
+                out("    mov ");
+                out(reg_name(REGOF[oidx(a)]));
+                line(", rax");
+            } else { num_line("    mov [rbp-", LOFF[oidx(a)], "], rax"); }
         } else if (op == OP_CMPEQ || op == OP_CMPLT || op == OP_CMPLE) {
             Int cty = operand_type(a);
             load_rax(a, in_rax);
@@ -285,10 +415,17 @@ process emit_block(Int b) {
             result(i, forward);
         } else if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD
                    || op == OP_AND || op == OP_OR || op == OP_XOR || op == OP_SHL || op == OP_SHR) {
-            load_rax(a, in_rax);
+            Bool held = IN_XMM;
+            if (!held) { load_rax(a, in_rax); }
             load("rcx", bb);
+            IN_XMM_NEXT = false;
+            if (ty == TY_FLOAT && forward == i) {
+                Int no = iop(next_inst(i, end));
+                IN_XMM_NEXT = (no == OP_ADD || no == OP_SUB || no == OP_MUL) && ity(next_inst(i, end)) == TY_FLOAT;
+            }
             arith(i, op, ty);
             result(i, forward);
+            IN_XMM = IN_XMM_NEXT;
         } else if (op == OP_NEG) {
             load("rax", a);
             line("    btc rax, 63");
@@ -375,6 +512,11 @@ process emit_block(Int b) {
             } else {
                 line("    xor eax, eax");
             }
+            for (Int r = 1; r <= NSAVED; r++) {
+                out("    mov ");
+                out(reg_name(r));
+                num_line(", [rbp-", SAVEBASE + 8 * r, "]");
+            }
             line("    leave");
             line("    ret");
         }
@@ -432,7 +574,13 @@ process gen_fn(Int f) {
         if (n > most) { most = n; }
     }
     VBASE = off + 8;
-    Int frame = (off + 8 * most + 48 + 15) / 16 * 16;
+    find_reachable();
+    choose_registers();
+    // past the value slots and the four parked arguments
+    Int slots = most;
+    if (slots < 4) { slots = 4; }
+    SAVEBASE = off + 8 * slots;
+    Int frame = (SAVEBASE + 8 * NSAVED + 48 + 15) / 16 * 16;
 
     out("\nastra_fn_");
     out(NAMES[FNS[f].name]);
@@ -443,6 +591,9 @@ process gen_fn(Int f) {
     line("    call astra_chkstk");
     num_line("    sub rsp, ", frame, "");
     if (HIDDEN != 0) { num_line("    mov [rbp-", HIDDEN, "], r10"); }
+    for (Int r = 1; r <= NSAVED; r++) {
+        num_line("    mov [rbp-", SAVEBASE + 8 * r, out_reg_suffix(reg_name(r)));
+    }
     // park the argument registers first: copying clobbers them
     Int np = FNS[f].np;
     for (Int k = 0; k < np; k++) {
@@ -451,7 +602,12 @@ process gen_fn(Int f) {
         if (k == 2) { reg = "r8"; }
         if (k == 3) { reg = "r9"; }
         if (is_agg(LOCTY[k])) { num_line("    mov [rbp-", VBASE + 8 * k, out_reg_suffix(reg)); }
-        else { num_line("    mov [rbp-", LOFF[k], out_reg_suffix(reg)); }
+        else if (REGOF[k] != 0) {
+            out("    mov ");
+            out(reg_name(REGOF[k]));
+            out(", ");
+            line(reg);
+        } else { num_line("    mov [rbp-", LOFF[k], out_reg_suffix(reg)); }
     }
     for (Int k = 0; k < np; k++) {
         if (is_agg(LOCTY[k])) {
@@ -461,7 +617,6 @@ process gen_fn(Int f) {
             line("    rep movsb");
         }
     }
-    find_reachable();
     for (Int b = 0; b < NBLOCK; b++) {
         if (REACH[b]) { emit_block(b); }
     }
@@ -471,7 +626,12 @@ process out_reg_suffix(String reg) -> String {
     if (reg == "rcx") { return "], rcx"; }
     if (reg == "rdx") { return "], rdx"; }
     if (reg == "r8") { return "], r8"; }
-    return "], r9";
+    if (reg == "r9") { return "], r9"; }
+    if (reg == "rbx") { return "], rbx"; }
+    if (reg == "r12") { return "], r12"; }
+    if (reg == "r13") { return "], r13"; }
+    if (reg == "r14") { return "], r14"; }
+    return "], r15";
 }
 
 process emit_header() {

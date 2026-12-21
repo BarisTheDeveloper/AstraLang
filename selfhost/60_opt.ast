@@ -5,6 +5,21 @@ global Bool OPTIMIZE = true;
 global Int[4][65536] USES;          // uses of each value
 global Int[65536] ALIASV;           // value replaced by a constant (0: none)
 
+// A local whose address is never taken changes only through OP_STORE, so a
+// constant stored into it is still there until the next store of the block,
+// and it may live in a register.
+global Bool[65536] TAKEN;
+global Int[65536] KNOWN;            // local -> the constant stored in it
+global Int[65536] KSTAMP;           // valid when equal to EPOCH
+global Int EPOCH = 0;
+
+process find_taken() {
+    for (Int l = 0; l < NLOCAL; l++) { TAKEN[l] = is_agg(LOCTY[l]); }
+    for (Int i = 0; i < NINST; i++) {
+        if (iop(i) == OP_ADDR && okind(ia(i)) == OK_LOCAL) { TAKEN[oidx(ia(i))] = true; }
+    }
+}
+
 process uses_of(Int i) -> Int { return USES[i >> 16][i & 65535]; }
 
 process is_pure(Int op) -> Bool {
@@ -73,6 +88,7 @@ process optimize_block(Int blk) {
     Int first = BFIRST[blk];
     Int count = BCOUNT[blk];
     for (Int k = 0; k < count && k < 65536; k++) { ALIASV[k] = 0; }
+    EPOCH += 1;
     for (Int k = 0; k < count; k++) {
         Int i = first + k;
         Int op = iop(i);
@@ -94,6 +110,23 @@ process optimize_block(Int blk) {
         }
         set_ia(i, resolve(ia(i), first));
         set_ib(i, resolve(ib(i), first));
+        if (op == OP_STORE && okind(ia(i)) == OK_LOCAL) {
+            Int l = oidx(ia(i));
+            KSTAMP[l] = 0;
+            if (!TAKEN[l] && okind(ib(i)) == OK_CONST) {
+                KNOWN[l] = ib(i);
+                KSTAMP[l] = EPOCH;
+            }
+            continue;
+        }
+        if (op == OP_LOAD && okind(ia(i)) == OK_LOCAL && k < 65536) {
+            Int l = oidx(ia(i));
+            if (KSTAMP[l] == EPOCH && operand_type(KNOWN[l]) == ity(i)) {
+                ALIASV[k] = KNOWN[l];
+                IR[i >> 16][i & 65535].op = OP_NOP;
+                continue;
+            }
+        }
         if (k < 65536) {
             Int c = fold(op, ia(i), ib(i));
             if (c != 0) {
@@ -105,6 +138,7 @@ process optimize_block(Int blk) {
 }
 
 process optimize_fn() {
+    find_taken();
     for (Int b = 0; b < NBLOCK; b++) { optimize_block(b); }
     for (Int i = 0; i < NINST; i++) { USES[i >> 16][i & 65535] = 0; }
     for (Int i = 0; i < NINST; i++) {

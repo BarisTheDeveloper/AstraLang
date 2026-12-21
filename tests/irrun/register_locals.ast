@@ -1,0 +1,78 @@
+// Locals kept in registers and values read straight from their local:
+// a store after a load must not change the loaded value.
+#use std.io
+
+struct Pair { Int a; Int b; }
+
+process bump(Ptr[Int] p) -> Int {
+    *p = *p + 100;
+    return 1;
+}
+
+process mix(Int a, Pair p, Int b, Float f) -> Int {
+    Int s = 0;
+    for (Int i = 0; i < a; i++) {
+        for (Int j = 0; j < b; j++) {
+            if (j == 3) { return s + p.a + p.b; }
+            s += i + j + p.a;
+        }
+    }
+    Float g = f * 2.0;
+    if (g > 1.0) { s += 1; }
+    return s;
+}
+
+process depth(Int n) -> Int {
+    Int x = n * 2;
+    Int y = n + 7;
+    if (n == 0) { return 0; }
+    Int below = depth(n - 1);
+    return below + x - y + 7;
+}
+
+process main() {
+    Int x = 5;
+    Int y = 9;
+    Int old = x + (x++) + x;
+    io.println(old);
+    io.println(x);
+    Int sum = y + (y += 3) + y;
+    io.println(sum);
+    // a taken address keeps the local in memory
+    Int held = 1;
+    Ptr[Int] p = &held;
+    Int before = held + bump(p) + held;
+    io.println(before);
+    io.println(held);
+    // swaps in a loop
+    Int a = 1;
+    Int b = 2;
+    Int c = 3;
+    Int d = 4;
+    Int e = 5;
+    Int f = 6;
+    Int g = 7;
+    for (Int i = 0; i < 100; i++) {
+        Int t = a;
+        a = b; b = c; c = d; d = e; e = f; f = g;
+        g = (t + i) % 1000;
+    }
+    io.println(a * 1000000 + d * 1000 + g);
+    Pair pr;
+    pr.a = 2;
+    pr.b = 40;
+    io.println(mix(3, pr, 2, 0.75));
+    io.println(mix(3, pr, 9, 0.75));
+    io.println(a + d);
+    io.println(depth(50));
+    Float u = 1.5;
+    Float v = u * u - u / 3.0 + u;
+    Float w = v * v * v - u;
+    io.println(v);
+    io.println(w + v * u);
+    // constants carried through a block
+    Int k = 10;
+    k = k * 7 + 1;
+    k = k % 13;
+    io.println(k);
+}
