@@ -75,28 +75,36 @@ code from the same sources.
 
 ## Verification
 
-Measured on one Windows 11 machine, December 2026.
+Measured on one Windows 11 machine, December 2026. "stage1" is the compiler
+as built by the seed, "final" the one the bootstrap produces (stage3, identical
+to stage2).
 
 | Check | Result |
 |---|---|
-| Executable fixtures (`run`, `runtime`, `lifetime/pos`, `irrun`, `warnings`) built by `astrac` | 263/263 |
-| The same with `--no-opt` | 263/263 |
-| Diagnostic fixtures: first error code equal to the seed's | 330/330 |
-| Diagnostic fixtures: output identical byte for byte | 299/330 |
-| Random programs, seed `--ast`, seed IR, seed `--no-opt`, `astrac`, `astrac --no-opt` | 220 programs, no mismatch |
-
-The random programs are `tools/diff_test.sh` (seeds 1-100, and with `EXT=1`
-seeds 1000-1039 and 2000-2079, which add strings, heap structs, aggregate
-arguments and results, and runtime traps):
+| Seed test suite, fresh build, unsplit (`tests/run_tests.sh`) | 1842 passed, 0 failed |
+| Seed executable fixtures: default, `--release`, `--no-opt` (`tools/run_ir_tests.sh`) | 288/288 each |
+| Seed executable fixtures, `--ast` | 263/263 |
+| Executable fixtures built by stage1 and by final | 263/263 each |
+| The same built by final with `--no-opt` | 263/263 |
+| Diagnostic fixtures: first code and exit code equal to the seed's, stage1 | 330/330 |
+| Diagnostic fixtures: output identical byte for byte, stage1 and final | 299/330 |
+| Random programs, seeds 2000-2079 with `EXT=1`, stage1 and final | 80 each, no mismatch, 24 end in a trap |
+| Random programs, seeds 1-60, final | no mismatch |
 
 ```bash
-SELF=build/self/astrac.exe bash tools/diff_test.sh 1 100
+bash tools/test_selfhost.sh                      # fixtures and diagnostics
+bash tools/test_selfhost.sh --no-opt
+SELF=build/self/astrac.exe bash tools/diff_test.sh 1 60
 SELF=build/self/astrac.exe EXT=1 bash tools/diff_test.sh 2000 80
 ```
 
-Until this stage the script recorded the exit code of `tr`, not of the program,
-so exit codes were not compared. That is fixed; the 2000-2079 run was made with
-the fix (24 of the 80 programs end in a trap).
+The random programs compare the seed's `--ast`, IR and IR `--no-opt` builds
+with the Astra compiler, optimized and not. `EXT=1` adds strings, heap structs,
+aggregate arguments and results, and runtime traps. These scripts are not part
+of `tests/run_tests.sh`.
+
+Until this stage `diff_test.sh` recorded the exit code of `tr`, not of the
+program, so exit codes were not compared. The runs above are made with the fix.
 
 ## Performance
 
