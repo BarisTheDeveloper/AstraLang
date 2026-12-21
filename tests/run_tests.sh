@@ -1102,6 +1102,12 @@ else
       if [ $ok = 0 ]; then pass=$((pass + 1)); note "self[release]/$n"; else fail=$((fail + 1)); echo "FAIL self[release]/$n"; fi
     done
     self_suite stage1 build/self/stage1.exe "exec diag"
+    # large, deep and malformed programs, given to both compilers
+    if bash tools/test_stress.sh build/self/stage3.exe > build/stress.log 2>&1; then
+      pass=$((pass + 1)); note "self/stress"
+    else
+      fail=$((fail + 1)); echo "FAIL self/stress"; grep -E "^FAIL|^stress:" build/stress.log
+    fi
   else
     fail=$((fail + 1)); echo "FAIL self/bootstrap_stage2_equals_stage3"; tail -20 build/bootstrap.log
   fi
