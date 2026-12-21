@@ -95,6 +95,7 @@ t_lab:      db ".L", 0
 t_retlab:   db ".Lret", 0
 
 t_fn:       db 10, "astra_fn_", 0
+t_extern_fn: db 10, "extern astra_fn_", 0
 ; the frame is larger than a guard page: touch each page in order first
 t_prol1:    db "    push rbp", 10, "    mov rbp, rsp", 10, "    mov eax, astra_frame_", 0
 t_prol2:    db 10, "    call astra_chkstk", 10, "    sub rsp, astra_frame_", 0
@@ -2635,6 +2636,19 @@ emit_fn:
         mov     [rbp-16], r12
         mov     [rbp-24], r13
         mov     [rbp-32], rcx
+        test    dword [rcx+NA_FLAGS], FL_EXTERN
+        jz      .defined
+        lea     rcx, [rel t_extern_fn]
+        call    E
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_A]
+        mov     edx, [rax+NA_LEN]
+        call    b2_puts
+        call    EN
+        mov     rbx, [rbp-8]
+        leave
+        ret
+.defined:
         ; fresh return label
         mov     rax, [cg_label]
         inc     qword [cg_label]

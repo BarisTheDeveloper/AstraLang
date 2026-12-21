@@ -7,8 +7,8 @@
 %define IR_INC
 
 ; ----------------------------------------------------------------- limits ---
-%define IR_MAX_FUNCS    256
-%define IR_MAX_GLOBALS  256
+%define IR_MAX_FUNCS    2048
+%define IR_MAX_GLOBALS  1024
 %define IR_MAX_CONSTS   524288
 %define IR_MAX_LOCALS   524288
 %define IR_MAX_FNLOCALS 131072      ; MAX_VARS (8192) plus temporaries of the lowering
@@ -29,6 +29,7 @@
 %define IRF_BLOCK0      44
 %define IRF_NBLOCK      48
 %define IRF_BODY        52          ; 1 once the body was opened
+%define IRF_EXTERN      56          ; 1: the runtime supplies the function
 
 %define IRG_SIZE        16          ; 1 << IRG_SHIFT
 %define IRG_SHIFT       4

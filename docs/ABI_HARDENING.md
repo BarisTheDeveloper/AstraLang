@@ -38,8 +38,8 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 | Temporaries per function (`TEMP_MAX`) | 444 pending operands (deeply nested calls, indexes, parenthesised operands). A left-deep chain needs O(1). | `E0203` with a span, exit 1; `check` reports it too | `generated limit tests` (`nest_ok`, `nest_over`) |
 | Loop nesting for `break`/`continue` labels | 256 entries (`cg_continuelab`) | not reachable: statement nesting caps loops near 100 (from code reading, *not probed*) | – |
 | String literals | 4096 | `E0203` | `limit_strings_4097` |
-| Functions | 256 (the 257th is `E0203`; `main` counts) | `E0203` | `limit_functions` |
-| Globals | 256 | `E0203` | `limit_globals` |
+| Functions | 2048 (the 2049th is `E0203`; `main` counts) | `E0203` | `limit_functions` |
+| Globals | 1024 | `E0203` | `limit_globals` |
 | Structs | 64 | `E0203` | `limit_structs` |
 | Struct fields in total | 256 | `E0203` | `limit_fields` |
 | Distinct type names | 64 | `E0203` | `limit_type_names` |

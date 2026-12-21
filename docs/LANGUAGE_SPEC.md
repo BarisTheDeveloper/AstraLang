@@ -200,6 +200,33 @@ process main() -> Void {
 
 ---
 
+## 4a. Functions supplied by the runtime
+
+A declaration without a body, whose name starts with `__`, is implemented by
+the runtime:
+
+```astra
+process __read(String path) -> String;
+```
+
+Any other declaration without a body is `E0100`. The runtime provides these;
+a name it does not provide fails at link time.
+
+| Declaration | Meaning |
+|---|---|
+| `__argc() -> Int`, `__argv(Int i) -> String` | command line; argument 0 is the program; `""` outside it |
+| `__len(String s) -> Int` | length in bytes |
+| `__at(String s, Int i) -> Int` | byte value, or -1 outside the string |
+| `__sub(String s, Int start, Int n) -> String` | substring, clamped to the string |
+| `__sb_reset(Int h)`, `__sb_putc(Int h, Int byte)`, `__sb_puts(Int h, String s)`, `__sb_puti(Int h, Int v)`, `__sb_len(Int h) -> Int`, `__sb_str(Int h) -> String` | string builders 0..15; another handle stops the program |
+| `__read(String path) -> String`, `__write(String path, String data) -> Bool`, `__ok() -> Bool` | whole files (read: at most 64 MiB); `__ok` tells whether the last file call worked |
+| `__exists(String path) -> Bool`, `__remove(String path) -> Bool`, `__mkdir(String path) -> Bool` | files and directories |
+| `__run(String commandLine) -> Int` | run a program and wait; its exit code, or -1 if it did not start |
+| `__exit(Int code)` | end the program |
+| `__self() -> String` | path of the running executable |
+
+Strings made by these functions are never freed.
+
 ## 5. Statements
 
 ```astra

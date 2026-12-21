@@ -18,6 +18,7 @@ bits 64
 %include "ir.inc"
 %include "irlower.inc"
 
+extern ir_funcs
 extern ir_reset, ir_func_new, ir_func_param, ir_body_begin, ir_block_new
 extern ir_global_new, ir_global_init, ir_const_new, ir_const_str, ir_verify
 extern ir_status, ir_patch, ir_opnds, ir_nopnds, ir_line, ir_col
@@ -787,6 +788,14 @@ declare_fn:
         call    ir_func_new
         BUILT
         mov     [rbp-16], eax
+        mov     rcx, [rbp-8]
+        test    dword [rcx+NA_FLAGS], FL_EXTERN
+        setnz   cl
+        movzx   ecx, cl
+        mov     edx, eax
+        imul    rdx, rdx, IRF_SIZE
+        lea     r8, [ir_funcs]
+        mov     [r8+rdx+IRF_EXTERN], ecx
         mov     rax, [rbp-8]
         mov     rax, [rax+NA_B]
 .param:

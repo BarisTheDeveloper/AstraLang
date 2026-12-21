@@ -190,6 +190,7 @@
 %define FL_POSTFIX      128
 %define FL_TOFLOAT      256  ; Int value that must be widened to Float
 %define FL_BYREF        512  ; the slot holds the address of the value
+%define FL_EXTERN       1024 ; N_FN: the body is in the runtime
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0

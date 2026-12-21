@@ -103,6 +103,7 @@ r_r15:  db "r15", 0
 r_rsi:  db "rsi", 0
 r_rdi:  db "rdi", 0
 
+t_extern_fn: db 10, "extern astra_fn_", 0
 t_fn:       db 10, "astra_fn_", 0
 t_colon:    db ":", 10, 0
 t_enter:    db "    push rbp", 10, "    mov rbp, rsp", 10, 0
@@ -2285,6 +2286,23 @@ irgen_run:
         mov     ecx, [rbp-8]
         cmp     ecx, [ir_nfuncs]
         jae     .funcs_done
+        mov     eax, ecx
+        imul    rax, rax, IRF_SIZE
+        lea     rdx, [ir_funcs]
+        add     rax, rdx
+        cmp     dword [rax+IRF_EXTERN], 0
+        je      .defined
+        mov     [g_fn], rax
+        OUT     t_extern_fn
+        mov     rax, [g_fn]
+        mov     rcx, [rax+IRF_NAME]
+        mov     edx, [rax+IRF_NLEN]
+        call    sb_puts
+        OUT     t_nl
+        inc     qword [rbp-8]
+        jmp     .func
+.defined:
+        mov     ecx, [rbp-8]
         call    gen_func
         test    eax, eax
         jnz     .out

@@ -1,0 +1,35 @@
+process __len(String s) -> Int;
+process __at(String s, Int i) -> Int;
+process __sub(String s, Int start, Int n) -> String;
+process __sb_reset(Int h);
+process __sb_putc(Int h, Int c);
+process __sb_puts(Int h, String s);
+process __sb_puti(Int h, Int v);
+process __sb_len(Int h) -> Int;
+process __sb_str(Int h) -> String;
+process __write(String path, String data) -> Bool;
+process __read(String path) -> String;
+process __ok() -> Bool;
+process __exists(String path) -> Bool;
+process __remove(String path) -> Bool;
+
+process main() {
+    String s = "hello";
+    String empty;
+    io.println(__len(s)); io.println(__len(empty));
+    io.println(__at(s, 0)); io.println(__at(s, 5)); io.println(__at(s, -1));
+    io.println(__sub(s, 1, 3)); io.println(__sub(s, -2, 99)); io.println(__sub(s, 9, 1));
+    __sb_reset(1);
+    for (Int i = 0; i < 2000; i++) { __sb_puts(1, "ab"); }
+    __sb_putc(1, 33);
+    __sb_puti(1, -9223372036854775807 - 1); __sb_puti(1, 0); __sb_puti(1, 1234567890);
+    io.println(__sb_len(1));
+    String t = __sb_str(1);
+    io.println(__sub(t, __len(t) - 32, 32));
+    String path = "build/extern_host.txt";
+    io.println(__write(path, "one\ntwo\n"));
+    io.println(__read(path)); io.println(__ok());
+    io.println(__exists(path)); io.println(__remove(path)); io.println(__exists(path));
+    io.println(__len(__read(path))); io.println(__ok());
+    io.println(s == __sub("say hello", 4, 5));
+}

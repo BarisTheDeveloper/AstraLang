@@ -216,8 +216,8 @@ t_body_decl:    db "a declaration needs a { } block here", 0
 t_not_callable: db "only a function name or io.print can be called", 0
 t_not_lvalue:   db "this expression cannot be assigned", 0
 t_bad_pointee:  db "a pointer cannot point to Void or AnyType", 0
-t_many_fns:     db "more than 256 functions", 0
-t_many_globals: db "more than 256 globals", 0
+t_many_fns:     db "more than 2048 functions", 0
+t_many_globals: db "more than 1024 globals", 0
 t_addr_place:   db "only a variable, field, element or *p has an address", 0
 t_addr_const:   db "there is no pointer to a constant", 0
 sm_pairs:       db 3, 5, 9, 6, 10, 12   ; parameter pairs, as bit sets
@@ -846,10 +846,10 @@ sema_run:
         test    eax, eax
         jnz     .types_ok
 
-        mov     rcx, FN_SIZE*256
+        mov     rcx, FN_SIZE*2048
         call    arena_alloc
         mov     [sm_fns], rax
-        mov     rcx, GLOB_SIZE*256
+        mov     rcx, GLOB_SIZE*1024
         call    arena_alloc
         mov     [sm_globals], rax
 
@@ -899,7 +899,7 @@ sema_run:
         mov     rdi, [rbp-40]
         jmp     .p1_next
 .p1_fn_new:
-        cmp     qword [sm_nfunc], 256
+        cmp     qword [sm_nfunc], 2048
         jae     .too_many_fns
         mov     rax, [sm_nfunc]
         imul    rax, FN_SIZE
@@ -992,7 +992,7 @@ sema_run:
         call    err_node
         jmp     .p1_next
 .p1_glob_new:
-        cmp     qword [sm_nglobal], 256
+        cmp     qword [sm_nglobal], 1024
         jae     .too_many_globals
         mov     rcx, r12
         call    sm_check_global

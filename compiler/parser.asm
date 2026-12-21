@@ -1309,6 +1309,24 @@ parse_fn:
         mov     rax, [rbp-32]
         jmp     .out
 .nobody:
+        ; `process __name(...) -> T;` -- the runtime supplies the function
+        cmp     eax, TT_SEMI
+        jne     .nobody_err
+        mov     rax, [rbp-32]
+        mov     rcx, [rax+NA_A]
+        cmp     dword [rax+NA_LEN], 3
+        jb      .nobody_err
+        cmp     word [rcx], 0x5F5F          ; "__"
+        jne     .nobody_err
+        mov     ecx, N_BLOCK
+        call    ast_new
+        mov     rcx, [rbp-32]
+        mov     [rcx+NA_C], rax
+        or      dword [rcx+NA_FLAGS], FL_EXTERN
+        call    ps_adv
+        mov     rax, [rbp-32]
+        jmp     .out
+.nobody_err:
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_expected_lbrace]
         call    ps_err

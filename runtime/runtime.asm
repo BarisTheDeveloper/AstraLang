@@ -864,3 +864,682 @@ rt_hreserve:
         pop     rbx
         pop     rbp
         ret
+
+; ===========================================================================
+;  Host services for programs that declare them as
+;      extern process __name(...) -> T;
+;  They follow the generated code's calling convention (rcx rdx r8 r9, result
+;  in rax) and keep rbx, rsi, rdi, r12-r15. A String is a pointer to
+;  { length: 8 bytes, bytes... }; null reads as "". Strings made here are
+;  never freed: the programs that need them end soon after.
+; ===========================================================================
+extern GetCommandLineA
+extern CreateFileA
+extern ReadFile
+extern CloseHandle
+extern GetFileSizeEx
+extern CreateProcessA
+extern WaitForSingleObject
+extern GetExitCodeProcess
+extern GetModuleFileNameA
+extern CreateDirectoryA
+extern DeleteFileA
+extern GetFileAttributesA
+extern MoveFileExA
+
+global astra_fn___argc
+global astra_fn___argv
+global astra_fn___ok
+global astra_fn___read
+global astra_fn___write
+global astra_fn___len
+global astra_fn___at
+global astra_fn___sub
+global astra_fn___sb_reset
+global astra_fn___sb_putc
+global astra_fn___sb_puts
+global astra_fn___sb_puti
+global astra_fn___sb_len
+global astra_fn___sb_str
+global astra_fn___run
+global astra_fn___exit
+global astra_fn___self
+global astra_fn___mkdir
+global astra_fn___remove
+global astra_fn___exists
+
+%define HS_NSB      16                  ; string builders
+%define HS_MAXARG   256
+
+section .bss
+hs_ok:          resq 1
+hs_argc:        resq 1
+hs_argv:        resq HS_MAXARG          ; Strings
+hs_parsed:      resq 1
+hs_sb_ptr:      resq HS_NSB
+hs_sb_len:      resq HS_NSB
+hs_sb_cap:      resq HS_NSB
+
+section .text
+
+; hs_new(rcx = length) -> rax = a String of that length, bytes zero
+hs_new:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        add     rcx, 9                  ; a NUL follows, for the Win32 calls
+        call    rt_zalloc
+        test    rax, rax
+        jz      rt_heap_oom
+        mov     rcx, [rbp-8]
+        mov     [rax], rcx
+        leave
+        ret
+
+; hs_make(rcx = bytes, rdx = length) -> rax = String copy
+hs_make:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        mov     rcx, rdx
+        call    hs_new
+        mov     r8, [rbp-8]
+        mov     rdx, [rbp-16]
+        xor     ecx, ecx
+.copy:
+        cmp     rcx, rdx
+        jae     .done
+        mov     r9b, [r8+rcx]
+        mov     [rax+rcx+8], r9b
+        inc     rcx
+        jmp     .copy
+.done:
+        leave
+        ret
+
+; hs_cstr(rcx = String or null) -> rax = a NUL-terminated copy of its bytes
+; (a literal carries no terminator)
+hs_cstr:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 32
+        xor     edx, edx
+        test    rcx, rcx
+        jz      .make
+        mov     rdx, [rcx]
+        add     rcx, 8
+.make:
+        call    hs_make
+        add     rax, 8
+        leave
+        ret
+
+; split the command line: spaces separate, double quotes group, a backslash
+; before a quote makes it literal
+hs_parse:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        sub     rsp, 4128
+        test    [rsp+4096], eax         ; probe: the frame exceeds a page
+        cmp     qword [hs_parsed], 0
+        jne     .out
+        mov     qword [hs_parsed], 1
+        call    GetCommandLineA
+        mov     rsi, rax
+.skip:
+        mov     al, [rsi]
+        cmp     al, ' '
+        je      .sp
+        cmp     al, 9
+        je      .sp
+        test    al, al
+        jz      .out
+        cmp     qword [hs_argc], HS_MAXARG
+        jae     .out
+        xor     r12d, r12d              ; length
+        xor     ebx, ebx                ; inside quotes
+        lea     rdi, [rsp+32]
+.char:
+        mov     al, [rsi]
+        test    al, al
+        jz      .end
+        test    ebx, ebx
+        jnz     .notsep
+        cmp     al, ' '
+        je      .end
+        cmp     al, 9
+        je      .end
+.notsep:
+        cmp     al, '\'
+        jne     .noesc
+        cmp     byte [rsi+1], '"'
+        jne     .take
+        inc     rsi
+        mov     al, '"'
+        jmp     .take
+.noesc:
+        cmp     al, '"'
+        jne     .take
+        xor     ebx, 1
+        inc     rsi
+        jmp     .char
+.take:
+        cmp     r12d, 4000
+        jae     .next
+        mov     [rdi+r12], al
+        inc     r12d
+.next:
+        inc     rsi
+        jmp     .char
+.end:
+        mov     rcx, rdi
+        mov     edx, r12d
+        call    hs_make
+        mov     rcx, [hs_argc]
+        lea     rdx, [hs_argv]
+        mov     [rdx+rcx*8], rax
+        inc     qword [hs_argc]
+        jmp     .skip
+.sp:
+        inc     rsi
+        jmp     .skip
+.out:
+        add     rsp, 4128
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+astra_fn___argc:
+        sub     rsp, 40
+        call    hs_parse
+        mov     rax, [hs_argc]
+        add     rsp, 40
+        ret
+
+astra_fn___argv:                        ; (i) -> String
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        call    hs_parse
+        mov     rcx, [rbp-8]
+        xor     eax, eax
+        cmp     rcx, [hs_argc]
+        jae     .done                   ; negative indexes are large unsigned
+        lea     rdx, [hs_argv]
+        mov     rax, [rdx+rcx*8]
+.done:
+        leave
+        ret
+
+astra_fn___ok:                          ; () -> Bool: did the last file call work
+        mov     rax, [hs_ok]
+        ret
+
+astra_fn___read:                        ; (path) -> String
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rsi
+        mov     qword [hs_ok], 0
+        call    hs_cstr
+        mov     rcx, rax
+        mov     edx, 0x80000000         ; GENERIC_READ
+        mov     r8d, 1                  ; share read
+        xor     r9d, r9d
+        mov     qword [rsp+32], 3       ; OPEN_EXISTING
+        mov     qword [rsp+40], 0x80
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        cmp     rax, -1
+        je      .fail
+        mov     rbx, rax
+        mov     rcx, rax
+        lea     rdx, [rbp-24]
+        call    GetFileSizeEx
+        test    eax, eax
+        jz      .close_fail
+        mov     rax, [rbp-24]
+        cmp     rax, 0x4000000          ; 64 MiB
+        ja      .close_fail
+        mov     rcx, rax
+        call    hs_new
+        mov     rsi, rax
+        mov     rcx, rbx
+        lea     rdx, [rax+8]
+        mov     r8, [rbp-24]
+        lea     r9, [rbp-32]
+        mov     qword [rbp-32], 0
+        mov     qword [rsp+32], 0
+        call    ReadFile
+        test    eax, eax
+        jz      .close_fail
+        mov     eax, [rbp-32]
+        mov     [rsi], rax
+        mov     rcx, rbx
+        call    CloseHandle
+        mov     qword [hs_ok], 1
+        mov     rax, rsi
+        jmp     .out
+.close_fail:
+        mov     rcx, rbx
+        call    CloseHandle
+.fail:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        leave
+        ret
+
+astra_fn___write:                       ; (path, data) -> Bool
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rdx
+        mov     qword [hs_ok], 0
+        call    hs_cstr
+        mov     rcx, rax
+        mov     edx, 0x40000000         ; GENERIC_WRITE
+        xor     r8d, r8d
+        xor     r9d, r9d
+        mov     qword [rsp+32], 2       ; CREATE_ALWAYS
+        mov     qword [rsp+40], 0x80
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        cmp     rax, -1
+        je      .fail
+        mov     rbx, rax
+        mov     rdx, [rbp-16]
+        xor     r8d, r8d
+        test    rdx, rdx
+        jz      .empty
+        mov     r8, [rdx]
+        add     rdx, 8
+.empty:
+        mov     [rbp-24], r8
+        mov     rcx, rbx
+        lea     r9, [rbp-32]
+        mov     qword [rbp-32], 0
+        mov     qword [rsp+32], 0
+        call    WriteFile
+        mov     [rbp-40], eax
+        mov     rcx, rbx
+        call    CloseHandle
+        cmp     dword [rbp-40], 0
+        je      .fail
+        mov     eax, [rbp-32]
+        cmp     rax, [rbp-24]
+        jne     .fail
+        mov     qword [hs_ok], 1
+.fail:
+        mov     rax, [hs_ok]
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+astra_fn___len:                         ; (s) -> Int
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .done
+        mov     rax, [rcx]
+.done:
+        ret
+
+astra_fn___at:                          ; (s, i) -> byte, or -1 outside s
+        mov     rax, -1
+        test    rcx, rcx
+        jz      .done
+        cmp     rdx, [rcx]
+        jae     .done
+        movzx   eax, byte [rcx+rdx+8]
+.done:
+        ret
+
+astra_fn___sub:                         ; (s, start, n) -> String, clamped to s
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .done
+        mov     rax, [rcx]
+        test    rdx, rdx
+        jge     .lo
+        xor     edx, edx
+.lo:
+        cmp     rdx, rax
+        jle     .hi
+        mov     rdx, rax
+.hi:
+        sub     rax, rdx                ; bytes available
+        test    r8, r8
+        jge     .pos
+        xor     r8d, r8d
+.pos:
+        cmp     r8, rax
+        jle     .len
+        mov     r8, rax
+.len:
+        lea     rcx, [rcx+rdx+8]
+        mov     rdx, r8
+        call    hs_make
+.done:
+        leave
+        ret
+
+; ---- string builders: handles 0 .. HS_NSB-1; a bad handle ends the program
+astra_fn___sb_reset:                    ; (h)
+        cmp     rcx, HS_NSB
+        jae     hs_bad_sb
+        lea     rax, [hs_sb_len]
+        mov     qword [rax+rcx*8], 0
+        xor     eax, eax
+        ret
+
+hs_bad_sb:
+        sub     rsp, 40
+        jmp     astra_bounds_fail
+
+; hs_reserve(rcx = handle, rdx = bytes to add) -> rax = where they go
+hs_reserve:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        sub     rsp, 48
+        cmp     rcx, HS_NSB
+        jae     hs_bad_sb
+        mov     rbx, rcx
+        lea     rax, [hs_sb_len]
+        mov     r12, [rax+rbx*8]
+        add     r12, rdx                ; new length
+        lea     rax, [hs_sb_cap]
+        cmp     r12, [rax+rbx*8]
+        jbe     .room
+        mov     rsi, [rax+rbx*8]
+        test    rsi, rsi
+        jnz     .grow
+        mov     esi, 4096
+.grow:
+        add     rsi, rsi
+        cmp     rsi, r12
+        jb      .grow
+        mov     rcx, rsi
+        call    rt_zalloc
+        test    rax, rax
+        jz      rt_heap_oom
+        mov     rdi, rax
+        lea     rax, [hs_sb_ptr]
+        mov     r8, [rax+rbx*8]
+        lea     rax, [hs_sb_len]
+        mov     r9, [rax+rbx*8]
+        xor     ecx, ecx
+.copy:
+        cmp     rcx, r9
+        jae     .copied
+        mov     al, [r8+rcx]
+        mov     [rdi+rcx], al
+        inc     rcx
+        jmp     .copy
+.copied:
+        test    r8, r8
+        jz      .set
+        mov     [rsp+32], r8
+        call    GetProcessHeap
+        mov     rcx, rax
+        xor     edx, edx
+        mov     r8, [rsp+32]
+        call    HeapFree
+.set:
+        lea     rax, [hs_sb_ptr]
+        mov     [rax+rbx*8], rdi
+        lea     rax, [hs_sb_cap]
+        mov     [rax+rbx*8], rsi
+.room:
+        lea     rax, [hs_sb_len]
+        mov     rcx, [rax+rbx*8]
+        mov     [rax+rbx*8], r12
+        lea     rax, [hs_sb_ptr]
+        mov     rax, [rax+rbx*8]
+        add     rax, rcx
+        add     rsp, 48
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+astra_fn___sb_putc:                     ; (h, byte)
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rdx
+        mov     edx, 1
+        call    hs_reserve
+        mov     cl, [rbp-8]
+        mov     [rax], cl
+        xor     eax, eax
+        leave
+        ret
+
+; hs_append(rcx = handle, rdx = bytes, r8 = count)
+hs_append:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rdx
+        mov     [rbp-16], r8
+        mov     rdx, r8
+        call    hs_reserve
+        mov     r8, [rbp-8]
+        xor     ecx, ecx
+.copy:
+        cmp     rcx, [rbp-16]
+        jae     .done
+        mov     dl, [r8+rcx]
+        mov     [rax+rcx], dl
+        inc     rcx
+        jmp     .copy
+.done:
+        xor     eax, eax
+        leave
+        ret
+
+astra_fn___sb_puts:                     ; (h, s)
+        test    rdx, rdx
+        jz      .empty
+        mov     r8, [rdx]
+        add     rdx, 8
+        jmp     hs_append
+.empty:
+        xor     r8d, r8d
+        jmp     hs_append
+
+astra_fn___sb_puti:                     ; (h, v) in decimal
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rcx            ; handle
+        mov     [rbp-16], rdx           ; value
+        mov     rax, rdx
+        lea     r9, [rbp-24]            ; digits are written backwards below this
+        xor     r10d, r10d              ; count
+        mov     r11d, 10
+        test    rax, rax
+        jns     .digit
+        neg     rax                     ; MIN stays MIN, read as unsigned
+.digit:
+        xor     edx, edx
+        div     r11
+        add     dl, '0'
+        dec     r9
+        mov     [r9], dl
+        inc     r10d
+        test    rax, rax
+        jnz     .digit
+        cmp     qword [rbp-16], 0
+        jge     .put
+        dec     r9
+        mov     byte [r9], '-'
+        inc     r10d
+.put:
+        mov     rdx, r9
+        mov     rcx, [rbp-8]
+        mov     r8d, r10d
+        call    hs_append
+        leave
+        ret
+
+astra_fn___sb_len:                      ; (h) -> Int
+        cmp     rcx, HS_NSB
+        jae     hs_bad_sb
+        lea     rax, [hs_sb_len]
+        mov     rax, [rax+rcx*8]
+        ret
+
+astra_fn___sb_str:                      ; (h) -> String copy of the contents
+        cmp     rcx, HS_NSB
+        jae     hs_bad_sb
+        lea     rax, [hs_sb_len]
+        mov     rdx, [rax+rcx*8]
+        lea     rax, [hs_sb_ptr]
+        mov     rcx, [rax+rcx*8]
+        jmp     hs_make
+
+astra_fn___run:                         ; (command line) -> exit code, -1: not started
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 320
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rsi
+        mov     [rbp-24], rdi
+        call    hs_cstr
+        mov     rbx, rax
+        lea     rdi, [rbp-160]          ; STARTUPINFOA (104 bytes)
+        xor     eax, eax
+        mov     ecx, 13
+        rep     stosq
+        mov     dword [rbp-160], 104
+        lea     rdi, [rbp-192]          ; PROCESS_INFORMATION (24 bytes)
+        mov     ecx, 3
+        rep     stosq
+        xor     ecx, ecx
+        mov     rdx, rbx                ; CreateProcessA may edit its copy
+        xor     r8d, r8d
+        xor     r9d, r9d
+        mov     qword [rsp+32], 1       ; inherit handles
+        mov     qword [rsp+40], 0
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        lea     rax, [rbp-160]
+        mov     [rsp+64], rax
+        lea     rax, [rbp-192]
+        mov     [rsp+72], rax
+        call    CreateProcessA
+        test    eax, eax
+        jz      .fail
+        mov     rcx, [rbp-192]
+        mov     edx, -1
+        call    WaitForSingleObject
+        mov     rcx, [rbp-192]
+        lea     rdx, [rbp-200]
+        mov     qword [rbp-200], 0
+        call    GetExitCodeProcess
+        mov     rcx, [rbp-192]
+        call    CloseHandle
+        mov     rcx, [rbp-184]
+        call    CloseHandle
+        mov     eax, [rbp-200]
+        jmp     .out
+.fail:
+        mov     rax, -1
+.out:
+        mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        mov     rdi, [rbp-24]
+        leave
+        ret
+
+astra_fn___exit:                        ; (code)
+        sub     rsp, 40
+        call    ExitProcess
+
+astra_fn___self:                        ; () -> path of this executable
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 1088
+        xor     ecx, ecx
+        lea     rdx, [rbp-1040]
+        mov     r8d, 1024
+        call    GetModuleFileNameA
+        lea     rcx, [rbp-1040]
+        mov     edx, eax
+        call    hs_make
+        leave
+        ret
+
+astra_fn___mkdir:                       ; (path) -> Bool: the directory is there
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    hs_cstr
+        mov     [rbp-8], rax
+        mov     rcx, rax
+        xor     edx, edx
+        call    CreateDirectoryA
+        mov     rcx, [rbp-8]
+        call    GetFileAttributesA
+        cmp     eax, -1
+        je      .no
+        shr     eax, 4                  ; FILE_ATTRIBUTE_DIRECTORY
+        and     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+astra_fn___remove:                      ; (path) -> Bool: no such file remains
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    hs_cstr
+        mov     [rbp-8], rax
+        mov     rcx, rax
+        call    DeleteFileA
+        mov     rcx, [rbp-8]
+        call    GetFileAttributesA
+        cmp     eax, -1
+        sete    al
+        movzx   eax, al
+        leave
+        ret
+
+astra_fn___exists:                      ; (path) -> Bool
+        sub     rsp, 40
+        call    hs_cstr
+        mov     rcx, rax
+        call    GetFileAttributesA
+        cmp     eax, -1
+        setne   al
+        movzx   eax, al
+        add     rsp, 40
+        ret
+
