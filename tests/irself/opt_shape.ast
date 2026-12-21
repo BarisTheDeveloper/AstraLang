@@ -1,0 +1,22 @@
+// The generated assembly of each function is checked by tools/test_selfhost_opt.sh.
+process element(Int i) -> Int {
+    Int[8] a;
+    a[i] = a[i] + 1;        // one bounds check, not two
+    return 0;
+}
+process branches(Int n) -> Int {
+    Int s = 0;
+    for (Int i = 0; i <= n; i++) {          // fused, no sete / setl
+        if (i != 3) { s += 1; }
+    }
+    return s;
+}
+process constants(Int x) -> Int {
+    Int y = 111;            // overwritten: never stored
+    y = x * 16;             // a shift
+    return y + 5;           // an immediate
+}
+process main() -> Int {
+    io.println(element(1) + branches(5) + constants(2));
+    return 0;
+}

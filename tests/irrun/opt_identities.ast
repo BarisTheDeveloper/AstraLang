@@ -1,0 +1,57 @@
+// Identities, immediates and reused computations must not change results.
+global Int calls = 0;
+
+process next() -> Int {
+    calls += 1;
+    return calls * 10;
+}
+
+process ints(Int x) -> Int {
+    io.println(x + 0);
+    io.println(0 + x);
+    io.println(x - 0);
+    io.println(0 - x);
+    io.println(x * 1);
+    io.println(x * 0);
+    io.println(x / 1);
+    io.println(x % 1);
+    io.println(x | 0);
+    io.println(x ^ 0);
+    io.println(x & 0);
+    io.println(x << 0);
+    io.println(x * 8);
+    io.println(x * 7);
+    io.println(x + 2147483647);
+    io.println(x - 2147483647);
+    io.println(x * 1073741824);
+    io.println(x / 7);
+    io.println(x % 7);
+    io.println(x << 3);
+    io.println(x >> 3);
+    io.println((x + 3) * (x + 3));
+    io.println(x / 3 + x / 3);
+    return x;
+}
+
+process floats(Float z) {
+    io.println(z * 1.0);
+    io.println(z + 0.0);
+    io.println(z * z + z * z);
+}
+
+process main() -> Int {
+    ints(100);
+    ints(0 - 37);
+    // the minimum Int: idiv by 1 and by 7 must not fault
+    Int low = 1 << 63;
+    ints(low);
+    floats(2.5);
+    // two calls are never one computation
+    io.println(next() + next());
+    io.println(calls);
+    Bool b = calls > 0;
+    Bool t = !!b;
+    if (b == true) { io.println("b"); }
+    if (t != false) { io.println("t"); }
+    return 0;
+}

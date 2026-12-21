@@ -1,0 +1,81 @@
+// Overwritten stores, reused loads and checks, and rewritten branches.
+struct P { Int a; Int b; }
+global Int seen = 0;
+
+process bump() -> Int {
+    seen += 1;
+    return seen;
+}
+
+process compare(Int i, Int j) {
+    if (i < j) { io.print("lt "); }
+    if (i <= j) { io.print("le "); }
+    if (i > j) { io.print("gt "); }
+    if (i >= j) { io.print("ge "); }
+    if (i == j) { io.print("eq "); }
+    if (i != j) { io.print("ne "); }
+    if (!(i < j)) { io.print("nlt "); }
+    io.println("");
+}
+
+process floats(Float x, Float y) {
+    if (x <= y) { io.print("le "); }
+    if (x >= y) { io.print("ge "); }
+    if (x != y) { io.print("ne "); }
+    if (!(x < y)) { io.print("nlt "); }
+    io.println("");
+}
+
+process main() -> Int {
+    compare(1, 2);
+    compare(2, 2);
+    compare(3, 2);
+    Float zero = 0.0;
+    floats(zero / zero, 1.0);
+    floats(1.0, 1.0);
+
+    Int x = 1;
+    x = 2;              // the first store is dead
+    x = x + 1;
+    Int old = x;        // the value before the next store
+    x = 9;
+    io.println(old + x);
+    x = bump();         // the call stays although x is overwritten
+    x = 5;
+    io.println(x + seen);
+
+    Int y = 4;
+    Ptr[Int] py = &y;   // y is pointed at: every store stays
+    y = 6;
+    io.println(*py);
+    y = 7;
+    io.println(*py);
+    Int before = y;
+    *py = 8;
+    io.println(before + y);
+
+    Int g = seen;
+    bump();
+    io.println(g + seen);   // the global is read again after the call
+
+    Int[5] a;
+    P p;
+    for (Int i = 0; i < 5; i++) {
+        a[i] = i;
+        a[i] = a[i] * a[i] + a[i];
+        p.a += a[i];
+        p.b = p.a + p.a;
+    }
+    io.println(p.a);
+    io.println(p.b);
+
+    Int n = 0;
+    while (n <= 10) {
+        if (n != 3) { n += 1; continue; }
+        n += 2;
+    }
+    io.println(n);
+    for (Int k = 10; k >= 0; k--) { n += k; }
+    io.println(n);
+    return 0;
+}

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Do the optimizations of the compiler written in Astra fire?
+#   bash tools/test_selfhost_opt.sh [compiler]    (default build/self/astrac.exe)
+# Output equality is tested elsewhere; this looks at the assembly.
+cd "$(dirname "$0")/.."
+C=${1:-build/self/astrac.exe}
+[ -x "$C" ] || { echo "no compiler at $C"; exit 2; }
+"$C" build tests/irself/opt_shape.ast >/dev/null 2>&1 || { echo "opt shape: build failed"; exit 1; }
+[ "$(build/opt_shape.exe | tr -d '\r')" = 42 ] || { echo "opt shape: wrong output"; exit 1; }
+body() { sed -n "/^astra_fn_$1:/,/^astra_fn_\|^section/p" build/opt_shape.asm | tr -d '\r'; }
+fail=0
+expect() {      # function, pattern, count
+    n=$(body $1 | grep -cE "$2")
+    [ "$n" = "$3" ] || { echo "FAIL opt $1: '$2' $n times, expected $3"; fail=1; }
+}
+expect element 'call astra_bounds_fail' 1
+expect branches 'set(e|l|le) al' 0
+expect constants 'mov rax, 111' 0
+expect constants 'shl rax, 4' 1
+expect constants 'imul' 0
+expect constants 'add rax, 5' 1
+[ $fail = 0 ] && echo "optimization shapes: ok"
+exit $fail

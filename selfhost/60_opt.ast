@@ -1,6 +1,9 @@
 // --------------------------------------------------------- IR optimizer -----
-// Block-local: constant folding, constant branches, and removal of values that
-// nothing uses. It never removes anything that can trap, store or print.
+// Block-local: constant folding, identities of Int and Bool, reuse of equal
+// computations, stores that are overwritten, and removal of values that nothing
+// uses. Across blocks only branches are changed. Nothing that prints or stores
+// through a pointer is removed, and a check that can trap goes only when an
+// equal earlier one in the same block has already made it.
 global Bool OPTIMIZE = true;
 global Int[4][65536] USES;          // uses of each value
 global Int[65536] ALIASV;           // value replaced by a constant (0: none)
@@ -64,6 +67,109 @@ process fold(Int op, Int a, Int b) -> Int {
     return 0;
 }
 
+process is_const(Int v, Int ty, Int value) -> Bool {
+    return okind(v) == OK_CONST && operand_type(v) == ty && const_value(v) == value;
+}
+
+// x == false, the form of `!x`: x, or 0
+process negated(Int v, Int base) -> Int {
+    if (okind(v) != OK_VALUE || oidx(v) < base) { return 0; }
+    Int i = oidx(v);
+    if (iop(i) == OP_CMPEQ && operand_type(ia(i)) == TY_BOOL && is_const(ib(i), TY_BOOL, 0)) { return ia(i); }
+    return 0;
+}
+
+// an operand equal to the result, or 0. Floats have no such identity: -0.0
+// and NaN would change.
+process simplify(Int op, Int ty, Int a, Int b) -> Int {
+    if (op == OP_CMPEQ && operand_type(a) == TY_BOOL) {
+        if (is_const(b, TY_BOOL, 1)) { return a; }
+        if (is_const(b, TY_BOOL, 0)) {
+            Int x = negated(a, OPT_FIRST);  // !!x
+            if (x != 0) { return x; }
+        }
+        return 0;
+    }
+    if (ty != TY_INT) { return 0; }
+    if (is_const(b, TY_INT, 0)) {
+        if (op == OP_ADD || op == OP_SUB || op == OP_OR || op == OP_XOR || op == OP_SHL || op == OP_SHR) { return a; }
+        if (op == OP_MUL || op == OP_AND) { return b; }
+    }
+    if (is_const(b, TY_INT, 1)) {
+        if (op == OP_MUL || op == OP_DIV) { return a; }
+        if (op == OP_MOD) { return const_int(0); }
+    }
+    if (is_const(a, TY_INT, 0)) {
+        if (op == OP_ADD || op == OP_OR || op == OP_XOR) { return b; }
+        if (op == OP_MUL || op == OP_AND) { return a; }
+    }
+    if (is_const(a, TY_INT, 1) && op == OP_MUL) { return b; }
+    return 0;
+}
+
+// the result depends only on the operands (and, for a load, on the local)
+process repeatable(Int i) -> Bool {
+    Int op = iop(i);
+    if (op == OP_LOAD) { return okind(ia(i)) == OK_LOCAL && !TAKEN[oidx(ia(i))]; }
+    return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD
+        || op == OP_AND || op == OP_OR || op == OP_XOR || op == OP_SHL || op == OP_SHR
+        || op == OP_CMPEQ || op == OP_CMPLT || op == OP_CMPLE || op == OP_NEG || op == OP_ITOF
+        || op == OP_ADDR || op == OP_FIELD || op == OP_INDEX || op == OP_NONNULL;
+}
+
+// an earlier instruction of the block with the value of i, or -1
+process earlier_equal(Int i, Int first) -> Int {
+    if (!repeatable(i)) { return -1; }
+    Int op = iop(i);
+    for (Int j = i - 1; j >= first && j >= i - 64; j--) {
+        Int oj = iop(j);
+        if (op == OP_LOAD && oj == OP_STORE && ia(j) == ia(i)) { return -1; }
+        if (oj == op && ity(j) == ity(i) && ia(j) == ia(i) && ib(j) == ib(i)) { return j; }
+    }
+    return -1;
+}
+
+// a store to a local nobody points at, overwritten before it is read
+global Int[65536] DSTAMP;
+process dead_stores(Int blk) {
+    EPOCH += 1;
+    for (Int i = BFIRST[blk] + BCOUNT[blk] - 1; i >= BFIRST[blk]; i--) {
+        Int op = iop(i);
+        if (op != OP_STORE && op != OP_LOAD) { continue; }
+        if (okind(ia(i)) != OK_LOCAL) { continue; }
+        Int l = oidx(ia(i));
+        if (TAKEN[l]) { continue; }
+        if (op == OP_LOAD) { DSTAMP[l] = 0; }
+        else if (DSTAMP[l] == EPOCH) { IR[i >> 16][i & 65535].op = OP_NOP; }
+        else { DSTAMP[l] = EPOCH; }
+    }
+}
+
+// where a jump to block b really goes: blocks that only jump are passed over
+process final_target(Int b) -> Int {
+    for (Int steps = 0; steps < 64; steps++) {
+        Int only = -1;
+        for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+            if (iop(i) != OP_NOP) { only = i; break; }
+        }
+        if (only < 0 || iop(only) != OP_BR) { return b; }
+        b = ia(only);
+    }
+    return b;
+}
+
+process thread_jumps() {
+    for (Int i = 0; i < NINST; i++) {
+        Int op = iop(i);
+        if (op != OP_BR && op != OP_CBR) { continue; }
+        set_ia(i, final_target(ia(i)));
+        if (op == OP_CBR) {
+            set_ib(i, final_target(ib(i)));
+            if (ia(i) == ib(i)) { IR[i >> 16][i & 65535].op = OP_BR; }
+        }
+    }
+}
+
 process count_use(Int v, Int by) {
     if (okind(v) == OK_VALUE) {
         Int i = oidx(v);
@@ -84,9 +190,12 @@ process count_operands(Int i, Int by) {
     count_use(ib(i), by);
 }
 
+global Int OPT_FIRST = 0;           // first instruction of the block
+
 process optimize_block(Int blk) {
     Int first = BFIRST[blk];
     Int count = BCOUNT[blk];
+    OPT_FIRST = first;
     for (Int k = 0; k < count && k < 65536; k++) { ALIASV[k] = 0; }
     EPOCH += 1;
     for (Int k = 0; k < count; k++) {
@@ -95,6 +204,13 @@ process optimize_block(Int blk) {
         if (op == OP_BR) { continue; }
         if (op == OP_CBR) {
             Int c = resolve(iargs(i), first);
+            // branch on !x: branch on x with the targets exchanged
+            for (Int x = negated(c, first); x != 0; x = negated(c, first)) {
+                c = x;
+                Int t = ia(i);
+                set_ia(i, ib(i));
+                set_ib(i, t);
+            }
             IR[i >> 16][i & 65535].args = c;
             if (okind(c) == OK_CONST) {
                 Int target = ib(i);
@@ -129,6 +245,11 @@ process optimize_block(Int blk) {
         }
         if (k < 65536) {
             Int c = fold(op, ia(i), ib(i));
+            if (c == 0) { c = simplify(op, ity(i), ia(i), ib(i)); }
+            if (c == 0) {
+                Int j = earlier_equal(i, first);
+                if (j >= 0) { c = operand(OK_VALUE, j); }
+            }
             if (c != 0) {
                 ALIASV[k] = c;
                 IR[i >> 16][i & 65535].op = OP_NOP;
@@ -139,7 +260,11 @@ process optimize_block(Int blk) {
 
 process optimize_fn() {
     find_taken();
-    for (Int b = 0; b < NBLOCK; b++) { optimize_block(b); }
+    for (Int b = 0; b < NBLOCK; b++) {
+        optimize_block(b);
+        dead_stores(b);
+    }
+    thread_jumps();
     for (Int i = 0; i < NINST; i++) { USES[i >> 16][i & 65535] = 0; }
     for (Int i = 0; i < NINST; i++) {
         if (iop(i) != OP_NOP) { count_operands(i, 1); }

@@ -1094,6 +1094,11 @@ else
     else
       fail=$((fail + 1)); echo "FAIL self/ir_verifier_rejects_broken_ir"; tail -20 build/verify.log
     fi
+    if bash tools/test_selfhost_opt.sh build/self/stage3.exe > build/opt_shape.log 2>&1; then
+      pass=$((pass + 1)); note "self/optimizations_apply"
+    else
+      fail=$((fail + 1)); echo "FAIL self/optimizations_apply"; cat build/opt_shape.log
+    fi
     self_suite stage3 build/self/stage3.exe "exec diag limits"
     self_suite stage3-no-opt build/self/stage3.exe exec --no-opt
     # no debug info is ever emitted, so --release must not change the code

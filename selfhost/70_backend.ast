@@ -300,6 +300,47 @@ process arith(Int i, Int op, Int ty) {
     }
 }
 
+// a constant that fits the 32-bit immediate of an instruction
+process immediate(Int v) -> Bool {
+    if (!OPTIMIZE || okind(v) != OK_CONST) { return false; }
+    Int ty = CTYPE[oidx(v)];
+    if (ty == TY_STRING || ty == TY_FLOAT) { return false; }
+    Int x = CVAL[oidx(v)];
+    return x >= -2147483647 && x <= 2147483647;
+}
+
+process power_of_two(Int x) -> Int {
+    for (Int n = 1; n < 31; n++) {
+        if (x == 1 << n) { return n; }
+    }
+    return 0;
+}
+
+// rax = rax op x without loading x; false when the general code is needed
+process arith_imm(Int op, Int x) -> Bool {
+    if (op == OP_ADD) { num_line("    add rax, ", x, ""); }
+    else if (op == OP_SUB) { num_line("    sub rax, ", x, ""); }
+    else if (op == OP_AND) { num_line("    and rax, ", x, ""); }
+    else if (op == OP_OR) { num_line("    or rax, ", x, ""); }
+    else if (op == OP_XOR) { num_line("    xor rax, ", x, ""); }
+    else if (op == OP_MUL) {
+        Int n = power_of_two(x);
+        if (n != 0) { num_line("    shl rax, ", n, ""); }
+        else { num_line("    imul rax, rax, ", x, ""); }
+    } else if ((op == OP_SHL || op == OP_SHR) && x >= 0 && x < 64) {
+        if (op == OP_SHL) { num_line("    shl rax, ", x, ""); }
+        else { num_line("    sar rax, ", x, ""); }
+    } else if ((op == OP_DIV || op == OP_MOD) && x != 0 && x != -1) {
+        num_line("    mov rcx, ", x, "");
+        line("    cqo");
+        line("    idiv rcx");
+        if (op == OP_MOD) { line("    mov rax, rdx"); }
+    } else {
+        return false;
+    }
+    return true;
+}
+
 process print_inst(Int i) {
     Int mode = CVAL[oidx(ia(i))];
     Int v = ib(i);
@@ -401,22 +442,36 @@ process emit_block(Int b) {
         } else if (op == OP_CMPEQ || op == OP_CMPLT || op == OP_CMPLE) {
             Int cty = operand_type(a);
             load_rax(a, in_rax);
-            load("rcx", bb);
+            Bool imm = immediate(bb) && cty != TY_FLOAT && cty != TY_STRING;
+            if (!imm) { load("rcx", bb); }
             if (fuse >= 0 && cty != TY_FLOAT && cty != TY_STRING) {
-                line("    cmp rax, rcx");
+                if (imm) { num_line("    cmp rax, ", CVAL[oidx(bb)], ""); }
+                else { line("    cmp rax, rcx"); }
                 if (op == OP_CMPEQ) { num_line("    je .b", ia(fuse), ""); }
                 else if (op == OP_CMPLT) { num_line("    jl .b", ia(fuse), ""); }
                 else { num_line("    jle .b", ia(fuse), ""); }
                 num_line("    jmp .b", ib(fuse), "");
                 return;
             }
-            compare_flags(op, cty, i);
+            if (imm) {
+                num_line("    cmp rax, ", CVAL[oidx(bb)], "");
+                if (op == OP_CMPEQ) { line("    sete al"); }
+                else if (op == OP_CMPLT) { line("    setl al"); }
+                else { line("    setle al"); }
+            } else {
+                compare_flags(op, cty, i);
+            }
             line("    movzx eax, al");
             result(i, forward);
         } else if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD
                    || op == OP_AND || op == OP_OR || op == OP_XOR || op == OP_SHL || op == OP_SHR) {
             Bool held = IN_XMM;
             if (!held) { load_rax(a, in_rax); }
+            if (ty != TY_FLOAT && immediate(bb) && arith_imm(op, CVAL[oidx(bb)])) {
+                result(i, forward);
+                in_rax = forward;
+                continue;
+            }
             load("rcx", bb);
             IN_XMM_NEXT = false;
             if (ty == TY_FLOAT && forward == i) {
