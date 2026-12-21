@@ -258,7 +258,6 @@ section .bss
 irgen_line:     resd 1
 irgen_col:      resd 1
 g_status:       resd 1
-g_opt:          resd 1
 g_label:        resd 1          ; next internal label
 g_fn:           resq 1          ; record of the function being generated
 g_first:        resd 1          ; its first instruction
@@ -276,9 +275,6 @@ g_nslots:       resd 1          ; spill slots handed out in this block
 g_maxslots:     resd 1
 g_nfree:        resd 1
 g_spill_base:   resq 1
-opt_const:       resb IR_MAX_INSTS     ; transitional: the optimiser now rewrites the IR
-opt_dead:        resb IR_MAX_INSTS
-opt_value:       resq IR_MAX_INSTS
 loc_of:         resd IR_MAX_INSTS
 last_use:       resd IR_MAX_INSTS
 free_slots:     resd IR_MAX_INSTS
@@ -337,13 +333,6 @@ put_src:
         je      .const
         cmp     dword [rcx+IRO_KIND], IRK_VALUE
         jne     .bad
-        lea     rdx, [opt_const]
-        cmp     byte [rdx+rax], 0
-        je      .value
-        lea     rdx, [opt_value]
-        mov     rcx, [rdx+rax*8]
-        call    sb_i64
-        jmp     .done
 .value:
         lea     rdx, [loc_of]
         mov     eax, [rdx+rax*4]
@@ -819,12 +808,6 @@ allocate:
 .use:
         cmp     ebx, [g_end]
         jae     .blocks
-        lea     rax, [opt_const]
-        cmp     byte [rax+rbx], 0
-        jne     .use_next
-        lea     rax, [opt_dead]
-        cmp     byte [rax+rbx], 0
-        jne     .use_next
         mov     eax, ebx
         shl     rax, 5
         lea     r12, [ir_insts]
@@ -907,12 +890,6 @@ allocate:
 .inst:
         cmp     ebx, [rbp-48]
         jae     .block_done
-        lea     rax, [opt_const]
-        cmp     byte [rax+rbx], 0
-        jne     .inst_next
-        lea     rax, [opt_dead]
-        cmp     byte [rax+rbx], 0
-        jne     .inst_next
         mov     eax, ebx
         shl     rax, 5
         lea     r12, [ir_insts]
@@ -2087,12 +2064,6 @@ gen_func:
         mov     eax, [rbp-24]
         cmp     eax, [rbp-32]
         jae     .block_done
-        lea     rdx, [opt_const]
-        cmp     byte [rdx+rax], 0
-        jne     .inst_next
-        lea     rdx, [opt_dead]
-        cmp     byte [rdx+rax], 0
-        jne     .inst_next
         mov     ecx, eax
         call    gen
         cmp     dword [g_status], IRG_OK
@@ -2255,7 +2226,6 @@ data:
 ; ---------------------------------------------------------------------------
 irgen_run:
         ENTER   48
-        mov     [g_opt], ecx
         mov     dword [g_status], IRG_OK
         mov     dword [g_label], 0
         mov     dword [irgen_line], 0
