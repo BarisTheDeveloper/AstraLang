@@ -1,0 +1,31 @@
+process add(Int a, Int b) -> Int { return a + b; }
+process twice(Int x) -> Int { return x + x; }
+process main() {
+    Int a = 5; Int b = 9; Int c = 2; Int d = 11; Int e = 3; Int f = 17; Int g = 1;
+    for (Int i = 0; i < 40; i++) {
+        a = b - a;
+        b = (c - d) - (e - f) + (a - b);
+        c = add(a, b) - add(c, d) - (a * b - c * d);
+        d = twice(a + b) + (a - (b - (c - (d - (e - (f - g))))));
+        e = (a + 1) * (b + 2) - add(add(c, d), add(e, f)) + twice(g);
+        f = (f << 3) - (f >> 2) + d / 7 + d % 7 + e / -1 + e % -1;
+        g = g ^ (a & b) | (c & 1023);
+        if (a == b) { io.println("eq"); }
+        if (a != b) { g += 1; }
+        if (a < b) { g += 2; }
+        if (a <= b) { g += 4; }
+        if (a > b) { g += 8; }
+        if (a >= b) { g += 16; }
+        a = a % 100003; b = b % 100019; c = c % 100043; d = d % 100057;
+        e = e % 100069; f = f % 100103;
+    }
+    io.println(a); io.println(b); io.println(c); io.println(d);
+    io.println(e); io.println(f); io.println(g);
+    String s = "abc";
+    Int n = 0;
+    for (Int i = 0; i < 5; i++) {
+        if (s == "abc" && add(i, n) % 2 == 0) { n += 3; } else { n += 1; }
+    }
+    io.println(n);
+    io.println(add(a + b, c + d) + add(e + f, g + n) * twice(a - g));
+}
