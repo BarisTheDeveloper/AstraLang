@@ -85,7 +85,25 @@ file, and eight files of random tokens. No crash and no hang.
 
 ## Results
 
-<!-- RESULTS -->
+Final verification, 2026-12-21, in a fresh clone of commit `02a020c` (no
+`toolchain.conf`, path 70 characters long). Only documentation changed after it.
+
+| Check | Result |
+|---|---|
+| Build from the clean clone | ok, 36 diagnostic codes registered |
+| Full test suite, one unsplit run, self-hosted section included | 3400 passed, 0 failed (about an hour) |
+| IR execution tests: default, `--no-opt`, `--release` | 293 passed, 0 failed each |
+| IR execution tests: `--ast` | 266 passed, 0 failed |
+| Self-hosted limit cases | 10 passed, 0 failed |
+| Stress, both compilers | 62 passed, 0 failed |
+| Random programs, seed against self-hosted, seeds 9000-9199 | 200 same, 0 mismatched (28 ended in a trap in both) |
+| Mutated programs, diagnostics compared, seeds 5001-6000 | 1000 same, 0 different (899 rejected by both) |
+| Bootstrap | stage2 and stage3 identical, `.asm` and `.exe` |
+
+Earlier random runs: seeds 6000-6199, 3000-3149 and 5000-5023 had no
+mismatch. Mutation seeds 1-250 and 1001-2000 first found 11 differences,
+two of them crashes of the self-hosted compiler; all were fixed. Equal results
+on random input do not prove that the two compilers agree on every program.
 
 ## Performance
 
