@@ -20,7 +20,8 @@ const Int MAX_TYPE_BYTES = 16777216;
 struct Ty { Int kind; Int elem; Int len; Int sid; Int size; }
 global Ty[1024] TYS;
 const Int TY_VOIDARR = 10;        // Void[n]: parsed, rejected by the checker
-global Int NTYS = 11;
+const Int TY_BADPTR = 11;         // Ptr[Void] or Ptr[AnyType]: likewise
+global Int NTYS = 12;
 
 struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; }
 global St[256] STRUCTS;
@@ -39,7 +40,7 @@ process is_agg(Int t) -> Bool { return TYS[t].kind == TK_STRUCT || TYS[t].kind =
 process is_ptr(Int t) -> Bool { return TYS[t].kind == TK_PTR; }
 
 process types_init() {
-    for (Int i = 0; i < 11; i++) {
+    for (Int i = 0; i < 12; i++) {
         TYS[i].kind = TK_PRIM;
         TYS[i].size = 8;
     }
@@ -57,8 +58,8 @@ process ty_new(Int kind, Int elem, Int len) -> Int {
 
 // the array or pointer type of elem (one entry per distinct type)
 process ty_make(Int kind, Int elem, Int len) -> Int {
-    if (elem == TY_UNK || elem == TY_ANY || elem == TY_VOIDARR) { return elem; }
-    for (Int t = 11; t < NTYS; t++) {
+    if (elem == TY_UNK || elem == TY_ANY || elem == TY_VOIDARR || elem == TY_BADPTR) { return elem; }
+    for (Int t = 12; t < NTYS; t++) {
         if (TYS[t].kind == kind && TYS[t].elem == elem && TYS[t].len == len) { return t; }
     }
     Int t = ty_new(kind, elem, len);

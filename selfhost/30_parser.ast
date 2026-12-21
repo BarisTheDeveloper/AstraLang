@@ -201,7 +201,7 @@ process unknown_text(Int name) -> String {
 process parse_type() -> Int {
     Int start = PPOS;
     Int t = parse_type_in();
-    if (NTYS > 257) { limit_stop(start, "too many distinct types (the type table holds 256)"); return TY_ERR; }
+    if (NTYS > 258) { limit_stop(start, "too many distinct types (the type table holds 256)"); return TY_ERR; }
     if (t > TY_UNK && TYS[t].kind == TK_ARRAY && TYS[TYS[t].elem].kind != TK_STRUCT && ty_layout(t) > MAX_TYPE_BYTES) {
         err_tok(203, start, "a type cannot be larger than 16 MiB");
         return TY_ERR;
@@ -228,12 +228,9 @@ process parse_type_in() -> Int {
         Int e = parse_type();
         PNEST -= 1;
         if (!expect(T_RBRACK, "expected ']'")) { return TY_ERR; }
-        if (e == TY_VOID || e == TY_ANY) {
-            perr(121, "a pointer cannot point to Void or AnyType");
-            return TY_ERR;
-        }
         if (e == TY_ERR) { return TY_ERR; }
-        t = ty_make(TK_PTR, e, 0);
+        if (e == TY_VOID || e == TY_ANY) { t = TY_BADPTR; }
+        else { t = ty_make(TK_PTR, e, 0); }
     } else if (k == T_IDENT) {
         note_type_name(tk_val(PPOS));
         Int s = struct_of_name(tk_val(PPOS));
@@ -249,12 +246,15 @@ process parse_type_in() -> Int {
     Int nd_ = 0;
     while (cur() == T_LBRACK) {
         if (in_new) {
-            perr(121, "heap arrays are not supported; new allocates one value");
-            Int depth = 0;
-            while (cur() != T_EOF && cur() != T_SEMI && (depth > 0 || cur() == T_LBRACK)) {
-                if (cur() == T_LBRACK) { depth += 1; }
-                if (cur() == T_RBRACK) { depth -= 1; }
-                adv();
+            while (cur() == T_LBRACK) {
+                perr(121, "heap arrays are not supported; new allocates one value");
+                Int depth = 0;
+                while (cur() != T_EOF && cur() != T_SEMI && (depth > 0 || cur() == T_LBRACK)) {
+                    if (cur() == T_LBRACK) { depth += 1; }
+                    if (cur() == T_RBRACK) { depth -= 1; }
+                    adv();
+                    if (depth == 0) { break; }
+                }
             }
             return TY_ERR;
         }
@@ -351,7 +351,7 @@ process parse_primary() -> Int {
         return e;
     }
     perr(100, "expected an expression");
-    return 0;
+    return node(N_NULL, t);
 }
 
 process parse_postfix() -> Int {
@@ -394,7 +394,6 @@ process parse_postfix() -> Int {
             break;
         }
         count += 1;
-        if (count > 1000) { fatal("expression too deep"); }
     }
     return e;
 }
@@ -422,7 +421,7 @@ process parse_unary() -> Int {
         Int e = 0;
         // -9223372036854775808 is one literal
         if (k == T_MINUS && cur() == T_INT && TK[PPOS >> 16][PPOS & 65535].big != 0) {
-            e = node2(N_INT, t, -9223372036854775807 - 1, 0);
+            e = node2(N_INT, PPOS, -9223372036854775807 - 1, 0);
             adv();
             PNEST -= 1;
             return e;
@@ -433,7 +432,8 @@ process parse_unary() -> Int {
         Int n = prefix_node(k, t, e);
         Int span = 1;
         if (nline(e) == tk_line(t) && ncol(e) + nsp(e) - tk_col(t) >= 1) { span = ncol(e) + nsp(e) - tk_col(t); }
-        set_pos(n, tk_line(t), tk_col(t), span);
+        if (k == T_AMP || k == T_STAR) { set_pos(n, tk_line(t), tk_col(t), span); }
+        else { set_pos(n, tk_line(PPOS), tk_col(PPOS), tk_len(PPOS)); }
         return n;
     }
     if (k == K_new) {
@@ -486,6 +486,13 @@ process parse_expr() -> Int {
     Int left = parse_binary(2);
     Int k = cur();
     if (left != 0 && (k == T_ASSIGN || (k >= T_PLUSEQ && k <= T_SHREQ))) {
+        Int lk = nk(left);
+        if (lk != N_VAR && lk != N_FIELD && lk != N_INDEX && lk != N_DEREF) {
+            perr(100, "left side of assignment is not assignable");
+            sync();
+            PNEST -= 1;
+            return node(N_NULL, PPOS);
+        }
         Int t = adv();
         Int right = parse_expr();
         if (right == 0) { PNEST -= 1; return 0; }
@@ -518,7 +525,7 @@ process starts_decl() -> Bool {
 // Type name [= expr]  (without the ';'); returns an N_VARDECL
 process parse_decl(Int flags) -> Int {
     Int ty = parse_type();
-    if (cur() != T_IDENT) { perr(100, "expected an identifier"); return 0; }
+    if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
     Int t = adv();
     Int n = node2(N_VARDECL, t, tk_val(t), 0);
     set_ty(n, ty);
@@ -545,13 +552,13 @@ process parse_block() -> Int {
     Int tail = 0;
     while (cur() != T_RBRACE && cur() != T_EOF) {
         Int before = PPOS;
+        Int errors = NSYNTAX;
         Int s = parse_stmt();
         if (s != 0) {
             if (head == 0) { head = s; } else { set_nx(tail, s); }
             tail = s;
-        } else {
-            sync();
-            if (PPOS == before) { adv(); }
+        } else if (PPOS == before && NSYNTAX == errors) {
+            adv();              // never loop without a diagnostic
         }
     }
     expect(T_RBRACE, "expected '}'");
@@ -685,6 +692,8 @@ process declare_struct_names() {
     }
 }
 
+global Int[4096] FUNK;               // the unknown type name of a field
+
 process parse_struct() {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
@@ -701,7 +710,6 @@ process parse_struct() {
             continue;
         }
         Int f = adv();
-        if (ty == TY_VOID) { err_tok(121, f, "Void is not a value type"); }
         for (Int i = first; i < NFIELDS; i++) {
             if (FIELDS[i].name == tk_val(f)) { err_tok(117, f, "a field with this name already exists"); }
         }
@@ -709,9 +717,7 @@ process parse_struct() {
         FIELDS[NFIELDS].name = tk_val(f);
         FIELDS[NFIELDS].ty = ty;
         FIELDS[NFIELDS].tok = f;
-        if (ty == TY_UNK) { err_tok(111, f, unknown_text(UNKNOWN_NAME)); }
-        if (ty == TY_ANY) { err_tok(300, f, "AnyType needs runtime type info (planned: stage 3)"); }
-        if (ty == TY_VOIDARR) { err_tok(121, f, "Void is not a value type"); }
+        if (ty == TY_UNK) { FUNK[NFIELDS] = UNKNOWN_NAME; }
         NFIELDS += 1;
         expect(T_SEMI, "expected ';'");
     }
@@ -794,7 +800,7 @@ process parse_program() {
             if (n != 0) {
                 top_add(n);
                 expect(T_SEMI, "expected ';'");
-            } else { sync(); }
+            }
         } else {
             perr(100, "expected a declaration");
             sync();

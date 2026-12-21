@@ -103,6 +103,8 @@ process bad_type(Int t, Int n) -> Bool {
     if (t == TY_UNK) { err_node(111, n, "unknown type name"); return true; }
     if (t == TY_ANY) { err_node(300, n, "AnyType needs runtime type info (planned: stage 3)"); return true; }
     if (t == TY_VOIDARR) { err_node(121, n, "Void is not a value type"); return true; }
+    if (t == TY_BADPTR) { err_node(121, n, "a pointer cannot point to Void or AnyType"); return true; }
+    if (ty_layout(t) > MAX_TYPE_BYTES) { err_node(203, n, "a type cannot be larger than 16 MiB"); return true; }
     return false;
 }
 
@@ -160,7 +162,7 @@ process check_call(Int n) -> Int {
         Int after = nx(arg);
         check_expr(arg);
         require_place(arg);
-        if (f >= 0 && i < FNS[f].np) {
+        if (f >= 0 && i < FNS[f].np && i < 4) {
             Int want = FNS[f].p0;
             if (i == 1) { want = FNS[f].p1; }
             if (i == 2) { want = FNS[f].p2; }
@@ -176,8 +178,8 @@ process check_call(Int n) -> Int {
         i += 1;
     }
     CALL_DEPTH -= 1;
-    if (i != FNS[f].np) { err_node(109, n, "argument count does not match the declaration"); }
-    else {
+    if (FNS[f].np <= 4 && i != FNS[f].np) { err_node(109, n, "argument count does not match the declaration"); }
+    else if (FNS[f].np <= 4) {
         // the block that holds an aggregate result and aggregate argument copies
         Int bytes = 0;
         if (is_agg(FNS[f].ret)) { bytes = slot_bytes(FNS[f].ret); }
@@ -255,7 +257,9 @@ process check_shift_count(Int n) {
     if (nk(n) == N_INT) { v = na(n); }
     else if (nk(n) == N_UNARY && nc(n) == T_MINUS && nk(na(n)) == N_INT) { v = -na(na(n)); }
     else { return; }
-    if (v < 0 || v > 63) { err_node(125, n, "shift counts must be between 0 and 63"); }
+    Int at = n;
+    if (nk(n) == N_UNARY) { at = na(n); }         // the literal after the minus
+    if (v < 0 || v > 63) { err_node(125, at, "shift counts must be between 0 and 63"); }
 }
 
 process pointer_binary(Int n, Int lt, Int rt) -> Int {
@@ -429,8 +433,8 @@ process check_expr_in(Int n) -> Int {
         if (op == T_BANG && t == TY_BOOL) { return TY_BOOL; }
         if (op == T_MINUS && (t == TY_INT || t == TY_FLOAT)) { return t; }
         if (op == T_TILDE && t == TY_INT) { return TY_INT; }
-        if (is_ptr(t)) { err_node(123, na(n), "pointers support only == and !=; there is no pointer arithmetic"); return TY_ERR; }
-        return undefined_op(na(n), op, t);
+        if (is_ptr(t)) { err_node(123, n, "pointers support only == and !=; there is no pointer arithmetic"); return TY_ERR; }
+        return undefined_op(n, op, t);
     }
     if (k == N_INCDEC) {
         Int t = check_expr(na(n));
@@ -495,7 +499,8 @@ process check_expr_in(Int n) -> Int {
     if (k == N_NEW) {
         Int t = nd(n);
         if (t == TY_ANY) { err_node(121, n, "a pointer cannot point to Void or AnyType"); return TY_ERR; }
-        if (t == TY_UNK) { err_tok(111, nb(n), unknown_text(na(n))); return TY_ERR; }
+        if (t == TY_UNK) { err_node(111, n, unknown_text(na(n))); return TY_ERR; }
+        if (t == TY_BADPTR) { err_node(121, n, "a pointer cannot point to Void or AnyType"); return TY_ERR; }
         if (t == TY_ERR) { return TY_ERR; }
         if (t == TY_VOID) { err_node(121, n, "a pointer cannot point to Void or AnyType"); return TY_ERR; }
         if (TYS[t].kind == TK_ARRAY) { err_node(121, n, "heap arrays are not supported; new allocates one value"); return TY_ERR; }
@@ -530,21 +535,32 @@ process check_scoped(Int s) {
 
 process check_local_decl(Int n) {
     Int ty = nty(n);
-    if (bad_type(ty, n)) { ty = TY_ERR; }
-    if (ty == TY_VOID) { err_node(121, n, "Void is not a value type"); ty = TY_ERR; }
     Int ini = nb(n);
+    if (NAME_LC[na(n)] != 0) {
+        err_tok(105, ntk(n), "a variable with this name already exists in this scope");
+        return;
+    }
+    if (ty == TY_VOID || ty == TY_ANY || ty == TY_VOIDARR) {
+        if (ty == TY_ANY) { bad_type(ty, n); }
+        else { err_node(121, n, "Void is not a value type"); }
+        return;
+    }
+    if (ty != TY_UNK && bad_type(ty, n)) { ty = TY_ERR; }
     if (ini != 0) {
-        check_expr(ini);
-        if (ty != TY_ERR && nty(ini) != TY_ERR) {
-            if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
-            else if (TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL) {
-                err_node(300, n, "an array can only be initialised from a function call");
-            } else {
-                require_place(ini);
-                set_b(n, coerce(ini, ty));
+        if (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL) {
+            err_node(300, n, "an array can only be initialised from a function call");
+        } else {
+            check_expr(ini);
+            if (ty != TY_ERR && ty != TY_UNK && nty(ini) != TY_ERR) {
+                if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
+                else {
+                    require_place(ini);
+                    set_b(n, coerce(ini, ty));
+                }
             }
         }
     }
+    if (ty == TY_UNK) { bad_type(ty, n); ty = TY_ERR; }
     Int v = declare_var(na(n), ty, ntk(n), nd(n));
     set_c(n, v);
     if (ty != TY_ERR) { frame_add(slot_bytes(ty), n); }
@@ -605,7 +621,7 @@ process check_simple(Int n, Int k) {
         }
         check_expr(e);
         if (CUR_RET == TY_VOID) { err_node(108, n, "returned value does not match the declared return type"); return; }
-        if (nty(e) == TY_ERR) { return; }
+        if (nty(e) == TY_ERR || CUR_RET == TY_ERR) { return; }
         if (!converts(nty(e), CUR_RET)) {
             Int code = mismatch_code(CUR_RET, nty(e), 108);
             if (code == 108) { err_node(108, e, "returned value does not match the declared return type"); }
@@ -654,7 +670,7 @@ process check_fn(Int f) {
 process declare_fn(Int n) {
     Int name = na(n);
     if (NAME_FN[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
-    if (NFNS >= 2048) { err_node(203, n, "more than 2048 functions"); __exit(1); }
+    if (NFNS >= 2048) { err_node(203, n, "more than 2048 functions"); summary(); __exit(1); }
     Int f = NFNS;
     NFNS += 1;
     NAME_FN[name] = f + 1;
@@ -678,7 +694,7 @@ process declare_fn(Int n) {
         p = nx(p);
     }
     if (bad_type(FNS[f].ret, n)) { FNS[f].ret = TY_ERR; set_ty(n, TY_ERR); }
-    if (i > 4) { err_node(200, n, "the backend supports at most 4 parameters"); i = 4; }
+    if (i > 4) { err_node(200, n, "the backend supports at most 4 parameters"); i = 5; }
     FNS[f].np = i;
 }
 
@@ -709,7 +725,7 @@ process global_init(Int g, Int e) -> Int {
 process declare_global(Int n) {
     Int name = na(n);
     if (NAME_GL[name] != 0 || NAME_FN[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
-    if (NGLOBALS >= 1024) { err_node(203, n, "more than 1024 globals"); __exit(1); }
+    if (NGLOBALS >= 1024) { err_node(203, n, "more than 1024 globals"); summary(); __exit(1); }
     Int g = NGLOBALS;
     NGLOBALS += 1;
     NAME_GL[name] = g + 1;
@@ -779,36 +795,50 @@ process require_place(Int n) {
     err_node(202, r, "a struct or array value must be read from a variable or field");
 }
 
+// can struct s be reached from a field of type t?
+global Bool[256] SEEN;
+process reaches(Int t, Int s) -> Bool {
+    while (t >= 0 && TYS[t].kind == TK_ARRAY) { t = TYS[t].elem; }
+    if (t < 0 || TYS[t].kind != TK_STRUCT) { return false; }
+    Int u = TYS[t].sid;
+    if (u == s) { return true; }
+    if (SEEN[u]) { return false; }
+    SEEN[u] = true;
+    for (Int i = 0; i < STRUCTS[u].count; i++) {
+        if (reaches(FIELDS[STRUCTS[u].first + i].ty, s)) { return true; }
+    }
+    return false;
+}
+
+process check_struct(Int s) {
+    Bool cycle = false;
+    for (Int i = 0; i < 256; i++) { SEEN[i] = false; }
+    for (Int i = 0; i < STRUCTS[s].count; i++) {
+        if (reaches(FIELDS[STRUCTS[s].first + i].ty, s)) { cycle = true; }
+    }
+    for (Int i = 0; i < STRUCTS[s].count; i++) {
+        Int f = STRUCTS[s].first + i;
+        Int t = FIELDS[f].ty;
+        Int tok = FIELDS[f].tok;
+        if (t == TY_UNK) { err_tok(111, tok, unknown_text(FUNK[f])); }
+        else if (!cycle && ty_layout(t) > MAX_TYPE_BYTES) { err_tok(203, tok, "a type cannot be larger than 16 MiB"); }
+        if (t == TY_VOID || t == TY_VOIDARR) { err_tok(121, tok, "Void is not a value type"); }
+        if (t == TY_ANY) { err_tok(300, tok, "AnyType needs runtime type info (planned: stage 3)"); }
+        if (t == TY_BADPTR) { err_tok(121, tok, "a pointer cannot point to Void or AnyType"); }
+    }
+    Int size = ty_layout(STRUCTS[s].ty);
+    if (cycle) { err_tok(118, STRUCTS[s].tok, "this struct would contain itself"); }
+    else if (size > MAX_TYPE_BYTES) { err_tok(203, STRUCTS[s].tok, "a type cannot be larger than 16 MiB"); }
+}
+
 process analyze() {
     depth_list(TOP_HEAD, 1);
     if (TOO_DEEP) { return; }
-    for (Int s = 0; s < NSTRUCTS; s++) {
-        ty_layout(STRUCTS[s].ty);
-        if (STRUCTS[s].state == 3) {
-            Int f = STRUCTS[s].first;
-            err_tok(118, STRUCTS[s].tok, "this struct would contain itself");
-            STRUCTS[s].state = 2;
-        }
-    }
-    for (Int t = 8; t < NTYS; t++) {
-        if (ty_layout(t) > MAX_TYPE_BYTES) {
-            for (Int k = 0; k < NSTRUCTS; k++) {
-                if (ty_layout(STRUCTS[k].ty) > MAX_TYPE_BYTES) {
-                    err_tok(203, STRUCTS[k].tok, "a type cannot be larger than 16 MiB");
-                    return;
-                }
-            }
-            fatal("a type cannot be larger than 16 MiB");
-        }
-    }
+    for (Int s = 0; s < NSTRUCTS; s++) { check_struct(s); }
     Int n = TOP_HEAD;
     while (n != 0) {
         if (nk(n) == N_FN) { declare_fn(n); }
-        n = nx(n);
-    }
-    n = TOP_HEAD;
-    while (n != 0) {
-        if (nk(n) == N_VARDECL) { declare_global(n); }
+        else if (nk(n) == N_VARDECL) { declare_global(n); }
         n = nx(n);
     }
     Int m = intern("main");

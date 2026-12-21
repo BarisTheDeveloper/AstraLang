@@ -1,0 +1,6 @@
+process main() {
+    Int x = ;
+    Int y = 1 +;
+    foo(;
+    if ( { }
+}
