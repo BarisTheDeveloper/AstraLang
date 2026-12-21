@@ -1,0 +1,120 @@
+// --------------------------------------------------------- IR optimizer -----
+// Block-local: constant folding, constant branches, and removal of values that
+// nothing uses. It never removes anything that can trap, store or print.
+global Bool OPTIMIZE = true;
+global Int[4][65536] USES;          // uses of each value
+global Int[65536] ALIASV;           // value replaced by a constant (0: none)
+
+process uses_of(Int i) -> Int { return USES[i >> 16][i & 65535]; }
+
+process is_pure(Int op) -> Bool {
+    return op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_CMPEQ || op == OP_CMPLT
+        || op == OP_CMPLE || op == OP_AND || op == OP_OR || op == OP_XOR || op == OP_LOAD
+        || op == OP_ADDR || op == OP_NEG || op == OP_ITOF || op == OP_FIELD;
+}
+
+process const_value(Int v) -> Int { return CVAL[oidx(v)]; }
+
+// the value of an operand after folding
+process resolve(Int v, Int base) -> Int {
+    if (okind(v) == OK_VALUE) {
+        Int slot = oidx(v) - base;
+        if (slot >= 0 && slot < 65536 && ALIASV[slot] != 0) { return ALIASV[slot]; }
+    }
+    return v;
+}
+
+process foldable_type(Int ty) -> Bool { return ty == TY_INT || ty == TY_BOOL || ty == TY_CHAR; }
+
+// the folded constant of an integer operation, or 0 when it is not folded
+process fold(Int op, Int a, Int b) -> Int {
+    if (okind(a) != OK_CONST || okind(b) != OK_CONST) { return 0; }
+    if (!foldable_type(operand_type(a)) || !foldable_type(operand_type(b))) { return 0; }
+    Int x = const_value(a);
+    Int y = const_value(b);
+    if (op == OP_ADD) { return const_int(x + y); }
+    if (op == OP_SUB) { return const_int(x - y); }
+    if (op == OP_MUL) { return const_int(x * y); }
+    if (op == OP_AND) { return const_int(x & y); }
+    if (op == OP_OR) { return const_int(x | y); }
+    if (op == OP_XOR) { return const_int(x ^ y); }
+    // a zero divisor and a bad shift count are left to trap at run time
+    if (op == OP_DIV && y != 0 && y != -1) { return const_int(x / y); }
+    if (op == OP_MOD && y != 0 && y != -1) { return const_int(x % y); }
+    if (op == OP_SHL && y >= 0 && y < 64) { return const_int(x << y); }
+    if (op == OP_SHR && y >= 0 && y < 64) { return const_int(x >> y); }
+    if (op == OP_CMPEQ) { Int r = 0; if (x == y) { r = 1; } return new_const(TY_BOOL, r); }
+    if (op == OP_CMPLT) { Int r = 0; if (x < y) { r = 1; } return new_const(TY_BOOL, r); }
+    if (op == OP_CMPLE) { Int r = 0; if (x <= y) { r = 1; } return new_const(TY_BOOL, r); }
+    return 0;
+}
+
+process count_use(Int v, Int by) {
+    if (okind(v) == OK_VALUE) {
+        Int i = oidx(v);
+        USES[i >> 16][i & 65535] += by;
+    }
+}
+
+// visit the value operands of instruction i
+process count_operands(Int i, Int by) {
+    Int op = iop(i);
+    if (op == OP_BR) { return; }
+    if (op == OP_CBR) { count_use(iargs(i), by); return; }
+    if (op == OP_CALL) {
+        for (Int k = 0; k < inargs(i); k++) { count_use(OPNDS[iargs(i) + k], by); }
+        return;
+    }
+    count_use(ia(i), by);
+    count_use(ib(i), by);
+}
+
+process optimize_block(Int blk) {
+    Int first = BFIRST[blk];
+    Int count = BCOUNT[blk];
+    for (Int k = 0; k < count && k < 65536; k++) { ALIASV[k] = 0; }
+    for (Int k = 0; k < count; k++) {
+        Int i = first + k;
+        Int op = iop(i);
+        if (op == OP_BR) { continue; }
+        if (op == OP_CBR) {
+            Int c = resolve(iargs(i), first);
+            IR[i >> 16][i & 65535].args = c;
+            if (okind(c) == OK_CONST) {
+                Int target = ib(i);
+                if (const_value(c) != 0) { target = ia(i); }
+                IR[i >> 16][i & 65535].op = OP_BR;
+                set_ia(i, target);
+            }
+            continue;
+        }
+        if (op == OP_CALL) {
+            for (Int j = 0; j < inargs(i); j++) { OPNDS[iargs(i) + j] = resolve(OPNDS[iargs(i) + j], first); }
+            continue;
+        }
+        set_ia(i, resolve(ia(i), first));
+        set_ib(i, resolve(ib(i), first));
+        if (k < 65536) {
+            Int c = fold(op, ia(i), ib(i));
+            if (c != 0) {
+                ALIASV[k] = c;
+                IR[i >> 16][i & 65535].op = OP_NOP;
+            }
+        }
+    }
+}
+
+process optimize_fn() {
+    for (Int b = 0; b < NBLOCK; b++) { optimize_block(b); }
+    for (Int i = 0; i < NINST; i++) { USES[i >> 16][i & 65535] = 0; }
+    for (Int i = 0; i < NINST; i++) {
+        if (iop(i) != OP_NOP) { count_operands(i, 1); }
+    }
+    // uses come after definitions, so one backward pass is enough
+    for (Int i = NINST - 1; i >= 0; i--) {
+        if (is_pure(iop(i)) && uses_of(i) == 0) {
+            count_operands(i, -1);
+            IR[i >> 16][i & 65535].op = OP_NOP;
+        }
+    }
+}

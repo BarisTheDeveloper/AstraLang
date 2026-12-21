@@ -1,0 +1,733 @@
+// ------------------------------------------------------------ typed IR ------
+// One function at a time: blocks of instructions whose results do not leave
+// their block (the seed compiler's IR, compiler/ir.inc). An operand is
+// kind * 2^32 + index.
+const Int OK_CONST = 1;
+const Int OK_VALUE = 2;
+const Int OK_LOCAL = 3;
+const Int OK_GLOBAL = 4;
+const Int OK_HELD = 7;              // a value parked in a local
+
+const Int OP_RET = 1;
+const Int OP_BR = 2;
+const Int OP_CBR = 3;
+const Int OP_ADD = 4;
+const Int OP_SUB = 5;
+const Int OP_MUL = 6;
+const Int OP_CMPEQ = 7;
+const Int OP_CMPLT = 8;
+const Int OP_LOAD = 9;
+const Int OP_STORE = 10;
+const Int OP_CALL = 11;
+const Int OP_DIV = 12;
+const Int OP_MOD = 13;
+const Int OP_AND = 14;
+const Int OP_OR = 15;
+const Int OP_XOR = 16;
+const Int OP_SHL = 17;
+const Int OP_SHR = 18;
+const Int OP_CMPLE = 19;
+const Int OP_NEG = 20;
+const Int OP_ITOF = 21;
+const Int OP_ADDR = 22;
+const Int OP_FIELD = 23;
+const Int OP_INDEX = 24;
+const Int OP_NONNULL = 25;
+const Int OP_LDIND = 26;
+const Int OP_STIND = 27;
+const Int OP_COPY = 28;
+const Int OP_ZERO = 29;
+const Int OP_NEW = 30;
+const Int OP_DELETE = 31;
+const Int OP_PRINT = 32;
+const Int OP_NOP = 0;               // removed by the optimizer
+
+struct Inst { Int op; Int ty; Int a; Int b; Int args; Int nargs; }
+global Inst[4][65536] IR;
+global Int NINST = 0;
+global Int[65536] BFIRST;           // first instruction of each block
+global Int[65536] BCOUNT;
+global Int NBLOCK = 0;
+global Int[65536] OPNDS;            // call arguments
+global Int NOPNDS = 0;
+global Int[65536] LOCTY;            // type of each local
+global Int NLOCAL = 0;
+global Int[65536] LOFF;             // local -> distance below rbp
+global Int TOP = 0;                 // bytes of locals live now
+global Int TOPMAX = 0;
+
+global Int[65536] CTYPE;            // constants: type, value
+global Int[65536] CVAL;
+global Int NCONST = 0;
+
+global Int[8192] VMAP;              // sema variable -> IR local
+global Int CUR_FN = 0;
+global Bool OPEN = false;           // may the current block take instructions?
+global Int LOOP_COND = -1;
+global Int LOOP_BREAKS = -1;        // chains of unpatched branch targets
+global Int LOOP_CONTS = -1;
+
+process iop(Int i) -> Int { return IR[i >> 16][i & 65535].op; }
+process ity(Int i) -> Int { return IR[i >> 16][i & 65535].ty; }
+process ia(Int i) -> Int { return IR[i >> 16][i & 65535].a; }
+process ib(Int i) -> Int { return IR[i >> 16][i & 65535].b; }
+process iargs(Int i) -> Int { return IR[i >> 16][i & 65535].args; }
+process inargs(Int i) -> Int { return IR[i >> 16][i & 65535].nargs; }
+
+process okind(Int v) -> Int { return v >> 32; }
+process oidx(Int v) -> Int { return v & 4294967295; }
+process operand(Int kind, Int index) -> Int { return kind << 32 | index; }
+
+process emit_inst(Int op, Int ty) -> Int {
+    if (NINST >= 262144) { fatal("function too large (IR instructions)"); }
+    Inst x;
+    x.op = op;
+    x.ty = ty;
+    IR[NINST >> 16][NINST & 65535] = x;
+    BCOUNT[NBLOCK - 1] += 1;
+    NINST += 1;
+    return NINST - 1;
+}
+process set_ia(Int i, Int v) { IR[i >> 16][i & 65535].a = v; }
+process set_ib(Int i, Int v) { IR[i >> 16][i & 65535].b = v; }
+
+process emit1(Int op, Int ty, Int a) -> Int {
+    Int i = emit_inst(op, ty);
+    set_ia(i, a);
+    return operand(OK_VALUE, i);
+}
+process emit2(Int op, Int ty, Int a, Int b) -> Int {
+    Int i = emit_inst(op, ty);
+    set_ia(i, a);
+    set_ib(i, b);
+    return operand(OK_VALUE, i);
+}
+
+process new_block() -> Int {
+    if (NBLOCK >= 65536) { fatal("function too large (IR blocks)"); }
+    BFIRST[NBLOCK] = NINST;
+    BCOUNT[NBLOCK] = 0;
+    NBLOCK += 1;
+    OPEN = true;
+    return NBLOCK - 1;
+}
+
+// branch targets: a target field holds a block, or a link of a pending chain.
+// A reference to a field is instruction * 2 + (0 for a, 1 for b).
+process set_target(Int ref, Int block) {
+    if ((ref & 1) == 0) { set_ia(ref >> 1, block); }
+    else { set_ib(ref >> 1, block); }
+}
+process get_target(Int ref) -> Int {
+    if ((ref & 1) == 0) { return ia(ref >> 1); }
+    return ib(ref >> 1);
+}
+process patch_chain(Int ref, Int block) {
+    while (ref != -1) {
+        Int after = get_target(ref);
+        set_target(ref, block);
+        ref = after;
+    }
+}
+
+// br: returns the reference of its target (BR keeps the target in a)
+process emit_br(Int block) -> Int {
+    Int i = emit_inst(OP_BR, TY_VOID);
+    set_ia(i, block);
+    OPEN = false;
+    return i * 2;
+}
+// cbr: the condition is in args, the targets in a and b
+process emit_cbr(Int cond) -> Int {
+    Int i = emit_inst(OP_CBR, TY_VOID);
+    IR[i >> 16][i & 65535].args = cond;
+    set_ia(i, -1);
+    set_ib(i, -1);
+    OPEN = false;
+    return i * 2;
+}
+
+process new_const(Int ty, Int value) -> Int {
+    for (Int i = 0; i < 2; i++) {
+        // 0 and 1 of the common types are asked for over and over
+        if (i < NCONST && CTYPE[i] == ty && CVAL[i] == value) { return operand(OK_CONST, i); }
+    }
+    if (NCONST >= 65536) { fatal("too many constants"); }
+    CTYPE[NCONST] = ty;
+    CVAL[NCONST] = value;
+    NCONST += 1;
+    return operand(OK_CONST, NCONST - 1);
+}
+process const_int(Int v) -> Int { return new_const(TY_INT, v); }
+// what an uninitialised scalar holds; a String constant of value -1 is ""
+process zero_const(Int ty) -> Int {
+    if (ty == TY_STRING) { return new_const(TY_STRING, -1); }
+    if (ty == TY_FLOAT) { return new_const(TY_FLOAT, -2); }        // 0.0
+    return new_const(ty, 0);
+}
+
+process new_local(Int ty) -> Int {
+    if (NLOCAL >= 65536) { fatal("too many locals and temporaries in one function"); }
+    LOCTY[NLOCAL] = ty;
+    Int size = (TYS[ty].size + 7) / 8 * 8;
+    if (size < 8) { size = 8; }
+    TOP += size;
+    if (TOP > 56000000) { fatal("a function needs too much stack for its locals"); }
+    if (TOP > TOPMAX) { TOPMAX = TOP; }
+    LOFF[NLOCAL] = TOP;
+    NLOCAL += 1;
+    return NLOCAL - 1;
+}
+
+process operand_type(Int v) -> Int {
+    Int k = okind(v);
+    if (k == OK_CONST) { return CTYPE[oidx(v)]; }
+    if (k == OK_VALUE) { return ity(oidx(v)); }
+    if (k == OK_LOCAL || k == OK_HELD) { return LOCTY[oidx(v)]; }
+    return GLOBALS[oidx(v)].ty;
+}
+
+process load_place(Int place, Int ty) -> Int { return emit1(OP_LOAD, ty, place); }
+process store_place(Int place, Int v) { emit2(OP_STORE, TY_VOID, place, v); }
+process addr_of(Int place, Int ty) -> Int { return emit1(OP_ADDR, ty_make(TK_PTR, ty, 0), place); }
+process emit_copy(Int dst, Int src) { emit2(OP_COPY, TY_VOID, dst, src); }
+
+// the local or global a variable node (N_VAR or N_VARDECL) names
+process var_place(Int n) -> Int {
+    if (nk(n) == N_VAR) {
+        if (nd(n) == 1) { return operand(OK_GLOBAL, nc(n)); }
+        return operand(OK_LOCAL, VMAP[nc(n)]);
+    }
+    return operand(OK_LOCAL, VMAP[nc(n)]);
+}
+
+// ------------------------------------------------------------ expressions ---
+// does lowering this expression start a new block?
+process splits(Int n) -> Bool {
+    if (n == 0) { return false; }
+    Int k = nk(n);
+    if (k == N_BINARY) {
+        if (nc(n) == T_ANDAND || nc(n) == T_OROR) { return true; }
+        return splits(na(n)) || splits(nb(n));
+    }
+    if (k == N_INDEX || k == N_ASSIGN) { return splits(na(n)) || splits(nb(n)); }
+    if (k == N_UNARY || k == N_FIELD || k == N_DEREF || k == N_ADDR || k == N_INCDEC || k == N_ITOF) {
+        return splits(na(n));
+    }
+    if (k == N_CALL) { return splits_list(nb(n)); }
+    return false;
+}
+process splits_list(Int n) -> Bool {
+    while (n != 0) {
+        if (splits(n)) { return true; }
+        n = nx(n);
+    }
+    return false;
+}
+
+process spill(Int v) -> Int {
+    if (okind(v) != OK_VALUE) { return v; }
+    Int l = new_local(operand_type(v));
+    store_place(operand(OK_LOCAL, l), v);
+    return operand(OK_HELD, l);
+}
+process hold(Int v, Int next) -> Int {
+    if (splits(next)) { return spill(v); }
+    return v;
+}
+process release(Int v) -> Int {
+    if (okind(v) != OK_HELD) { return v; }
+    Int l = oidx(v);
+    return load_place(operand(OK_LOCAL, l), LOCTY[l]);
+}
+
+process lower_place(Int n) -> Int {
+    Int k = nk(n);
+    if (k == N_VAR || k == N_VARDECL) { return addr_of(var_place(n), nty(n)); }
+    if (k == N_FIELD) {
+        Int base = lower_place(na(n));
+        return emit2(OP_FIELD, ty_make(TK_PTR, nty(n), 0), base, const_int(FIELDS[nc(n)].off));
+    }
+    if (k == N_INDEX) {
+        Int base = hold(lower_place(na(n)), nb(n));
+        Int index = lower_expr(nb(n));
+        base = release(base);
+        return emit2(OP_INDEX, ty_make(TK_PTR, nty(n), 0), base, index);
+    }
+    if (k == N_DEREF) {
+        Int p = lower_expr(na(n));
+        return emit1(OP_NONNULL, ty_make(TK_PTR, nty(n), 0), p);
+    }
+    if (k == N_CALL) { return lower_call(n); }
+    if (k == N_ASSIGN) { return lower_assign(n); }
+    fatal("internal: expression has no address");
+    return 0;
+}
+
+process lower_expr(Int n) -> Int {
+    Int k = nk(n);
+    if (k == N_INT) { return new_const(TY_INT, na(n)); }
+    if (k == N_BOOL) { return new_const(TY_BOOL, na(n)); }
+    if (k == N_CHAR) { return new_const(TY_CHAR, na(n)); }
+    if (k == N_FLOAT) { return new_const(TY_FLOAT, ntk(n)); }
+    if (k == N_STR) { return new_const(TY_STRING, na(n)); }
+    if (k == N_NULL) {
+        Int t = nty(n);
+        if (!is_ptr(t)) { t = ty_make(TK_PTR, TY_INT, 0); }
+        return new_const(t, 0);
+    }
+    if (k == N_ITOF) { return emit1(OP_ITOF, TY_FLOAT, lower_expr(na(n))); }
+    if (k == N_VAR) {
+        if (is_agg(nty(n))) { return lower_place(n); }
+        return load_place(var_place(n), nty(n));
+    }
+    if (k == N_FIELD || k == N_INDEX || k == N_DEREF) {
+        if (is_agg(nty(n))) { return lower_place(n); }
+        return emit1(OP_LDIND, nty(n), lower_place(n));
+    }
+    if (k == N_ADDR) { return lower_place(na(n)); }
+    if (k == N_NEW) { return operand(OK_VALUE, emit_inst(OP_NEW, nty(n))); }
+    if (k == N_CALL) { return lower_call(n); }
+    if (k == N_PRINT) { lower_print(n); return 0; }
+    if (k == N_ASSIGN) { return lower_assign(n); }
+    if (k == N_INCDEC) { return lower_incdec(n); }
+    if (k == N_UNARY) { return lower_unary(n); }
+    if (k == N_BINARY) {
+        if (nc(n) == T_ANDAND || nc(n) == T_OROR) { return lower_logic(n); }
+        return lower_binary(n);
+    }
+    fatal("internal: unknown expression");
+    return 0;
+}
+
+process binary_opcode(Int op) -> Int {
+    if (op == T_PLUS) { return OP_ADD; }
+    if (op == T_MINUS) { return OP_SUB; }
+    if (op == T_STAR) { return OP_MUL; }
+    if (op == T_SLASH) { return OP_DIV; }
+    if (op == T_PERCENT) { return OP_MOD; }
+    if (op == T_AMP) { return OP_AND; }
+    if (op == T_PIPE) { return OP_OR; }
+    if (op == T_CARET) { return OP_XOR; }
+    if (op == T_SHL) { return OP_SHL; }
+    if (op == T_SHR) { return OP_SHR; }
+    if (op == T_EQ || op == T_NE) { return OP_CMPEQ; }
+    return OP_CMPLT;
+}
+
+// `>` swaps the operands; `!=`, `>=` and `<=` negate, except that for Floats
+// `!(a < b)` is not `a >= b` when a NaN is involved, so they use cmple
+process lower_binary(Int n) -> Int {
+    Int op = nc(n);
+    Int lt = nty(na(n));
+    Int rt = nty(nb(n));
+    Int common = lt;
+    if (lt == TY_NULL) { common = rt; }
+    if (lt == TY_INT && rt == TY_FLOAT) { common = rt; }
+    Bool swap = op == T_GT;
+    Bool negate = op == T_NE;
+    Int code = binary_opcode(op);
+    if (op == T_GE) {
+        if (common == TY_FLOAT) { code = OP_CMPLE; swap = true; }
+        else { negate = true; }
+    }
+    if (op == T_LE) {
+        if (common == TY_FLOAT) { code = OP_CMPLE; }
+        else { swap = true; negate = true; }
+    }
+    Int a = hold(lower_expr(na(n)), nb(n));
+    Int b = lower_expr(nb(n));
+    a = release(a);
+    if (swap) {
+        Int t = a;
+        a = b;
+        b = t;
+    }
+    Int v = emit2(code, nty(n), a, b);
+    if (negate) { v = emit2(OP_CMPEQ, TY_BOOL, v, new_const(TY_BOOL, 0)); }
+    return v;
+}
+
+process lower_unary(Int n) -> Int {
+    Int a = lower_expr(na(n));
+    Int op = nc(n);
+    if (op == T_BANG) { return emit2(OP_CMPEQ, TY_BOOL, a, new_const(TY_BOOL, 0)); }
+    if (op == T_TILDE) { return emit2(OP_XOR, TY_INT, a, const_int(-1)); }
+    if (nty(n) == TY_FLOAT) { return emit1(OP_NEG, TY_FLOAT, a); }
+    return emit2(OP_SUB, TY_INT, const_int(0), a);
+}
+
+process lower_logic(Int n) -> Int {
+    Int a = lower_expr(na(n));
+    Int tmp = operand(OK_LOCAL, new_local(TY_BOOL));
+    store_place(tmp, a);
+    Int cbr = emit_cbr(a);
+    Bool is_or = nc(n) == T_OROR;
+    Int rhs = new_block();
+    Int enter_ = cbr;
+    if (is_or) { enter_ = cbr + 1; }
+    set_target(enter_, rhs);
+    Int b = lower_expr(nb(n));
+    store_place(tmp, b);
+    Int br = emit_br(-1);
+    Int merge = new_block();
+    Int skip = cbr + 1;
+    if (is_or) { skip = cbr; }
+    set_target(skip, merge);
+    set_target(br, merge);
+    return load_place(tmp, TY_BOOL);
+}
+
+// does evaluating the expression write memory?
+process has_effects(Int n) -> Bool {
+    if (n == 0) { return false; }
+    Int k = nk(n);
+    if (k == N_CALL || k == N_ASSIGN || k == N_INCDEC) { return true; }
+    if (k == N_FIELD || k == N_ADDR || k == N_DEREF || k == N_UNARY || k == N_ITOF) { return has_effects(na(n)); }
+    if (k == N_INDEX || k == N_BINARY) { return has_effects(nb(n)) || has_effects(na(n)); }
+    return false;
+}
+
+process lower_assign(Int n) -> Int {
+    Int op = nc(n);
+    Int target = na(n);
+    Int ty = nty(target);
+    if (op == T_ASSIGN && is_agg(ty)) {
+        Int src = lower_place(nb(n));
+        if (has_effects(target)) {
+            // the destination may change the source: copy it aside first
+            Int tmp = operand(OK_LOCAL, new_local(ty));
+            emit_copy(addr_of(tmp, ty), src);
+            Int dst = lower_place(target);
+            emit_copy(dst, addr_of(tmp, ty));
+            return dst;
+        }
+        src = hold(src, target);
+        Int dst = lower_place(target);
+        src = release(src);
+        emit_copy(dst, src);
+        return dst;
+    }
+    if (op == T_ASSIGN) {
+        Int v = lower_expr(nb(n));
+        if (nk(target) == N_VAR) {
+            store_place(var_place(target), v);
+            return v;
+        }
+        v = hold(v, target);
+        Int addr = lower_place(target);
+        v = release(v);
+        emit2(OP_STIND, TY_VOID, addr, v);
+        return v;
+    }
+    Int rhs = lower_expr(nb(n));
+    Int place = 0;
+    Int addr = 0;
+    Int old = 0;
+    if (nk(target) == N_VAR) {
+        place = var_place(target);
+        old = load_place(place, ty);
+    } else {
+        rhs = hold(rhs, target);
+        addr = lower_place(target);
+        rhs = release(rhs);
+        old = emit1(OP_LDIND, ty, addr);
+    }
+    Int v = emit2(binary_opcode(compound_base(op)), ty, old, rhs);
+    if (place != 0) { store_place(place, v); }
+    else { emit2(OP_STIND, TY_VOID, addr, v); }
+    return v;
+}
+
+// the new value is stored; a postfix form then steps it back by one
+process lower_incdec(Int n) -> Int {
+    Int step = OP_ADD;
+    Int back = OP_SUB;
+    if (nc(n) == T_DEC) {
+        step = OP_SUB;
+        back = OP_ADD;
+    }
+    Int target = na(n);
+    Int ty = nty(target);
+    Int place = 0;
+    Int addr = 0;
+    Int v = 0;
+    if (nk(target) == N_VAR) {
+        place = var_place(target);
+        v = load_place(place, ty);
+    } else {
+        addr = lower_place(target);
+        v = emit1(OP_LDIND, ty, addr);
+    }
+    Int one = new_const(ty, 1);
+    if (ty == TY_FLOAT) { one = new_const(TY_FLOAT, -1); }      // 1.0
+    v = emit2(step, ty, v, one);
+    if (place != 0) { store_place(place, v); }
+    else { emit2(OP_STIND, TY_VOID, addr, v); }
+    if ((nd(n) & F_POSTFIX) != 0) { v = emit2(back, ty, v, one); }
+    return v;
+}
+
+// arguments left to right; an aggregate argument is copied when evaluated
+process lower_call(Int n) -> Int {
+    Int f = nc(n);
+    Int[4] vals;
+    Int count = 0;
+    Int a = nb(n);
+    while (a != 0 && count < 4) {
+        Int want = nty(a);
+        if (is_agg(want)) {
+            Int src = lower_place(a);
+            Int tmp = operand(OK_LOCAL, new_local(want));
+            emit_copy(addr_of(tmp, want), src);
+            vals[count] = tmp;
+        } else {
+            vals[count] = lower_expr(a);
+            if (splits_list(nx(a))) { vals[count] = spill(vals[count]); }
+        }
+        count += 1;
+        a = nx(a);
+    }
+    for (Int i = 0; i < count; i++) { vals[i] = release(vals[i]); }
+    Int ret = FNS[f].ret;
+    Int out = 0;
+    if (is_agg(ret)) { out = operand(OK_LOCAL, new_local(ret)); }
+    Int ty = ret;
+    if (out != 0) { ty = TY_VOID; }
+    Int i = emit_inst(OP_CALL, ty);
+    set_ia(i, f);
+    set_ib(i, out);
+    if (NOPNDS + 4 > 65536) { fatal("function too large (call arguments)"); }
+    IR[i >> 16][i & 65535].args = NOPNDS;
+    IR[i >> 16][i & 65535].nargs = count;
+    for (Int k = 0; k < count; k++) {
+        OPNDS[NOPNDS] = vals[k];
+        NOPNDS += 1;
+    }
+    if (out != 0) { return addr_of(out, ret); }
+    if (ret == TY_VOID) { return 0; }
+    return operand(OK_VALUE, i);
+}
+
+process lower_print(Int n) {
+    Int v = 0;
+    if (na(n) != 0) { v = lower_expr(na(n)); }
+    emit2(OP_PRINT, TY_VOID, const_int(nc(n)), v);
+}
+
+// ------------------------------------------------------------- statements ---
+// a scope's slots are reused after it, unless an address was taken
+process lower_body(Int n) {
+    if (n == 0) { return; }
+    Int mark = TOP;
+    if (nk(n) == N_BLOCK) { lower_list(na(n)); }
+    else {
+        if (!OPEN) { new_block(); }
+        lower_stmt(n);
+    }
+    if (!kept(n)) { TOP = mark; }
+}
+process lower_list(Int n) {
+    while (n != 0) {
+        if (!OPEN) { new_block(); }     // after return, break or continue
+        Int mark = TOP;
+        lower_stmt(n);
+        // temporaries die with their statement; a block or for releases itself
+        Int k = nk(n);
+        Bool keeps = false;
+        if (k == N_IF) { keeps = kept(nb(n)) || kept(nc(n)); }
+        if (k == N_WHILE) { keeps = kept(nb(n)); }
+        if (!keeps && (k == N_EXPR || k == N_RETURN || k == N_IF || k == N_WHILE || k == N_DELETE)) { TOP = mark; }
+        n = nx(n);
+    }
+}
+
+process lower_decl(Int n) {
+    Int ty = nty(n);
+    Int ini = nb(n);
+    if (!is_agg(ty)) {
+        Int v = 0;
+        if (ini != 0) { v = lower_expr(ini); }
+        else { v = zero_const(ty); }
+        Int l = new_local(ty);
+        VMAP[nc(n)] = l;
+        store_place(operand(OK_LOCAL, l), v);
+        return;
+    }
+    Int src = 0;
+    if (ini != 0) { src = lower_place(ini); }
+    Int l = new_local(ty);
+    VMAP[nc(n)] = l;
+    Int dst = addr_of(operand(OK_LOCAL, l), ty);
+    if (ini != 0) { emit_copy(dst, src); }
+    else { emit1(OP_ZERO, TY_VOID, dst); }
+}
+
+process emit_ret(Int v) {
+    emit1(OP_RET, TY_VOID, v);
+    OPEN = false;
+}
+
+process lower_stmt(Int n) {
+    Int k = nk(n);
+    if (k == N_VARDECL) { lower_decl(n); return; }
+    if (k == N_BLOCK) { lower_body(n); return; }
+    if (k == N_EXPR) {
+        Int e = na(n);
+        if (nk(e) == N_NULL) { return; }
+        lower_expr(e);
+        return;
+    }
+    if (k == N_RETURN) {
+        Int e = na(n);
+        if (e == 0) { emit_ret(0); return; }
+        Int rt = FNS[CUR_FN].ret;
+        if (is_agg(rt)) { emit_ret(lower_place(e)); }
+        else { emit_ret(lower_expr(e)); }
+        return;
+    }
+    if (k == N_IF) { lower_if(n); return; }
+    if (k == N_WHILE) { lower_while(n); return; }
+    if (k == N_FOR) { lower_for(n); return; }
+    if (k == N_BREAK) {
+        Int ref = emit_br(LOOP_BREAKS);
+        LOOP_BREAKS = ref;
+        return;
+    }
+    if (k == N_CONTINUE) {
+        if (LOOP_COND != -1) { emit_br(LOOP_COND); }
+        else {
+            Int ref = emit_br(LOOP_CONTS);
+            LOOP_CONTS = ref;
+        }
+        return;
+    }
+    if (k == N_DELETE) {
+        Int e = na(n);
+        if (nk(e) == N_NULL) { return; }
+        emit1(OP_DELETE, TY_VOID, lower_expr(e));
+        return;
+    }
+    fatal("internal: unknown statement");
+}
+
+process lower_if(Int n) {
+    Int cond = lower_expr(na(n));
+    Int then_ref = emit_cbr(cond);
+    Int else_ref = then_ref + 1;
+    Int to_merge1 = -1;
+    Int to_merge2 = -1;
+    set_target(then_ref, new_block());
+    lower_body(nb(n));
+    if (OPEN) { to_merge1 = emit_br(-1); }
+    if (nc(n) == 0) { to_merge2 = else_ref; }
+    else {
+        set_target(else_ref, new_block());
+        lower_body(nc(n));
+        if (OPEN) { to_merge2 = emit_br(-1); }
+    }
+    if (to_merge1 == -1 && to_merge2 == -1) { return; }
+    Int merge = new_block();
+    if (to_merge1 != -1) { set_target(to_merge1, merge); }
+    if (to_merge2 != -1) { set_target(to_merge2, merge); }
+}
+
+process lower_while(Int n) {
+    Int enter_ = emit_br(-1);
+    Int header = new_block();
+    set_target(enter_, header);
+    Int cond = lower_expr(na(n));
+    Int body_ref = emit_cbr(cond);
+    Int cond_save = LOOP_COND;
+    Int breaks_save = LOOP_BREAKS;
+    Int conts_save = LOOP_CONTS;
+    LOOP_COND = header;
+    LOOP_BREAKS = -1;
+    LOOP_CONTS = -1;
+    set_target(body_ref, new_block());
+    lower_body(nb(n));
+    if (OPEN) { emit_br(header); }
+    Int out = new_block();
+    set_target(body_ref + 1, out);
+    patch_chain(LOOP_BREAKS, out);
+    LOOP_COND = cond_save;
+    LOOP_BREAKS = breaks_save;
+    LOOP_CONTS = conts_save;
+}
+
+process lower_for(Int n) {
+    Int frame = TOP;
+    Int ini = na(n);
+    if (ini != 0) {
+        if (nk(ini) == N_VARDECL) { lower_decl(ini); }
+        else { lower_expr(na(ini)); }
+    }
+    Int enter_ = emit_br(-1);
+    Int header = new_block();
+    set_target(enter_, header);
+    Int body_ref = 0;
+    Bool conditional = nb(n) != 0;
+    if (conditional) {
+        Int cond = lower_expr(nb(n));
+        body_ref = emit_cbr(cond);
+    } else {
+        body_ref = emit_br(-1);
+    }
+    Int cond_save = LOOP_COND;
+    Int breaks_save = LOOP_BREAKS;
+    Int conts_save = LOOP_CONTS;
+    LOOP_COND = -1;
+    LOOP_BREAKS = -1;
+    LOOP_CONTS = -1;
+    set_target(body_ref, new_block());
+    lower_body(nd(n));
+    if (OPEN) {
+        Int ref = emit_br(LOOP_CONTS);      // chained with the continues
+        LOOP_CONTS = ref;
+    }
+    Int step = new_block();
+    patch_chain(LOOP_CONTS, step);
+    if (nc(n) != 0) { lower_expr(na(nc(n))); }
+    emit_br(header);
+    Int out = new_block();
+    if (conditional) { set_target(body_ref + 1, out); }
+    patch_chain(LOOP_BREAKS, out);
+    LOOP_COND = cond_save;
+    LOOP_BREAKS = breaks_save;
+    LOOP_CONTS = conts_save;
+    if (!kept(n)) { TOP = frame; }
+}
+
+process lower_fn(Int f) {
+    CUR_FN = f;
+    NINST = 0;
+    NBLOCK = 0;
+    NOPNDS = 0;
+    NLOCAL = 0;
+    TOP = 0;
+    TOPMAX = 0;
+    if (is_agg(FNS[f].ret)) { TOP = 8; TOPMAX = 8; }     // the result address
+    LOOP_COND = -1;
+    LOOP_BREAKS = -1;
+    LOOP_CONTS = -1;
+    Int n = FNS[f].node;
+    Int p = nb(n);
+    while (p != 0) {                        // parameter k is local k
+        VMAP[nc(p)] = new_local(nty(p));
+        p = nx(p);
+    }
+    new_block();
+    lower_body(nc(n));
+    if (!OPEN) { return; }
+    // a path reaches the end: Void returns, anything else returns zero
+    Int rt = FNS[f].ret;
+    if (rt == TY_VOID) { emit_ret(0); }
+    else if (is_agg(rt)) {
+        Int tmp = operand(OK_LOCAL, new_local(rt));
+        Int addr = addr_of(tmp, rt);
+        emit1(OP_ZERO, TY_VOID, addr);
+        emit_ret(addr);
+    } else {
+        emit_ret(zero_const(rt));
+    }
+}
