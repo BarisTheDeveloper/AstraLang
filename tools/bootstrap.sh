@@ -7,7 +7,8 @@
 # build/self/astrac.exe. Exit 0 only when every step worked and they match.
 cd "$(dirname "$0")/.."
 set -e
-[ -f build/astra.exe ] || bash tools/build_compiler.sh
+# never start from a seed that may be stale
+bash tools/build_compiler.sh
 mkdir -p build/self
 echo "stage1: seed compiler"
 bash tools/build_selfhost.sh build/astra.exe

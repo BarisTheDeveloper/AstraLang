@@ -1052,6 +1052,52 @@ verdict concurrent_different_names $ok
 
 rm -rf "$FRESH_ROOT"
 
+# The compiler written in Astra. Its results are counted with the seed's and
+# every failure line starts with "FAIL self". SKIP_SELF=1 leaves them out.
+# Longer checks that are not part of this suite: tools/diff_test.sh,
+# tools/bench_selfhost.sh.
+self_suite() {  # label, compiler, parts, flags...
+  local label=$1 cc=$2 parts=$3 out p f seen=0; shift 3
+  out=$(PARTS="$parts" bash tools/test_selfhost.sh "$cc" "$@" 2>&1); local rc=$?
+  while read -r p f; do
+    pass=$((pass + p)); fail=$((fail + f)); seen=$((seen + 1))
+  done < <(printf '%s\n' "$out" | tr -d '\r' | sed -n \
+      -e 's/^executable fixtures: passed \([0-9]*\), failed \([0-9]*\)$/\1 \2/p' \
+      -e 's/^diagnostic fixtures: identical to the seed \([0-9]*\), different \([0-9]*\)$/\1 \2/p' \
+      -e 's/^limit cases: passed \([0-9]*\), failed \([0-9]*\)$/\1 \2/p')
+  printf '%s\n' "$out" | grep -E '^(RUN|BUILD|DIAG|FAIL) ' | sed "s/^/FAIL self[$label] /"
+  # a part that did not report is a failure, not a skip
+  if [ $seen -ne $(echo $parts | wc -w) ] || { [ $rc -ne 0 ] && ! printf '%s\n' "$out" | grep -qE '^(RUN|BUILD|DIAG|FAIL) '; }; then
+    fail=$((fail + 1)); echo "FAIL self[$label] did not complete (exit $rc)"
+  else
+    note "self[$label]"
+  fi
+}
+echo "== compiler written in Astra =="
+if [ -n "${SKIP_SELF:-}" ]; then
+  echo "SKIPPED: SKIP_SELF is set; the compiler written in Astra is not verified"
+else
+  rm -f build/self/stage1.exe build/self/stage3.exe build/self/astrac.exe
+  if bash tools/bootstrap.sh > build/bootstrap.log 2>&1; then
+    pass=$((pass + 1)); note "self/bootstrap_stage2_equals_stage3"
+    self_suite stage3 build/self/stage3.exe "exec diag limits"
+    self_suite stage3-no-opt build/self/stage3.exe exec --no-opt
+    # no debug info is ever emitted, so --release must not change the code
+    mkdir -p build/self/rel
+    for f in tests/bench/*.ast; do
+      n=$(basename "$f" .ast); cp "$f" build/self/rel/selfrel_$n.ast; ok=0
+      build/self/stage3.exe build build/self/rel/selfrel_$n.ast >/dev/null 2>&1 \
+        && cp build/selfrel_$n.asm build/self/rel/$n.asm \
+        && build/self/stage3.exe build --release build/self/rel/selfrel_$n.ast >/dev/null 2>&1 \
+        && cmp -s build/selfrel_$n.asm build/self/rel/$n.asm || ok=1
+      if [ $ok = 0 ]; then pass=$((pass + 1)); note "self[release]/$n"; else fail=$((fail + 1)); echo "FAIL self[release]/$n"; fi
+    done
+    self_suite stage1 build/self/stage1.exe "exec diag"
+  else
+    fail=$((fail + 1)); echo "FAIL self/bootstrap_stage2_equals_stage3"; tail -20 build/bootstrap.log
+  fi
+fi
+
 echo
 echo "passed: $pass   failed: $fail"
 [ $fail -eq 0 ] || exit 1
