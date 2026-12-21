@@ -5,12 +5,17 @@
 #   bash tools/diff_test.sh [FIRST_SEED] [COUNT]
 # A seed always gives the same program; a mismatching program is kept in
 # build/difftest/fail_<seed>.ast.
+#   SELF=build/self/astrac.exe  also compare the compiler written in Astra,
+#                               optimized and with --no-opt
+#   EXT=1                       longer programs: strings, heap, aggregate
+#                               arguments and results, runtime traps
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 ASTRA="$ROOT/build/astra.exe"
 FIRST=${1:-1}
 COUNT=${2:-120}
 WORKERS=4
+[ -n "$SELF" ] && case $SELF in /*|?:*) ;; *) SELF="$ROOT/$SELF" ;; esac
 W="$ROOT/build/difftest"
 mkdir -p "$W"; rm -rf "$W"/w? "$W"/fail_* "$W"/result_*
 
@@ -102,6 +107,32 @@ stmt() {
     11) float_expr 2; local a=$E; float_expr 2; OUT+="${pad}io.println($a < $E); io.println($a == $E);"$'\n' ;;
   esac
 }
+# the EXT statements and the trap a program may end with
+ext_stmt() {
+  local n m
+  r 7
+  case $R in
+    0) r 2; n=$R; r 4; m=$R; int_expr 1
+       case $m in 0) OUT+="    t$n = \"alpha\";"$'\n' ;; 1) OUT+="    t$n = \"\";"$'\n' ;;
+                  2) OUT+="    t$n = t$((1-n));"$'\n' ;; 3) OUT+="    t$n = pick($E);"$'\n' ;; esac
+       OUT+="    io.println(t$n); io.println(t0 == t1); io.println(t$n != \"alpha\");"$'\n' ;;
+    1) int_expr 2; OUT+="    s = bump(s, $E); io.println(s.f0); io.println(s.f1);"$'\n' ;;
+    2) int_expr 2; OUT+="    { Ptr[S] h = new S; (*h).f0 = $E; io.println((*h).f1); (*h).f1 = 4; s = bump(*h, 2); *h = s; io.println((*h).f0); delete h; }"$'\n' ;;
+    3) r 6; n=$R; int_expr 2; OUT+="    poke(&v$n, $E); io.println(v$n);"$'\n' ;;
+    4) int_expr 1; OUT+="    { Int[4] c = twist(arr, $E); io.println(total(arr)); io.println(total(c)); arr = twist(c, 1); }"$'\n' ;;
+    5) int_expr 2; OUT+="    { Char ch = 'k'; if (($E) % 2 == 0) { ch = 'm'; } io.println(ch); io.println(ch == 'm'); }"$'\n' ;;
+    6) r 2; n=$R; int_expr 2; OUT+="    { S[3] many; many[2] = s; many[1] = bump(many[2], $E); g$n = many[1].f0; io.println(many[1].f1); }"$'\n' ;;
+  esac
+}
+ext_trap() {
+  r 9
+  case $R in
+    0) OUT+='    { Int k = v2 % 9; io.println(arr[k]); }'$'\n' ;;
+    1) OUT+='    io.println(v3 / (v0 % 3));'$'\n' ;;
+    2) OUT+='    { Ptr[Int] z = null; if (v1 % 2 == 0) { z = &v1; } io.println(*z); }'$'\n' ;;
+    3) OUT+='    io.println(v3 << (v2 % 80));'$'\n' ;;
+  esac
+}
 program() {
   local i
   RANDOM=$1; LOOP=0
@@ -117,35 +148,50 @@ process main() {
     S s; s.f0 = 11; s.f1 = -12;
 '
   for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do stmt 2 "    "; done
+  if [ -n "$EXT" ]; then
+    OUT+='    String t0 = "x"; String t1;'$'\n'
+    for i in 1 2 3 4 5 6 7 8 9 10; do ext_stmt; stmt 1 "    "; done
+    ext_trap
+  fi
   OUT+='    io.println(v0); io.println(v1); io.println(v2); io.println(v3); io.println(v4); io.println(v5);
     io.println(x0); io.println(x1); io.println(x2); io.println(g0); io.println(g1);
     io.println(arr[0] + arr[1] * 3 + arr[2] * 5 + arr[3] * 7); io.println(s.f0); io.println(s.f1);
 }'
+  if [ -n "$EXT" ]; then
+    OUT+='
+process pick(Int k) -> String { if (k % 2 == 0) { return "even"; } return "odd"; }
+process bump(S s, Int k) -> S { s.f0 += k; s.f1 ^= s.f0; return s; }
+process poke(Ptr[Int] p, Int k) { *p = *p + k; }
+process total(Int[4] a) -> Int { Int t = 0; for (Int i = 0; i < 4; i++) { t = t * 31 + a[i]; } return t; }
+process twist(Int[4] a, Int k) -> Int[4] { Int[4] b; for (Int i = 0; i < 4; i++) { b[i] = a[3 - i] + k; a[i] = 0; } return b; }'
+  fi
 }
 
 worker() {
-  local k=$1 seed src be flag rc ref ran=0 bad=0
+  local k=$1 seed src be flag rc ref ran=0 bad=0 traps=0
   mkdir -p "$W/w$k/build"; cd "$W/w$k" || exit 1
   for ((seed = FIRST + k; seed < FIRST + COUNT; seed += WORKERS)); do
     program $seed
     src="p.ast"; printf '%s\n' "$OUT" > "$src"
     ref=""
-    for be in --ast "--ir" "--ir --no-opt"; do
-      if ! timeout 120 "$ASTRA" build $be "$src" > build.log 2>&1; then
+    for be in --ast "--ir" "--ir --no-opt" ${SELF:+self "self --no-opt"}; do
+      case $be in self*) cc="$SELF"; fl=${be#self} ;; *) cc="$ASTRA"; fl=$be ;; esac
+      rm -f build/p.exe
+      if ! timeout 120 "$cc" build $fl "$src" > build.log 2>&1; then
         echo "FAIL seed $seed: build $be: $(head -3 build.log | tr '\n' ' ')"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
       fi
-      got="$(timeout 60 build/p.exe 2>&1 </dev/null | tr -d '\r')"; rc=$?
+      got="$(set -o pipefail; timeout 60 build/p.exe 2>&1 </dev/null | tr -d '\r')"; rc=$?
       got="$rc|$got"
       if [ -z "$ref" ]; then ref="$got"
       elif [ "$got" != "$ref" ]; then
         echo "FAIL seed $seed: $be differs from --ast"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
       fi
     done
-    ran=$((ran+1))
+    ran=$((ran+1)); [ "${ref%%|*}" != 0 ] && traps=$((traps+1))
   done
-  echo "$ran $bad" > "$W/result_$k"
+  echo "$ran $bad $traps" > "$W/result_$k"
 }
 
 for ((k = 0; k < WORKERS; k++)); do worker $k & done
 wait
-cat "$W"/result_* | awk '{ ok += $1; bad += $2 } END { print "same: " ok "   mismatched: " bad }'
+cat "$W"/result_* | awk '{ ok += $1; bad += $2; tr += $3 } END { print "same: " ok "   mismatched: " bad "   of the same, ended in a trap: " tr+0 }'
