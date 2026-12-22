@@ -1,0 +1,13 @@
+pub struct P { Int x; }
+priv struct Q { Int x; }
+prot struct R { Int x; }
+struct S { Int x; }
+pub global Int g1 = 1;
+priv global Float g2;
+global Int g3;
+pub const Int C = 4;
+priv Int g4;
+priv process hidden() { }
+pub inline process shown() { }
+process plain() { }
+pub process main() { io.println(g1); }

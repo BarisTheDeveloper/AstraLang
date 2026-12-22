@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_twice.ast:1:5
+   |
+ 1 | pub pub global Int g = 1;
+   |     ^^^ a declaration takes only one visibility modifier
+error: could not compile 'tests/diagnostics/vis_twice.ast' due to 1 previous error

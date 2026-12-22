@@ -36,6 +36,12 @@ expect mergedsame 'jl ' 0
 # (the old allocator, five registers for the whole function, read 40 and more)
 n=$(body sharing | grep -cE 'mov r[a-z0-9]+, \[rbp-')
 [ "$n" -le 12 ] || { echo "FAIL opt sharing: $n frame reads, expected at most 12"; fail=1; }
+# visibility reaches the output as comments: the same list as the seed's AST
+if "$C" build tests/irlower/visibility.ast >/dev/null 2>&1; then
+    got=$(tr -d '\r' < build/visibility.asm | sed -n 's/^; \(\(pub\|priv\|prot\) .*\)/\1/p')
+    want=$(tr -d '\r' < tests/irlower/visibility.expected | grep -E '^(pub|priv|prot) ')
+    [ -n "$want" ] && [ "$got" = "$want" ] || { echo "FAIL visibility: recorded '$got', expected '$want'"; fail=1; }
+else echo "FAIL visibility: build failed"; fail=1; fi
 # a small frame needs no stack probe, a large one still has it
 expect element 'astra_chkstk' 0
 expect bigframe 'astra_chkstk' 1

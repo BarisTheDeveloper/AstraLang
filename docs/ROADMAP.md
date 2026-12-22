@@ -29,7 +29,7 @@ explicit.
 (`priv`/`pub`/`prot` become meaningful), method dispatch, `override`.
 
 **Stage 5 — modules.** `#use` resolving real files, namespaces, module-private
-symbols, `switch`, `macro`.
+symbols, `switch`, `macro`. Visibility rules: `docs/GLOBALS_AND_VISIBILITY.md`.
 
 **Stage 6 — concurrency.** `async`/`await`, tasks, threads, IPC primitives.
 Requires designing the scheduler before writing code; the runtime currently has

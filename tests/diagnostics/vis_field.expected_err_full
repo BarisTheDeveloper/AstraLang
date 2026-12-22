@@ -1,0 +1,4 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_field.ast:1:12
+   |
+ 1 | struct S { priv Int a; }

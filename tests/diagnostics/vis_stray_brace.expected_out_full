@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_stray_brace.ast:1:5
+   |
+ 1 | pub }
+   |     ^ expected a function name
+error: could not compile 'tests/diagnostics/vis_stray_brace.ast' due to 1 previous error

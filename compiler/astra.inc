@@ -191,6 +191,11 @@
 %define FL_TOFLOAT      256  ; Int value that must be widened to Float
 %define FL_BYREF        512  ; the slot holds the address of the value
 %define FL_EXTERN       1024 ; N_FN: the body is in the runtime
+; visibility as written on a top-level N_VARDECL, N_FN or N_STRUCT (at most one;
+; none: no modifier). Recorded for the module system, no effect until then.
+%define FL_PUB          2048
+%define FL_PRIV         4096
+%define FL_PROT         8192
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0

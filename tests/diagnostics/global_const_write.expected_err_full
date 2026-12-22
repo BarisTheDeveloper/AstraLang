@@ -1,0 +1,4 @@
+error[E0104]: assignment to a constant
+  --> tests/diagnostics/global_const_write.ast:2:18
+   |
+ 2 | process main() { C = 2; }

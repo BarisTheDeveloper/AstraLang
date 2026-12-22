@@ -35,6 +35,11 @@ const Int F_GLOBAL = 2;
 const Int F_EXTERN = 4;
 const Int F_POSTFIX = 8;
 const Int F_PARAM = 16;
+// visibility as written on a top-level declaration (at most one); recorded for
+// the module system, no effect until there is one
+const Int F_PUB = 32;
+const Int F_PRIV = 64;
+const Int F_PROT = 128;
 
 // k: node kind; a b c d: operands; nx: next in a list; tk: token (location);
 // ty: type; fl: flags
@@ -750,7 +755,7 @@ process note_dup(Int tok, Bool field) {
     }
 }
 
-process parse_struct() {
+process parse_struct(Int vis) {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
     Int t = adv();
@@ -798,6 +803,7 @@ process parse_struct() {
     if (!again) {
         STRUCTS[s].first = first;
         STRUCTS[s].count = count;
+        STRUCTS[s].vis = vis;
     }
 }
 
@@ -856,13 +862,34 @@ process unimplemented_decl(Int k) -> String {
     return "";
 }
 
+process visibility_of(Int k) -> Int {
+    if (k == K_pub) { return F_PUB; }
+    if (k == K_priv) { return F_PRIV; }
+    if (k == K_prot) { return F_PROT; }
+    return 0;
+}
+
+// the modifiers before a declaration; returns its visibility
+process parse_modifiers() -> Int {
+    Int vis = 0;
+    while (visibility_of(cur()) != 0 || cur() == K_inline || cur() == K_async) {
+        Int v = visibility_of(cur());
+        if (v != 0 && vis != 0) { perr(100, "a declaration takes only one visibility modifier"); }
+        else if (v != 0) { vis = v; }
+        adv();
+    }
+    return vis;
+}
+
 process parse_program() {
     K_Ptr_name = intern("Ptr");
     declare_struct_names();
     while (cur() != T_EOF) {
+        Int vis = parse_modifiers();
         Int k = cur();
         Int before = PPOS;
         if (k == T_HASH) {
+            if (vis != 0) { perr(100, "only a function, struct or global can have a visibility modifier"); }
             adv();
             Bool used = cur() == T_IDENT && NAMES[tk_val(PPOS)] == "use";
             if (used) { adv(); }
@@ -871,21 +898,19 @@ process parse_program() {
                 adv();
                 if (accept(T_DOT) && cur() != T_EOF) { adv(); }
             } else { perr(100, "expected an identifier"); sync(); }
-        } else if (k == K_process) {
-            top_add(parse_fn());
-        } else if (k == K_test) {
-            adv();
-            top_add(parse_fn());
+        } else if (k == K_process || k == K_test) {
+            if (k == K_test) { adv(); }
+            Int n = parse_fn();
+            if (n != 0) { set_d(n, nd(n) | vis); }
+            top_add(n);
         } else if (k == K_struct) {
-            parse_struct();
-        } else if (k == K_priv || k == K_pub || k == K_prot || k == K_inline || k == K_async) {
-            adv();
+            parse_struct(vis);
         } else if (__len(unimplemented_decl(k)) != 0) {
             perr(300, unimplemented_decl(k));
             skip_decl();
         } else if (k == K_const || k == K_global || top_type(k)) {
-            Int flags = F_GLOBAL;
-            if (accept(K_const)) { flags = F_GLOBAL | F_CONST; } else { accept(K_global); }
+            Int flags = F_GLOBAL | vis;
+            if (accept(K_const)) { flags = flags | F_CONST; } else { accept(K_global); }
             Int n = parse_decl(flags);
             if (n != 0) {
                 top_add(n);

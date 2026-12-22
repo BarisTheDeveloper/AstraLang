@@ -1,0 +1,27 @@
+// pub, priv and prot are accepted before every top-level declaration, with or
+// without the other modifiers, and change nothing inside one file.
+pub struct Open { Int a; }
+priv struct Closed { Int a; }
+pub global Int version = 3;
+priv global Int counter = 10;
+prot global Float level = 0.5;
+pub const Int MAX = 4;
+priv const String TAG = "t";
+priv Int bare = 1;
+pub global Open open;
+priv global Closed closed;
+
+pub process get() -> Int { return counter + version; }
+priv process step(Int by) { counter += by; closed.a = counter; }
+pub inline process shown() -> Int { return MAX; }
+inline priv process hidden() -> Int { return bare; }
+
+pub process main() {
+    io.println(get());
+    step(5);
+    io.println(get());
+    io.println(closed.a + open.a);
+    io.println(level);
+    io.println(TAG);
+    io.println(shown() + hidden());
+}

@@ -1,0 +1,3 @@
+process f() -> Int { return 1; }
+global Int g = f();
+process main() { io.println(1); }

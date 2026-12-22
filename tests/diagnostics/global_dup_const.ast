@@ -1,0 +1,3 @@
+global Int g = 1;
+const Int g = 2;
+process main() { io.println(1); }

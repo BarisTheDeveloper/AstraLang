@@ -831,6 +831,18 @@ process emit_header() {
     line("extern astra_bounds_fail");
 }
 
+// one comment per declaration with a visibility modifier: the only place where
+// visibility shows until modules use it (tools/test_selfhost_opt.sh reads it)
+process emit_visibility(Int flags, String kind, Int name) {
+    if ((flags & (F_PUB | F_PRIV | F_PROT)) == 0) { return; }
+    out("; ");
+    if ((flags & F_PUB) != 0) { out("pub "); }
+    else if ((flags & F_PRIV) != 0) { out("priv "); }
+    else { out("prot "); }
+    out(kind);
+    line(NAMES[name]);
+}
+
 process starts_zero(Int g) -> Bool {
     Int ini = GLOBALS[g].ini;
     return ini == 0 || nk(ini) == N_NULL;
@@ -899,6 +911,11 @@ process emit_data() {
 process generate() {
     __sb_reset(2);
     emit_header();
+    for (Int s = 0; s < NSTRUCTS; s++) { emit_visibility(STRUCTS[s].vis, "struct ", STRUCTS[s].name); }
+    for (Int n = TOP_HEAD; n != 0; n = nx(n)) {
+        if (nk(n) == N_FN) { emit_visibility(nd(n), "process ", na(n)); }
+        else if (nk(n) == N_VARDECL) { emit_visibility(nd(n), "global ", na(n)); }
+    }
     for (Int f = 0; f < NFNS; f++) {
         if (FNS[f].ext != 0) {
             out("extern astra_fn_");

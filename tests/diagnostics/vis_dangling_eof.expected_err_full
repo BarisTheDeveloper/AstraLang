@@ -1,0 +1,4 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_dangling_eof.ast:2:4
+   |
+ 2 | pub

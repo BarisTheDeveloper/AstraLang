@@ -1,0 +1,4 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_conflict.ast:1:12
+   |
+ 1 | pub inline priv process f() { }

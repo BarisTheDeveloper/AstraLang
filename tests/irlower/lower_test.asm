@@ -13,6 +13,7 @@ bits 64
 %include "irlower.inc"
 
 extern ExitProcess, GetStdHandle, WriteFile
+extern irl_prog
 extern irl_lower, irl_error_name, irl_err_line, irl_err_col, ir_verify
 extern ir_funcs, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds, ir_nfuncs
 extern sys_argc, sys_argv, sys_argv_len
@@ -74,6 +75,11 @@ s_ptr:      db "Ptr[", 0
 s_struct:   db "Struct", 0
 s_global:   db "global ", 0
 s_const:    db " const", 0
+s_pub:      db "pub ", 0
+s_priv:     db "priv ", 0
+s_prot:     db "prot ", 0
+s_k_fn:     db "process ", 0
+s_k_struct: db "struct ", 0
 o_div_: db "div", 0
 o_mod_: db "mod", 0
 o_and_: db "and", 0
@@ -308,6 +314,63 @@ put_const:
         leave
         ret
 
+; dump_visibility() -- one line per top-level declaration with a visibility
+; modifier, read from the AST after sema (the IR does not carry visibility)
+dump_visibility:
+        ENTER_FN 64
+        mov     rax, [irl_prog]
+        mov     rax, [rax+NA_A]
+.decl:
+        mov     [rbp-8], rax
+        test    rax, rax
+        jz      .done
+        mov     edx, [rax+NA_FLAGS]
+        lea     rcx, [s_pub]
+        test    edx, FL_PUB
+        jnz     .marked
+        lea     rcx, [s_priv]
+        test    edx, FL_PRIV
+        jnz     .marked
+        lea     rcx, [s_prot]
+        test    edx, FL_PROT
+        jz      .next
+.marked:
+        call    puts
+        mov     rax, [rbp-8]
+        mov     rdx, [rax+NA_B]         ; name; a function keeps it in NA_A
+        lea     rcx, [s_k_struct]
+        cmp     dword [rax+NA_KIND], N_STRUCT
+        je      .kind
+        lea     rcx, [s_global]
+        cmp     dword [rax+NA_KIND], N_FN
+        jne     .kind
+        mov     rdx, [rax+NA_A]
+        lea     rcx, [s_k_fn]
+.kind:
+        mov     [rbp-16], rdx
+        mov     edx, [rax+NA_LEN]
+        add     rdx, [rbp-16]
+        mov     [rbp-24], rdx
+        call    puts
+.char:
+        mov     rax, [rbp-16]
+        cmp     rax, [rbp-24]
+        jae     .end
+        mov     cl, [rax]
+        inc     qword [rbp-16]
+        call    putc
+        jmp     .char
+.end:
+        mov     cl, 10
+        call    putc
+.next:
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_NEXT]
+        jmp     .decl
+.done:
+        leave
+        ret
+
 ; dump_globals() -- one line per global
 dump_globals:
         ENTER_FN 64
@@ -426,6 +489,7 @@ put_operand:
 ; dump() -- every function, block and instruction of the module
 dump:
         ENTER_FN 112
+        call    dump_visibility
         call    dump_globals
 %define D_F     dword [rbp-8]
 %define D_FREC  qword [rbp-16]

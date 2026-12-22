@@ -1,0 +1,30 @@
+pub struct P
+priv struct Q
+prot struct R
+pub global g1
+priv global g2
+pub global C
+priv global g4
+priv process hidden
+pub process shown
+pub process main
+global 0 Int = Int:1
+global 1 Float
+global 2 Int
+global 3 Int const = Int:4
+global 4 Int
+func hidden params=0 ret=Void locals=
+block 0
+  %0 = ret:Void at 10:14
+func shown params=0 ret=Void locals=
+block 0
+  %1 = ret:Void at 11:20
+func plain params=0 ret=Void locals=
+block 0
+  %2 = ret:Void at 12:9
+func main params=0 ret=Void locals=
+block 0
+  %3 = load:Int global0 at 13:33
+  %4 = print:Void Int:2, %3 at 13:22
+  %5 = ret:Void at 13:13
+verify ok

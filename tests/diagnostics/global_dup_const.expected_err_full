@@ -1,0 +1,4 @@
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/global_dup_const.ast:2:11
+   |
+ 2 | const Int g = 2;

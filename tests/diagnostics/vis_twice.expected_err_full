@@ -1,0 +1,4 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_twice.ast:1:5
+   |
+ 1 | pub pub global Int g = 1;

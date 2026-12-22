@@ -1,0 +1,2 @@
+pub }
+process main() { io.println(1); }

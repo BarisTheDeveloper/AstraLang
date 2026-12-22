@@ -29,6 +29,7 @@ ps_i:       dq 0
 ps_prog:    dq 0
 ps_errs:    dq 0
 ps_panic:   dd 0
+ps_vis:     dd 0           ; FL_PUB/FL_PRIV/FL_PROT read before this declaration
 
 section .rdata
 kw_use: db "use", 0
@@ -52,6 +53,8 @@ t_empty_struct: db "a struct needs at least one field", 0
 t_expected_rbrace: db "expected '}'", 0
 t_expected_arrow: db "expected '->' and a return type", 0
 t_expected_name: db "expected a function name", 0
+t_two_vis: db "a declaration takes only one visibility modifier", 0
+t_vis_use: db "only a function, struct or global can have a visibility modifier", 0
 t_expected_cond: db "expected a condition expression", 0
 t_expected_param: db "expected a parameter list", 0
 t_assign_target: db "left side of assignment is not assignable", 0
@@ -831,6 +834,8 @@ parse_decl:
         sub     rsp, 128
         mov     [rbp-8], rbx
         mov     [rbp-16], r12
+        mov     dword [ps_vis], 0
+.start:
         mov     dword [ps_panic], 0
 
         call    ps_type
@@ -844,12 +849,15 @@ parse_decl:
         je      .const
         cmp     eax, TT_GLOBAL
         je      .global
+        mov     ecx, FL_PUB
         cmp     eax, TT_PUB
-        je      .modifier
+        je      .visibility
+        mov     ecx, FL_PRIV
         cmp     eax, TT_PRIV
-        je      .modifier
+        je      .visibility
+        mov     ecx, FL_PROT
         cmp     eax, TT_PROT
-        je      .modifier
+        je      .visibility
         cmp     eax, TT_INLINE
         je      .modifier
         cmp     eax, TT_ASYNC
@@ -883,15 +891,30 @@ parse_decl:
         je      .toplevel_var
         cmp     eax, TT_ANY_T
         je      .toplevel_var
-        ; anything else at top level
+        ; anything else at top level. ps_sync stops in front of a '}': step over
+        ; it here, as the caller only does so when no modifier was consumed
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_expected_name]
         call    ps_err
+        mov     rax, [ps_i]
+        mov     [rbp-32], rax
         call    ps_sync
+        mov     rax, [ps_i]
+        cmp     rax, [rbp-32]
+        jne     .junk_skipped
+        call    ps_adv
+.junk_skipped:
         xor     eax, eax
         jmp     .out
 
 .import:
+        cmp     dword [ps_vis], 0
+        je      .import_plain
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_vis_use]
+        call    ps_err
+        mov     dword [ps_vis], 0
+.import_plain:
         call    parse_import
         jmp     .out
 .fn:
@@ -924,10 +947,18 @@ parse_decl:
         jz      .out
         or      dword [rax+NA_FLAGS], FL_GLOBAL
         jmp     .out
+.visibility:
+        cmp     dword [ps_vis], 0
+        jne     .second_vis
+        mov     [ps_vis], ecx
 .modifier:
         call    ps_adv
-        call    parse_decl
-        jmp     .out
+        jmp     .start
+.second_vis:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_two_vis]
+        call    ps_err
+        jmp     .modifier
 .unimpl_class:
         mov     [rbp-24], 24
         lea     rdx, [rel t_unimpl_class]
@@ -960,6 +991,11 @@ parse_decl:
         mov     dword [ps_panic], 0
         xor     eax, eax
 .out:
+        test    rax, rax
+        jz      .no_node
+        mov     ecx, [ps_vis]
+        or      [rax+NA_FLAGS], ecx
+.no_node:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         leave

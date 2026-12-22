@@ -83,8 +83,9 @@ global Int counter = 0;           // module-level storage
 * `global` allocates static storage, as does any top-level declaration. The
   initialiser must be a literal, optionally negated. Struct and array globals
   take no initialiser.
-* Access modifiers `priv`, `pub`, `prot` are parsed and accepted; without
-  modules they have no effect yet.
+* At most one visibility modifier (`pub`, `priv`, `prot`) may precede a global,
+  constant, function or struct. It is recorded and, without modules, has no
+  effect yet. Rules and module design: `GLOBALS_AND_VISIBILITY.md`.
 
 ---
 

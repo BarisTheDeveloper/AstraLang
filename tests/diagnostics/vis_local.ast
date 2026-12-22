@@ -1,0 +1,1 @@
+process main() { pub Int x = 1; io.println(x); }

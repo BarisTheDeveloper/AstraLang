@@ -1,0 +1,2 @@
+pub const Int C = 1;
+process main() { C = 2; }

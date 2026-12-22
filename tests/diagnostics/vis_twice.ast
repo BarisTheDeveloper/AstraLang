@@ -1,0 +1,2 @@
+pub pub global Int g = 1;
+process main() { io.println(1); }

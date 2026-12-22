@@ -74,7 +74,7 @@ All rows are "implemented and tested by IR dump" unless noted. Fixtures are in
 | struct declarations | types only; no IR |
 | functions, up to 4 parameters of any type | signature and body |
 | `#use` | parsed by the front end, nothing to lower |
-| `priv` / `pub` / `prot` | no effect |
+| `priv` / `pub` / `prot` | no effect on the IR; recorded in the AST (`GLOBALS_AND_VISIBILITY.md`) |
 
 ### Not accepted by the front end, so not lowered
 

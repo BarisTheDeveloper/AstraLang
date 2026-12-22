@@ -1,0 +1,2 @@
+struct S { priv Int a; }
+process main() { io.println(1); }

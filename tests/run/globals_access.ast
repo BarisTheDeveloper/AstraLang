@@ -1,0 +1,58 @@
+// Globals of every type: initial values, zero values, reads and writes from
+// several functions, use before the declaration, and names shared with a
+// function or hidden by a local.
+struct Point { Int x; Float w; }
+struct Box { Point p; Int[2] v; }
+
+global Int count = 41;
+global Float ratio = -1.5;
+global Float widened = 3;
+global String name = "astra";
+global Bool on = true;
+global Char letter = 'k';
+const Int LIMIT = 7;
+Int bare = 9;                       // a top-level declaration is a global without the word
+
+global Int z_int;
+global Float z_float;
+global String z_string;
+global Bool z_bool;
+global Int[3] z_array;
+global Box z_box;
+global Ptr[Int] z_ptr;
+const Int Z_CONST;
+
+process bump() { count += 1; }
+process twice() -> Int { bump(); bump(); return count; }
+process scale(Float by) { ratio = ratio * by; }
+process rename(String s) { name = s; }
+process fill() { for (Int i = 0; i < 3; i++) { z_array[i] = i * i + late; } }
+process set_box(Int x) { z_box.p.x = x; z_box.p.w = 0.25; z_box.v[1] = x + 1; }
+process box_sum() -> Int { return z_box.p.x + z_box.v[0] + z_box.v[1]; }
+
+process same() -> Int { return 100; }
+global Int same = 5;                // `same` is the variable, `same()` the function
+
+process hides() -> Int { Int count = 1; count += 1; return count; }
+
+process main() {
+    io.println(count); io.println(ratio); io.println(widened); io.println(name);
+    io.println(on); io.println(letter); io.println(LIMIT); io.println(bare);
+    io.println(z_int); io.println(z_float); io.println(z_string == ""); io.println(z_bool);
+    io.println(z_array[0] + z_array[1] + z_array[2]); io.println(box_sum());
+    io.println(z_box.p.w); io.println(z_ptr == null); io.println(Z_CONST);
+
+    io.println(twice());
+    io.println(count);
+    scale(2.0); scale(-1.0); io.println(ratio);
+    rename("x"); io.println(name);
+    on = !on; io.println(on);
+    fill(); io.println(z_array[0]); io.println(z_array[2]);
+    set_box(20); io.println(box_sum()); io.println(z_box.p.w);
+    z_ptr = &count; *z_ptr = 1; bump(); io.println(count);
+    Box copy = z_box; copy.p.x = 0; io.println(z_box.p.x);
+    same = same() + same; io.println(same);
+    io.println(hides()); io.println(count);
+}
+
+global Int late = 30;

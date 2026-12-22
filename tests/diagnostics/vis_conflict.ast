@@ -1,0 +1,2 @@
+pub inline priv process f() { }
+process main() { io.println(1); }

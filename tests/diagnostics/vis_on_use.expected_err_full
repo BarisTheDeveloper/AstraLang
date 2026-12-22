@@ -1,0 +1,4 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_on_use.ast:1:5
+   |
+ 1 | pub #use std.io

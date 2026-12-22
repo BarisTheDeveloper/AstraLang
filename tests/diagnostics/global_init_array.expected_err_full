@@ -1,0 +1,4 @@
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/global_init_array.ast:1:15
+   |
+ 1 | global Int[2] g = 1;

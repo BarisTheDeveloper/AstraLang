@@ -1,0 +1,4 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_local.ast:1:18
+   |
+ 1 | process main() { pub Int x = 1; io.println(x); }

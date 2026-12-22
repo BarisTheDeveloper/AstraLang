@@ -1,0 +1,4 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/vis_after_global.ast:1:8
+   |
+ 1 | global pub Int g = 1;

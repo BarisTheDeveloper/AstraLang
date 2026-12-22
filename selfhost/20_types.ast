@@ -23,7 +23,7 @@ const Int TY_VOIDARR = 10;        // Void[n]: parsed, rejected by the checker
 const Int TY_BADPTR = 11;         // Ptr[Void] or Ptr[AnyType]: likewise
 global Int NTYS = 12;
 
-struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; }
+struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; Int vis; }
 global St[256] STRUCTS;
 global Int NSTRUCTS = 0;
 
