@@ -113,7 +113,7 @@ stmt() {
 # the EXT statements and the trap a program may end with
 ext_stmt() {
   local n m
-  r 12
+  r 15
   case $R in
     0) r 2; n=$R; r 4; m=$R; int_expr 1
        case $m in 0) OUT+="    t$n = \"alpha\";"$'\n' ;; 1) OUT+="    t$n = \"\";"$'\n' ;;
@@ -131,6 +131,18 @@ ext_stmt() {
        OUT+="    { Bool c = (tick($a)) $n (tick($E)); io.println(c); io.println(g0); }"$'\n' ;;
     9) int_expr 2; OUT+="    { T a; a.in = s; a.list[1] = $E; T b = a; b.in.f0 += 1; b.list[1] -= 1; io.println(a.in.f0 - b.in.f0); io.println(a.list[1] - b.list[1]); Ptr[T] q = new T; *q = b; (*q).in = bump(b.in, 1); io.println((*q).in.f1); io.println(b.in.f1); delete q; }"$'\n' ;;
     10) int_expr 1; m=$E; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do m="($m * 3 - (v1 + $n))"; done; OUT+="    io.println($m);"$'\n' ;;
+    # shapes the optimizer rewrites: immediates and identities ...
+    12) r 6; n=$R; int_expr 2; m=$E
+        local k
+        for k in "+ 0" "- 0" "* 1" "* 0" "* 8" "* 7" "/ 1" "% 1" "/ 7" "% 7" "| 0" "& 0" "^ 0" "<< 3" ">> 3" "+ 2147483647" "- 2147483647" "* 1073741824"; do
+            OUT+="    io.println(($m) $k);"$'\n'; done
+        OUT+="    io.println(0 - v$n); io.println(v$n <= 5); io.println(v$n >= -3); io.println(v$n != 0);"$'\n' ;;
+    # ... repeated computations and overwritten stores ...
+    13) r 6; n=$R; int_expr 2; m=$E; r 4; local i=$R
+        OUT+="    { Int w = 1; w = v$n; Int old = w; w = $m; io.println(old + w); Ptr[Int] p = &old; old = 5; *p = *p + w; old = old + 0; io.println(old); arr[$i] = arr[$i] + arr[$i]; io.println(($m) - ($m)); io.println(arr[$i] * arr[$i]); g0 = w; w = g0; g0 += 1; io.println(g0 - w); }"$'\n' ;;
+    # ... and negated conditions in loops
+    14) r 9; n=$R; bool_expr 1; m=$E
+        OUT+="    { Int c = 0; while (c <= $n) { if (!($m)) { c += 1; continue; } if (c != 3) { c += 1; } else { c += 2; } } io.println(c); for (Int j = $n; j >= 0; j--) { if (!!(j >= 2)) { c += j; } } io.println(c); }"$'\n' ;;
     11) r 3; n=$R; float_expr 2; OUT+="    { Float big = $E / 0.0; Float nan = 0.0 / 0.0; io.println(big); io.println(-big); io.println(nan == nan); io.println(x$n < nan); io.println(x$n / (x$n - x$n)); io.println(-0.0); io.eprintln(x$n); }"$'\n' ;;
   esac
 }
