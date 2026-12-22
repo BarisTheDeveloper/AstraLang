@@ -19,6 +19,9 @@ expect constants 'mov rax, 111' 0
 expect constants 'shl rax, 4' 1
 expect constants 'imul' 0
 expect constants 'add rax, 5' 1
+# a small frame needs no stack probe, a large one still has it
+expect element 'astra_chkstk' 0
+expect bigframe 'astra_chkstk' 1
 # every function starts on a 16-byte boundary
 nf=$(tr -d '\r' < build/opt_shape.asm | grep -cE '^astra_fn_[A-Za-z0-9_]*:$')
 na=$(tr -d '\r' < build/opt_shape.asm | grep -B1 -E '^astra_fn_[A-Za-z0-9_]*:$' | grep -c '^align 16$')

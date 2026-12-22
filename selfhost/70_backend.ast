@@ -643,8 +643,12 @@ process gen_fn(Int f) {
     line(":");
     line("    push rbp");
     line("    mov rbp, rsp");
-    num_line("    mov eax, ", frame, "");
-    line("    call astra_chkstk");
+    // the probe only has to touch each page below the stack pointer; a frame of
+    // less than a page cannot step over the guard page (the seed does the same)
+    if (!OPTIMIZE || frame > 2048) {
+        num_line("    mov eax, ", frame, "");
+        line("    call astra_chkstk");
+    }
     num_line("    sub rsp, ", frame, "");
     if (HIDDEN != 0) { num_line("    mov [rbp-", HIDDEN, "], r10"); }
     for (Int r = 1; r <= NSAVED; r++) {
