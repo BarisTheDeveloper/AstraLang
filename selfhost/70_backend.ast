@@ -637,7 +637,8 @@ process gen_fn(Int f) {
     SAVEBASE = off + 8 * slots;
     Int frame = (SAVEBASE + 8 * NSAVED + 48 + 15) / 16 * 16;
 
-    out("\nastra_fn_");
+    line("\nalign 16");             // placement measured in docs/STAGE10.md
+    out("astra_fn_");
     out(NAMES[FNS[f].name]);
     line(":");
     line("    push rbp");

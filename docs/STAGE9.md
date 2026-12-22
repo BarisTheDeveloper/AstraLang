@@ -181,8 +181,10 @@ checks and index computations are gone) and `branch` 3.5 % faster; `arith`,
 `calls`, `float`, `string`, `struct`, `ptr` and `loop` unchanged within the
 noise (a few ms). **`recur` is about 9 % slower** (every sample of the new
 compiler, 211-217 ms, is above every sample of the old one, 193-206 ms). The
-new assembly has fewer instructions; 16-byte function alignment did not
-change it, so the cause is not known. It is a regression of this stage and is
+new assembly has fewer instructions. (Erratum, found in Stage 10: the sentence
+here used to say that 16-byte function alignment did not change it. The
+measurement behind it had `recur` at 211 ms aligned against 231 ms unaligned,
+so it did change it; the cause is code placement, see `docs/STAGE10.md`.) It is a regression of this stage and is
 listed under limitations. Against the seed, `self` is still 1.5 times slower
 on `float` and 1.33 times on `struct`, and about equal or faster elsewhere.
 

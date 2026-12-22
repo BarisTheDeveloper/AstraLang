@@ -80,3 +80,57 @@ assembly of the compiler's own source: 1 014 828 bytes (seed), 1 023 075
 What the baseline says: the gaps to close against the seed are `float` (549 vs
 366 ms), `struct` (314 vs 234) and `recur` (220 vs 193; the Stage 9
 regression is still there, 216-220 against 192-199 for the seed).
+
+## The Stage 9 recursion regression: investigated and explained
+
+Stage 9 measured `recur` about 9 % slower with the self-hosted compiler
+(195 -> 212 ms) and recorded the cause as unknown, adding that 16-byte
+alignment had made no difference. **That second statement was wrong**: its own
+numbers were 211 ms aligned against 231 ms unaligned (corrected in
+`docs/STAGE9.md`).
+
+Method. Every experiment below uses `build/rexp/mk.sh` (scratch), which
+assembles and links exactly as the driver does (`nasm -O1 -f win64`, the
+program object before the runtime object, `/Brepro`); its output was checked
+byte-identical to the driver's executable. Programs are timed interleaved,
+21 (or 15) runs each, median and best reported.
+
+1. *Reproduce.* Executables built by the real drivers: Stage 9 start
+   (`bf3576c`) 208 ms, Stage 9 end 224 ms, seed 203 ms. (My first attempts used
+   a different link order and nasm level, which moved the code and made the gap
+   disappear: a first sign that placement matters.)
+2. *Which function.* `fib(38)` alone: 315 ms vs 332 ms. `ack` alone: no
+   difference.
+3. *Instruction differences* in `fib`: immediates instead of `mov rcx, n`,
+   and frame slots two offsets lower. Fewer instructions, same dependency
+   chains (the argument still goes through a stack slot).
+4. *Placement experiment.* The same assembly with `align N` before every
+   function, `fib(38)`, median ms:
+
+   | | no align | align 16 | align 32 | align 64 |
+   |---|---|---|---|---|
+   | Stage 9 start | 317 | 316 | 362 | 307 |
+   | Stage 9 end | 335 | 318 | 346 | 308 |
+
+   With identical placement the two versions run equally fast; the new code
+   is never slower. Alignment 32 is the worst for both, 64 the best, so the
+   effect is not monotonic and not a property of the instructions.
+5. *Conclusion.* The regression is code placement (where the loop and call
+   targets of `fib` fall relative to fetch and cache-line boundaries), not
+   instruction selection. The small size changes of the Stage 9 optimizer moved
+   `fib` to a worse place. The exact micro-architectural mechanism was not
+   identified (no performance counters were used); the evidence is the
+   controlled placement experiment above.
+6. *Change made.* Every generated function starts on a 16-byte boundary
+   (`align 16`), the usual compiler practice. Measured on all 11 benchmarks,
+   Stage 9 end vs aligned, median ms: `recur` 226 -> 202, `string` 149 -> 140,
+   all others equal within noise (alloc 45/48, arith 450/453, array 185/184,
+   branch 543/542, calls 90/90, float 567/568, loop 67/69, ptr 136/134,
+   struct 329/331); no benchmark is slower. Test: `tools/test_selfhost_opt.sh`
+   checks that every function label is preceded by `align 16` (the Stage 9
+   compiler fails that check).
+
+Consequence for the rest of the stage: small differences (about 5 %) in
+call-heavy code can be placement, not code quality. A speed-up or slow-down in
+such a benchmark is only claimed when it is larger than that or confirmed by
+an aligned control.
