@@ -1,0 +1,26 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/ptr_bad_element_then_array.ast:2:18
+   |
+ 2 | struct O { Ptr [ [H] in; }
+   |                  ^ expected a type name
+error[E0100]: syntax error
+  --> tests/diagnostics/ptr_bad_element_then_array.ast:2:18
+   |
+ 2 | struct O { Ptr [ [H] in; }
+   |                  ^ expected ']'
+error[E0114]: invalid index expression
+  --> tests/diagnostics/ptr_bad_element_then_array.ast:2:19
+   |
+ 2 | struct O { Ptr [ [H] in; }
+   |                   ^ array length must be an integer literal from 1 to 65536
+error[E0100]: syntax error
+  --> tests/diagnostics/ptr_bad_element_then_array.ast:2:26
+   |
+ 2 | struct O { Ptr [ [H] in; }
+   |                          ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/ptr_bad_element_then_array.ast:3:1
+   |
+ 3 | struct N { Ptr[N] next; Ptr[Int] p; }
+   | ^^^^^^ a struct needs at least one field
+error: could not compile 'tests/diagnostics/ptr_bad_element_then_array.ast' due to 5 previous errors

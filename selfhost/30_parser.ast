@@ -228,8 +228,9 @@ process parse_type_in() -> Int {
         Int e = parse_type();
         PNEST -= 1;
         expect(T_RBRACK, "expected ']'");
-        if (e == TY_ERR) { return TY_ERR; }
-        if (e == TY_VOID || e == TY_ANY) { t = TY_BADPTR; }
+        // like the seed, a bad element type still lets the `[N]` suffixes be read
+        if (e == TY_ERR) { t = TY_ERR; }
+        else if (e == TY_VOID || e == TY_ANY) { t = TY_BADPTR; }
         else { t = ty_make(TK_PTR, e, 0); }
     } else if (k == T_IDENT) {
         note_type_name(tk_val(PPOS));

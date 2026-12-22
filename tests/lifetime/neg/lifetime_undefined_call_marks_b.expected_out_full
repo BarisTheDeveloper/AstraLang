@@ -1,0 +1,16 @@
+error[E0105]: duplicate declaration
+  --> tests/lifetime/neg/lifetime_undefined_call_marks_b.ast:5:17
+   |
+ 5 | global Ptr[Int] slot;
+   |                 ^^^^ a variable with this name already exists in this scope
+error[E0103]: undefined function
+  --> tests/lifetime/neg/lifetime_undefined_call_marks_b.ast:7:49
+   |
+ 7 | process f() { Int x = 4242; Ptr[G] w = new G; (*idg(w)).pp = &slot; *(*w).pp = &x; }
+   |                                                 ^^^ not found in this scope
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_undefined_call_marks_b.ast:7:80
+   |
+ 7 | process f() { Int x = 4242; Ptr[G] w = new G; (*idg(w)).pp = &slot; *(*w).pp = &x; }
+   |                                                                                ^^ the address of a local would outlive it: it is stored through a pointer into outside memory
+error: could not compile 'tests/lifetime/neg/lifetime_undefined_call_marks_b.ast' due to 3 previous errors

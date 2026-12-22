@@ -1,0 +1,4 @@
+error[E0108]: return type mismatch
+  --> tests/diagnostics/return_value_in_void.ast:3:30
+   |
+ 3 | process a() -> Void { return v(1.0, 2); }

@@ -1,0 +1,26 @@
+error[E0108]: return type mismatch
+  --> tests/diagnostics/return_value_in_void.ast:3:30
+   |
+ 3 | process a() -> Void { return v(1.0, 2); }
+   |                              ^ returned value does not match the declared return type
+error[E0108]: return type mismatch
+  --> tests/diagnostics/return_value_in_void.ast:4:30
+   |
+ 4 | process b() -> Void { return 1; }
+   |                              ^ returned value does not match the declared return type
+error[E0102]: undefined variable
+  --> tests/diagnostics/return_value_in_void.ast:5:37
+   |
+ 5 | process c() -> Void { return v(1.0, nope); }
+   |                                     ^^^^ not found in this scope
+error[E0108]: return type mismatch
+  --> tests/diagnostics/return_value_in_void.ast:5:30
+   |
+ 5 | process c() -> Void { return v(1.0, nope); }
+   |                              ^ returned value does not match the declared return type
+error[E0108]: return type mismatch
+  --> tests/diagnostics/return_value_in_void.ast:6:22
+   |
+ 6 | process d() { return 5; }
+   |                      ^ returned value does not match the declared return type
+error: could not compile 'tests/diagnostics/return_value_in_void.ast' due to 5 previous errors

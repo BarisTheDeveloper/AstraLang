@@ -632,7 +632,7 @@ process check_simple(Int n, Int k) {
         }
         check_expr(e);
         if (nty(e) == TY_ERR) { return; }
-        if (CUR_RET == TY_VOID) { err_node(108, n, "returned value does not match the declared return type"); return; }
+        if (CUR_RET == TY_VOID) { err_node(108, e, "returned value does not match the declared return type"); return; }
         if (nty(e) == TY_ERR || CUR_RET == TY_ERR) { return; }
         if (!converts(nty(e), CUR_RET)) {
             Int code = mismatch_code(CUR_RET, nty(e), 108);

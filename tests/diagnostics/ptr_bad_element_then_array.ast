@@ -1,0 +1,4 @@
+struct H { Ptr[Int] p; }
+struct O { Ptr [ [H] in; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+process main() {}

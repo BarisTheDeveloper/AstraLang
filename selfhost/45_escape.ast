@@ -94,7 +94,12 @@ process taint_of(Int n) -> Int {
         return taint_of(p);
     }
     if (k == N_CALL) {
-        if (nc(n) < 0) { return 0; }
+        if (nc(n) < 0) {
+            // no function record: the value may carry whatever an argument does
+            Int all = 0;
+            for (Int a = nb(n); a != 0; a = nx(a)) { all |= taint_of(a); }
+            return all;
+        }
         Int sum = FN_SUM2[nc(n)];
         Int marks = 0;
         if ((sum & 16) != 0) { marks = TM_OUT | TM_GLB; }
@@ -157,8 +162,8 @@ process alias_roots(Int n, Int v) -> Int {
             v = alias_roots(na(n), v);
             n = nb(n);
         } else if (k == N_CALL) {
-            if (nc(n) < 0) { return v; }
-            Int sum = FN_SUM2[nc(n)];
+            Int sum = 15;               // no function record: any of the first four
+            if (nc(n) >= 0) { sum = FN_SUM2[nc(n)]; }
             Int a = nb(n);
             Int i = 0;
             while (a != 0 && i < 4) {
@@ -332,7 +337,11 @@ process taint_walk(Int n) {
     if (n == 0) { return; }
     Int k = nk(n);
     if (k == N_BLOCK) { taint_list(na(n)); return; }
-    if (k == N_CALL) { if (nc(n) >= 0) { taint_list(nb(n)); taint_call(n); } return; }
+    if (k == N_CALL) {
+        taint_list(nb(n));
+        if (nc(n) >= 0) { taint_call(n); }
+        return;
+    }
     if (k == N_VARDECL) {
         taint_walk(nb(n));
         if (has_ptr(nty(n), 0)) { alias_roots(nb(n), nc(n)); }

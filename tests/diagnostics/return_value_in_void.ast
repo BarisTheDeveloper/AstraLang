@@ -1,0 +1,7 @@
+struct V { Float f; Int n; }
+process v(Float f, Int n) -> V { V r; r.f = f; r.n = n; return r; }
+process a() -> Void { return v(1.0, 2); }
+process b() -> Void { return 1; }
+process c() -> Void { return v(1.0, nope); }
+process d() { return 5; }
+process main() {}

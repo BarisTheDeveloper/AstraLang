@@ -1,0 +1,8 @@
+struct H { Ptr[Int] p; Int n; }
+process id(Ptr[H] p) -> Ptr[H] { return p; }
+struct G { Ptr[Ptr[Int]] pp; }
+global Ptr[Int] slot;
+global Ptr[Int] slot;
+
+process f() { Int x = 4242; Ptr[G] w = new G; (*idg(w)).pp = &slot; *(*w).pp = &x; }
+process main() { f(); }
