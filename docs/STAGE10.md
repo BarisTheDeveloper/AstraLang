@@ -246,11 +246,45 @@ a part; without them that script runs everything, as before.
 Measured with 6 jobs on a busy machine: 3490 passed, 0 failed, exit 0, 23 minutes
 (serial: 53). A failure of one part, or a part that does not report, fails the run.
 
+## Final benchmark
+
+`tools/bench_stage10.sh`, same method as the baseline; raw output in
+`docs/STAGE10_BENCH.txt`. Median ms of 7 interleaved runs, all outputs equal
+to the seed's. Base is the Stage 9 compiler, timed again in the same run because
+the machine was about 6 % slower than for the baseline.
+
+| | seed | base (Stage 9) | self (now) | self/base | self/seed |
+|---|---|---|---|---|---|
+| float | 392 | 582 | 355 | **0.61** | 0.91 |
+| recur | 212 | 240 | 192 | **0.80** | 0.91 |
+| array | 208 | 198 | 185 | **0.93** | 0.89 |
+| loop | 72 | 76 | 72 | 0.95 | 1.00 |
+| calls | 113 | 99 | 96 | 0.97 | 0.85 |
+| branch | 550 | 569 | 557 | 0.98 | 1.01 |
+| arith | 484 | 488 | 482 | 0.99 | 1.00 |
+| ptr | 137 | 145 | 144 | 0.99 | 1.05 |
+| struct | 246 | 335 | 342 | 1.02 | 1.39 |
+| string | 181 | 187 | 192 | 1.03 | 1.06 |
+| alloc | 52 | 59 | 52 | 0.88 (noise) | 1.00 |
+| geometric mean | | | | **0.914** | 0.997 |
+
+* Real gains: `float` (39 % less time), `recur` (20 %), `array` (7 %). The other
+  differences are 5 % or less, within what placement and noise can do, and are
+  not claimed. `alloc` is noise as well: its best runs are 50 and 51 ms.
+  Without it the mean is 0.917.
+* No benchmark is measurably slower. `struct` did not improve and is the
+  largest remaining gap to the seed (1.39).
+* Compile time: the 11 small programs equal; many small functions (`manyfn`)
+  347 -> 379 ms, 9 % slower, the price of the new analyses; one large function
+  105 -> 97 ms; the compiler's own source 541 -> 547 ms (seed: 10852 ms).
+* Peak memory on its own source 13.9 -> 14.6 MB. Its assembly is 2.5 % and its
+  executable 3.7 % smaller than what the Stage 9 compiler makes of the same source.
+
 ## Status
 
 * Implemented and tested: everything under "Optimizer and code generator work",
   function alignment, no stack probe for small frames.
-* Implemented, not yet measured on a quiet machine: the final benchmark run.
+* Measured: the final benchmark above.
 * **Not implemented**: loop-invariant code motion, induction-variable strength
   reduction, common subexpressions across blocks, dominator tree, live-interval
   splitting, tail calls, inlining, aggregate (struct copy) optimization,
@@ -261,4 +295,5 @@ Measured with 6 jobs on a busy machine: 3490 passed, 0 failed, exit 0, 23 minute
 * A function whose blocks x locals exceed the data-flow tables is compiled
   without the cross-block passes.
 * Loop rotation repeats short loop tests, which costs code size.
+* Programs of many small functions compile about 9 % slower than in Stage 9.
 * All of it is in the self-hosted compiler; the seed's code generator is unchanged.
