@@ -1,0 +1,215 @@
+// ------------------------------------------- control flow and liveness -------
+// The IR is blocks of instructions over locals; a value never leaves its block.
+// What crosses a block boundary is a local, so the data-flow problems are over
+// the locals that nothing points at (TAKEN says which): scalars whose only
+// readers and writers are OP_LOAD and OP_STORE.
+//
+// Liveness. A local is live at a point when some path from there reaches a load
+// of it before a store to it. Per block:
+//     use  = locals loaded before they are stored in the block
+//     def  = locals stored in the block
+//     out  = union of in over the successors
+//     in   = use | (out - def)
+// iterated backwards over the blocks until nothing changes; the sets only grow,
+// so it ends. A function that is too big for the bit sets (blocks x locals) has
+// no liveness: flow_live() says so and the passes that need it do nothing,
+// which loses an optimization and never produces a wrong program.
+//
+// Invariants relied on, and checked by the verifier: every reachable block ends
+// in exactly one of OP_BR, OP_CBR, OP_RET, and branch targets are block numbers.
+
+const Int LV_IN = 0;
+const Int LV_OUT = 1;
+const Int LV_USE = 2;
+const Int LV_DEF = 3;
+const Int LV_SECTION = 262144;          // words of one section
+global Int[17][65536] LV;               // four sections of bit sets, then scratch
+
+process lv_rd(Int x) -> Int { return LV[x >> 16][x & 65535]; }
+process lv_wr(Int x, Int v) { LV[x >> 16][x & 65535] = v; }
+global Int LW = 0;                      // words per block: 32 locals a word
+global Bool LIVE_OK = false;            // are the sets of this function valid?
+
+process lv_at(Int kind, Int b, Int w) -> Int { return kind * LV_SECTION + b * LW + w; }
+
+process lv_get(Int kind, Int b, Int l) -> Bool {
+    return ((lv_rd(lv_at(kind, b, l >> 5)) >> (l & 31)) & 1) != 0;
+}
+
+process lv_set(Int kind, Int b, Int l) {
+    Int x = lv_at(kind, b, l >> 5);
+    lv_wr(x, lv_rd(x) | (1 << (l & 31)));
+}
+
+// the locals the analysis follows
+process tracked(Int l) -> Bool { return !TAKEN[l] && !is_agg(LOCTY[l]); }
+
+// successors of block b: the targets of its last instruction
+process succ1(Int b) -> Int {
+    if (BCOUNT[b] == 0) { return -1; }
+    Int last = BFIRST[b] + BCOUNT[b] - 1;
+    Int op = iop(last);
+    if (op == OP_BR || op == OP_CBR) { return ia(last); }
+    return -1;
+}
+
+process succ2(Int b) -> Int {
+    if (BCOUNT[b] == 0) { return -1; }
+    Int last = BFIRST[b] + BCOUNT[b] - 1;
+    if (iop(last) == OP_CBR) { return ib(last); }
+    return -1;
+}
+
+// compute use and def of every block, then in and out; false if it does not fit
+process flow_live() -> Bool {
+    LIVE_OK = false;
+    LW = (NLOCAL + 31) / 32;
+    if (LW == 0) { LW = 1; }
+    if (NBLOCK * LW > LV_SECTION) { return false; }
+    for (Int kind = 0; kind < 4; kind++) {
+        Int base = kind * LV_SECTION;
+        for (Int x = 0; x < NBLOCK * LW; x++) { lv_wr(base + x, 0); }
+    }
+    for (Int b = 0; b < NBLOCK; b++) {
+        for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+            Int op = iop(i);
+            if (op != OP_LOAD && op != OP_STORE) { continue; }
+            if (okind(ia(i)) != OK_LOCAL) { continue; }
+            Int l = oidx(ia(i));
+            if (!tracked(l)) { continue; }
+            if (op == OP_LOAD) {
+                if (!lv_get(LV_DEF, b, l)) { lv_set(LV_USE, b, l); }
+            } else { lv_set(LV_DEF, b, l); }
+        }
+    }
+    Bool changed = true;
+    while (changed) {
+        changed = false;
+        for (Int b = NBLOCK - 1; b >= 0; b--) {
+            Int s1 = succ1(b);
+            Int s2 = succ2(b);
+            for (Int w = 0; w < LW; w++) {
+                Int outw = 0;
+                if (s1 >= 0) { outw = outw | lv_rd(lv_at(LV_IN, s1, w)); }
+                if (s2 >= 0) { outw = outw | lv_rd(lv_at(LV_IN, s2, w)); }
+                Int inw = lv_rd(lv_at(LV_USE, b, w)) | (outw & ~lv_rd(lv_at(LV_DEF, b, w)));
+                if (outw != lv_rd(lv_at(LV_OUT, b, w))) { lv_wr(lv_at(LV_OUT, b, w), outw); changed = true; }
+                if (inw != lv_rd(lv_at(LV_IN, b, w))) { lv_wr(lv_at(LV_IN, b, w), inw); changed = true; }
+            }
+        }
+    }
+    LIVE_OK = true;
+    return true;
+}
+
+// A store to a tracked local that no path reads before the next store, or
+// before the function returns, does nothing; remove it. Walking a block
+// backwards from its out set: a load makes the local live, a store makes it
+// dead. Returns whether anything went.
+global Int LV_SCRATCH = 1050000;
+process global_dead_stores() -> Bool {
+    if (!flow_live()) { return false; }
+    Bool any = false;
+    for (Int b = 0; b < NBLOCK; b++) {
+        for (Int w = 0; w < LW; w++) { lv_wr(LV_SCRATCH + w, lv_rd(lv_at(LV_OUT, b, w))); }
+        for (Int i = BFIRST[b] + BCOUNT[b] - 1; i >= BFIRST[b]; i--) {
+            Int op = iop(i);
+            if (op != OP_LOAD && op != OP_STORE) { continue; }
+            if (okind(ia(i)) != OK_LOCAL) { continue; }
+            Int l = oidx(ia(i));
+            if (!tracked(l)) { continue; }
+            Int x = LV_SCRATCH + (l >> 5);
+            Int bit = 1 << (l & 31);
+            if (op == OP_LOAD) { lv_wr(x, lv_rd(x) | bit); }
+            else if ((lv_rd(x) & bit) == 0) {
+                IR[i >> 16][i & 65535].op = OP_NOP;
+                any = true;
+            } else { lv_wr(x, lv_rd(x) & ~bit); }
+        }
+    }
+    return any;
+}
+
+// ------------------------------------------------- constants across blocks ---
+// Forward problem over the same locals. State of a local on entry to a block:
+//     0  not reached yet        1  holds the constant CPOPD     2  not known
+// Entry block: everything is 2 (a parameter, or read before any store). A block's
+// out state is its in state changed by its stores: a store of a constant of an
+// integer type sets 1, any other store sets 2. The in state of a block is the
+// meet over its predecessors: same constant stays, anything else is 2. States
+// move 0 -> 1 -> 2 only, so the iteration ends. The results seed the block-local
+// folding, which turns loads into constants, folds what that allows and turns a
+// branch on a constant into a jump. The sets are NBLOCK x NLOCAL entries; a
+// function that does not fit gets no propagation (CP_OK false).
+const Int CP_MAX = 262144;
+global Int[4][65536] CPSTATE;
+global Int[4][65536] CPOPD;
+global Int[65536] CPTS;                 // scratch: out state of the block being simulated
+global Int[65536] CPTO;
+global Bool[65536] CPREACHED;
+global Bool CP_OK = false;
+
+process cp_get(Int b, Int l) -> Int { Int x = b * NLOCAL + l; return CPSTATE[x >> 16][x & 65535]; }
+process cp_opd(Int b, Int l) -> Int { Int x = b * NLOCAL + l; return CPOPD[x >> 16][x & 65535]; }
+process cp_put(Int b, Int l, Int st, Int opd) {
+    Int x = b * NLOCAL + l;
+    CPSTATE[x >> 16][x & 65535] = st;
+    CPOPD[x >> 16][x & 65535] = opd;
+}
+
+process same_const(Int p, Int q) -> Bool {
+    return CTYPE[oidx(p)] == CTYPE[oidx(q)] && CVAL[oidx(p)] == CVAL[oidx(q)];
+}
+
+// fold the out state (CPTS, CPTO) into block s; true if s changed
+process cp_meet(Int s) -> Bool {
+    Bool changed = false;
+    if (!CPREACHED[s]) {
+        CPREACHED[s] = true;
+        for (Int l = 0; l < NLOCAL; l++) { cp_put(s, l, CPTS[l], CPTO[l]); }
+        return true;
+    }
+    for (Int l = 0; l < NLOCAL; l++) {
+        Int d = cp_get(s, l);
+        if (d == 2) { continue; }
+        Int st = CPTS[l];
+        if (st == 2 || (st == 1 && !same_const(cp_opd(s, l), CPTO[l]))) {
+            cp_put(s, l, 2, 0);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+process flow_constants() -> Bool {
+    CP_OK = false;
+    if (NBLOCK * NLOCAL > CP_MAX || NLOCAL == 0) { return false; }
+    for (Int b = 0; b < NBLOCK; b++) {
+        CPREACHED[b] = false;
+        for (Int l = 0; l < NLOCAL; l++) { cp_put(b, l, 0, 0); }
+    }
+    CPREACHED[0] = true;
+    for (Int l = 0; l < NLOCAL; l++) { cp_put(0, l, 2, 0); }
+    Bool changed = true;
+    while (changed) {
+        changed = false;
+        for (Int b = 0; b < NBLOCK; b++) {
+            if (!CPREACHED[b]) { continue; }
+            for (Int l = 0; l < NLOCAL; l++) { CPTS[l] = cp_get(b, l); CPTO[l] = cp_opd(b, l); }
+            for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+                if (iop(i) != OP_STORE || okind(ia(i)) != OK_LOCAL) { continue; }
+                Int l = oidx(ia(i));
+                if (!tracked(l)) { continue; }
+                Int v = ib(i);
+                if (okind(v) == OK_CONST && foldable_type(CTYPE[oidx(v)])) { CPTS[l] = 1; CPTO[l] = v; }
+                else { CPTS[l] = 2; CPTO[l] = 0; }
+            }
+            Int s1 = succ1(b);
+            Int s2 = succ2(b);
+            if (s1 >= 0 && cp_meet(s1)) { changed = true; }
+            if (s2 >= 0 && cp_meet(s2)) { changed = true; }
+        }
+    }
+    CP_OK = true;
+    return true;
+}

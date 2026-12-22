@@ -22,3 +22,12 @@ process main() -> Int {
 }
 // a frame of more than 2 KiB still probes the stack; never called
 process bigframe() -> Int { Int[400] a; a[0] = 1; return a[0]; }
+// the first store is overwritten on both paths: gone; never called
+process crossdead(Int n) -> Int { Int x = 4242; if (n > 0) { x = 7; } else { x = 9; } return x; }
+// the same store is read on one path: stays; never called
+process crosslive(Int n) -> Int { Int x = 4243; if (n > 0) { x = 7; } return x; }
+// constants that reach a block on every path; none of these is called
+process constloop() -> Int { Int n = 100; Int s = 0; for (Int i = 0; i < n; i++) { s += i; } return s; }
+process deadbranch(Int n) -> Int { Int debug = 0; Int s = n; for (Int i = 0; i < 3; i++) { s += i; } if (debug == 1) { s = 4455; } return s; }
+process mergedsame(Int n) -> Int { Int k = 0; if (n > 0) { k = 5; } else { k = 5; } return k * 6001; }
+process mergeddiff(Int n) -> Int { Int k = 0; if (n > 0) { k = 5; } else { k = 6; } return k * 6001; }

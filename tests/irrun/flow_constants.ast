@@ -1,0 +1,83 @@
+// Constants that reach a use along every path, and cases where they must not.
+global Int G = 3;
+process side(Int v) -> Int { io.println(v); return v; }
+
+process loop_bound() -> Int {           // n is the same on every path into the loop
+    Int n = 100; Int s = 0;
+    for (Int i = 0; i < n; i++) { s += i; }
+    return s;
+}
+process dead_branch(Int x) -> Int {     // debug is 0 on every path: the branch is dead
+    Int debug = 0; Int s = x;
+    if (debug == 1) { s = 4455; io.println("debug"); }
+    return s + 1;
+}
+process merged_same(Int n) -> Int {     // both paths store 5
+    Int k = 0;
+    if (n > 0) { k = 5; } else { k = 5; }
+    return k * 6001;
+}
+process merged_diff(Int n) -> Int {     // the paths differ: not a constant
+    Int k = 0;
+    if (n > 0) { k = 5; } else { k = 6; }
+    return k * 6001;
+}
+process changed_in_loop(Int n) -> Int { // modified by the loop: not constant at its head
+    Int k = 1; Int i = 0;
+    while (i < n) { k = k * 2; i++; }
+    return k;
+}
+process through_call(Int n) -> Int {    // a call does not change a local
+    Int k = 7;
+    Int r = side(k);
+    return k + r + n;
+}
+process chain(Int n) -> Int {           // constants feeding constants across blocks
+    Int a = 2; Int b = a * 3; Int c = 0;
+    if (n > 0) { c = b + 1; } else { c = b + 1; }
+    Int d = c * a;
+    return d + b;
+}
+process param_use(Int p) -> Int {       // a parameter is not a constant
+    Int q = p;
+    if (q == 3) { return 100; }
+    return q;
+}
+process reassigned(Int n) -> Int {      // constant, then overwritten on one path
+    Int m = 10;
+    if (n == 4) { m = 20; }
+    Int t = m + 1;
+    return t;
+}
+process nested(Int n) -> Int {
+    Int level = 1; Int total = 0;
+    for (Int i = 0; i < n; i++) {
+        for (Int j = 0; j < level + 2; j++) { total += level; }
+    }
+    return total;
+}
+process flags(Int n) -> Int {
+    Bool on = true; Bool off = false; Int r = 0;
+    if (on) { r += 1; }
+    if (off) { r += 100; }
+    if (on && !off) { r += 10; }
+    if (n > 0) { on = false; }
+    if (on) { r += 1000; }
+    return r;
+}
+process chars() -> Int {
+    Char c = 'a'; Int r = 0;
+    if (c == 'a') { r = 1; } else { r = 2; }
+    return r;
+}
+process main() {
+    io.println(loop_bound());
+    io.println(dead_branch(5)); io.println(merged_same(1)); io.println(merged_same(-1));
+    io.println(merged_diff(1)); io.println(merged_diff(-1));
+    io.println(changed_in_loop(0)); io.println(changed_in_loop(5));
+    io.println(through_call(2)); io.println(chain(1)); io.println(chain(-1));
+    io.println(param_use(3)); io.println(param_use(4));
+    io.println(reassigned(4)); io.println(reassigned(5));
+    io.println(nested(3)); io.println(flags(0)); io.println(flags(1)); io.println(chars());
+    io.println(G + loop_bound());
+}

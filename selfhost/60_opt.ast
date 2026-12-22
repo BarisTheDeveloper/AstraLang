@@ -191,6 +191,8 @@ process count_operands(Int i, Int by) {
 }
 
 global Int OPT_FIRST = 0;           // first instruction of the block
+global Bool CP_SEED = false;        // start each block from the constants flow_constants found
+global Int OPT_CHANGES = 0;         // instructions removed or branches folded so far
 
 process optimize_block(Int blk) {
     Int first = BFIRST[blk];
@@ -198,10 +200,18 @@ process optimize_block(Int blk) {
     OPT_FIRST = first;
     for (Int k = 0; k < count && k < 65536; k++) { ALIASV[k] = 0; }
     EPOCH += 1;
+    if (CP_SEED && CP_OK) {
+        for (Int l = 0; l < NLOCAL; l++) {
+            if (tracked(l) && cp_get(blk, l) == 1) {
+                KNOWN[l] = cp_opd(blk, l);
+                KSTAMP[l] = EPOCH;
+            }
+        }
+    }
     for (Int k = 0; k < count; k++) {
         Int i = first + k;
         Int op = iop(i);
-        if (op == OP_BR) { continue; }
+        if (op == OP_BR || op == OP_NOP) { continue; }
         if (op == OP_CBR) {
             Int c = resolve(iargs(i), first);
             // branch on !x: branch on x with the targets exchanged
@@ -217,6 +227,7 @@ process optimize_block(Int blk) {
                 if (const_value(c) != 0) { target = ia(i); }
                 IR[i >> 16][i & 65535].op = OP_BR;
                 set_ia(i, target);
+                OPT_CHANGES += 1;
             }
             continue;
         }
@@ -240,6 +251,7 @@ process optimize_block(Int blk) {
             if (KSTAMP[l] == EPOCH && operand_type(KNOWN[l]) == ity(i)) {
                 ALIASV[k] = KNOWN[l];
                 IR[i >> 16][i & 65535].op = OP_NOP;
+                OPT_CHANGES += 1;
                 continue;
             }
         }
@@ -253,18 +265,14 @@ process optimize_block(Int blk) {
             if (c != 0) {
                 ALIASV[k] = c;
                 IR[i >> 16][i & 65535].op = OP_NOP;
+                OPT_CHANGES += 1;
             }
         }
     }
 }
 
-process optimize_fn() {
-    find_taken();
-    for (Int b = 0; b < NBLOCK; b++) {
-        optimize_block(b);
-        dead_stores(b);
-    }
-    thread_jumps();
+// count the uses of every value, then drop the pure instructions nobody uses
+process sweep_uses() {
     for (Int i = 0; i < NINST; i++) { USES[i >> 16][i & 65535] = 0; }
     for (Int i = 0; i < NINST; i++) {
         if (iop(i) != OP_NOP) { count_operands(i, 1); }
@@ -275,5 +283,31 @@ process optimize_fn() {
             count_operands(i, -1);
             IR[i >> 16][i & 65535].op = OP_NOP;
         }
+    }
+}
+
+process optimize_fn() {
+    find_taken();
+    for (Int b = 0; b < NBLOCK; b++) {
+        optimize_block(b);
+        dead_stores(b);
+    }
+    // constants that reach a block along every path to it, then what they fold
+    for (Int round = 0; round < 3; round++) {
+        if (!flow_constants()) { break; }
+        Int before = OPT_CHANGES;
+        CP_SEED = true;
+        for (Int b = 0; b < NBLOCK; b++) { optimize_block(b); }
+        CP_SEED = false;
+        if (OPT_CHANGES == before) { break; }
+    }
+    thread_jumps();
+    sweep_uses();
+    // stores no path reads; removing them can leave loads unused, which can
+    // make earlier stores dead in turn
+    for (Int round = 0; round < 4; round++) {
+        if (!global_dead_stores()) { break; }
+        thread_jumps();             // blocks that held only those stores now just jump
+        sweep_uses();
     }
 }

@@ -19,6 +19,16 @@ expect constants 'mov rax, 111' 0
 expect constants 'shl rax, 4' 1
 expect constants 'imul' 0
 expect constants 'add rax, 5' 1
+# a store overwritten on every path is removed, one some path reads stays
+expect crossdead '4242' 0
+expect crosslive '4243' 1
+# constants that reach a block on every path are used there
+expect constloop 'cmp rax, 100' 1
+expect deadbranch '4455' 0
+expect mergedsame '30005' 1
+expect mergedsame 'imul' 0
+expect mergeddiff 'imul' 1
+expect mergedsame 'jl ' 0
 # a small frame needs no stack probe, a large one still has it
 expect element 'astra_chkstk' 0
 expect bigframe 'astra_chkstk' 1

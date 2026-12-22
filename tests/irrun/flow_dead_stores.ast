@@ -1,0 +1,57 @@
+// Stores across blocks: the ones nothing reads go, the ones some path reads stay.
+process a(Int n) -> Int {       // the first store is overwritten on both paths
+    Int x = 5;
+    if (n > 0) { x = 7; } else { x = 9; }
+    return x;
+}
+process b(Int n) -> Int {       // read on the path that skips the second store
+    Int x = 5;
+    if (n > 0) { x = 7; }
+    return x;
+}
+process c(Int n) -> Int {       // `last` is read after a loop that may not run
+    Int s = 0; Int i = 0; Int last = 0;
+    while (i < n) { last = i * 2; s = s + last; i++; }
+    return s + last;
+}
+process d(Int n) -> Int {       // values carried from one iteration to the next
+    Int prev = 1; Int cur = 1;
+    for (Int i = 0; i < n; i++) { Int t = prev + cur; prev = cur; cur = t; }
+    return cur;
+}
+process e(Int n) -> Int {       // overwritten before it is read, every iteration
+    Int t = 0; Int s = 0;
+    for (Int i = 0; i < n; i++) { t = i; t = t * 3; s += t; }
+    return s;
+}
+process f(Int n) -> Int {       // set before a break, read after the loop
+    Int r = -1;
+    for (Int i = 0; i < 10; i++) { if (i == n) { r = i * 100; break; } }
+    return r;
+}
+process side(Int v) -> Int { io.println(v); return v + 1; }
+process g(Int n) -> Int {       // the store goes, the call with its output stays
+    Int junk = side(n);
+    junk = 3;
+    return junk;
+}
+process h(Int n) -> Int {       // a store that only a later block overwrites, nested
+    Int x = 1; Int y = 2;
+    if (n > 5) {
+        x = 10;
+        if (n > 8) { y = 20; } else { y = 30; }
+    }
+    return x * 100 + y;
+}
+process k(Int n) -> Int {       // dead on the loop-exit path, live around the back edge
+    Int acc = 0; Int cnt = 0;
+    while (cnt < n) { acc = acc + cnt; cnt = cnt + 1; if (acc > 20) { acc = 0; } }
+    return acc;
+}
+process main() {
+    io.println(a(1)); io.println(a(-1)); io.println(b(1)); io.println(b(-1));
+    io.println(c(0)); io.println(c(4)); io.println(d(10)); io.println(e(5));
+    io.println(f(3)); io.println(f(30)); io.println(g(8));
+    io.println(h(0)); io.println(h(6)); io.println(h(9));
+    io.println(k(3)); io.println(k(12));
+}
