@@ -748,7 +748,8 @@ process global_init(Int g, Int e) -> Int {
 
 process declare_global(Int n) {
     Int name = na(n);
-    if (NAME_GL[name] != 0 || NAME_FN[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
+    // functions have their own names: `g` and `g()` cannot be confused
+    if (NAME_GL[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
     if (NGLOBALS >= 1024) { err_node(203, n, "more than 1024 globals"); summary(); __exit(1); }
     Int g = NGLOBALS;
     NGLOBALS += 1;
