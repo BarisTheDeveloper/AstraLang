@@ -186,6 +186,8 @@ process is_type_start(Int k) -> Bool {
     return k >= K_Int && k <= K_AnyType;
 }
 
+global Bool LAST_ARR_UNK = false;   // the last type read was an array of an unknown type
+global Bool[4][65536] ARRUNK;       // declarations like that (the seed still sees an array there)
 global Int UNKNOWN_NAME = 0;    // the last unknown type name read
 
 process unknown_text(Int name) -> String {
@@ -281,6 +283,7 @@ process parse_type_in() -> Int {
             return TY_ERR;
         }
     }
+    LAST_ARR_UNK = nd_ > 0 && t == TY_UNK;
     if (nd_ > 0 && t == TY_VOID) { return TY_VOIDARR; }
     while (nd_ > 0 && t != TY_ERR) {
         nd_ -= 1;
@@ -552,10 +555,13 @@ process starts_decl() -> Bool {
 
 // Type name [= expr]  (without the ';'); returns an N_VARDECL
 process parse_decl(Int flags) -> Int {
+    LAST_ARR_UNK = false;
     Int ty = parse_type();
+    Bool arrunk = LAST_ARR_UNK;
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
     Int t = adv();
     Int n = node2(N_VARDECL, t, tk_val(t), 0);
+    ARRUNK[n >> 16][n & 65535] = arrunk;
     set_ty(n, ty);
     set_d(n, flags);
     if (accept(T_ASSIGN)) {

@@ -134,3 +134,78 @@ Consequence for the rest of the stage: small differences (about 5 %) in
 call-heavy code can be placement, not code quality. A speed-up or slow-down in
 such a benchmark is only claimed when it is larger than that or confirmed by
 an aligned control.
+
+## Optimizer and code generator work (self-hosted compiler)
+
+All of it is in `selfhost/` (the seed's IR backend is unchanged) and only runs
+with the optimizer on; `--no-opt` keeps the old, simple paths.
+
+### Data-flow foundation (`62_flow.ast`)
+
+* CFG successors from the terminator of each block (`BR`: one, `CBR`: two).
+* Per block bit sets over the *tracked* locals (not address-taken, not
+  aggregates): `USE`, `DEF`, `IN`, `OUT`; backward liveness solved by
+  iterating to a fixed point (monotone: sets only grow, so it ends).
+* Forward constant lattice per block entry and local: unreached / constant /
+  unknown; meet keeps a constant only if every reaching path stores the same
+  one; results iterate to a fixed point (states move only 0 -> 1 -> 2).
+* Budget: `blocks x words` must fit the tables, else the analysis is skipped
+  for that function. That loses an optimization, never correctness.
+* Invariants relied on: values never cross blocks (only locals do);
+  address-taken locals are never tracked, so a store through a pointer or a
+  call cannot change a tracked local; unreachable blocks never contribute.
+
+### Optimizations built on it (`60_opt.ast`)
+
+* Global dead-store elimination: a store to a tracked local that is not live
+  out of any later path is removed (loop-carried values stay live through the
+  back edge). A store whose value has a side effect keeps the effect.
+* Constant propagation across blocks: constants that reach a block along every
+  path seed its local folding; loads become constants, arithmetic and compares
+  fold, and a branch on a known condition becomes a jump (then jump threading
+  removes the dead path). Division and shifts are never folded where they
+  could trap, as before.
+* Tests: `tests/irself/opt_shape.ast` + `tools/test_selfhost_opt.sh` assert
+  the generated shape (they fail on the previous compiler), and
+  `tests/irrun/flow_dead_stores`, `flow_constants` run the cases that must
+  *not* be optimized (loop-carried, read on one path, changed in the loop,
+  read after a call, parameters, merged-different).
+
+### Register allocation (`74_regalloc.ast`)
+
+Linear scan over live intervals replaces "the five heaviest locals own a
+register for the whole function". Intervals come from liveness (loop heads and
+latches included) plus the last use of loads read straight from a register;
+spill choice is by loop-depth-weighted use count; a register is only used if
+its locals pay for the save and restore. General registers (rbx, r12-r15) and
+xmm6..xmm15 are allocated by the same routine. Result: eight sequential
+loops with their own local went from 47 frame reads to 7. The compiler still
+reaches a bootstrap fixed point.
+
+### Float code generation (`72_float.ast`)
+
+Float locals live in xmm6..xmm15 (callee-saved, saved in the prologue and
+restored before every return), temporaries within a block in xmm2..xmm5 when no
+call (which clobbers them) lies between definition and last use; operands are
+read in place (`addsd xmm0, [mem]`), constants come from a per-function pool,
+compares branch directly. NaN is handled through the parity flag; the
+fixture `tests/irrun/float_regs` covers every compare form with NaN, inf and
+-0.0, more float locals than registers, floats across calls and recursion.
+Float benchmark (quiet machine): 571 ms -> 482 ms for locals and operands in
+registers (temporaries were measured only under load and are not claimed).
+
+### Control flow in the emitter
+
+Branches to the next block are omitted, conditional branches to it inverted
+(including float compares), and a short loop test is emitted again at the back
+edge so a loop executes one conditional branch per iteration. A block
+emitted twice is correct because labels belong to the layout position, not the
+body. `tests/irrun/loop_rotation`.
+
+### Not done in this stage (honest status)
+
+Loop-invariant code motion, induction-variable strength reduction, CSE across
+blocks, dominator tree, tail calls, inlining and aggregate (struct copy)
+optimization were **not implemented**. The Stage 10 acceptance criteria are
+therefore not all met, and Stage 10 is reported as incomplete. The final
+benchmark table is in `STAGE10_BENCH.txt` once measured on a quiet machine.

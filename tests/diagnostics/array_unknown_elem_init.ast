@@ -1,0 +1,5 @@
+#use std.io
+process main() {
+    Nope[2][3] grid = 4;
+    io.println(1);
+}

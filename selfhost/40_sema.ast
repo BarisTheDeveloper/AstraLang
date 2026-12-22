@@ -556,10 +556,13 @@ process check_local_decl(Int n) {
         else { err_node(121, n, "Void is not a value type"); }
         return;
     }
+    // the seed reports the initialiser first, then the type (E0300 before E0111)
+    Bool arrinit = ini != 0 && nk(ini) != N_CALL && (ARRUNK[n >> 16][n & 65535] ||
+                   (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY));
+    if (arrinit) { err_node(300, n, "an array can only be initialised from a function call"); }
     if (ty != TY_UNK && bad_type(ty, n)) { ty = TY_ERR; }
     if (ini != 0) {
-        if (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL) {
-            err_node(300, n, "an array can only be initialised from a function call");
+        if (arrinit) {
         } else {
             check_expr(ini);
             if (ty != TY_ERR && ty != TY_UNK && nty(ini) != TY_ERR) {
