@@ -15,6 +15,11 @@
 # Line endings are normalised (a CRLF checkout must not fail every fixture).
 #
 # Usage: bash tests/run_tests.sh [--verbose]
+# SECTIONS and SHARD select a part of the suite for tools/run_tests_parallel.sh,
+# which runs every part and adds the results up; without them everything runs.
+#   SECTIONS  of: fixtures limits ir irbackend cli self-boot self-exec
+#             self-noopt self-diag self-stage1 self-stage1-diag self-stress
+#   SHARD=k/n every n-th fixture of the fixtures section, from the k-th (0-based)
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
@@ -25,6 +30,13 @@ pass=0
 fail=0
 verbose=0
 [ "${1:-}" = "--verbose" ] && verbose=1
+
+want() { [ -z "${SECTIONS:-}" ] && return 0; case " $SECTIONS " in *" $1 "*) return 0 ;; esac; return 1; }
+shard_i=0
+mine() { # true for the fixtures of this shard
+  [ -z "${SHARD:-}" ] && return 0
+  shard_i=$((shard_i + 1)); [ $(( (shard_i - 1) % ${SHARD#*/} )) -eq ${SHARD%/*} ]
+}
 
 tmp_err="$(mktemp)"
 trap 'rm -f "$tmp_err"' EXIT
@@ -174,8 +186,10 @@ warn_one() {
   fi
 }
 
+if want fixtures; then
 echo "== run tests =="
 for src in tests/run/*.ast; do
+  mine || continue
   [ -e "$src" ] || continue
   exp="${src%.ast}.expected"
   if [ ! -f "$exp" ]; then
@@ -187,6 +201,7 @@ done
 
 echo "== runtime tests =="
 for src in tests/runtime/*.ast; do
+  mine || continue
   [ -e "$src" ] || continue
   if [ ! -f "${src%.ast}.exit" ]; then
     echo "FAIL runtime/$(basename "$src" .ast) (missing .exit marker)"
@@ -197,6 +212,7 @@ done
 
 echo "== warnings =="
 for src in tests/warnings/*.ast; do
+  mine || continue
   [ -e "$src" ] || continue
   exp="${src%.ast}.expected_warn"
   if [ ! -f "$exp" ]; then
@@ -208,6 +224,7 @@ done
 
 echo "== diagnostics =="
 for src in tests/diagnostics/*.ast; do
+  mine || continue
   [ -e "$src" ] || continue
   exp="${src%.ast}.expected_err"
   if [ ! -f "$exp" ]; then
@@ -219,6 +236,7 @@ done
 
 echo "== lifetime (positive: build, run, compare) =="
 for src in tests/lifetime/pos/*.ast; do
+  mine || continue
   [ -e "$src" ] || continue
   exp="${src%.ast}.expected"
   if [ ! -f "$exp" ]; then
@@ -230,6 +248,7 @@ done
 
 echo "== lifetime (negative: diagnostic, location, exit 1, no exe) =="
 for src in tests/lifetime/neg/*.ast; do
+  mine || continue
   [ -e "$src" ] || continue
   exp="${src%.ast}.expected_err"
   if [ ! -f "$exp" ]; then
@@ -238,6 +257,8 @@ for src in tests/lifetime/neg/*.ast; do
   fi
   diag_one "$src" "$exp"
 done
+
+fi  # fixtures
 
 # ---------------------------------------------------------------------------
 # Generated limit tests: sources are built at test time (never committed) so
@@ -304,6 +325,7 @@ gen_accept() { # gen_accept NAME -- source on stdin; check AND build must both s
   rm -f "build/$name".*
 }
 
+if want limits; then
 echo "== generated limit tests =="
 # flat left-deep chains need O(1) temporaries; the limit is the 1000-level tree depth
 for n in 100 256 444 445 446 512 997; do gen_run "flat_$n" "$((3*n))" < <(gen_flat $n); done
@@ -317,12 +339,15 @@ gen_run nest_over "0" < <(gen_nest 64 40)
 gen_run stmts_50000 "50001" < <(gen_stmts 50000)
 gen_reject stmts_100000 "128 MB working memory" 0 < <(gen_stmts 100000)
 
+fi  # limits
+
 # ---------------------------------------------------------------------------
 # CLI limits and file names. Sources are generated under build/cli_tmp/; every
 # output is build/cli_*, and both are removed afterwards.
 # ---------------------------------------------------------------------------
 # typed IR (not part of astra.exe): build its test driver afresh and count one
 # result per case; the whole output must match, so a crash cannot pass
+if want ir; then
 echo "== ir =="
 if bash tools/build_ir_test.sh >"$tmp_err" 2>&1; then
   ir_out="$(timeout 120 build/ir/ir_test.exe)"; ir_rc=$?
@@ -405,6 +430,9 @@ else
   echo "FAIL irlower/build"; head -10 "$tmp_err"; fail=$((fail+1))
 fi
 
+fi  # ir
+
+if want irbackend; then
 echo "== ir backend =="
 # every executable fixture through `astra build --ir`, debug and release (the
 # tests/irrun programs on both backends); tools/run_ir_tests.sh runs them in parallel
@@ -416,6 +444,9 @@ for irmode in "" --no-opt --ast; do
   if [ -z "$ir_p" ] || [ -z "$ir_f" ]; then echo "FAIL ir/runner ($irmode)"; fail=$((fail+1)); else pass=$((pass+ir_p)); fail=$((fail+ir_f)); fi
 done
 
+fi  # irbackend
+
+if want cli; then
 echo "== cli =="
 CLI=build/cli_tmp
 cli_clean() { rm -rf "$CLI"; rm -f build/cli_*; }
@@ -1072,6 +1103,7 @@ done
 verdict concurrent_different_names $ok
 
 rm -rf "$FRESH_ROOT"
+fi  # cli
 
 # The compiler written in Astra. Its results are counted with the seed's and
 # every failure line starts with "FAIL self". SKIP_SELF=1 leaves them out.
@@ -1094,13 +1126,19 @@ self_suite() {  # label, compiler, parts, flags...
     note "self[$label]"
   fi
 }
+if want self-boot || want self-exec || want self-noopt || want self-diag || want self-stage1 || want self-stage1-diag || want self-stress; then
 echo "== compiler written in Astra =="
 if [ -n "${SKIP_SELF:-}" ]; then
   echo "SKIPPED: SKIP_SELF is set; the compiler written in Astra is not verified"
 else
-  rm -f build/self/stage1.exe build/self/stage3.exe build/self/astrac.exe
-  if bash tools/bootstrap.sh > build/bootstrap.log 2>&1; then
-    pass=$((pass + 1)); note "self/bootstrap_stage2_equals_stage3"
+  # without self-boot the compilers must already be in build/self (the parallel runner puts them there)
+  if want self-boot; then rm -f build/self/stage1.exe build/self/stage3.exe build/self/astrac.exe; fi
+  if ! want self-boot && [ -x build/self/stage1.exe ] && [ -x build/self/stage3.exe ]; then booted=0
+  elif want self-boot && bash tools/bootstrap.sh > build/bootstrap.log 2>&1; then
+    booted=0; pass=$((pass + 1)); note "self/bootstrap_stage2_equals_stage3"
+  else booted=1; fi
+  if [ $booted = 0 ]; then
+    if want self-boot; then
     if bash tools/test_selfhost_verify.sh build/self/stage3.exe > build/verify.log 2>&1; then
       pass=$((pass + 1)); note "self/ir_verifier_rejects_broken_ir"
     else
@@ -1111,8 +1149,11 @@ else
     else
       fail=$((fail + 1)); echo "FAIL self/optimizations_apply"; cat build/opt_shape.log
     fi
-    self_suite stage3 build/self/stage3.exe "exec diag limits"
-    self_suite stage3-no-opt build/self/stage3.exe exec --no-opt
+    fi
+    want self-exec && self_suite stage3 build/self/stage3.exe exec
+    want self-diag && self_suite stage3 build/self/stage3.exe "diag limits"
+    want self-noopt && self_suite stage3-no-opt build/self/stage3.exe exec --no-opt
+    if want self-stress; then
     # no debug info is ever emitted, so --release must not change the code
     mkdir -p build/self/rel
     for f in tests/bench/*.ast; do
@@ -1123,17 +1164,22 @@ else
         && cmp -s build/selfrel_$n.asm build/self/rel/$n.asm || ok=1
       if [ $ok = 0 ]; then pass=$((pass + 1)); note "self[release]/$n"; else fail=$((fail + 1)); echo "FAIL self[release]/$n"; fi
     done
-    self_suite stage1 build/self/stage1.exe "exec diag"
+    fi
+    want self-stage1 && self_suite stage1 build/self/stage1.exe exec
+    want self-stage1-diag && self_suite stage1 build/self/stage1.exe diag
+    if want self-stress; then
     # large, deep and malformed programs, given to both compilers
     if bash tools/test_stress.sh build/self/stage3.exe > build/stress.log 2>&1; then
       pass=$((pass + 1)); note "self/stress"
     else
       fail=$((fail + 1)); echo "FAIL self/stress"; grep -E "^FAIL|^stress:" build/stress.log
     fi
+    fi
   else
     fail=$((fail + 1)); echo "FAIL self/bootstrap_stage2_equals_stage3"; tail -20 build/bootstrap.log
   fi
 fi
+fi  # self
 
 echo
 echo "passed: $pass   failed: $fail"
