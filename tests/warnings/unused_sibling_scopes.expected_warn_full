@@ -1,0 +1,26 @@
+warning[W0001]: unused variable
+  --> tests/warnings/unused_sibling_scopes.ast:3:11
+   |
+ 3 |     { Int first = 1; }
+   |           ^^^^^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/warnings/unused_sibling_scopes.ast:4:11
+   |
+ 4 |     { Int second = 2; }
+   |           ^^^^^^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/warnings/unused_sibling_scopes.ast:5:39
+   |
+ 5 |     for (Int i = 0; i < 1; i++) { Int third = 3; }
+   |                                       ^^^^^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/warnings/unused_sibling_scopes.ast:6:21
+   |
+ 6 |     if (true) { Int fourth = 4; } else { Int fifth = 5; }
+   |                     ^^^^^^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/warnings/unused_sibling_scopes.ast:6:46
+   |
+ 6 |     if (true) { Int fourth = 4; } else { Int fifth = 5; }
+   |                                              ^^^^^ prefix the name with '_' if it is intentional
+ok: tests/warnings/unused_sibling_scopes.ast

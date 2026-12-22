@@ -123,6 +123,13 @@ diag_one() {
         fail=$((fail+1)); return
       fi
     fi
+    # optional: the whole output, exactly (every error and warning, in order)
+    local whole="${src%.ast}.expected_out_full"
+    if [ -f "$whole" ] && [ "$(strip_cr "$out")" != "$(strip_cr "$(cat "$whole")")" ]; then
+      echo "FAIL diag/$name (output differs from $(basename "$whole"))"
+      diff <(strip_cr "$out") <(strip_cr "$(cat "$whole")") | head -10
+      fail=$((fail+1)); return
+    fi
     pass=$((pass+1)); note "diag/$name"
 
     # Codegen must never run after a semantic error: `build` has to fail and
@@ -153,7 +160,12 @@ warn_one() {
   want="$(strip_cr "$(head -1 "$exp")")"
   out="$(timeout 60 "$ASTRA" check "$src" 2>&1)"
   rc=$?
-  if [ $rc -eq 0 ] && printf '%s\n' "$out" | grep -qF "$want"; then
+  full="${src%.ast}.expected_warn_full"       # optional: the whole output, exactly
+  if [ $rc -eq 0 ] && [ -f "$full" ] && [ "$(strip_cr "$out")" != "$(strip_cr "$(cat "$full")")" ]; then
+    echo "FAIL warn/$name (output differs from $(basename "$full"))"
+    printf '%s\n' "$out" | head -8
+    fail=$((fail+1))
+  elif [ $rc -eq 0 ] && printf '%s\n' "$out" | grep -qF "$want"; then
     pass=$((pass+1)); note "warn/$name"
   else
     echo "FAIL warn/$name (exit $rc, expected '$want')"

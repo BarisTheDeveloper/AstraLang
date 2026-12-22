@@ -1,0 +1,9 @@
+// Variables in sibling scopes share a frame slot; each unused one is still reported.
+process main() {
+    { Int first = 1; }
+    { Int second = 2; }
+    for (Int i = 0; i < 1; i++) { Int third = 3; }
+    if (true) { Int fourth = 4; } else { Int fifth = 5; }
+    Int used = 6;
+    io.println(used);
+}

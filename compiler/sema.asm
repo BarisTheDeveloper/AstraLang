@@ -87,6 +87,8 @@ sm_nnameid:  dq 0
 section .bss
 sm_calldepth: resq 1
 sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
+sm_vnode:   resq MAX_VARS                   ; every variable of the function, by vid
+sm_vused:   resb MAX_VARS                   ; was it read, by vid (slots are reused)
 sm_taint:   resw MAX_VARS                   ; mark bits per vid: TM_LOCAL|TM_OUT|TM_ADDR
 sm_taint_changed: resd 1
 sm_alias:       resw MAX_VARS            ; union-find parent per vid
@@ -1922,6 +1924,11 @@ sm_new_vid:
         mov     eax, [sm_nvar]
         cmp     eax, MAX_VARS
         jae     .many
+        mov     rcx, [rbp-8]
+        lea     rdx, [rel sm_vnode]
+        mov     [rdx+rax*8], rcx
+        lea     rdx, [rel sm_vused]
+        mov     byte [rdx+rax], 0
         inc     dword [sm_nvar]
         leave
         ret
@@ -2457,25 +2464,29 @@ check_fn:
         mov     ecx, [sm_nvar]
         mov     [rax+F_NVAR], ecx
 .no_record:
-        xor     r12, r12
-        mov     r13, [sm_maxlocal]
+        xor     r12, r12                  ; every variable, in declaration order
+        mov     r13d, [sm_nvar]
 .warn_loop:
         cmp     r12, r13
         jae     .warn_done
-        imul    rax, r12, LOC_SIZE
-        lea     rdi, [rel sm_locals]
-        add     rdi, rax
-        cmp     dword [rdi+L_USED], 0
+        lea     rax, [rel sm_vused]
+        cmp     byte [rax+r12], 0
         jne     .warn_next
-        mov     rax, [rdi+L_FLAGS]
+        lea     rax, [rel sm_vnode]
+        mov     rdi, [rax+r12*8]
+        test    rdi, rdi
+        jz      .warn_next
+        mov     eax, [rdi+NA_FLAGS]
         test    eax, FL_PARAM
         jnz     .warn_next
-        mov     rcx, [rdi+L_NAME]
-        cmp     byte [rcx], '_'
+        mov     rcx, rdi
+        call    node_name
+        cmp     byte [rax], '_'
         je      .warn_next
         lea     rcx, [rel t_unused]
         call    tail_str
-        mov     rcx, [rdi+L_NODE]
+        lea     rax, [rel sm_vnode]
+        mov     rcx, [rax+r12*8]
         mov     edx, E_UNUSED
         call    warn_node
 .warn_next:
@@ -3210,6 +3221,9 @@ check_expr:
         and     ecx, FL_CONST | FL_BYREF
         or      [r12+NA_FLAGS], ecx
         mov     dword [rax+L_USED], 1
+        mov     ecx, [rax+L_VID]
+        lea     rdx, [rel sm_vused]
+        mov     byte [rdx+rcx], 1
         mov     eax, [r12+NA_TTYPE]
         jmp     .fin
 .id_global:
@@ -6139,6 +6153,9 @@ check_lvalue:
         and     ecx, FL_CONST | FL_BYREF
         or      [r12+NA_FLAGS], ecx
         mov     dword [rax+L_USED], 1
+        mov     ecx, [rax+L_VID]
+        lea     rdx, [rel sm_vused]
+        mov     byte [rdx+rcx], 1
         mov     eax, [r12+NA_TTYPE]
         jmp     .out
 .glob:
