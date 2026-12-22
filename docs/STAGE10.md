@@ -191,8 +191,11 @@ read in place (`addsd xmm0, [mem]`), constants come from a per-function pool,
 compares branch directly. NaN is handled through the parity flag; the
 fixture `tests/irrun/float_regs` covers every compare form with NaN, inf and
 -0.0, more float locals than registers, floats across calls and recursion.
-Float benchmark (quiet machine): 571 ms -> 482 ms for locals and operands in
-registers (temporaries were measured only under load and are not claimed).
+An interleaved side measurement during development gave 571 ms before and
+482 ms after for locals and operands in registers. It is not the Stage 9
+baseline: that is 549 ms (`float`, `base`, table above), measured by
+`tools/bench_stage10.sh`. The result that counts is the final run of that
+script; temporaries were only timed under load and are not claimed.
 
 ### Control flow in the emitter
 
@@ -202,10 +205,60 @@ edge so a loop executes one conditional branch per iteration. A block
 emitted twice is correct because labels belong to the layout position, not the
 body. `tests/irrun/loop_rotation`.
 
-### Not done in this stage (honest status)
+## Verification (compiler of commit 9045ea9)
 
-Loop-invariant code motion, induction-variable strength reduction, CSE across
-blocks, dominator tree, tail calls, inlining and aggregate (struct copy)
-optimization were **not implemented**. The Stage 10 acceptance criteria are
-therefore not all met, and Stage 10 is reported as incomplete. The final
-benchmark table is in `STAGE10_BENCH.txt` once measured on a quiet machine.
+| Check | Result |
+|---|---|
+| Full suite, serial, one process (`tests/run_tests.sh`) | 3490 passed, 0 failed, exit 0 (53 min) |
+| Bootstrap: seed -> stage1 -> stage2 -> stage3 | stage2 and stage3 identical, assembly and executable |
+| Differential, seeds 30000-30399, `EXT=1`: seed `--ast`, IR, IR `--no-opt`, self-hosted, self-hosted `--no-opt` | 400 same, 0 mismatched, exit 0; 64 programs ended in a trap (output and exit code equal) |
+| Diagnostics, 600 mutated programs, seed against self-hosted | 600 identical, exit 0; 532 rejected |
+| `tools/run_ir_tests.sh --release` (seed; not part of the suite) | 310 passed, 0 failed |
+| `tools/test_stress.sh` | 62 passed, 0 failed |
+
+3490 = 3446 of Stage 9 + 44 results from the new fixtures. The stage3 compiler
+is compiled by itself with every optimization on, so float registers, data
+flow, register allocation, branch layout and loop rotation are all exercised
+by the bootstrap; `tools/test_selfhost_opt.sh` checks their generated shape.
+
+### Defects found by the verification
+
+* Diagnostics seed 21145: for `Nope[2][3] x = 4;` the seed reports E0300 and
+  E0111, the self-hosted compiler reported only E0111. It predates this stage.
+  Fixed; `tests/diagnostics/array_unknown_elem_init`.
+
+### False alarms, and their cause
+
+* A differential run in which every seed "differed", and four isolated
+  output differences (`loop_rotation`, `string`, `struct`, `alloc`), came from
+  two copies of the same command writing the same executables: a command that
+  had timed out was still running. The log of the second copy shows the same
+  random differences. Alone, the 400 seeds have no mismatch and the four
+  programs gave the same output in 12 of 12 rebuilds each.
+* `tools/diff_diag.sh` takes the compiler as its third argument, not from
+  `SELF=`; one run therefore tested an older compiler and was repeated.
+
+### Running the suite in parallel
+
+`tools/run_tests_parallel.sh [JOBS]` runs the same tests in 15 parts, each in its
+own copy of the repository. `SECTIONS` and `SHARD` in `tests/run_tests.sh` select
+a part; without them that script runs everything, as before.
+Measured with 6 jobs on a busy machine: 3490 passed, 0 failed, exit 0, 23 minutes
+(serial: 53). A failure of one part, or a part that does not report, fails the run.
+
+## Status
+
+* Implemented and tested: everything under "Optimizer and code generator work",
+  function alignment, no stack probe for small frames.
+* Implemented, not yet measured on a quiet machine: the final benchmark run.
+* **Not implemented**: loop-invariant code motion, induction-variable strength
+  reduction, common subexpressions across blocks, dominator tree, live-interval
+  splitting, tail calls, inlining, aggregate (struct copy) optimization,
+  compile-time profiling of the compiler.
+
+### Known limitations
+
+* A function whose blocks x locals exceed the data-flow tables is compiled
+  without the cross-block passes.
+* Loop rotation repeats short loop tests, which costs code size.
+* All of it is in the self-hosted compiler; the seed's code generator is unchanged.
