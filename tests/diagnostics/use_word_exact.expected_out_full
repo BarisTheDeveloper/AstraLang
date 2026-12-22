@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/use_word_exact.ast:1:2
+   |
+ 1 | #useful std.io
+   |  ^^^^^^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/use_word_exact.ast:2:33
+   |
+ 2 | process main() { io.println(1); }
+   |                                 ^ expected a function name
+error: could not compile 'tests/diagnostics/use_word_exact.ast' due to 2 previous errors

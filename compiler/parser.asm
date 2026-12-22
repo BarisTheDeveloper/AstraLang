@@ -1023,6 +1023,8 @@ parse_import:
         mov     ecx, [rax+TK_TYPE]
         cmp     ecx, TT_IDENT
         jne     .bad
+        cmp     dword [rax+TK_LEN], 3
+        jne     .bad
         mov     rcx, [rax+TK_PTR]
         lea     rdx, [rel kw_use]
         mov     r8d, 3

@@ -1,0 +1,2 @@
+#useful std.io
+process main() { io.println(1); }
