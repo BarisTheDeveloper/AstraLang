@@ -23,7 +23,10 @@ expect constants 'add rax, 5' 1
 expect crossdead '4242' 0
 expect crosslive '4243' 1
 # constants that reach a block on every path are used there
-expect constloop 'cmp rax, 100' 1
+expect constloop 'cmp rax, 100' 2
+# the loop test is repeated at the bottom: no unconditional jump back
+expect constloop 'jmp \.b' 0
+expect constloop 'jl \.b2' 1
 expect deadbranch '4455' 0
 expect mergedsame '30005' 1
 expect mergedsame 'imul' 0

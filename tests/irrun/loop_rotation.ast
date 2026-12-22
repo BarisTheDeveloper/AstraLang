@@ -1,0 +1,66 @@
+// Loop tests are emitted at the back edge; every shape of loop must still agree.
+global Int calls = 0;
+process tick(Int v) -> Int { calls += 1; return v; }
+
+process while_call(Int n) -> Int {      // the condition has a side effect: once per test
+    Int i = 0; Int s = 0;
+    while (tick(i) < n) { s += i; i++; }
+    return s * 1000 + calls;
+}
+process with_continue(Int n) -> Int {
+    Int s = 0;
+    for (Int i = 0; i < n; i++) { if (i % 3 == 0) { continue; } s += i; }
+    return s;
+}
+process with_break(Int n) -> Int {
+    Int s = 0;
+    for (Int i = 0; i < n; i++) { if (i == 7) { break; } s += i; }
+    return s;
+}
+process zero_trips(Int n) -> Int {
+    Int s = 5;
+    for (Int i = 0; i < n; i++) { s += 100; }
+    return s;
+}
+process nested(Int n) -> Int {
+    Int s = 0;
+    for (Int i = 0; i < n; i++) { for (Int j = i; j < n; j++) { s += i * j; } }
+    return s;
+}
+process fl(Float x) -> Int {            // float tests, NaN never enters the loop
+    Int c = 0; Float v = x;
+    while (v < 10.0) { v = v * 2.0 + 1.0; c++; }
+    return c;
+}
+process fl_eq(Float x) -> Int {
+    Int c = 0; Float v = x;
+    while (v == v && c < 5) { c++; }    // NaN: v == v false
+    return c;
+}
+process str_loop(String a) -> Int {
+    Int c = 0; String t = "";
+    while (t != a && c < 4) { t = a; c++; }
+    return c;
+}
+process do_like(Int n) -> Int {
+    Int i = 0;
+    while (true) { i++; if (i >= n) { break; } }
+    return i;
+}
+process logic(Int n) -> Int {
+    Int i = 0; Int j = n; Int s = 0;
+    while (i < j && j > 0) { s += i + j; i++; j--; }
+    return s;
+}
+process main() {
+    io.println(while_call(0)); io.println(while_call(5));
+    io.println(with_continue(10)); io.println(with_break(3)); io.println(with_break(20));
+    io.println(zero_trips(0)); io.println(zero_trips(-4)); io.println(zero_trips(3));
+    io.println(nested(6)); io.println(nested(0));
+    io.println(fl(0.5)); io.println(fl(20.0)); io.println(fl(-0.5));
+    Float zero = 0.0;
+    io.println(fl_eq(1.0)); io.println(fl_eq(zero / zero));
+    io.println(str_loop("ab")); io.println(str_loop(""));
+    io.println(do_like(1)); io.println(do_like(9));
+    io.println(logic(10)); io.println(logic(-3));
+}

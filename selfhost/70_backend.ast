@@ -412,6 +412,28 @@ process size_of_target(Int v) -> Int { return TYS[TYS[operand_type(v)].elem].siz
 
 process emit_block(Int b) {
     num_line(".b", b, ":");
+    emit_body(b, b);
+}
+
+// A short block that ends in a conditional branch and is the target of a jump
+// from a later block (a loop test) is emitted again at that jump, so a loop pays
+// one conditional branch per iteration and no jump back. Emitting a block twice
+// is correct because each path still runs it once per pass; the cost is code.
+process rotatable(Int h) -> Bool {
+    if (!OPTIMIZE || !REACH[h] || BCOUNT[h] > 16) { return false; }
+    Int n = 0;
+    Int last = -1;
+    for (Int i = BFIRST[h]; i < BFIRST[h] + BCOUNT[h]; i++) {
+        if (iop(i) == OP_NOP) { continue; }
+        n += 1;
+        last = i;
+    }
+    return n <= 12 && last >= 0 && iop(last) == OP_CBR;
+}
+
+// the instructions of block b, placed where block `at` is (what falls through
+// to what is decided by the block after `at`)
+process emit_body(Int b, Int at) {
     propagate_copies(b);
     IN_XMM = false;
     XIN = -1;
@@ -470,7 +492,7 @@ process emit_block(Int b) {
             if (OPTIMIZE && cty == TY_FLOAT) {
                 float_compare(op, a, bb, in_rax);
                 if (fuse >= 0) {
-                    float_branch(op, ia(fuse), ib(fuse));
+                    float_branch(op, ia(fuse), ib(fuse), b_next(at));
                     return;
                 }
                 if (op == OP_CMPEQ) {
@@ -490,10 +512,20 @@ process emit_block(Int b) {
             if (fuse >= 0 && cty != TY_FLOAT && cty != TY_STRING) {
                 if (imm) { num_line("    cmp rax, ", CVAL[oidx(bb)], ""); }
                 else { line("    cmp rax, rcx"); }
-                if (op == OP_CMPEQ) { num_line("    je .b", ia(fuse), ""); }
-                else if (op == OP_CMPLT) { num_line("    jl .b", ia(fuse), ""); }
-                else { num_line("    jle .b", ia(fuse), ""); }
-                num_line("    jmp .b", ib(fuse), "");
+                Int yes = ia(fuse);
+                Int no = ib(fuse);
+                Int nx = b_next(at);
+                if (yes == nx) {
+                    // fall through into the true branch: jump on the opposite
+                    if (op == OP_CMPEQ) { num_line("    jne .b", no, ""); }
+                    else if (op == OP_CMPLT) { num_line("    jge .b", no, ""); }
+                    else { num_line("    jg .b", no, ""); }
+                } else {
+                    if (op == OP_CMPEQ) { num_line("    je .b", yes, ""); }
+                    else if (op == OP_CMPLT) { num_line("    jl .b", yes, ""); }
+                    else { num_line("    jle .b", yes, ""); }
+                    if (no != nx) { num_line("    jmp .b", no, ""); }
+                }
                 return;
             }
             if (imm) {
@@ -605,12 +637,20 @@ process emit_block(Int b) {
         } else if (op == OP_PRINT) {
             print_inst(i);
         } else if (op == OP_BR) {
-            if (a != b_next(b)) { num_line("    jmp .b", a, ""); }
+            if (a < b && a != at && rotatable(a)) {
+                emit_body(a, at);
+                return;
+            }
+            if (a != b_next(at)) { num_line("    jmp .b", a, ""); }
         } else if (op == OP_CBR) {
             load("rax", iargs(i));
             line("    test rax, rax");
-            num_line("    jnz .b", a, "");
-            num_line("    jmp .b", bb, "");
+            Int nx2 = b_next(at);
+            if (a == nx2) { num_line("    jz .b", bb, ""); }
+            else {
+                num_line("    jnz .b", a, "");
+                if (bb != nx2) { num_line("    jmp .b", bb, ""); }
+            }
         } else if (op == OP_RET) {
             if (HIDDEN != 0 && a != 0) {
                 load_rax(a, in_rax);

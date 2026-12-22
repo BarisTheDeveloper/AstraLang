@@ -192,14 +192,26 @@ process float_compare(Int op, Int a, Int b, Int in_rax) {
     }
 }
 
-// compare and branch on it (the compare feeds only the branch that follows)
-process float_branch(Int op, Int yes, Int no) {
+// compare and branch on it (the compare feeds only the branch that follows);
+// `next` is the block emitted after this one, so a jump to it can be left out.
+// Taking the opposite jump to fall into the true branch is exact for the
+// flags comisd sets, unordered included: "above" is CF=0 and ZF=0, so its
+// opposite "below or equal" is true for a NaN, which is "not less".
+process float_branch(Int op, Int yes, Int no, Int next) {
+    if (yes == next) {
+        if (op == OP_CMPEQ) {
+            num_line("    jp .b", no, "");
+            num_line("    jne .b", no, "");
+        } else if (op == OP_CMPLT) { num_line("    jbe .b", no, ""); }
+        else { num_line("    jb .b", no, ""); }
+        return;
+    }
     if (op == OP_CMPEQ) {
         num_line("    jp .b", no, "");
         num_line("    je .b", yes, "");
     } else if (op == OP_CMPLT) { num_line("    ja .b", yes, ""); }
     else { num_line("    jae .b", yes, ""); }
-    num_line("    jmp .b", no, "");
+    if (no != next) { num_line("    jmp .b", no, ""); }
 }
 
 // the constants this function loads from memory
