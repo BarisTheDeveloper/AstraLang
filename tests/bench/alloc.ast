@@ -1,0 +1,15 @@
+struct Cell { Int a; Int b; Float f; }
+process main() {
+    Int sum = 0;
+    for (Int r = 0; r < 200; r++) {
+        Ptr[Cell] keep = null;
+        for (Int i = 0; i < 2000; i++) {
+            Ptr[Cell] c = new Cell;
+            (*c).a = i; (*c).b = r; (*c).f = 1.5;
+            sum += (*c).a + (*c).b;
+            if (i % 7 == 0) { if (keep != null) { delete keep; } keep = c; } else { delete c; }
+        }
+        if (keep != null) { delete keep; }
+    }
+    io.println(sum);
+}
