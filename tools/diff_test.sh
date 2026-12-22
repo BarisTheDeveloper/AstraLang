@@ -202,8 +202,9 @@ worker() {
     for be in --ast "--ir" "--ir --no-opt" ${SELF:+self "self --no-opt"}; do
       case $be in self*) cc="$SELF"; fl=${be#self} ;; *) cc="$ASTRA"; fl=$be ;; esac
       rm -f build/p.exe
-      if ! timeout 120 "$cc" build $fl "$src" > build.log 2>&1; then
-        echo "FAIL seed $seed: build $be: $(head -3 build.log | tr '\n' ' ')"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
+      timeout 120 "$cc" build $fl "$src" > build.log 2>&1; rc=$?
+      if [ $rc != 0 ]; then       # the error, not the warnings before it (124: timed out)
+        echo "FAIL seed $seed: build $be: exit $rc: $(grep -iE 'error|fail|cannot' build.log | head -3 | tr -d '\r' | tr '\n' ' ')"; cp build.log "$W/fail_$seed.log"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
       fi
       got="$(set -o pipefail; timeout 60 build/p.exe 2>err.txt </dev/null | tr -d '\r')"; rc=$?
       got="$rc|$got|$(tr -d '\r' < err.txt)"
@@ -219,4 +220,4 @@ worker() {
 
 for ((k = 0; k < WORKERS; k++)); do worker $k & done
 wait
-cat "$W"/result_* | awk '{ ok += $1; bad += $2; tr += $3 } END { print "same: " ok "   mismatched: " bad "   of the same, ended in a trap: " tr+0 }'
+cat "$W"/result_* | awk '{ ok += $1; bad += $2; tr += $3 } END { print "same: " ok "   mismatched: " bad "   of the same, ended in a trap: " tr+0; exit bad != 0 || NR != '$WORKERS' }'
