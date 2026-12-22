@@ -29,6 +29,10 @@ expect mergedsame '30005' 1
 expect mergedsame 'imul' 0
 expect mergeddiff 'imul' 1
 expect mergedsame 'jl ' 0
+# locals with disjoint lifetimes share registers: few reads from the frame
+# (the old allocator, five registers for the whole function, read 40 and more)
+n=$(body sharing | grep -cE 'mov r[a-z0-9]+, \[rbp-')
+[ "$n" -le 12 ] || { echo "FAIL opt sharing: $n frame reads, expected at most 12"; fail=1; }
 # a small frame needs no stack probe, a large one still has it
 expect element 'astra_chkstk' 0
 expect bigframe 'astra_chkstk' 1

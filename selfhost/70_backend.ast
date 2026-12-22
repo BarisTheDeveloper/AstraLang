@@ -75,33 +75,7 @@ process choose_registers() {
             weigh(ib(i), by);
         }
     }
-    // Float locals first: saving an xmm register costs two moves
-    while (NXSAVED < 10) {
-        Int xbest = -1;
-        Int xmost = 4;
-        for (Int l = 0; l < NLOCAL; l++) {
-            if (LOCTY[l] == TY_FLOAT && XREGOF[l] == 0 && !TAKEN[l] && WEIGHT[l] > xmost) {
-                xbest = l;
-                xmost = WEIGHT[l];
-            }
-        }
-        if (xbest < 0) { break; }
-        NXSAVED += 1;
-        XREGOF[xbest] = 5 + NXSAVED;
-    }
-    while (NSAVED < 5) {
-        Int best = -1;
-        Int most = 2;               // saving and restoring costs this much
-        for (Int l = 0; l < NLOCAL; l++) {
-            if (REGOF[l] == 0 && XREGOF[l] == 0 && !TAKEN[l] && WEIGHT[l] > most) {
-                best = l;
-                most = WEIGHT[l];
-            }
-        }
-        if (best < 0) { return; }
-        NSAVED += 1;
-        REGOF[best] = NSAVED;
-    }
+    allocate_registers();           // 74_regalloc.ast
 }
 
 // a loaded value that is read straight from its local: the local is not

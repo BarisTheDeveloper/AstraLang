@@ -1,0 +1,90 @@
+// Locals whose lifetimes do not overlap share registers; those that overlap must not.
+process id(Int v) -> Int { return v; }
+
+process phases(Int n) -> Int {          // eight loops, each with its own local
+    Int total = 0;
+    { Int a = n * 2; for (Int i = 0; i < 10; i++) { a = a + i; } total += a; }
+    { Int b = n * 3; for (Int i = 0; i < 10; i++) { b = b + i * 2; } total += b; }
+    { Int c = n * 4; for (Int i = 0; i < 10; i++) { c = c - i; } total += c; }
+    { Int d = n * 5; for (Int i = 0; i < 10; i++) { d = d + i * 3; } total += d; }
+    { Int e = n + 6; for (Int i = 0; i < 10; i++) { e = e * 2 - i; } total += e; }
+    { Int f = n + 7; for (Int i = 0; i < 10; i++) { f = f + 3; } total += f; }
+    { Int g = n + 8; for (Int i = 0; i < 10; i++) { g = g - 2; } total += g; }
+    { Int h = n + 9; for (Int i = 0; i < 10; i++) { h = h + i; } total += h; }
+    return total;
+}
+
+process interleave(Int n) -> Int {      // a value read after others were assigned
+    Int a = n; Int b = n + 1;
+    Int r1 = a * b;
+    Int c = r1 + 3; Int d = c * 2;
+    Int r2 = c + d;
+    a = r2 + 1;
+    b = a * 2 + r1;
+    Int e = b - a;
+    return a + b + e + r1 + r2;
+}
+
+process groups(Int n) -> Int {          // five live together, then five more
+    Int a = n + 1; Int b = n + 2; Int c = n + 3; Int d = n + 4; Int e = n + 5;
+    Int s = 0;
+    for (Int i = 0; i < 6; i++) { s += a * b + c * d + e + i; a++; b += 2; c--; d += 3; e += i; }
+    Int p = s + 1; Int q = s + 2; Int r = s + 3; Int t = s + 4; Int u = s + 5;
+    for (Int i = 0; i < 6; i++) { p += q; q += r; r += t; t += u; u += p % 7; }
+    return p + q + r + t + u + s;
+}
+
+process with_calls(Int n) -> Int {      // locals kept across calls, others between
+    Int keep = n * 3;
+    Int x = id(n) + 1;
+    Int y = id(x) + keep;
+    Int z = id(y * 2);
+    Int w = z - keep;
+    Int k2 = id(w) + x;
+    return keep + y + k2;
+}
+
+process fib(Int n) -> Int {
+    if (n < 2) { return n; }
+    Int a = fib(n - 1);
+    Int b = fib(n - 2);
+    return a + b;
+}
+
+process params(Int a, Int b, Int c, Int d) -> Int {
+    Int s = a * 1000 + b * 100;
+    Int t = c * 10 + d;
+    for (Int i = 0; i < 3; i++) { s = s + t; t = t + i; }
+    return s * 7 + t;
+}
+
+process fphases(Float x) -> Float {     // the same with Floats
+    Float total = 0.0;
+    { Float a = x * 2.0; for (Int i = 0; i < 5; i++) { a = a + 0.5; } total = total + a; }
+    { Float b = x * 3.0; for (Int i = 0; i < 5; i++) { b = b * 1.5; } total = total + b; }
+    { Float c = x + 4.0; for (Int i = 0; i < 5; i++) { c = c - 0.25; } total = total + c; }
+    { Float d = x - 5.0; for (Int i = 0; i < 5; i++) { d = d / 2.0; } total = total + d; }
+    return total;
+}
+
+process nested(Int n) -> Int {          // nested loops, inner locals die with the inner loop
+    Int s = 0;
+    for (Int i = 0; i < n; i++) {
+        Int row = i * 10;
+        for (Int j = 0; j < 3; j++) { Int cell = row + j; s += cell; }
+        Int adj = row / 2;
+        s += adj;
+    }
+    return s;
+}
+
+process main() {
+    io.println(phases(3)); io.println(phases(-4));
+    io.println(interleave(5)); io.println(interleave(-2));
+    io.println(groups(1)); io.println(groups(10));
+    io.println(with_calls(4)); io.println(with_calls(-3));
+    io.println(fib(15));
+    io.println(params(1, 2, 3, 4));
+    io.println(fphases(1.5)); io.println(fphases(-3.25));
+    io.println(nested(5));
+}

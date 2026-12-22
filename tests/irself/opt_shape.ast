@@ -31,3 +31,16 @@ process constloop() -> Int { Int n = 100; Int s = 0; for (Int i = 0; i < n; i++)
 process deadbranch(Int n) -> Int { Int debug = 0; Int s = n; for (Int i = 0; i < 3; i++) { s += i; } if (debug == 1) { s = 4455; } return s; }
 process mergedsame(Int n) -> Int { Int k = 0; if (n > 0) { k = 5; } else { k = 5; } return k * 6001; }
 process mergeddiff(Int n) -> Int { Int k = 0; if (n > 0) { k = 5; } else { k = 6; } return k * 6001; }
+// eight locals, each used in its own loop and dead after it: they share registers; never called
+process sharing(Int n) -> Int {
+    Int t = 0;
+    { Int a = n * 2; for (Int i = 0; i < 10; i++) { a = a + i; } t += a; }
+    { Int b = n * 3; for (Int i = 0; i < 10; i++) { b = b + i * 2; } t += b; }
+    { Int c = n * 4; for (Int i = 0; i < 10; i++) { c = c - i; } t += c; }
+    { Int d = n * 5; for (Int i = 0; i < 10; i++) { d = d + i * 3; } t += d; }
+    { Int e = n + 6; for (Int i = 0; i < 10; i++) { e = e * 2 - i; } t += e; }
+    { Int f = n + 7; for (Int i = 0; i < 10; i++) { f = f + 3; } t += f; }
+    { Int g = n + 8; for (Int i = 0; i < 10; i++) { g = g - 2; } t += g; }
+    { Int h = n + 9; for (Int i = 0; i < 10; i++) { h = h + i; } t += h; }
+    return t;
+}

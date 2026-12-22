@@ -1,0 +1,189 @@
+// ------------------------------------------------- register allocation ------
+// Linear scan over live intervals, one allocation for the callee-saved general
+// registers (rbx, r12-r15) and one for xmm6..xmm15.
+//
+// Positions number the instructions in the order the blocks are emitted. The
+// interval of a local is the smallest range of positions holding
+//     * every load and store of it,
+//     * the start of each block it is live into and the end of each block it
+//       is live out of (liveness, 62_flow.ast), which covers loops: live into
+//       the head and out of the latch,
+//     * for a load the backend does not emit (SRC_OF: the use reads the local's
+//       own register later), the position of the last use of that load,
+//     * position 0 for a parameter: the prologue puts it there.
+// One range with no holes, so it is a superset of where the local is live and
+// two locals whose intervals do not touch can share a register: nothing writes
+// the register of one while the other still needs it.
+//
+// The register is the local's for the whole function (no splitting): when no
+// register is free, the interval with the least weight (uses, weighted by loop
+// depth) goes to memory, which is correct because no code is generated yet.
+// A register is kept only if its locals together weigh enough to pay for the
+// save and restore in the prologue and at every return.
+//
+// A function too large for the liveness bit sets gets one interval per local
+// covering the whole function, which is the old rule: the heaviest few win.
+
+global Int[65536] POSB;                 // first and last position of a block
+global Int[65536] POSE;
+global Int[65536] ILO;                  // interval of each local
+global Int[65536] IHI;
+global Int[512] CAND;                   // the candidates, heaviest kept, then by start
+global Int[16] REGWHO;                  // the local holding each register now, -1: free
+global Int NPOS = 0;
+
+const Int IV_NONE = 1099511627776;
+
+process iv_extend(Int l, Int p) {
+    if (p < ILO[l]) { ILO[l] = p; }
+    if (p > IHI[l]) { IHI[l] = p; }
+}
+
+// the position of the last use of the (not emitted) load i, or -1
+process alias_last_use(Int i, Int end) -> Int {
+    Int left = uses_of(i);
+    Int me = operand(OK_VALUE, i);
+    Int last = -1;
+    for (Int j = i + 1; j < end && j < i + 64 && left > 0; j++) {
+        Int n = uses_value(j, me);
+        if (n > 0) { left -= n; last = j; }
+    }
+    return last;
+}
+
+process compute_intervals() {
+    Int pos = 0;
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (!REACH[b]) { continue; }
+        POSB[b] = pos;
+        pos += BCOUNT[b];
+        POSE[b] = pos - 1;
+    }
+    NPOS = pos;
+    for (Int l = 0; l < NLOCAL; l++) { ILO[l] = IV_NONE; IHI[l] = -1; }
+    Bool live = flow_live();
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (!REACH[b]) { continue; }
+        propagate_copies(b);
+        Int end = BFIRST[b] + BCOUNT[b];
+        for (Int i = BFIRST[b]; i < end; i++) {
+            Int op = iop(i);
+            if ((op != OP_LOAD && op != OP_STORE) || okind(ia(i)) != OK_LOCAL) { continue; }
+            Int l = oidx(ia(i));
+            if (!tracked(l)) { continue; }
+            iv_extend(l, POSB[b] + (i - BFIRST[b]));
+            if (op == OP_LOAD && SRC_OF[i >> 16][i & 65535] != 0) {
+                Int last = alias_last_use(i, end);
+                if (last >= 0) { iv_extend(l, POSB[b] + (last - BFIRST[b])); }
+            }
+        }
+    }
+    for (Int k = 0; k < FNS[CUR_FN].np; k++) {
+        if (tracked(k) && IHI[k] >= 0) { iv_extend(k, 0); }
+    }
+    if (!live) {
+        for (Int l = 0; l < NLOCAL; l++) {
+            if (IHI[l] >= 0) { ILO[l] = 0; IHI[l] = pos; }
+        }
+        return;
+    }
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (!REACH[b]) { continue; }
+        for (Int l = 0; l < NLOCAL; l++) {
+            if (IHI[l] < 0) { continue; }
+            if (lv_get(LV_IN, b, l)) { iv_extend(l, POSB[b]); }
+            if (lv_get(LV_OUT, b, l)) { iv_extend(l, POSE[b]); }
+        }
+    }
+}
+
+// allocate the locals of one class to nregs registers; returns how many
+// registers are in use. floats: the xmm class (Float locals, registers 1..nregs
+// stand for xmm6..), else the general one (anything not in an xmm register).
+process assign_class(Bool floats, Int nregs, Int threshold) -> Int {
+    Int nc = 0;
+    for (Int l = 0; l < NLOCAL; l++) {
+        if (!tracked(l) || WEIGHT[l] <= threshold || IHI[l] < 0) { continue; }
+        if (floats && LOCTY[l] != TY_FLOAT) { continue; }
+        if (!floats && XREGOF[l] != 0) { continue; }
+        if (nc < 400) { CAND[nc] = l; nc += 1; continue; }
+        // full: replace the lightest one if this is heavier
+        Int lo = 0;
+        for (Int k = 1; k < nc; k++) {
+            if (WEIGHT[CAND[k]] < WEIGHT[CAND[lo]]) { lo = k; }
+        }
+        if (WEIGHT[l] > WEIGHT[CAND[lo]]) { CAND[lo] = l; }
+    }
+    // by start of interval
+    for (Int a = 1; a < nc; a++) {
+        Int x = CAND[a];
+        Int k = a - 1;
+        while (k >= 0 && ILO[CAND[k]] > ILO[x]) {
+            CAND[k + 1] = CAND[k];
+            k -= 1;
+        }
+        CAND[k + 1] = x;
+    }
+    for (Int r = 0; r < 16; r++) { REGWHO[r] = -1; }
+    for (Int a = 0; a < nc; a++) {
+        Int l = CAND[a];
+        for (Int r = 1; r <= nregs; r++) {
+            if (REGWHO[r] >= 0 && IHI[REGWHO[r]] < ILO[l]) { REGWHO[r] = -1; }
+        }
+        Int free = 0;
+        for (Int r = 1; r <= nregs && free == 0; r++) {
+            if (REGWHO[r] < 0) { free = r; }
+        }
+        if (free == 0) {
+            // everything is taken: the lightest of them and this one: the loser stays in memory
+            Int victim = 1;
+            for (Int r = 2; r <= nregs; r++) {
+                if (WEIGHT[REGWHO[r]] < WEIGHT[REGWHO[victim]]) { victim = r; }
+            }
+            if (WEIGHT[l] <= WEIGHT[REGWHO[victim]]) { continue; }
+            Int gone = REGWHO[victim];
+            if (floats) { XREGOF[gone] = 0; } else { REGOF[gone] = 0; }
+            free = victim;
+        }
+        REGWHO[free] = l;
+        if (floats) { XREGOF[l] = free; } else { REGOF[l] = free; }
+    }
+    // a register must carry enough weight to pay for its save and restore
+    Int used = 0;
+    for (Int r = 1; r <= nregs; r++) {
+        Int sum = 0;
+        for (Int a = 0; a < nc; a++) {
+            Int l = CAND[a];
+            Int mine = REGOF[l];
+            if (floats) { mine = XREGOF[l]; }
+            if (mine == r) { sum += WEIGHT[l]; }
+        }
+        if (sum > threshold) {
+            used += 1;
+            for (Int a = 0; a < nc; a++) {
+                Int l = CAND[a];
+                if (floats) { if (XREGOF[l] == r) { XREGOF[l] = 100 + used; } }
+                else { if (REGOF[l] == r) { REGOF[l] = 100 + used; } }
+            }
+        } else {
+            for (Int a = 0; a < nc; a++) {
+                Int l = CAND[a];
+                if (floats) { if (XREGOF[l] == r) { XREGOF[l] = 0; } }
+                else { if (REGOF[l] == r) { REGOF[l] = 0; } }
+            }
+        }
+    }
+    // compact numbers: 100 + n was n; xmm numbers start at 6
+    for (Int a = 0; a < nc; a++) {
+        Int l = CAND[a];
+        if (floats) { if (XREGOF[l] > 100) { XREGOF[l] = XREGOF[l] - 100 + 5; } }
+        else { if (REGOF[l] > 100) { REGOF[l] = REGOF[l] - 100; } }
+    }
+    return used;
+}
+
+process allocate_registers() {
+    compute_intervals();
+    NXSAVED = assign_class(true, 10, 4);
+    NSAVED = assign_class(false, 5, 2);
+}
