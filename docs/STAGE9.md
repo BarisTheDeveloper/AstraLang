@@ -103,3 +103,104 @@ Existing fixtures are unaffected (288 valid fixtures give the same output in
 both compilers). New fixture: `tests/warnings/unused_sibling_scopes` with an
 exact-output file (`.expected_warn_full`, a new optional marker).
 
+### Self-hosted compiler: diagnostics that differed from the seed
+
+The 600-case mutation test (`tools/diff_diag.sh 21000 600`) found four kinds
+of difference. All are fixed and have fixtures that record the exact output
+(`.expected_out_full`, an optional marker of the negative-fixture runners):
+
+| Seeds | Difference | Fix | Fixture |
+|---|---|---|---|
+| 21228, 21594 | seed dropped unused-variable warnings of sibling scopes | seed (above) | `tests/warnings/unused_sibling_scopes` |
+| 21041, 21140 | `astrac` skipped a call to an undefined function in the escape analysis and missed an `E0120` | no function record: the value carries the marks of all arguments, the first four are aliased, arguments are still walked (as `sema.asm` does) | `tests/lifetime/neg/lifetime_undefined_call_marks_{a,b}` |
+| 21438 | a value returned from a Void function was reported at `return`, the seed reports it at the expression | `40_sema.ast` | `tests/diagnostics/return_value_in_void` |
+| 21542 | after `Ptr[` with a bad element type `astrac` stopped reading the `[N]` suffixes | `30_parser.ast` | `tests/diagnostics/ptr_bad_element_then_array` |
+
+Each `astrac` fixture was checked to fail on the compiler from before the fix.
+
+## Register allocation and generated code
+
+No change to which locals live in registers (scalars whose address is never
+taken, `rbx`, `r12`-`r15`, five at most, weighted by loop depth). What changed
+is the code around them: immediate operands instead of `mov rcx, n`, shifts
+for powers of two, no zero and `-1` tests for constant divisors, compare
+fused with the branch also for `<=`, `>=`, `!=`. Float locals still live in
+general registers and move through `xmm0`; struct copies still use
+`rep movsb`. These two remain the slow cases against the seed.
+
+An experiment that aligned every function to 16 bytes was measured and
+dropped: it changed nothing measurable.
+
+## Runtime and memory
+
+Audited, not changed (`runtime/runtime.asm`): heap blocks are recorded by
+address, so a double or invalid `delete` is reported without reading through
+the pointer; `halloc` never returns null; `chkstk` probes page by page; the
+stack-overflow handler exits 101; printing writes in full. One new program,
+`tests/irrun/mem_interactions`, combines zeroed globals and heap blocks,
+copies onto themselves, copies through pointers and between elements, and
+aggregate arguments and results; the AST backend, both modes of the seed and
+both modes of `astrac` print the same. No language-level semantics changed.
+
+## Benchmarks
+
+Raw, unedited output: `docs/STAGE9_BENCH.txt` (every sample, the median and
+the best). Script: `tools/bench_stage9.sh`.
+
+Conditions: Intel i5-13400F (16 threads), Windows 11, 2026-12-22 about 09:30.
+CPU load 1-2 % before and 1-4 % after (nothing else was running). Compile
+time: 5 repetitions; run time: 7; compiling the compiler: 3. The six
+configurations are interleaved (round 1 of each, then round 2, ...). Times are
+wall-clock around the process, so each includes 5-20 ms of process start;
+programs under 100 ms are dominated by it. Medians are reported; no figure is
+from a single run. Compiler build time, compile time, assembly size,
+executable size and run time are separate tables. The benchmarked `astrac` is
+byte-identical to the one built from the final sources.
+
+Configurations: `seed` (IR backend, optimized), `seed-noopt`, `seed-ast`,
+`self-old` (`astrac` at the start of Stage 9, `bf3576c`), `self` (now),
+`self-noopt`.
+
+Run time of the generated program, median ms:
+
+| program | seed | seed-noopt | seed-ast | self-old | self | self-noopt |
+|---|---|---|---|---|---|---|
+| arith | 447 | 440 | 444 | 440 | 441 | 445 |
+| array | 191 | 252 | 254 | 237 | **183** | 374 |
+| branch | 507 | 510 | 555 | 541 | 522 | 565 |
+| calls | 99 | 103 | 113 | 88 | 89 | 122 |
+| float | 368 | 445 | 834 | 549 | 550 | 661 |
+| loop | 60 | 66 | 100 | 70 | 67 | 144 |
+| ptr | 124 | 120 | 132 | 124 | 121 | 131 |
+| recur | 192 | 188 | 231 | 195 | **212** | 216 |
+| string | 170 | 172 | 210 | 172 | 173 | 233 |
+| struct | 237 | 237 | 262 | 315 | 316 | 344 |
+
+What it shows, `self` against `self-old`: `array` 23 % faster (repeated bounds
+checks and index computations are gone) and `branch` 3.5 % faster; `arith`,
+`calls`, `float`, `string`, `struct`, `ptr` and `loop` unchanged within the
+noise (a few ms). **`recur` is about 9 % slower** (every sample of the new
+compiler, 211-217 ms, is above every sample of the old one, 193-206 ms). The
+new assembly has fewer instructions; 16-byte function alignment did not
+change it, so the cause is not known. It is a regression of this stage and is
+listed under limitations. Against the seed, `self` is still 1.5 times slower
+on `float` and 1.33 times on `struct`, and about equal or faster elsewhere.
+
+Compile time, median ms (the small programs are all 72-99 ms and are start-up
+bound; the seed and `astrac` differ by under 15 ms there):
+
+| program | seed | seed-noopt | seed-ast | self-old | self | self-noopt |
+|---|---|---|---|---|---|---|
+| largefn (4000 statements) | 92 | 320 | 5616 | 147 | 97 | 768 |
+| manyfn (1000 functions) | 352 | 370 | 1409 | 320 | 309 | 460 |
+| the compiler's own source | 7514 | | | 494 | 443 | 589 |
+
+Generated size (assembly bytes / executable bytes): `largefn`, the 4000
+statement function, is 879 / 7 168 with `self` against 148 486 / 59 392 with
+`self-old` (the seed: 915 / 7 168), because overwritten stores are removed and
+the constant chain folds away. `manyfn`: executable 164 352 -> 147 968 bytes
+(seed 125 952). The compiler's own source: assembly 1 076 988 -> 1 023 075,
+executable 263 168 -> 242 688 bytes.
+
+All outputs were compared with the seed's: no difference.
+

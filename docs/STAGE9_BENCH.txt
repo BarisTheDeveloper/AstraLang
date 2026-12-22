@@ -1,0 +1,238 @@
+Stage 9 benchmark, raw output of tools/bench_stage9.sh (nothing edited)
+date:          2026-12-22 09:31:13
+repo HEAD:     69e9c49 (+ uncommitted: 25 files)
+cpu:           13th Gen Intel(R) Core(TM) i5-13400F, 16 threads, Windows 11
+cpu load % before the run (one sample each 2 s): 1 2 2
+repetitions:   compile 5, run 7, compile-the-compiler 3, interleaved across configurations
+self-old:      the compiler written in Astra built at bf3576c (start of Stage 9)
+command:       bash tools/bench_stage9.sh
+note:          wall time includes process start (about 5-20 ms); medians below 100 ms are dominated by it
+
+== compile time (ms): samples, median, best ==
+arith     seed       samples 81 83 92 83 83                     median    83 best    81
+arith     seed-noopt samples 85 89 84 84 91                     median    85 best    84
+arith     seed-ast   samples 90 91 85 83 86                     median    86 best    83
+arith     self-old   samples 72 83 77 73 73                     median    73 best    72
+arith     self       samples 71 84 86 70 85                     median    84 best    70
+arith     self-noopt samples 75 75 75 83 88                     median    75 best    75
+array     seed       samples 90 120 86 94 89                    median    90 best    86
+array     seed-noopt samples 98 87 87 87 86                     median    87 best    86
+array     seed-ast   samples 89 93 87 87 90                     median    89 best    87
+array     self-old   samples 76 76 76 81 77                     median    76 best    76
+array     self       samples 78 74 77 82 79                     median    78 best    74
+array     self-noopt samples 79 84 79 86 78                     median    79 best    78
+branch    seed       samples 84 83 87 93 83                     median    84 best    83
+branch    seed-noopt samples 87 82 94 84 83                     median    84 best    82
+branch    seed-ast   samples 85 91 85 84 85                     median    85 best    84
+branch    self-old   samples 76 77 83 74 75                     median    76 best    74
+branch    self       samples 75 77 75 74 80                     median    75 best    74
+branch    self-noopt samples 98 81 79 74 85                     median    81 best    74
+calls     seed       samples 88 86 84 83 89                     median    86 best    83
+calls     seed-noopt samples 84 85 84 80 83                     median    84 best    80
+calls     seed-ast   samples 92 80 84 79 81                     median    81 best    79
+calls     self-old   samples 73 73 74 72 71                     median    73 best    71
+calls     self       samples 73 74 76 71 69                     median    73 best    69
+calls     self-noopt samples 75 75 76 82 73                     median    75 best    73
+float     seed       samples 90 83 90 87 82                     median    87 best    82
+float     seed-noopt samples 82 87 78 85 80                     median    82 best    78
+float     seed-ast   samples 89 84 78 80 81                     median    81 best    78
+float     self-old   samples 74 81 70 72 83                     median    74 best    70
+float     self       samples 77 73 73 80 74                     median    74 best    73
+float     self-noopt samples 78 72 71 74 73                     median    73 best    71
+largefn   seed       samples 93 87 90 95 92                     median    92 best    87
+largefn   seed-noopt samples 318 317 320 325 320                median   320 best   317
+largefn   seed-ast   samples 5546 5641 5677 5616 5611           median  5616 best  5546
+largefn   self-old   samples 144 146 148 147 149                median   147 best   144
+largefn   self       samples 96 99 99 97 96                     median    97 best    96
+largefn   self-noopt samples 747 765 773 770 768                median   768 best   747
+loop      seed       samples 82 82 81 82 82                     median    82 best    81
+loop      seed-noopt samples 81 82 81 81 81                     median    81 best    81
+loop      seed-ast   samples 84 82 90 82 81                     median    82 best    81
+loop      self-old   samples 74 71 72 73 81                     median    73 best    71
+loop      self       samples 73 72 74 80 70                     median    73 best    70
+loop      self-noopt samples 72 73 72 73 72                     median    72 best    72
+manyfn    seed       samples 356 350 353 352 350                median   352 best   350
+manyfn    seed-noopt samples 370 378 378 362 368                median   370 best   362
+manyfn    seed-ast   samples 1408 1411 1414 1409 1409           median  1409 best  1408
+manyfn    self-old   samples 319 321 313 326 320                median   320 best   313
+manyfn    self       samples 306 312 309 306 310                median   309 best   306
+manyfn    self-noopt samples 467 460 459 459 463                median   460 best   459
+ptr       seed       samples 84 81 82 94 81                     median    82 best    81
+ptr       seed-noopt samples 84 83 94 81 83                     median    83 best    81
+ptr       seed-ast   samples 84 86 80 81 79                     median    81 best    79
+ptr       self-old   samples 74 69 75 73 68                     median    73 best    68
+ptr       self       samples 71 73 80 77 71                     median    73 best    71
+ptr       self-noopt samples 73 72 74 80 76                     median    74 best    72
+recur     seed       samples 86 82 85 84 77                     median    84 best    77
+recur     seed-noopt samples 82 78 82 88 80                     median    82 best    78
+recur     seed-ast   samples 84 88 87 83 84                     median    84 best    83
+recur     self-old   samples 76 74 72 73 70                     median    73 best    70
+recur     self       samples 72 76 72 72 73                     median    72 best    72
+recur     self-noopt samples 73 73 75 73 71                     median    73 best    71
+string    seed       samples 85 80 82 83 84                     median    83 best    80
+string    seed-noopt samples 85 81 82 85 96                     median    85 best    81
+string    seed-ast   samples 84 83 81 85 83                     median    83 best    81
+string    self-old   samples 73 77 74 72 73                     median    73 best    72
+string    self       samples 70 72 73 71 75                     median    72 best    70
+string    self-noopt samples 73 71 75 80 70                     median    73 best    70
+struct    seed       samples 85 84 84 86 81                     median    84 best    81
+struct    seed-noopt samples 83 83 83 80 82                     median    83 best    80
+struct    seed-ast   samples 89 87 88 83 84                     median    87 best    83
+struct    self-old   samples 73 68 70 72 71                     median    71 best    68
+struct    self       samples 73 74 71 73 75                     median    73 best    71
+struct    self-noopt samples 74 70 68 72 75                     median    72 best    68
+
+== generated assembly and executable size (bytes) ==
+arith     seed       asm     1868 exe     7168
+arith     seed-noopt asm     1978 exe     7168
+arith     seed-ast   asm     2956 exe     7680
+arith     self-old   asm     2626 exe     7680
+arith     self       asm     2211 exe     7680
+arith     self-noopt asm     3582 exe     7680
+array     seed       asm     4926 exe     8192
+array     seed-noopt asm     5901 exe     8192
+array     seed-ast   asm     7015 exe     8704
+array     self-old   asm     5930 exe     8704
+array     self       asm     5182 exe     8192
+array     self-noopt asm     9782 exe     9728
+branch    seed       asm     2662 exe     7680
+branch    seed-noopt asm     2744 exe     7680
+branch    seed-ast   asm     4517 exe     7680
+branch    self-old   asm     3635 exe     7680
+branch    self       asm     2682 exe     7680
+branch    self-noopt asm     5119 exe     8192
+calls     seed       asm     2728 exe     7680
+calls     seed-noopt asm     2745 exe     7680
+calls     seed-ast   asm     2867 exe     7680
+calls     self-old   asm     2174 exe     7168
+calls     self       asm     2079 exe     7168
+calls     self-noopt asm     3051 exe     7680
+float     seed       asm     2521 exe     7680
+float     seed-noopt asm     2827 exe     7680
+float     seed-ast   asm     3211 exe     7680
+float     self-old   asm     3112 exe     7680
+float     self       asm     3078 exe     7680
+float     self-noopt asm     4331 exe     8192
+largefn   seed       asm      915 exe     7168
+largefn   seed-noopt asm   623876 exe   150528
+largefn   seed-ast   asm  2097849 exe   391168
+largefn   self-old   asm   148486 exe    59392
+largefn   self       asm      879 exe     7168
+largefn   self-noopt asm  2115409 exe   579072
+loop      seed       asm     1680 exe     7168
+loop      seed-noopt asm     1804 exe     7168
+loop      seed-ast   asm     2313 exe     7168
+loop      self-old   asm     1918 exe     7168
+loop      self       asm     1794 exe     7168
+loop      self-noopt asm     3058 exe     7680
+manyfn    seed       asm   642720 exe   125952
+manyfn    seed-noopt asm   694752 exe   136704
+manyfn    seed-ast   asm   862916 exe   151040
+manyfn    self-old   asm   674683 exe   164352
+manyfn    self       asm   645555 exe   147968
+manyfn    self-noopt asm  1116683 exe   252928
+ptr       seed       asm     2783 exe     7680
+ptr       seed-noopt asm     3315 exe     7680
+ptr       seed-ast   asm     3075 exe     7680
+ptr       self-old   asm     2911 exe     7680
+ptr       self       asm     2652 exe     7680
+ptr       self-noopt asm     4879 exe     8192
+recur     seed       asm     2903 exe     7680
+recur     seed-noopt asm     2887 exe     7680
+recur     seed-ast   asm     3735 exe     7680
+recur     self-old   asm     2890 exe     7680
+recur     self       asm     2737 exe     7680
+recur     self-noopt asm     3647 exe     7680
+string    seed       asm     3546 exe     7680
+string    seed-noopt asm     3655 exe     7680
+string    seed-ast   asm     3768 exe     7680
+string    self-old   asm     3620 exe     7680
+string    self       asm     3527 exe     7680
+string    self-noopt asm     4810 exe     7680
+struct    seed       asm     5169 exe     8192
+struct    seed-noopt asm     5819 exe     8192
+struct    seed-ast   asm     4698 exe     8192
+struct    self-old   asm     5084 exe     8192
+struct    self       asm     5126 exe     8192
+struct    self-noopt asm     6933 exe     8704
+
+== run time (ms): samples, median, best; output compared with the seed's ==
+arith     seed       samples 1132 447 447 450 437 438 440             median   447 best   437 same
+arith     seed-noopt samples 1383 441 438 440 440 440 440             median   440 best   438 same
+arith     seed-ast   samples 1253 444 444 441 441 442 445             median   444 best   441 same
+arith     self-old   samples 1514 439 439 441 440 439 441             median   440 best   439 same
+arith     self       samples 1018 441 446 441 439 440 444             median   441 best   439 same
+arith     self-noopt samples 1327 447 445 444 449 444 444             median   445 best   444 same
+array     seed       samples 833 191 191 189 194 190 190              median   191 best   189 same
+array     seed-noopt samples 1059 254 249 254 250 249 252             median   252 best   249 same
+array     seed-ast   samples 1225 254 254 255 253 254 253             median   254 best   253 same
+array     self-old   samples 1028 237 239 235 243 234 232             median   237 best   232 same
+array     self       samples 942 183 178 178 183 183 185              median   183 best   178 same
+array     self-noopt samples 999 372 374 371 372 379 375              median   374 best   371 same
+branch    seed       samples 2739 508 504 503 517 504 507             median   507 best   503 same
+branch    seed-noopt samples 9258 510 508 508 512 520 510             median   510 best   508 same
+branch    seed-ast   samples 9410 556 554 554 556 554 555             median   555 best   554 same
+branch    self-old   samples 9147 538 536 541 543 541 538             median   541 best   536 same
+branch    self       samples 1378 520 519 523 522 519 528             median   522 best   519 same
+branch    self-noopt samples 1410 564 563 569 568 563 565             median   565 best   563 same
+calls     seed       samples 794 99 97 104 99 100 96                  median    99 best    96 same
+calls     seed-noopt samples 655 102 103 107 102 107 103              median   103 best   102 same
+calls     seed-ast   samples 639 113 112 115 112 112 113              median   113 best   112 same
+calls     self-old   samples 1312 89 83 91 83 83 88                   median    88 best    83 same
+calls     self       samples 832 88 89 90 88 89 87                    median    89 best    87 same
+calls     self-noopt samples 676 121 121 119 122 127 122              median   122 best   119 same
+float     seed       samples 1088 367 369 368 366 368 368             median   368 best   366 same
+float     seed-noopt samples 9209 445 446 444 445 445 446             median   445 best   444 same
+float     seed-ast   samples 1695 834 837 834 831 833 830             median   834 best   830 same
+float     self-old   samples 9533 549 549 548 550 549 549             median   549 best   548 same
+float     self       samples 1646 549 550 549 554 550 551             median   550 best   549 same
+float     self-noopt samples 1860 664 660 661 661 658 661             median   661 best   658 same
+largefn   seed       samples 8475 30 29 33 30 46 33                   median    33 best    29 same
+largefn   seed-noopt samples 966 38 33 32 32 36 31                    median    33 best    31 same
+largefn   seed-ast   samples 8651 37 44 38 34 31 35                   median    37 best    31 same
+largefn   self-old   samples 537 31 32 32 34 31 30                    median    32 best    30 same
+largefn   self       samples 8679 34 31 31 29 32 32                   median    32 best    29 same
+largefn   self-noopt samples 840 33 35 38 34 32 32                    median    34 best    32 same
+loop      seed       samples 8796 59 63 63 60 60 60                   median    60 best    59 same
+loop      seed-noopt samples 531 65 68 66 65 66 65                    median    66 best    65 same
+loop      seed-ast   samples 8535 101 100 98 98 102 100               median   100 best    98 same
+loop      self-old   samples 602 69 71 71 70 69 69                    median    70 best    69 same
+loop      self       samples 775 65 71 67 63 72 67                    median    67 best    63 same
+loop      self-noopt samples 1019 134 144 139 134 160 162             median   144 best   134 same
+manyfn    seed       samples 7615 38 33 33 41 32 33                   median    33 best    32 same
+manyfn    seed-noopt samples 606 31 32 32 31 34 32                    median    32 best    31 same
+manyfn    seed-ast   samples 699 38 35 31 32 31 32                    median    32 best    31 same
+manyfn    self-old   samples 57 30 39 34 30 32 32                     median    32 best    30 same
+manyfn    self       samples 437 32 35 30 33 29 31                    median    32 best    29 same
+manyfn    self-noopt samples 353 31 33 35 32 32 35                    median    33 best    31 same
+ptr       seed       samples 1351 116 120 133 114 124 124             median   124 best   114 same
+ptr       seed-noopt samples 853 124 109 128 120 118 108              median   120 best   108 same
+ptr       seed-ast   samples 916 119 154 114 132 135 116              median   132 best   114 same
+ptr       self-old   samples 9034 119 124 130 119 125 120             median   124 best   119 same
+ptr       self       samples 896 121 122 129 121 120 119              median   121 best   119 same
+ptr       self-noopt samples 8867 143 129 130 131 127 137             median   131 best   127 same
+recur     seed       samples 986 204 199 192 192 190 191              median   192 best   190 same
+recur     seed-noopt samples 1514 191 187 187 190 188 187             median   188 best   187 same
+recur     seed-ast   samples 1081 231 232 228 241 230 231             median   231 best   228 same
+recur     self-old   samples 1307 206 194 195 195 193 197             median   195 best   193 same
+recur     self       samples 1075 217 212 211 211 211 213             median   212 best   211 same
+recur     self-noopt samples 885 216 216 217 215 214 216              median   216 best   214 same
+string    seed       samples 852 165 165 171 170 179 168              median   170 best   165 same
+string    seed-noopt samples 893 177 172 175 171 170 171              median   172 best   170 same
+string    seed-ast   samples 922 204 209 209 211 210 212              median   210 best   204 same
+string    self-old   samples 1219 172 170 173 169 167 174             median   172 best   167 same
+string    self       samples 1036 178 173 172 173 172 170             median   173 best   170 same
+string    self-noopt samples 1183 233 233 232 234 234 232             median   233 best   232 same
+struct    seed       samples 8972 218 242 237 245 237 237             median   237 best   218 same
+struct    seed-noopt samples 9200 224 237 224 243 245 237             median   237 best   224 same
+struct    seed-ast   samples 1398 263 262 258 271 256 262             median   262 best   256 same
+struct    self-old   samples 1471 313 310 319 321 315 315             median   315 best   310 same
+struct    self       samples 1377 314 334 316 316 313 327             median   316 best   313 same
+struct    self-noopt samples 1292 345 345 333 336 331 344             median   344 best   331 same
+
+== compiling the compiler's own source (ms): samples, median, best ==
+seed       samples 7514 7459 7734           median   7514 best   7459   asm  1014828 exe   212480
+self-old   samples 494 494 495              median    494 best    494   asm  1076988 exe   263168
+self       samples 443 444 439              median    443 best    439   asm  1023075 exe   242688
+self-noopt samples 590 589 586              median    589 best    586   asm  1494700 exe   347136
+cpu load % after the run: 1 2 4
