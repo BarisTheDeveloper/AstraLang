@@ -45,3 +45,61 @@ Undocumented invariants found in `astrac`, now checked or written down:
 
 Decisions: add the missing verifier first, then optimize behind it. Leave the
 lexer, parser and sema as they are.
+
+## Implemented changes
+
+### IR verifier for `astrac` (`selfhost/65_verify.ast`)
+
+`astrac` had no IR validation: a wrong optimization reached code generation
+silently. It now checks every function after lowering and again after
+optimization, and stops with `internal: invalid IR <when> in <function>,
+instruction <n>: <rule>`. The rules are those of the seed's `irverify.asm`:
+
+* every block is non-empty, contiguous and ends with exactly one terminator,
+  last; branch targets exist;
+* an operand is a constant, or an earlier, live result of the same block that
+  has a value; locals and globals are in range;
+* operand and result types of every opcode (arithmetic, comparison, negation,
+  conversion, loads and stores, addresses, fields, indexes, null checks,
+  copies, zeroing, `new`, `delete`, `print`);
+* calls: callee exists, argument count and types, aggregate result local;
+* `ret` matches the function's return type; a constant global is never stored.
+
+Tests: `tools/test_selfhost_verify.sh` appends `tests/irself/verify_main.ast`
+to the compiler's own sources and builds 55 broken functions, one per rule,
+each of which must be rejected with the expected message. It runs in the suite
+as `self/ir_verifier_rejects_broken_ir`. Every executable fixture and the
+compiler itself pass the verifier, optimized and not.
+
+### Optimizer (`selfhost/60_opt.ast`, `selfhost/70_backend.ast`)
+
+All are block-local and run behind the verifier.
+
+| Change | Why it is safe |
+|---|---|
+| `x+0 x-0 x\|0 x^0 x<<0 x>>0 x*1 x/1`, `x*0 x&0 -> 0`, `x%1 -> 0` (Int only) | exact for wrapping 64-bit Int; no Float identity is used (`-0.0`, NaN) |
+| `b == true -> b`, `!!b -> b` | Bool only |
+| branch on `!x` branches on `x` with the targets exchanged | lets `<=`, `>=` and `!=` fuse with the branch |
+| a repeated computation reuses the earlier result (window of 64 instructions) | operands are equal; a repeated `/`, `%`, index or null check cannot trap where the first did not; a load is reused only until a store to its local |
+| store to a local whose address is never taken, overwritten before any read | the local is not observable; calls and pointers cannot reach it |
+| a jump to a block that only jumps goes to the final target; `cbr` with equal targets becomes `br` | control flow only |
+| immediate operands (`add rax, 5`), shifts for multiplication by a power of two and for constant shifts in range, division by a constant other than 0 and -1 without the zero and -1 tests | the excluded constants keep the run-time traps and the `Int` minimum rule |
+
+Tests: `tests/irrun/opt_identities`, `opt_stores_branches` (stdout checked on
+the AST backend, both IR modes of the seed and both of `astrac`; the expected
+files come from the AST backend), and `tools/test_selfhost_opt.sh`, which
+checks the assembly of `tests/irself/opt_shape.ast` (one bounds check for
+`a[i] = a[i] + 1`, no `sete`/`setl` in a `<=` loop, no store of an overwritten
+value, `shl`, immediate `add`, no `imul`); it runs in the suite as
+`self/optimizations_apply`.
+
+### Seed: every unused variable is reported
+
+Found by the mutation test (`tools/diff_diag.sh 21000 600`, seeds 21228 and
+21594). The seed warned only about the last variable to occupy each frame
+slot, so an unused variable in a sibling scope was silently dropped. It now
+records use per variable id and warns for all of them, in declaration order.
+Existing fixtures are unaffected (288 valid fixtures give the same output in
+both compilers). New fixture: `tests/warnings/unused_sibling_scopes` with an
+exact-output file (`.expected_warn_full`, a new optional marker).
+
