@@ -204,3 +204,45 @@ executable 263 168 -> 242 688 bytes.
 
 All outputs were compared with the seed's: no difference.
 
+## Final verification
+
+Starting commit `bf3576c`. After the last code commit (`080555d`; the later
+commits change only documents and the benchmark script):
+
+* fresh `bash tools/build_compiler.sh`: built, exit 0
+* complete, unsplit `bash tests/run_tests.sh` (log `build/final_suite.log`,
+  read in full): **passed 3446, failed 0**. It includes the bootstrap
+  (stage2 == stage3), the self-hosted compiler over the fixtures, the verifier
+  test (55 cases) and the optimizer-shape test. The `Killed` line in the log
+  is the `relink_waits_for_release` test killing its own program on purpose.
+* `tools/diff_diag.sh 21000 600`: 600 identical, 0 different (520 rejected).
+* `SELF=build/self/astrac.exe EXT=1 tools/diff_test.sh 20000 400`: 400 same,
+  0 mismatched (68 ended in a trap), five configurations (`--ast`, IR,
+  IR `--no-opt`, `astrac`, `astrac --no-opt`).
+* generated programs checked: the new statement kinds occur in 216, 195 and
+  196 of the 400 programs (287, 261 and 262 statements).
+* Not rerun after the last change: `tools/run_ir_tests.sh`, `tools/test_stress.sh`
+  and `tools/bench.sh` as separate scripts (their fixtures and stress cases are
+  part of the suite). The first run of the full suite in this stage lost its
+  output to a filter and is not counted.
+
+## Limitations
+
+* `astrac`'s optimizer works inside one basic block: no loop-invariant code
+  motion, no cross-block value reuse, no inlining.
+* Float locals are not kept in `xmm` registers (`float` benchmark 1.5x slower
+  than the seed); struct copies use `rep movsb` (`struct` 1.33x).
+* `recur` is about 9 % slower with the new `astrac` than at the start of the
+  stage; the cause is not understood (fewer instructions, alignment ruled out).
+* The random generator does not cover every construct; mutation testing
+  compares the two compilers with each other, so an error they share is not
+  found by it.
+* Both compilers still need `nasm.exe` and `link.exe`; one machine and one
+  toolchain were measured; benchmark times include process start.
+* The full suite takes about an hour because it runs serially.
+
+## Deferred
+
+* Parallel test runner (asked for after this stage; not started).
+* Float registers, cheaper struct copies, cross-block optimization.
+* Stage 10 was not started.
