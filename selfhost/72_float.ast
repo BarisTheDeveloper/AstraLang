@@ -1,0 +1,222 @@
+// ------------------------------------------------------ Float code ----------
+// With optimization a Float stays in an xmm register where it can. Operands are
+// read where they are (an xmm register, a frame slot, a global, a constant in
+// the pool after the function) and the result of an instruction stays in xmm0
+// for the next one when that one reads it first. Float locals chosen by
+// choose_registers live in xmm6..xmm15, which the Windows x64 ABI makes
+// callee-saved; the prologue saves them and every return restores them. The
+// runtime and the system calls touch xmm0 and xmm1 only, or keep xmm6..xmm15.
+// Anything not written for registers still sees a Float as 64 bits in a
+// general register, and load() converts: a value is never in xmm without a
+// way to get it out.
+
+const Int FW_X0 = 1;                // in xmm0, left there by the instruction before
+const Int FW_XMM = 2;               // in the xmm register FKN (a Float local)
+const Int FW_GPR = 3;               // in a general register: FKN 0 is rax, else reg_name(FKN)
+const Int FW_MEM = 4;               // in memory: float_mem() prints where
+global Int FKN = 0;
+global Int FKO = 0;                 // the operand once copies are looked through
+
+process float_where(Int v, Int in_rax) -> Int {
+    if (okind(v) == OK_VALUE) {
+        Int i = oidx(v);
+        Int l = SRC_OF[i >> 16][i & 65535];
+        if (l != 0) { v = operand(OK_LOCAL, l - 1); }
+    }
+    FKO = v;
+    Int k = okind(v);
+    if (k == OK_VALUE) {
+        Int t = XLOC[oidx(v) >> 16][oidx(v) & 65535];
+        if (t != 0) { FKN = t; return FW_XMM; }
+        if (oidx(v) == XIN) { return FW_X0; }
+        if (oidx(v) == in_rax) { FKN = 0; return FW_GPR; }
+        return FW_MEM;
+    }
+    if (k == OK_LOCAL) {
+        Int l2 = oidx(v);
+        if (XREGOF[l2] != 0) { FKN = XREGOF[l2]; return FW_XMM; }
+        if (REGOF[l2] != 0) { FKN = REGOF[l2]; return FW_GPR; }
+        return FW_MEM;
+    }
+    return FW_MEM;                  // a global or a constant
+}
+
+process float_gpr() {
+    if (FKN == 0) { out("rax"); }
+    else { out(reg_name(FKN)); }
+}
+
+// the memory operand of the operand float_where just looked at
+process float_mem() {
+    Int v = FKO;
+    Int k = okind(v);
+    if (k == OK_VALUE) { out("qword [rbp-"); out_i(val_off(oidx(v))); out("]"); }
+    else if (k == OK_LOCAL) { out("qword [rbp-"); out_i(LOFF[oidx(v)]); out("]"); }
+    else if (k == OK_GLOBAL) { out("qword [rel astra_g"); out_i(oidx(v)); out("]"); }
+    else {
+        FCUSED[oidx(v)] = true;
+        out("qword [rel astra_fc"); out_i(CUR_FN); out("_"); out_i(oidx(v)); out("]");
+    }
+}
+
+// xmm<xn> = the Float operand v
+process float_load(Int xn, Int v, Int in_rax) {
+    Int w = float_where(v, in_rax);
+    if (w == FW_X0) {
+        if (xn != 0) { out("    movapd xmm"); out_i(xn); line(", xmm0"); }
+        return;
+    }
+    if (w == FW_XMM) {
+        if (xn != FKN) { out("    movapd xmm"); out_i(xn); out(", xmm"); out_i(FKN); line(""); }
+        return;
+    }
+    if (w == FW_GPR) {
+        out("    movq xmm"); out_i(xn); out(", "); float_gpr(); line("");
+        return;
+    }
+    out("    movsd xmm"); out_i(xn); out(", "); float_mem(); line("");
+}
+
+// mnemonic xmm0, the Float operand v
+process float_op(String mn, Int v, Int in_rax) {
+    Int w = float_where(v, in_rax);
+    if (w == FW_GPR) {
+        out("    movq xmm1, "); float_gpr(); line("");
+        out("    "); out(mn); line(" xmm0, xmm1");
+        return;
+    }
+    out("    "); out(mn); out(" xmm0, ");
+    if (w == FW_XMM) { out("xmm"); out_i(FKN); }
+    else if (w == FW_X0) { out("xmm0"); }
+    else { float_mem(); }
+    line("");
+}
+
+// will instruction n read the value me, left in xmm0, as its first operand?
+process float_takes(Int n, Int me) -> Bool {
+    Int no = iop(n);
+    if ((no == OP_ADD || no == OP_SUB || no == OP_MUL || no == OP_DIV) && ity(n) == TY_FLOAT) {
+        return ia(n) == me && ib(n) != me;
+    }
+    if (no == OP_CMPEQ || no == OP_CMPLT || no == OP_CMPLE) {
+        return operand_type(ia(n)) == TY_FLOAT && ia(n) == me && ib(n) != me;
+    }
+    if (no == OP_STORE) { return ib(n) == me && operand_type(me) == TY_FLOAT; }
+    return false;
+}
+
+// does the instruction call something that may change xmm2..xmm5?
+process clobbers_xmm(Int j) -> Bool {
+    Int op = iop(j);
+    if (op == OP_CALL || op == OP_PRINT || op == OP_NEW || op == OP_DELETE) { return true; }
+    if (op == OP_CMPEQ || op == OP_CMPLT || op == OP_CMPLE) { return operand_type(ia(j)) == TY_STRING; }
+    return false;
+}
+
+// an xmm temporary for the value of instruction i, or 0. The value must be read
+// again soon (within 64 instructions, all uses) with nothing that calls in
+// between; the register must not hold a value that is still needed.
+process float_temp(Int i, Int end) -> Int {
+    Int left = uses_of(i);
+    if (left == 0) { return 0; }
+    Int me = operand(OK_VALUE, i);
+    Int last = -1;
+    for (Int j = i + 1; j < end && j < i + 64; j++) {
+        if (iop(j) == OP_NOP) { continue; }
+        Int n = uses_value(j, me);
+        if (n > 0) { left -= n; last = j; }
+        if (left == 0) { break; }
+        if (clobbers_xmm(j)) { return 0; }
+    }
+    if (left != 0) { return 0; }
+    for (Int r = 2; r <= 5; r++) {
+        if (XTLAST[r] <= i) {
+            XTLAST[r] = last;
+            return r;
+        }
+    }
+    return 0;
+}
+
+// the Float result of instruction i is in xmm0. Returns the value the next
+// instruction finds in rax (-1: none).
+process float_result(Int i, Int forward, Int end) -> Int {
+    if (forward == i) {
+        Int n = next_inst(i, end);
+        if (n >= 0 && float_takes(n, operand(OK_VALUE, i))) {
+            XNEXT = i;
+            return -1;
+        }
+        line("    movq rax, xmm0");
+        return i;
+    }
+    Int t = float_temp(i, end);
+    if (t != 0) {
+        XLOC[i >> 16][i & 65535] = t;
+        out("    movapd xmm"); out_i(t); line(", xmm0");
+        return forward;
+    }
+    out("    movsd qword [rbp-"); out_i(val_off(i)); line("], xmm0");
+    return forward;
+}
+
+// a store of a Float; false when the generic path through rax is as good
+process float_store(Int a, Int v, Int in_rax) -> Bool {
+    if (okind(a) == OK_LOCAL && XREGOF[oidx(a)] != 0) {
+        float_load(XREGOF[oidx(a)], v, in_rax);
+        return true;
+    }
+    Int w = float_where(v, in_rax);
+    if (w != FW_X0 && w != FW_XMM) { return false; }
+    Int n = 0;
+    if (w == FW_XMM) { n = FKN; }
+    if (okind(a) == OK_GLOBAL) {
+        out("    movsd qword [rel astra_g"); out_i(oidx(a)); out("], xmm"); out_i(n); line("");
+    } else if (REGOF[oidx(a)] != 0) {
+        out("    movq "); out(reg_name(REGOF[oidx(a)])); out(", xmm"); out_i(n); line("");
+    } else {
+        out("    movsd qword [rbp-"); out_i(LOFF[oidx(a)]); out("], xmm"); out_i(n); line("");
+    }
+    return true;
+}
+
+// compare two Floats; the flags say the answer, as the integer compare's do
+// but a NaN is "unordered": equal needs the parity flag clear, and less
+// is asked of the reversed comparison so that unordered gives "not above"
+process float_compare(Int op, Int a, Int b, Int in_rax) {
+    float_load(0, a, in_rax);
+    if (op == OP_CMPEQ) { float_op("comisd", b, in_rax); }
+    else {
+        float_load(1, b, in_rax);
+        line("    comisd xmm1, xmm0");
+    }
+}
+
+// compare and branch on it (the compare feeds only the branch that follows)
+process float_branch(Int op, Int yes, Int no) {
+    if (op == OP_CMPEQ) {
+        num_line("    jp .b", no, "");
+        num_line("    je .b", yes, "");
+    } else if (op == OP_CMPLT) { num_line("    ja .b", yes, ""); }
+    else { num_line("    jae .b", yes, ""); }
+    num_line("    jmp .b", no, "");
+}
+
+// the constants this function loads from memory
+process emit_fpool() {
+    Bool first = true;
+    for (Int c = 0; c < NCONST; c++) {
+        if (!FCUSED[c]) { continue; }
+        FCUSED[c] = false;
+        if (first) { line("align 8"); first = false; }
+        out("astra_fc"); out_i(CUR_FN); out("_"); out_i(c); out(": dq ");
+        if (CVAL[c] < 0) {
+            if (CVAL[c] == -1) { line("__float64__(1.0)"); }
+            else { line("0"); }
+        } else {
+            out("__float64__(");
+            out(__sub(SRC, TK[CVAL[c] >> 16][CVAL[c] & 65535].start, TK[CVAL[c] >> 16][CVAL[c] & 65535].len));
+            line(")");
+        }
+    }
+}

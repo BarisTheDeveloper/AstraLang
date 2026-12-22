@@ -1,0 +1,126 @@
+// Float locals kept in registers: across calls and recursion, more of them than
+// there are registers, NaN and infinity in every comparison, compare-and-branch,
+// negative zero, Floats in globals, structs and arrays.
+struct P { Float x; Float y; Int n; }
+global Float gf = 2.5;
+global Float gacc;
+global Float[4] garr;
+
+process mix(Float a, Int n) -> Float {
+    Float r = a;
+    for (Int i = 0; i < n; i++) { r = r * 1.5 - a / 4.0 + i; }
+    return r;
+}
+
+process rec(Int n, Float acc) -> Float {
+    Float a = acc * 0.5 + 1.0;
+    Float b = acc - 3.0;
+    if (n == 0) { return a + b; }
+    Float c = rec(n - 1, a + 0.25);
+    return c + a * b;
+}
+
+// twelve Floats live at once: more than the registers for them
+process many(Int n) -> Float {
+    Float a = 1.0; Float b = 2.0; Float c = 3.0; Float d = 4.0; Float e = 5.0; Float f = 6.0;
+    Float g = 7.0; Float h = 8.0; Float i = 9.0; Float j = 10.0; Float k = 11.0; Float l = 12.0;
+    for (Int t = 0; t < n; t++) {
+        a = a + b * 0.5; b = b + c * 0.25; c = c - d * 0.125; d = d + e * 0.5;
+        e = e - f * 0.25; f = f + g * 0.125; g = g + h * 0.5; h = h - i * 0.25;
+        i = i + j * 0.125; j = j + k * 0.5; k = k - l * 0.25; l = l + a * 0.125;
+    }
+    return a + b + c + d + e + f + g + h + i + j + k + l;
+}
+
+
+// a callee that itself uses xmm registers: the caller's must come back unchanged
+process leaf(Float v, Int n) -> Float {
+    Float p = v; Float q = v * 0.5; Float r = 1.0;
+    for (Int i = 0; i < n; i++) { p = p * 1.01 + q; q = q * 0.99 - r * 0.001; r = r + p * 0.0001; }
+    return p + q + r;
+}
+
+process across(Int n) -> Float {
+    Float a = 1.0; Float b = 2.0; Float c = 3.0;
+    for (Int i = 0; i < n; i++) {
+        a = a * 1.01 + b * 0.5;
+        b = b + leaf(a, 3) * 0.01;
+        c = c * 0.99 + a * 0.01 + b * 0.001;
+    }
+    return a + b + c;
+}
+
+// recursion inside a loop, Float locals live across the recursive calls
+process tree(Int d, Float w) -> Float {
+    if (d == 0) { return w; }
+    Float s = 0.0; Float t = w * 0.5;
+    for (Int i = 0; i < 3; i++) { s = s + tree(d - 1, t + i) * 0.5; t = t + s * 0.01; }
+    return s + t;
+}
+
+process cmp(Float a, Float b) {
+    io.println(a == b); io.println(a != b); io.println(a < b);
+    io.println(a <= b); io.println(a > b); io.println(a >= b);
+    if (a == b) { io.println("eq"); } else { io.println("ne"); }
+    if (a < b) { io.println("lt"); } else { io.println("nlt"); }
+    if (a <= b) { io.println("le"); } else { io.println("nle"); }
+    if (a > b) { io.println("gt"); } else { io.println("ngt"); }
+    if (a >= b) { io.println("ge"); } else { io.println("nge"); }
+    if (!(a < b)) { io.println("not-lt"); }
+    if (a < b || a > b) { io.println("ordered-ne"); }
+    if (a == a && b == b) { io.println("both-ordered"); }
+}
+
+process keep(Float x) -> Float {
+    Float u = x * 2.0;
+    Float v = u + 1.0;
+    Int dummy = 0;
+    // a call in the middle: u and v must survive it
+    Float w = mix(v, 3);
+    return u + v + w;
+}
+
+process main() {
+    Float nan = 0.0 / 0.0;
+    Float inf = 1.0 / 0.0;
+    Float ninf = -1.0 / 0.0;
+    Float zero = 0.0;
+    Float nzero = -0.0;
+    cmp(1.0, 2.0); cmp(2.0, 1.0); cmp(2.0, 2.0);
+    cmp(nan, 1.0); cmp(1.0, nan); cmp(nan, nan);
+    cmp(inf, inf); cmp(ninf, inf); cmp(inf, 100000000000000000.0);
+    cmp(zero, nzero);
+    io.println(nzero); io.println(zero == nzero); io.println(1.0 / nzero);
+
+    io.println(mix(3.0, 10));
+    io.println(rec(8, 1.0));
+    io.println(many(25));
+    io.println(keep(1.25));
+    io.println(across(20));
+    io.println(tree(5, 1.0));
+
+    // loops whose condition and update are Floats
+    Float x = 0.0; Int steps = 0;
+    while (x < 10.0) { x = x + 0.75; steps = steps + 1; }
+    io.println(x); io.println(steps);
+    Float y = 100.0;
+    while (y > 1.0 && steps < 100) { y = y / 2.0; steps++; }
+    io.println(y); io.println(steps);
+    Float z = nan; Int zc = 0;
+    while (z < 1.0 && zc < 5) { zc++; }
+    io.println(zc);
+
+    // globals, a struct and an array
+    gacc = 0.0;
+    for (Int i = 0; i < 5; i++) { gacc = gacc + gf * i; garr[i % 4] = garr[i % 4] + gacc; }
+    io.println(gacc); io.println(garr[0]); io.println(garr[1]); io.println(garr[3]);
+    P p; p.x = 1.5; p.y = p.x * 2.0; p.n = 3;
+    Float q = p.x + p.y;
+    p.x = q * q;
+    io.println(p.x); io.println(p.y); io.println(p.n);
+    Int k = 7;
+    Float fk = k;
+    Float mixed = fk * 1.5 + k - 2.0;
+    io.println(mixed);
+    io.println(fk > 6.5 && k < 8);
+}
