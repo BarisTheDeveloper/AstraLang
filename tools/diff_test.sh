@@ -15,6 +15,9 @@
 #                               invariants, inlinable and tail calls, small and
 #                               large structs, aliasing pointers, repeated
 #                               expressions across branches, guarded traps
+#   MODULES=1                   (with any of these) every program is also split
+#                               into several files (tools/split_modules.awk): all
+#                               backends must give what the single file gives
 # stdout, stderr and the exit code are compared separately.
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -W 2>/dev/null || pwd)"
@@ -368,19 +371,25 @@ worker() {
   for ((seed = FIRST + k; seed < FIRST + COUNT; seed += WORKERS)); do
     if [ -n "$OPT" ]; then opt_program $seed; else program $seed; fi
     src="p.ast"; printf '%s\n' "$OUT" > "$src"
-    ref=""
-    for be in --ast "--ir" "--ir --no-opt" ${SELF:+self "self --no-opt"}; do
-      case $be in self*) cc="$SELF"; fl=${be#self} ;; *) cc="$ASTRA"; fl=$be ;; esac
-      rm -f build/p.exe
-      timeout 120 "$cc" build $fl "$src" > build.log 2>&1; rc=$?
+    ref=""; one=
+    if [ -n "$MODULES" ]; then
+      one=one.ast; cp p.ast one.ast; rm -rf mods; mkdir mods
+      awk -v seed=$seed -v dir=mods -f "$ROOT/tools/split_modules.awk" one.ast
+      src=mods/p.ast
+    fi
+    for be in ${one:+single} --ast "--ir" "--ir --no-opt" ${SELF:+self "self --no-opt"}; do
+      case $be in self*) cc="$SELF"; fl=${be#self} ;; single) cc="$ASTRA"; fl=--ast ;; *) cc="$ASTRA"; fl=$be ;; esac
+      in=$src; exe=p; [ "$be" = single ] && { in=$one; exe=one; }
+      rm -f build/$exe.exe
+      timeout 120 "$cc" build $fl "$in" > build.log 2>&1; rc=$?
       if [ $rc != 0 ]; then       # the error, not the warnings before it (124: timed out)
-        echo "FAIL seed $seed: build $be: exit $rc: $(grep -iE 'error|fail|cannot' build.log | head -3 | tr -d '\r' | tr '\n' ' ')"; cp build.log "$W/fail_$seed.log"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
+        echo "FAIL seed $seed: build $be: exit $rc: $(grep -iE 'error|fail|cannot' build.log | head -3 | tr -d '\r' | tr '\n' ' ')"; cp build.log "$W/fail_$seed.log"; bad=$((bad+1)); cp "$in" "$W/fail_$seed.ast"; [ -n "$one" ] && cp -r mods "$W/fail_$seed"; continue 2
       fi
-      got="$(set -o pipefail; timeout 60 build/p.exe 2>err.txt </dev/null | tr -d '\r')"; rc=$?
+      got="$(set -o pipefail; timeout 60 build/$exe.exe 2>err.txt </dev/null | tr -d '\r')"; rc=$?
       got="$rc|$got|$(tr -d '\r' < err.txt)"
       if [ -z "$ref" ]; then ref="$got"
       elif [ "$got" != "$ref" ]; then
-        echo "FAIL seed $seed: $be differs from --ast"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; continue 2
+        echo "FAIL seed $seed: $be differs from ${one:-the first}"; bad=$((bad+1)); cp "$src" "$W/fail_$seed.ast"; [ -n "$one" ] && { cp "$one" "$W/fail_$seed.ast"; cp -r mods "$W/fail_$seed"; }; continue 2
       fi
     done
     ran=$((ran+1)); [ "${ref%%|*}" != 0 ] && traps=$((traps+1))
