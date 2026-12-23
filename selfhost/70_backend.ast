@@ -164,7 +164,7 @@ process load(String reg, Int v) {
             out("    lea ");
             out(reg);
             if (CVAL[c] < 0) { line(", [rel astra_str_empty]"); }
-            else { num_line(", [rel astra_s", CVAL[c], "]"); }
+            else { num_line(", [rel astra_s", STRID[CVAL[c]], "]"); }
         } else if (ty == TY_FLOAT) {
             if (CVAL[c] < 0) {
                 out("    mov ");
@@ -836,6 +836,19 @@ process starts_zero(Int g) -> Bool {
     return ini == 0 || nk(ini) == N_NULL;
 }
 
+// literals with the same text share one copy
+global Int[32768] STRID;            // literal -> the first one with its text
+global Int[65536] STRHASH;          // hash -> literal + 1
+process number_strings() {
+    for (Int s = 0; s < NSTRS; s++) {
+        Int h = 0;
+        for (Int i = 0; i < __len(STRS[s]); i++) { h = (h * 31 + __at(STRS[s], i)) & 65535; }
+        while (STRHASH[h] != 0 && STRS[STRHASH[h] - 1] != STRS[s]) { h = (h + 1) & 65535; }
+        if (STRHASH[h] == 0) { STRHASH[h] = s + 1; }
+        STRID[s] = STRHASH[h] - 1;
+    }
+}
+
 process emit_data() {
     line("\nsection .data");
     line("align 8");
@@ -847,7 +860,7 @@ process emit_data() {
         Int ini = GLOBALS[g].ini;
         Int ty = GLOBALS[g].ty;
         if (nk(ini) == N_STR) {
-            num_line("    dq astra_s", na(ini), "");
+            num_line("    dq astra_s", STRID[na(ini)], "");
         } else if (nk(ini) == N_FLOAT || (ty == TY_FLOAT && nk(ini) == N_INT)) {
             out("    dq __float64__(");
             if (nk(ini) == N_INT) {
@@ -874,30 +887,27 @@ process emit_data() {
     line("\nsection .rdata");
     line("align 8");
     line("astra_str_empty: dq 0");
+    // two lines each: NASM's time goes by the number of lines
     for (Int s = 0; s < NSTRS; s++) {
-        line("align 8");
+        if (STRID[s] != s) { continue; }
         out("astra_s");
         out_i(s);
-        line(":");
         Int n = __len(STRS[s]);
-        num_line("    dq ", n, "");
+        num_line(": dq ", n, "");
+        out("    db ");
         for (Int i = 0; i < n; i++) {
-            if (i % 16 == 0) {
-                if (i != 0) { __sb_putc(2, 10); }
-                out("    db ");
-            } else {
-                out(",");
-            }
             out_i(__at(STRS[s], i));
+            if (i % 128 == 127) { out("\n    db "); }
+            else { out(","); }
         }
-        if (n != 0) { __sb_putc(2, 10); }
-        line("    db 0");
+        line("0");
     }
 }
 
 // the whole program as NASM text in builder 2
 process generate() {
     __sb_reset(2);
+    number_strings();
     emit_header();
     for (Int s = 0; s < NSTRUCTS; s++) { emit_visibility(STRUCTS[s].vis, "struct ", STRUCTS[s].name); }
     for (Int n = TOP_HEAD; n != 0; n = nx(n)) {
