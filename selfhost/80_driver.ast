@@ -89,6 +89,17 @@ process quoted(Int h, String s) {
     __sb_putc(h, 34);
 }
 
+// A file of an earlier build may still be held for a moment (a virus scanner, for
+// one; an executable that just ran), and whatever writes it then fails: wait up to
+// 5 s until the name is free.
+process free_name(String path) -> Bool {
+    for (Int tries = 0; tries < 100; tries++) {
+        if (__remove(path)) { return true; }
+        __sleep(50);
+    }
+    return false;
+}
+
 process assemble(String asm_path, String obj) {
     __sb_reset(6);
     quoted(6, CF_NASM);
@@ -120,14 +131,7 @@ process link_exe(String obj, String exe) {
             start = i + 1;
         }
     }
-    // An executable that just ran may still be held for a moment (a virus
-    // scanner, for one), and the linker then fails: wait up to 5 s for the name.
-    Int tries = 0;
-    while (!__remove(exe)) {
-        tries += 1;
-        if (tries >= 100) { die("error: cannot replace the running executable ", exe); }
-        __sleep(50);
-    }
+    if (!free_name(exe)) { die("error: cannot replace the running executable ", exe); }
     if (__run(__sb_str(6)) != 0) { die("error: link failed for ", exe); }
 }
 
@@ -175,6 +179,8 @@ process compile_exe() -> String {
     __mkdir("build");
     String stem = cat2("build\\", base);
     String asm_path = cat2(stem, ".asm");
+    free_name(asm_path);            // if not, the write or NASM reports it
+    free_name(cat2(stem, ".obj"));
     if (!__write(asm_path, __sb_str(2))) { die("error: cannot write ", asm_path); }
     String obj = cat2(stem, ".obj");
     String exe = cat2(stem, ".exe");

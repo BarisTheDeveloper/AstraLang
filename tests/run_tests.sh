@@ -1072,6 +1072,10 @@ ok=0
 fcli run p.ast; fwant 0 again || ok=1
 wait $kpid
 verdict relink_waits_for_release $ok
+# the same for the .asm and the .obj of the build before
+ok=0
+bash tools/test_held_files.sh build/astra.exe > "$FD/held.log" 2>&1 || { ok=1; FOUT="$(cat "$FD/held.log")"; }
+verdict relink_waits_for_held_files $ok
 
 # (o) two builds of the same name at once: one wins, the other is refused; the
 # winner's executable holds the winner's program
@@ -1148,6 +1152,11 @@ else
       pass=$((pass + 1)); note "self/optimizations_apply"
     else
       fail=$((fail + 1)); echo "FAIL self/optimizations_apply"; cat build/opt_shape.log
+    fi
+    if bash tools/test_held_files.sh build/self/stage3.exe > build/held.log 2>&1; then
+      pass=$((pass + 1)); note "self/waits_for_held_files"
+    else
+      fail=$((fail + 1)); echo "FAIL self/waits_for_held_files"; cat build/held.log
     fi
     fi
     want self-exec && self_suite stage3 build/self/stage3.exe exec

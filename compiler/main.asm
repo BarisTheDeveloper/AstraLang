@@ -1197,6 +1197,19 @@ build_steps:
         mov     rax, [sb_len]
         mov     [rbp-32], rax
         call    path_build_asm_b2
+        ; The .asm and .obj of an earlier build may be held for a moment too (see
+        ; sys_remove_wait): NASM and the write below would fail. Wait for both
+        ; names; if one stays taken, the step that needs it reports the error.
+        mov     rcx, [b2_ptr]
+        call    sys_remove_wait
+        mov     rcx, [b2_ptr]
+        call    .to_ext
+        mov     dword [rax-3], 'obj'      ; the fourth byte is the terminator
+        mov     rcx, [b2_ptr]
+        call    sys_remove_wait
+        mov     rcx, [b2_ptr]
+        call    .to_ext
+        mov     dword [rax-3], 'asm'
         mov     rcx, [b2_ptr]
         mov     rdx, [rbp-24]
         mov     r8, [rbp-32]
@@ -1241,6 +1254,15 @@ build_steps:
         call    out_c
         xor     eax, eax
         leave
+        ret
+.to_ext:                                  ; rcx = path -> rax = its terminator
+        mov     rax, rcx
+.to_ext_next:
+        cmp     byte [rax], 0
+        je      .to_ext_done
+        inc     rax
+        jmp     .to_ext_next
+.to_ext_done:
         ret
 .mkdir_fail:
         lea     rcx, [rel msg_nobuild]
