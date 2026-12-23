@@ -298,7 +298,8 @@ process free_regs_ok(Int l, Int r) -> Bool {
             }
         }
     }
-    if (lo > 0) { before = CLOB[lo >> 16][lo & 65535]; }
+    // up to the position before: a local live into a block can meet a call right there
+    if (lo > 0) { before = CLOB[(lo - 1) >> 16][(lo - 1) & 65535]; }
     if (hi >= NPOS) { return CLOB[(NPOS - 1) >> 16][(NPOS - 1) & 65535] == 0; }
     Int inside = CLOB[hi >> 16][hi & 65535] - before;
     if (inside == 1 && r != 8 && r != 9 && hi > lo
