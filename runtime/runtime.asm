@@ -76,6 +76,7 @@ rt_panic:     db "astra: runtime panic", 10
 rt_divzero:   db "astra: division by zero", 10, 0
 rt_shiftrange: db "astra: shift count out of range", 10, 0
 rt_bounds:    db "astra: index out of bounds", 10, 0
+hs_nul:       db "NUL", 0
 rt_oom:       db "astra: out of memory", 10, 0
 rt_dfree:     db "astra: double delete", 10, 0
 rt_ifree:     db "astra: invalid delete", 10, 0
@@ -903,6 +904,11 @@ extern MoveFileExA
 extern GetFinalPathNameByHandleA
 extern SetFilePointer
 extern RemoveDirectoryA
+extern FindFirstFileA
+extern FindNextFileA
+extern FindClose
+extern TerminateProcess
+extern GetTickCount64
 
 global astra_fn___argc
 global astra_fn___argv
@@ -943,11 +949,20 @@ global astra_fn___mem_new
 global astra_fn___mem_at
 global astra_fn___mem_new_s
 global astra_fn___mem_at_s
+global astra_fn___rename
+global astra_fn___lock
+global astra_fn___unlock
+global astra_fn___list
+global astra_fn___run_to
+global astra_fn___ticks
+global astra_fn___args_after
 
 section .bss
 hs_ok:          resq 1
 hs_argc:        resq 1
 hs_argv:        resq HS_MAXARG          ; Strings
+hs_argend:      resq HS_MAXARG          ; where each ended on the command line
+hs_lock:        resq 1                  ; handle of the lock file, 0 = none
 hs_parsed:      resq 1
 hs_sb_ptr:      resq HS_NSB
 hs_sb_len:      resq HS_NSB
@@ -1084,6 +1099,8 @@ hs_parse:
         mov     rcx, [hs_argc]
         lea     rdx, [hs_argv]
         mov     [rdx+rcx*8], rax
+        lea     rdx, [hs_argend]
+        mov     [rdx+rcx*8], rsi
         inc     qword [hs_argc]
         jmp     .skip
 .sp:
@@ -1117,6 +1134,30 @@ astra_fn___argv:                        ; (i) -> String
         jae     .done                   ; negative indexes are large unsigned
         lea     rdx, [hs_argv]
         mov     rax, [rdx+rcx*8]
+.done:
+        leave
+        ret
+
+astra_fn___args_after:                  ; (i) -> the command line after argument i, as typed
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        call    hs_parse
+        mov     rcx, [rbp-8]
+        xor     eax, eax
+        cmp     rcx, [hs_argc]
+        jae     .done
+        lea     rdx, [hs_argend]
+        mov     rcx, [rdx+rcx*8]
+        xor     edx, edx
+.len:
+        cmp     byte [rcx+rdx], 0
+        je      .make
+        inc     rdx
+        jmp     .len
+.make:
+        call    hs_make
 .done:
         leave
         ret
@@ -1569,6 +1610,279 @@ astra_fn___remove:                      ; (path) -> Bool: no such file remains
         sete    al
         movzx   eax, al
         leave
+        ret
+
+; (command line, stdout file, stderr file, milliseconds) -> exit code (0 to
+; 2^32-1), -1: not started, -2: stopped after that time. Standard input is empty.
+astra_fn___run_to:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 400
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rsi
+        mov     [rbp-24], rdi
+        mov     [rbp-32], rcx
+        mov     [rbp-40], rdx
+        mov     [rbp-48], r8
+        mov     [rbp-56], r9
+        lea     rdi, [rbp-160]          ; STARTUPINFOA
+        xor     eax, eax
+        mov     ecx, 13
+        rep     stosq
+        mov     dword [rbp-160], 104
+        mov     dword [rbp-100], 0x100  ; STARTF_USESTDHANDLES
+        mov     qword [rbp-216], 24     ; SECURITY_ATTRIBUTES: handles are inherited
+        mov     qword [rbp-208], 0
+        mov     qword [rbp-200], 1
+        mov     rcx, [rbp-40]
+        mov     edx, 0x40000000
+        mov     eax, 2                  ; CREATE_ALWAYS
+        call    .file
+        mov     [rbp-72], rax
+        mov     rcx, [rbp-48]
+        mov     edx, 0x40000000
+        mov     eax, 2
+        call    .file
+        mov     [rbp-64], rax
+        lea     rcx, [hs_nul]
+        call    hs_nul_open
+        mov     [rbp-80], rax
+        mov     qword [rbp-224], -1
+        cmp     qword [rbp-72], -1
+        je      .close
+        cmp     qword [rbp-64], -1
+        je      .close
+        mov     rcx, [rbp-32]
+        call    hs_cstr
+        mov     rdx, rax
+        xor     ecx, ecx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        mov     qword [rsp+32], 1
+        mov     qword [rsp+40], 0
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        lea     rax, [rbp-160]
+        mov     [rsp+64], rax
+        lea     rax, [rbp-192]          ; PROCESS_INFORMATION
+        mov     [rsp+72], rax
+        call    CreateProcessA
+        test    eax, eax
+        jz      .close
+        mov     rcx, [rbp-192]
+        mov     edx, [rbp-56]
+        call    WaitForSingleObject
+        test    eax, eax
+        jz      .ended
+        mov     rcx, [rbp-192]
+        mov     edx, 1
+        call    TerminateProcess
+        mov     rcx, [rbp-192]
+        mov     edx, 5000
+        call    WaitForSingleObject
+        mov     qword [rbp-224], -2
+        jmp     .process
+.ended:
+        mov     rcx, [rbp-192]
+        lea     rdx, [rbp-224]
+        mov     qword [rbp-224], 0
+        call    GetExitCodeProcess
+.process:
+        mov     rcx, [rbp-192]
+        call    CloseHandle
+        mov     rcx, [rbp-184]
+        call    CloseHandle
+.close:
+        mov     rbx, 3
+        lea     rsi, [rbp-80]
+.next:
+        mov     rcx, [rsi]
+        cmp     rcx, -1
+        je      .closed
+        call    CloseHandle
+.closed:
+        add     rsi, 8
+        dec     rbx
+        jnz     .next
+        mov     rax, [rbp-224]
+        mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        mov     rdi, [rbp-24]
+        leave
+        ret
+.file:                                  ; rcx = String, edx = access, eax = disposition
+        sub     rsp, 72
+        mov     [rsp+32], rax
+        mov     [rsp+56], rdx
+        call    hs_cstr
+        mov     rcx, rax
+        mov     rdx, [rsp+56]
+        mov     r8d, 1                  ; others may read
+        lea     r9, [rbp-216]
+        mov     qword [rsp+40], 0x80
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        add     rsp, 72
+        ret
+hs_nul_open:                            ; an inheritable handle that reads nothing; rbp as above
+        sub     rsp, 72
+        mov     edx, 0x80000000
+        mov     r8d, 3
+        lea     r9, [rbp-216]
+        mov     qword [rsp+32], 3
+        mov     qword [rsp+40], 0x80
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        add     rsp, 72
+        ret
+
+astra_fn___rename:                      ; (from, to) -> Bool: replaces `to` in one step
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rdx
+        call    hs_cstr
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        call    hs_cstr
+        mov     rcx, [rbp-16]
+        mov     rdx, rax
+        mov     r8d, 3                  ; REPLACE_EXISTING, COPY_ALLOWED: also to another drive
+        call    MoveFileExA
+        test    eax, eax
+        setne   al
+        movzx   eax, al
+        leave
+        ret
+
+; (path, milliseconds) -> Bool: this process alone holds the lock file, which
+; goes away with it. One lock at a time.
+astra_fn___lock:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-16], rdx
+        call    hs_cstr
+        mov     [rbp-8], rax
+.try:
+        mov     rcx, [rbp-8]
+        mov     edx, 0x40000000         ; GENERIC_WRITE
+        xor     r8d, r8d                ; shared with nobody
+        xor     r9d, r9d                ; not inherited
+        mov     qword [rsp+32], 4       ; OPEN_ALWAYS
+        mov     qword [rsp+40], 0x04000080 ; DELETE_ON_CLOSE
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        cmp     rax, -1
+        jne     .held
+        cmp     qword [rbp-16], 0
+        jle     .no
+        sub     qword [rbp-16], 50
+        mov     ecx, 50
+        call    Sleep
+        jmp     .try
+.held:
+        mov     [hs_lock], rax
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+astra_fn___unlock:
+        sub     rsp, 40
+        mov     rcx, [hs_lock]
+        test    rcx, rcx
+        jz      .done
+        mov     qword [hs_lock], 0
+        call    CloseHandle
+.done:
+        xor     eax, eax
+        add     rsp, 40
+        ret
+
+; (directory) -> the names in it, a line feed after each; a directory's name ends
+; in a backslash. In the order Windows gives. "" when it cannot be read.
+astra_fn___list:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 432
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rsi
+        mov     rdx, rcx
+        mov     [rbp-24], rcx
+        mov     ecx, HS_FMT
+        call    astra_fn___sb_reset
+        mov     ecx, HS_FMT
+        mov     rdx, [rbp-24]
+        call    astra_fn___sb_puts
+        mov     ecx, HS_FMT
+        mov     edx, 92
+        call    astra_fn___sb_putc
+        mov     ecx, HS_FMT
+        mov     edx, '*'
+        call    astra_fn___sb_putc
+        mov     ecx, HS_FMT
+        call    astra_fn___sb_str
+        mov     rcx, rax
+        call    hs_cstr
+        mov     rsi, rax
+        mov     ecx, HS_FMT
+        call    astra_fn___sb_reset
+        mov     rcx, rsi
+        lea     rdx, [rbp-384]          ; WIN32_FIND_DATAA (320 bytes)
+        call    FindFirstFileA
+        cmp     rax, -1
+        je      .end
+        mov     rbx, rax
+.entry:
+        lea     rsi, [rbp-384+44]       ; cFileName
+        cmp     word [rsi], '.'
+        je      .next
+        cmp     word [rsi], '..'
+        jne     .name
+        cmp     byte [rsi+2], 0
+        je      .next
+.name:
+        movzx   edx, byte [rsi]
+        test    edx, edx
+        jz      .ended
+        mov     ecx, HS_FMT
+        call    astra_fn___sb_putc
+        inc     rsi
+        jmp     .name
+.ended:
+        test    byte [rbp-384], 0x10    ; FILE_ATTRIBUTE_DIRECTORY
+        jz      .file
+        mov     ecx, HS_FMT
+        mov     edx, 92
+        call    astra_fn___sb_putc
+.file:
+        mov     ecx, HS_FMT
+        mov     edx, 10
+        call    astra_fn___sb_putc
+.next:
+        mov     rcx, rbx
+        lea     rdx, [rbp-384]
+        call    FindNextFileA
+        test    eax, eax
+        jnz     .entry
+        mov     rcx, rbx
+        call    FindClose
+.end:
+        mov     ecx, HS_FMT
+        call    astra_fn___sb_str
+        mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        leave
+        ret
+
+astra_fn___ticks:                       ; () -> milliseconds since Windows started
+        sub     rsp, 40
+        call    GetTickCount64
+        add     rsp, 40
         ret
 
 astra_fn___sleep:                       ; (milliseconds)
