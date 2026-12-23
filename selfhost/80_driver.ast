@@ -8,6 +8,7 @@ global String CF_DIR;               // where toolchain.conf was found
 process usage() {
     io.println("astrac: the Astra compiler written in Astra");
     io.println("usage: astrac <build|run|check|tokens|version> <file.ast> [--no-opt]");
+    io.println("       astrac <build|run|check|test|clean|new> ...    see: astrac build --help");
 }
 
 process die(String a, String b) {
@@ -110,16 +111,11 @@ process assemble(String asm_path, String obj) {
     if (__run(__sb_str(6)) != 0) { die("error: NASM failed on ", asm_path); }
 }
 
-process link_exe(String obj, String exe) {
-    String runtime = cat2(CF_DIR, CF_RUNTIME);
+// the link command without the objects and the output, in builder 6
+process link_command() {
     __sb_reset(6);
     quoted(6, CF_LINK);
-    __sb_puts(6, " /NOLOGO /Brepro /STACK:67108864 /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib ");
-    quoted(6, obj);
-    __sb_putc(6, 32);
-    quoted(6, runtime);
-    __sb_puts(6, " /OUT:");
-    quoted(6, exe);
+    __sb_puts(6, " /NOLOGO /Brepro /STACK:67108864 /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib");
     Int n = __len(CF_LIBS);
     Int start = 0;
     for (Int i = 0; i <= n; i++) {
@@ -131,6 +127,16 @@ process link_exe(String obj, String exe) {
             start = i + 1;
         }
     }
+}
+
+process link_exe(String obj, String exe) {
+    link_command();
+    __sb_putc(6, 32);
+    quoted(6, obj);
+    __sb_putc(6, 32);
+    quoted(6, cat2(CF_DIR, CF_RUNTIME));
+    __sb_puts(6, " /OUT:");
+    quoted(6, exe);
     if (!free_name(exe)) { die("error: cannot replace the running executable ", exe); }
     if (__run(__sb_str(6)) != 0) { die("error: link failed for ", exe); }
 }
@@ -194,6 +200,8 @@ process main() -> Int {
     if (__argc() < 2) { usage(); return 2; }
     String cmd = __argv(1);
     if (cmd == "version") { io.println("astrac 0.8 (written in Astra)"); return 0; }
+    if (cmd == "build-test") { return build_test(); }
+    if (is_project_command(cmd)) { return project_command(cmd); }
     for (Int i = 2; i < __argc(); i++) {
         String a = __argv(i);
         if (a == "--no-opt") { OPTIMIZE = false; }

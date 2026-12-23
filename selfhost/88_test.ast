@@ -1,0 +1,183 @@
+// ------------------------------------------------------------- astra test ---
+// Runs the sources in tests\ and its folders (not those in a folder `lib`, which
+// are there to be imported) by the rules of the compiler's own suite
+// (tests/run_tests.sh, CLAUDE.md "Test runner contract"). The files beside
+// x.ast say what is expected:
+//     x.expected          standard output            x.expected_stderr   standard error
+//     x.exit              exit code (else 0)
+//     x.expected_err      it must not compile, and the output has this line
+//     x.expected_warn     it compiles with this line
+// A test without any of them fails. A program compiles in a process of its own,
+// with the project's cache; line ends do not count in comparisons.
+const Int TEST_MS = 60000;
+global Int PASSED = 0;
+global Int FAILED = 0;
+global String TEST_DIR;
+
+process find_tests(String dir, Ptr[collections.StringList] found) {
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count; i++) {
+        String n = collections.string_list_get(&names, i);
+        if (__at(n, __len(n) - 1) == 92) {
+            if (n != "lib\\") { find_tests(cat2(dir, n), found); }
+        } else if (is_ast(n)) { collections.string_list_push(found, cat2(dir, n)); }
+    }
+    collections.string_list_free(&names);
+}
+
+process plain_text(String path) -> String {
+    String s = string.replace(__read(path), "\r", "");
+    // as the shell does for the compiler's own suite
+    while (string.ends_with(s, "\n")) { s = __sub(s, 0, __len(s) - 1); }
+    return s;
+}
+
+process show(String title, String text) {
+    if (text == "") { return; }
+    io.println(cat2("    ", title));
+    collections.StringList lines = collections.split(text, "\n");
+    for (Int i = 0; i < lines.count && i < 20; i++) { io.println(cat2("      ", collections.string_list_get(&lines, i))); }
+    if (lines.count > 20) { io.println("      ..."); }
+    collections.string_list_free(&lines);
+}
+
+process fail(String name, String why) {
+    FAILED += 1;
+    io.println(cat2("FAIL ", name));
+    io.println(cat2("    ", why));
+}
+
+process has_line(String text, String part) -> Bool { return string.contains(text, part); }
+
+process run_one(String src) {
+    String stem = __sub(src, 0, __len(src) - 4);
+    String name = string.replace(__sub(stem, __len(PROOT) + 6, __len(stem)), "\\", "/");
+    String out_file = cat2(TEST_DIR, "out.txt");
+    String err_file = cat2(TEST_DIR, "err.txt");
+    String want_out = cat2(stem, ".expected");
+    String want_err = cat2(stem, ".expected_stderr");
+    String want_exit = cat2(stem, ".exit");
+    String want_bad = cat2(stem, ".expected_err");
+    String want_warn = cat2(stem, ".expected_warn");
+    if (!__exists(want_out) && !__exists(want_exit) && !__exists(want_bad) && !__exists(want_warn)) {
+        fail(name, "nothing says what to expect: add .expected, .exit, .expected_err or .expected_warn");
+        return;
+    }
+    String exe = cat2(TEST_DIR, "test.exe");
+    __sb_reset(6);
+    quoted(6, __self());
+    __sb_puts(6, " build-test ");
+    if (NO_CACHE) { __sb_puts(6, "--no-cache "); }
+    if (PROFILE == "release") { __sb_puts(6, "--release "); }
+    if (OPTIMIZE) { __sb_puts(6, "--optimize "); }
+    quoted(6, string.concat(PROOT, "astra.toml"));
+    __sb_putc(6, 32);
+    quoted(6, src);
+    __sb_putc(6, 32);
+    quoted(6, exe);
+    Int code = __run_to(__sb_str(6), out_file, err_file, 10 * TEST_MS);
+    String said = plain_text(out_file);
+    if (__exists(want_bad)) {
+        String want = plain_text(want_bad);
+        if (code != 1) { fail(name, "it should not compile"); show("compiler:", said); return; }
+        if (!has_line(said, want)) { fail(name, "the compiler does not report this:"); show("expected:", want); show("compiler:", said); return; }
+        PASSED += 1;
+        return;
+    }
+    if (code != 0) { fail(name, "it does not compile"); show("compiler:", said); show("tools:", plain_text(err_file)); return; }
+    if (__exists(want_warn) && !has_line(said, plain_text(want_warn))) {
+        fail(name, "the compiler does not warn of this:");
+        show("expected:", plain_text(want_warn));
+        show("compiler:", said);
+        return;
+    }
+    if (!__exists(want_out) && !__exists(want_exit) && !__exists(want_err)) { PASSED += 1; return; }
+    __sb_reset(6);
+    quoted(6, exe);
+    code = __run_to(__sb_str(6), out_file, err_file, TEST_MS);
+    if (code == -2) { fail(name, "it did not end within 60 seconds"); return; }
+    if (code == -1) { fail(name, "it could not be started"); return; }
+    String want_code = "0";
+    if (__exists(want_exit)) { want_code = string.trim(plain_text(want_exit)); }
+    String got = plain_text(out_file);
+    String got_err = plain_text(err_file);
+    if (text_of(code) != want_code) {
+        fail(name, cat3("exit code ", text_of(code), cat2(", expected ", want_code)));
+        show("stderr:", got_err);
+        return;
+    }
+    if (__exists(want_out) && got != plain_text(want_out)) {
+        fail(name, "different output");
+        show("expected:", plain_text(want_out));
+        show("got:", got);
+        return;
+    }
+    if (__exists(want_err)) {
+        if (got_err != plain_text(want_err)) { fail(name, "different standard error"); show("expected:", plain_text(want_err)); show("got:", got_err); return; }
+    } else if (got_err != "" && !__exists(want_exit)) { fail(name, "unexpected standard error:"); show("got:", got_err); return; }
+    PASSED += 1;
+    detail(cat2("passed: ", name));
+}
+
+process do_test() -> Int {
+    plan_project();
+    String dir = cat2(PROOT, "tests\\");
+    if (!__is_dir(dir)) { io.println(cat2("no tests: there is no folder ", dir)); return 0; }
+    collections.StringList tests = collections.string_list_new();
+    find_tests(dir, &tests);
+    if (tests.count == 0) { io.println(cat2("no tests in ", dir)); return 0; }
+    TEST_DIR = cat2(BUILD, "test\\");
+    need_dir(BUILD);
+    // the tests build one after the other, each with the lock; this one keeps a
+    // second `astra test` away from their output
+    need_dir(TEST_DIR);
+    if (!__lock(cat2(TEST_DIR, ".astra-lock"), 60000)) { stop("error: tests are still running in ", TEST_DIR); }
+    if (!string.starts_with(__canon(cat2(TEST_DIR, ".astra-lock")), BUILD_HOME)) { stop("error: the build folder is a link that leads out of the project: ", BUILD); }
+    say(cat3("Testing ", TITLE, cat2(", ", PROFILE)));
+    for (Int i = 0; i < tests.count; i++) { run_one(collections.string_list_get(&tests, i)); }
+    erase_test_files();
+    __unlock();
+    __rmdir(TEST_DIR);
+    io.println(string.concat(cat3("passed: ", text_of(PASSED), "   failed: "), text_of(FAILED)));
+    if (FAILED != 0) { return 1; }
+    return 0;
+}
+
+process erase_test_files() {
+    __remove(cat2(TEST_DIR, "out.txt"));
+    __remove(cat2(TEST_DIR, "err.txt"));
+    __remove(cat2(TEST_DIR, "test.exe"));
+    __remove(cat2(TEST_DIR, "test.pdb"));
+}
+process clean_tests() {
+    TEST_DIR = cat2(BUILD, "test\\");
+    if (!__is_dir(TEST_DIR)) { return; }
+    erase_test_files();
+    __rmdir(TEST_DIR);
+}
+
+// `build-test [--no-cache] [--release] [--optimize] PROJECT\astra.toml SOURCE EXE`:
+// what do_test starts for each program
+process build_test() -> Int {
+    Int i = 2;
+    Bool release = false;
+    Bool optimize = false;
+    while (__at(__argv(i), 0) == 45) {
+        if (__argv(i) == "--no-cache") { NO_CACHE = true; }
+        if (__argv(i) == "--release") { release = true; }
+        if (__argv(i) == "--optimize") { optimize = true; }
+        i += 1;
+    }
+    if (i + 3 != __argc()) { return 2; }
+    PROOT = dir_of(__argv(i));
+    ROOT_FULL = dir_of(__canon(__argv(i)));
+    BUILD_HOME = ROOT_FULL;
+    BUILD = cat2(PROOT, "build\\");
+    FILE = __argv(i + 1);
+    OUTPUT = __argv(i + 2);
+    TITLE = FILE;
+    set_profile(release, optimize);
+    SILENT = true;
+    build_program();
+    return 0;
+}

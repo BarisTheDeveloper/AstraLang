@@ -1,0 +1,407 @@
+// ---------------------------------------------------------- build pipeline ---
+// One path for projects and single files: 86_cli.ast fills in a plan (below) and
+// calls build_program(), which
+//     1. stops at once when nothing changed since the output was made (is_fresh),
+//     2. loads, parses and checks the whole program with the ordinary front end,
+//     3. finds the object of every module in the cache by its key (75_units.ast),
+//     4. compiles the modules it lacks,
+//     5. links into a temporary file and renames that to the output.
+// A cached file is used only if it still has the hash that was recorded with it.
+// Everything new is written under another name first, so a build that dies leaves
+// nothing that looks finished. Layout of BUILD (docs/STAGE12.md):
+//     .astra-lock          held during a build
+//     cache\obj\KEY.obj    and KEY.ok, its hash
+//     cache\state\ID.txt   what one output was made from
+//     cache\tmp\           unfinished files; emptied by the next build
+global String PROOT;                 // the project's folder: "" or ends in a separator
+global String BUILD;                // where generated files go, ends in a separator
+global String BUILD_HOME;           // full path of the folder it must be in, "" for any
+global String TITLE;                // what is being built, for messages
+global String PROFILE;
+global String OUTPUT;               // the executable
+global Bool NO_CACHE = false;
+global Bool VERBOSE = false;
+global Bool TO_STDERR = false;      // progress must not mix with a program's output
+global Bool SILENT = false;
+
+global String OBJ_DIR;
+global String STATE_DIR;
+global String TMP_DIR;
+global String ROOT_FULL;            // the one full path of the project's folder
+global String SETUP;                // compiler, tools, runtime and options, hashed
+global Int STARTED = 0;
+
+process say(String s) {
+    if (SILENT) { return; }
+    if (TO_STDERR) { io.eprintln(s); }
+    else { io.println(s); }
+}
+process detail(String s) { if (VERBOSE) { say(string.concat("      ", s)); } }
+process text_of(Int n) -> String {
+    __sb_reset(5);
+    __sb_puti(5, n);
+    return __sb_str(5);
+}
+
+// an error of the tools or the file system, not of the program
+process stop(String a, String b) {
+    io.eprint(a);
+    io.eprintln(b);
+    __exit(3);
+}
+
+process file_hash(String path) -> String {
+    String s = __read(path);
+    if (!__ok()) { return ""; }
+    return hash_of(s);
+}
+
+process replace_file(String from, String to) -> Bool {
+    // a program that just ended may be held for a moment, by a virus scanner for one
+    for (Int tries = 0; tries < 100; tries++) {
+        if (__rename(from, to)) { return true; }
+        if (!__exists(from)) { return false; }
+        __sleep(50);
+    }
+    return false;
+}
+
+// write a file so that it is either there and whole or not there
+process write_whole(String path, String text) -> Bool {
+    String tmp = cat2(TMP_DIR, "write.tmp");
+    return __write(tmp, text) && replace_file(tmp, path);
+}
+
+process need_dir(String path) {
+    if (!__mkdir(__sub(path, 0, __len(path) - 1))) { stop("error: cannot create the folder ", path); }
+}
+
+process each_file(String dir) -> collections.StringList {
+    collections.StringList names = collections.split(__list(__sub(dir, 0, __len(dir) - 1)), "\n");
+    collections.string_list_pop(&names);        // after the last line end
+    return names;
+}
+
+// Take the lock and make the folders. BUILD must be inside PROOT also when it is a
+// link: everything below is written and deleted there.
+process open_build() {
+    need_dir(BUILD);
+    String lock = cat2(BUILD, ".astra-lock");
+    if (!__lock(lock, 60000)) { stop("error: another build is still using ", BUILD); }
+    String inside = __canon(lock);
+    if (__ok() && !string.starts_with(inside, BUILD_HOME)) {
+        stop("error: the build folder is a link that leads out of the project: ", BUILD);
+    }
+    String cache = cat2(BUILD, "cache\\");
+    OBJ_DIR = cat2(cache, "obj\\");
+    STATE_DIR = cat2(cache, "state\\");
+    TMP_DIR = cat2(cache, "tmp\\");
+    need_dir(cache);
+    need_dir(OBJ_DIR);
+    need_dir(STATE_DIR);
+    need_dir(TMP_DIR);
+    clear_dir(TMP_DIR);             // left by a build that was stopped
+}
+
+process clear_dir(String dir) {
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count; i++) { __remove(cat2(dir, collections.string_list_get(&names, i))); }
+    collections.string_list_free(&names);
+}
+
+// Everything that all objects depend on. The compiler is known by its own bytes:
+// a version number would not change with every change of the code generator.
+process hash_setup() {
+    String conf = __read(cat2(CF_DIR, "toolchain.conf"));
+    String self = file_hash(__self());
+    String nasm = file_hash(CF_NASM);
+    String runtime = file_hash(cat2(CF_DIR, CF_RUNTIME));
+    if (nasm == "") { stop("error: cannot read ", CF_NASM); }
+    if (runtime == "") { stop("error: cannot read ", cat2(CF_DIR, CF_RUNTIME)); }
+    hash_start();
+    hash_text("astra build 1");
+    hash_text(self);
+    hash_text(nasm);
+    hash_text(conf);
+    hash_text(runtime);
+    hash_text(PROFILE);
+    if (OPTIMIZE) { hash_text("optimize"); }
+    if (LINE_INFO) { hash_text("lines"); }
+    SETUP = hash_end();
+}
+
+// ------------------------------------------------------------------ state ---
+// OUTPUT as a state file names it: `*debug\x.exe` inside BUILD, however BUILD was
+// written on the command line, or as it was given
+process output_name() -> String {
+    if (!string.starts_with(OUTPUT, BUILD)) { return OUTPUT; }
+    return cat2("*", __sub(OUTPUT, __len(BUILD), __len(OUTPUT)));
+}
+
+process state_file() -> String {
+    hash_start();
+    hash_text(PROFILE);
+    hash_text(string.to_lower(__canon(FILE)));
+    hash_text(string.to_lower(output_name()));
+    String id = hash_end();
+    return cat3(STATE_DIR, id, ".txt");
+}
+
+process put_field(String key, String value) {
+    __sb_puts(7, key);
+    __sb_putc(7, 32);
+    __sb_puts(7, value);
+    __sb_putc(7, 10);
+}
+
+process save_state() {
+    // a build with warnings is looked at again each time, to repeat them
+    String made = file_hash(OUTPUT);
+    String[250] hashes;
+    for (Int m = 0; m < NMODS; m++) { hashes[m] = hash_of(MODS[m].src); }
+    __sb_reset(7);
+    put_field("setup", SETUP);
+    put_field("output", output_name());
+    put_field("made", made);
+    put_field("warnings", text_of(NWARN));
+    for (Int m = 0; m < NMODS; m++) {
+        String path = MODS[m].path;
+        if (std_name(m)) { path = MODS[m].real; }
+        put_field("file", cat3(hashes[m], " ", path));
+    }
+    String text = __sb_str(7);
+    if (!write_whole(state_file(), cat3(text, "end ", hash_of(text)))) {
+        io.eprintln(cat2("warning: cannot record the build in ", STATE_DIR));
+    }
+}
+
+// the lines of a state file; none when it is damaged
+process load_state(String path) -> collections.StringList {
+    String text = __read(path);
+    Int end = string.find_last(text, "end ");
+    if (end < 0 || __sub(text, end + 4, __len(text)) != hash_of(__sub(text, 0, end))) { return collections.string_list_new(); }
+    return collections.split(__sub(text, 0, end), "\n");
+}
+process field(collections.StringList lines, Int i, String key) -> String {
+    if (i >= lines.count) { return ""; }
+    String s = collections.string_list_get(&lines, i);
+    if (!string.starts_with(s, cat2(key, " "))) { return ""; }
+    return __sub(s, __len(key) + 1, __len(s));
+}
+
+process debug_file() -> String { return cat3(dir_of(OUTPUT), base_of(OUTPUT), ".pdb"); }
+
+// Is the output what this build would make? Looks at the contents of all files.
+process is_fresh() -> Bool {
+    collections.StringList lines = load_state(state_file());
+    Bool same = lines.count > 4 && field(lines, 0, "setup") == SETUP && field(lines, 3, "warnings") == "0";
+    for (Int i = 4; same && i < lines.count; i++) {
+        String f = field(lines, i, "file");
+        if (f == "") { continue; }
+        same = file_hash(__sub(f, 33, __len(f))) == __sub(f, 0, 32);
+        if (!same) { detail(cat2("changed: ", __sub(f, 33, __len(f)))); }
+    }
+    if (LINE_INFO && !__exists(debug_file())) { same = false; }
+    if (same) { same = file_hash(OUTPUT) == field(lines, 2, "made"); }
+    collections.string_list_free(&lines);
+    return same;
+}
+
+// ---------------------------------------------------------------- objects ---
+// a module's path within the project: std.name, src/a.ast, ../lib/b.ast
+process unit_name(Int m) -> String {
+    if (std_name(m)) { return MODS[m].path; }
+    String path = MODS[m].path;
+    Int same = 0;                   // up to the last common separator
+    for (Int i = 0; i < __len(ROOT_FULL) && __at(path, i) == __at(ROOT_FULL, i); i++) {
+        if (__at(path, i) == 92) { same = i + 1; }
+    }
+    if (same <= 7) { return string.replace(path, "\\", "/"); }   // \\?\C:\ is all they share
+    __sb_reset(5);
+    for (Int i = same; i < __len(ROOT_FULL); i++) {
+        if (__at(ROOT_FULL, i) == 92) { __sb_puts(5, "../"); }
+    }
+    __sb_puts(5, __sub(path, same, __len(path)));
+    return string.replace(__sb_str(5), "\\", "/");
+}
+
+process name_units() {
+    for (Int m = 0; m < NMODS; m++) {
+        UNIT_NAME[m] = unit_name(m);
+        UNIT_ID[m] = __sub(hash_of(UNIT_NAME[m]), 0, 16);
+        for (Int k = 0; k < m; k++) {
+            if (UNIT_ID[k] == UNIT_ID[m]) { stop("error: two modules have the same id: ", UNIT_NAME[m]); }
+        }
+    }
+    for (Int m = 1; m < NMODS; m++) { UNIT_IFACE[m] = interface_hash(m); }
+}
+
+process object_path(String key) -> String { return cat3(OBJ_DIR, key, ".obj"); }
+process cached(String key) -> Bool {
+    String obj = object_path(key);
+    if (!__exists(obj)) { return false; }
+    String note = __read(cat3(OBJ_DIR, key, ".ok"));
+    if (__ok() && __len(note) == 32 && note == file_hash(obj)) { return true; }
+    detail(cat2("damaged cache entry, compiling again: ", key));
+    return false;
+}
+
+const Int LINES_MAX = 524288;       // NASM takes minutes for line tables of more text than this
+
+process assemble_unit(String key) -> String {
+    String asm_path = cat3(TMP_DIR, key, ".asm");
+    String obj = cat3(TMP_DIR, key, ".obj");
+    if (!__write(asm_path, __sb_str(2))) { stop("error: cannot write ", asm_path); }
+    Bool lines = LINE_INFO && __sb_len(2) <= LINES_MAX;
+    __sb_reset(6);
+    quoted(6, CF_NASM);
+    if (lines) { __sb_puts(6, " -g -F cv8"); }
+    __sb_puts(6, " -O1 -f win64 -o ");
+    quoted(6, obj);
+    __sb_putc(6, 32);
+    quoted(6, asm_path);
+    if (__run(__sb_str(6)) != 0) { stop("error: NASM failed on ", asm_path); }
+    __remove(asm_path);
+    return obj;
+}
+
+process compile_unit(Int m, String key) -> String {
+    generate_unit(m);
+    String obj = assemble_unit(key);
+    if (NO_CACHE) { return obj; }
+    String hash = file_hash(obj);
+    String to = object_path(key);
+    __remove(cat3(OBJ_DIR, key, ".ok"));    // first: it must never vouch for something else
+    if (hash == "" || !replace_file(obj, to) || !write_whole(cat3(OBJ_DIR, key, ".ok"), hash)) {
+        stop("error: cannot write to ", OBJ_DIR);
+    }
+    return to;
+}
+
+// The cache only grows until it holds this many objects; then what the current
+// build does not use goes.
+const Int CACHE_MAX = 1000;
+process trim_cache(collections.StringList used) {
+    collections.StringList names = each_file(OBJ_DIR);
+    if (names.count > 2 * CACHE_MAX) {
+        for (Int i = 0; i < names.count; i++) {
+            String n = collections.string_list_get(&names, i);
+            if (collections.string_list_find(&used, __sub(n, 0, 32)) < 0) { __remove(cat2(OBJ_DIR, n)); }
+        }
+    }
+    collections.string_list_free(&names);
+}
+
+// ------------------------------------------------------------------- link ---
+process link_program(collections.StringList objects) {
+    String exe = cat2(TMP_DIR, "out.exe");
+    String pdb = cat2(TMP_DIR, "out.pdb");
+    String base = base_of(OUTPUT);
+    // the objects may be too many for a command line
+    __sb_reset(6);
+    for (Int i = 0; i < objects.count; i++) {
+        quoted(6, collections.string_list_get(&objects, i));
+        __sb_putc(6, 10);
+    }
+    quoted(6, cat2(CF_DIR, CF_RUNTIME));
+    String rsp = cat2(TMP_DIR, "link.rsp");
+    if (!__write(rsp, __sb_str(6))) { stop("error: cannot write ", rsp); }
+    link_command();
+    __sb_puts(6, " @");
+    quoted(6, rsp);
+    __sb_puts(6, " /OUT:");
+    quoted(6, exe);
+    if (LINE_INFO) {
+        __sb_puts(6, " /DEBUG /INCREMENTAL:NO /PDB:");
+        quoted(6, pdb);
+        __sb_puts(6, " /PDBALTPATH:");
+        quoted(6, cat2(base, ".pdb"));
+    }
+    if (__run(__sb_str(6)) != 0 || !__exists(exe)) { stop("error: link failed for ", OUTPUT); }
+    if (!replace_file(exe, OUTPUT)) { stop("error: cannot replace the executable (is it running?): ", OUTPUT); }
+    if (LINE_INFO) { replace_file(pdb, debug_file()); }
+}
+
+process seconds(Int ms) -> String {
+    __sb_reset(5);
+    __sb_puti(5, ms / 1000);
+    __sb_putc(5, 46);
+    __sb_putc(5, 48 + ms / 100 % 10);
+    __sb_putc(5, 48 + ms / 10 % 10);
+    __sb_puts(5, " s");
+    return __sb_str(5);
+}
+process plural(Int n, String what) -> String {
+    if (n == 1) { return cat3("1 ", what, ""); }
+    return cat3(text_of(n), " ", cat2(what, "s"));
+}
+process step(Int k, String what) {
+    __sb_reset(5);
+    __sb_putc(5, 91);
+    __sb_puti(5, k);
+    __sb_puts(5, "/4] ");
+    __sb_puts(5, what);
+    say(__sb_str(5));
+}
+
+// Build FILE to OUTPUT according to the plan. Returns only if that worked.
+process build_program() {
+    STARTED = __ticks();
+    if (__is_dir(OUTPUT)) { stop("error: the output is a folder: ", OUTPUT); }
+    load_config();
+    open_build();
+    hash_setup();
+    say(cat3(TITLE, ", ", PROFILE));
+    if (!NO_CACHE && is_fresh()) {
+        say(cat2("Up to date: ", OUTPUT));
+        __unlock();
+        return;
+    }
+    front_end();
+    number_strings();
+    find_needed();
+    name_units();
+    step(1, cat2("Resolved ", plural(NMODS, "module")));
+
+    String[250] keys;
+    Bool[250] hit;
+    Int hits = 0;
+    collections.StringList used = collections.string_list_new();
+    for (Int m = 0; m < NMODS; m++) {
+        keys[m] = unit_key(m, SETUP);
+        hit[m] = !NO_CACHE && cached(keys[m]);
+        if (hit[m]) { hits += 1; detail(cat2("cached:  ", MODS[m].file)); }
+        collections.string_list_push(&used, keys[m]);
+    }
+    if (NO_CACHE) { step(2, "Cache not used"); }
+    else { step(2, cat3("Cache: ", text_of(hits), cat3(" reused, ", text_of(NMODS - hits), " to compile"))); }
+
+    if (hits == NMODS) { step(3, "Nothing to compile"); }
+    else { step(3, cat2("Compiling ", plural(NMODS - hits, "module"))); }
+    collections.StringList objects = collections.string_list_new();
+    for (Int m = 0; m < NMODS; m++) {
+        if (hit[m]) { collections.string_list_push(&objects, object_path(keys[m])); continue; }
+        Int t = __ticks();
+        String obj = compile_unit(m, keys[m]);
+        collections.string_list_push(&objects, obj);
+        detail(string.concat(cat2("compiled: ", MODS[m].file), cat3(" (", text_of(__ticks() - t), " ms)")));
+    }
+    step(4, cat2("Linking ", OUTPUT));
+    need_output_dir();
+    link_program(objects);
+    if (!NO_CACHE) { save_state(); trim_cache(used); }
+    clear_dir(TMP_DIR);
+    __unlock();
+    __sb_reset(5);
+    __sb_puts(5, "Built ");
+    __sb_puts(5, OUTPUT);
+    if (NWARN != 0) { __sb_puts(5, " with "); __sb_puti(5, NWARN); __sb_puts(5, " warning"); if (NWARN != 1) { __sb_putc(5, 115); } }
+    __sb_puts(5, " in ");
+    String text = __sb_str(5);
+    say(cat2(text, seconds(__ticks() - STARTED)));
+}
+
+process need_output_dir() {
+    String dir = dir_of(OUTPUT);
+    if (dir != "" && !__is_dir(dir)) { need_dir(dir); }
+}

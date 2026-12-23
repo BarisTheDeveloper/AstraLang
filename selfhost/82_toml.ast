@@ -1,0 +1,360 @@
+// ------------------------------------------------------------- astra.toml ---
+// The part of TOML 1.0 that a project file needs: comments, [tables], bare,
+// quoted and dotted keys, strings on one line, integers and booleans. Anything
+// else that TOML has is refused by name, and so is every key that is not in
+// docs/STAGE12.md: a misspelt setting is an error, not a surprise.
+struct Project {
+    String name;
+    String version;
+    String entry;                   // relative to the project, with /
+    String output;                  // file name without .exe
+    String profile;
+    Bool debug_optimize;
+    Bool release_optimize;
+}
+global Project PRJ;
+
+global String TM;                   // the text
+global Int TP = 0;                  // position, line, start of the line
+global Int TL = 1;
+global Int TB = 0;
+global Bool TBAD = false;           // the rest of this line makes no sense
+
+const Int TV_STRING = 1;
+const Int TV_INT = 2;
+const Int TV_BOOL = 3;
+struct Toml { Int kind; String text; Bool on; Loc at; }
+
+process tc() -> Int { return __at(TM, TP); }
+process tloc(Int from) -> Loc { return loc(TL, from - TB + 1, TP - from); }
+process toml_error(Loc at, String text) {
+    if (at.span < 1) { at.span = 1; }
+    err_span(0, at, text);
+}
+process toml_bad(Int from, String text) {
+    if (TBAD) { return; }
+    toml_error(tloc(from), text);
+    TBAD = true;
+}
+
+process toml_space() { while (tc() == 32 || tc() == 9) { TP += 1; } }
+process toml_line_end() {
+    toml_space();
+    if (!TBAD && tc() == 35) {
+        while (tc() >= 0 && tc() != 10) { TP += 1; }
+    }
+    if (!TBAD && tc() == 13 && __at(TM, TP + 1) == 10) { TP += 1; }
+    if (!TBAD && tc() >= 0 && tc() != 10) { toml_bad(TP, "nothing may follow here on this line"); }
+    while (tc() >= 0 && tc() != 10) { TP += 1; }
+    if (tc() == 10) { TP += 1; TL += 1; TB = TP; }
+}
+
+process is_bare(Int c) -> Bool {
+    return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 45;
+}
+
+process hex_value(Int c) -> Int {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    return -1;
+}
+
+// "basic" or 'literal'
+process toml_string() -> String {
+    Int from = TP;
+    Int quote = tc();
+    if (__at(TM, TP + 1) == quote && __at(TM, TP + 2) == quote) {
+        toml_bad(from, "strings of several lines are not supported here");
+        return "";
+    }
+    TP += 1;
+    __sb_reset(6);
+    while (tc() != quote) {
+        Int c = tc();
+        if (c < 0 || c == 10 || c == 13) { toml_bad(from, "this string has no end"); return ""; }
+        if ((c < 32 && c != 9) || c == 127) { toml_bad(TP, "a control character must be written as an escape"); return ""; }
+        TP += 1;
+        if (c != 92 || quote == 39) { __sb_putc(6, c); continue; }
+        Int at = TP - 1;
+        c = tc();
+        TP += 1;
+        if (c == 34 || c == 92) { __sb_putc(6, c); }
+        else if (c == 110) { __sb_putc(6, 10); }
+        else if (c == 116) { __sb_putc(6, 9); }
+        else if (c == 114) { __sb_putc(6, 13); }
+        else if (c == 98) { __sb_putc(6, 8); }
+        else if (c == 102) { __sb_putc(6, 12); }
+        else if (c == 117 || c == 85) {
+            Int digits = 4;
+            if (c == 85) { digits = 8; }
+            Int v = 0;
+            for (Int k = 0; k < digits; k++) {
+                Int h = hex_value(tc());
+                if (h < 0) { toml_bad(at, "an escape is \\uXXXX or \\UXXXXXXXX"); return ""; }
+                v = v * 16 + h;
+                TP += 1;
+            }
+            // no value may hold anything but ASCII; 128 is refused below
+            if (v > 127) { v = 128; }
+            __sb_putc(6, v);
+        } else { toml_bad(at, "unknown escape"); return ""; }
+    }
+    TP += 1;
+    return __sb_str(6);
+}
+
+// a key, its parts joined by dots; "" after an error
+process toml_key() -> String {
+    String key = "";
+    while (true) {
+        toml_space();
+        Int from = TP;
+        String part;
+        if (tc() == 34 || tc() == 39) {
+            part = toml_string();
+            if (TBAD) { return ""; }
+            // so that it cannot pass for a dotted key
+            if (string.contains(part, ".")) { part = string.replace(part, ".", "\\."); }
+        } else {
+            while (is_bare(tc())) { TP += 1; }
+            if (TP == from) { TP += 1; toml_bad(from, "expected a name"); return ""; }
+            part = __sub(TM, from, TP - from);
+        }
+        key = string.concat(key, part);
+        toml_space();
+        if (tc() != 46) { return key; }
+        TP += 1;
+        key = string.concat(key, ".");
+    }
+    return key;
+}
+
+process toml_value() -> Toml {
+    Toml v;
+    Int from = TP;
+    Int c = tc();
+    if (c == 34 || c == 39) {
+        v.kind = TV_STRING;
+        v.text = toml_string();
+        v.at = tloc(from);
+        return v;
+    }
+    if (c == 91) { toml_bad(from, "no setting is an array"); return v; }
+    if (c == 123) { toml_bad(from, "write a [table] instead of an inline table"); return v; }
+    while (is_bare(tc()) || tc() == 43 || tc() == 46 || tc() == 58) { TP += 1; }
+    v.text = __sub(TM, from, TP - from);
+    v.at = tloc(from);
+    if (TP == from) { toml_bad(from, "expected a value"); return v; }
+    if (v.text == "true" || v.text == "false") {
+        v.kind = TV_BOOL;
+        v.on = v.text == "true";
+        return v;
+    }
+    Int d = from;
+    if (c == 43 || c == 45) { d += 1; }
+    Bool number = d < TP;
+    for (Int i = d; i < TP; i++) {
+        Int b = __at(TM, i);
+        if (b == 95 && i > d && i + 1 < TP && __at(TM, i - 1) != 95) { continue; }
+        if (b < 48 || b > 57) { number = false; }
+    }
+    if (number && TP - d > 1 && __at(TM, d) == 48) { number = false; }
+    if (!number) {
+        toml_bad(from, "expected a text in quotes, true, false or a whole number");
+        return v;
+    }
+    v.kind = TV_INT;
+    return v;
+}
+
+process quoted_name(String a, String name, String b) -> String {
+    return string.concat(a, string.concat(cat3("'", name, "'"), b));
+}
+
+process want_text(String key, Toml v) -> Bool {
+    if (v.kind != TV_STRING) { toml_error(v.at, quoted_name("", key, " is a text in quotes")); return false; }
+    for (Int i = 0; i < __len(v.text); i++) {
+        if (__at(v.text, i) < 32 || __at(v.text, i) > 126) {
+            toml_error(v.at, quoted_name("", key, " may only have printable ASCII characters"));
+            return false;
+        }
+    }
+    return true;
+}
+process want_bool(String key, Toml v) -> Bool {
+    if (v.kind == TV_BOOL) { return true; }
+    toml_error(v.at, quoted_name("", key, " is true or false"));
+    return false;
+}
+
+// a name for folders, files and later packages
+process valid_name(String s) -> Bool {
+    Int n = __len(s);
+    if (n == 0 || n > 64) { return false; }
+    for (Int i = 0; i < n; i++) {
+        Int c = __at(s, i);
+        if (!is_bare(c) || (i == 0 && (c < 65 || c == 95))) { return false; }
+    }
+    return !is_device(s);
+}
+// names that Windows keeps for devices, with or without an extension
+process is_device(String s) -> Bool {
+    Int dot = string.find(s, ".");
+    if (dot >= 0) { s = __sub(s, 0, dot); }
+    s = string.to_upper(s);
+    if (s == "CON" || s == "PRN" || s == "AUX" || s == "NUL") { return true; }
+    if (__len(s) != 4 || __at(s, 3) < 48 || __at(s, 3) > 57) { return false; }
+    s = __sub(s, 0, 3);
+    return s == "COM" || s == "LPT";
+}
+process valid_version(String s) -> Bool {
+    Int n = __len(s);
+    Int i = 0;
+    for (Int part = 0; part < 3; part++) {
+        Int from = i;
+        while (i < n && __at(s, i) >= 48 && __at(s, i) <= 57) { i += 1; }
+        if (i == from || (i - from > 1 && __at(s, from) == 48)) { return false; }
+        if (part < 2) {
+            if (__at(s, i) != 46) { return false; }
+            i += 1;
+        }
+    }
+    if (i == n) { return true; }
+    if ((__at(s, i) != 45 && __at(s, i) != 43) || i + 1 == n) { return false; }
+    for (Int k = i + 1; k < n; k++) {
+        if (!is_bare(__at(s, k)) && __at(s, k) != 46 && __at(s, k) != 43) { return false; }
+    }
+    return true;
+}
+process valid_output(String s) -> Bool {
+    Int n = __len(s);
+    if (n == 0 || n > 100 || is_device(s) || __at(s, n - 1) == 46 || __at(s, 0) == 46) { return false; }
+    for (Int i = 0; i < n; i++) {
+        if (!is_bare(__at(s, i)) && __at(s, i) != 46) { return false; }
+    }
+    return true;
+}
+// a path of a source inside the project
+process valid_entry(String s) -> Bool {
+    if (!valid_path(s) || is_absolute(s) || string.contains(s, ":")) { return false; }
+    Int depth = 0;
+    collections.StringList parts = collections.split(string.replace(s, "\\", "/"), "/");
+    Bool good = true;
+    for (Int i = 0; i < parts.count; i++) {
+        String p = collections.string_list_get(&parts, i);
+        if (p == "..") { depth -= 1; }
+        else if (p != "." && p != "") { depth += 1; }
+        if (depth < 0) { good = false; }
+    }
+    collections.string_list_free(&parts);
+    return good;
+}
+
+process set_key(String key, Loc at, Toml v) {
+    if (key == "package.name") {
+        if (!want_text(key, v)) { return; }
+        PRJ.name = v.text;
+        if (!valid_name(v.text)) {
+            toml_error(v.at, "a name has letters, digits, - and _, starts with a letter, and has at most 64 characters");
+        }
+    } else if (key == "package.version") {
+        if (!want_text(key, v)) { return; }
+        PRJ.version = v.text;
+        if (!valid_version(v.text)) { toml_error(v.at, "a version is like 1.0.0"); }
+    } else if (key == "build.entry") {
+        if (!want_text(key, v)) { return; }
+        PRJ.entry = v.text;
+        if (!valid_entry(v.text)) { toml_error(v.at, "the entry is an .ast file inside the project, like src/main.ast"); }
+        else if (!__exists(cat2(PROOT, v.text)) || __is_dir(cat2(PROOT, v.text))) { toml_error(v.at, "there is no such file in the project"); }
+    } else if (key == "build.output") {
+        if (!want_text(key, v)) { return; }
+        PRJ.output = v.text;
+        if (string.ends_with(string.to_lower(v.text), ".exe")) { PRJ.output = __sub(v.text, 0, __len(v.text) - 4); }
+        if (!valid_output(PRJ.output)) {
+            toml_error(v.at, "the output is a file name, not a path (letters, digits, - _ and .)");
+        }
+    } else if (key == "build.profile") {
+        if (!want_text(key, v)) { return; }
+        PRJ.profile = v.text;
+        if (v.text != "debug" && v.text != "release") { toml_error(v.at, "a profile is \"debug\" or \"release\""); }
+    } else if (key == "build.debug.optimize") {
+        if (want_bool(key, v)) { PRJ.debug_optimize = v.on; }
+    } else if (key == "build.release.optimize") {
+        if (want_bool(key, v)) { PRJ.release_optimize = v.on; }
+    } else if (string.ends_with(key, ".optimization")) {
+        toml_error(at, "there are no optimization levels; use optimize = true or false");
+    } else { toml_error(at, quoted_name("unknown setting ", key, "")); }
+}
+
+process known_table(String t) -> Bool {
+    return t == "package" || t == "build" || t == "build.debug" || t == "build.release";
+}
+
+// Read PROOT\astra.toml into PRJ. Reports everything that is wrong, then stops.
+process read_project() {
+    FILE = cat2(PROOT, "astra.toml");
+    TM = __read(FILE);
+    if (!__ok()) { die("error: cannot read ", FILE); }
+    SRC = TM;
+    SRC_MOD = 0;
+    NLINES = 0;
+    PRJ.version = "0.1.0";
+    PRJ.entry = "";
+    PRJ.profile = "debug";
+    PRJ.release_optimize = true;
+    if (__at(TM, 0) == 239 && __at(TM, 1) == 187 && __at(TM, 2) == 191) { TP = 3; TB = 3; }
+    collections.StringList seen = collections.string_list_new();
+    String table = "";
+    while (tc() >= 0) {
+        TBAD = false;
+        toml_space();
+        Int from = TP;
+        if (tc() == 91) {
+            TP += 1;
+            if (tc() == 91) { toml_bad(from, "there are no lists of tables in a project file"); }
+            else {
+                String t = toml_key();
+                if (!TBAD && tc() != 93) { toml_bad(TP, "expected ']'"); }
+                if (!TBAD) {
+                    TP += 1;
+                    table = string.concat(t, ".");
+                    if (!known_table(t)) { toml_error(tloc(from), quoted_name("unknown table ", t, "")); table = "?"; }
+                    else if (collections.string_list_find(&seen, table) >= 0) { toml_error(tloc(from), "this table is there twice"); }
+                    collections.string_list_push(&seen, table);
+                }
+            }
+        } else if (tc() != 35 && tc() != 10 && tc() != 13) {
+            String key = toml_key();
+            if (!TBAD) {
+                Loc at = tloc(from);
+                while (__at(TM, from + at.span - 1) == 32 || __at(TM, from + at.span - 1) == 9) { at.span -= 1; }
+                key = string.concat(table, key);
+                if (tc() != 61) { toml_bad(TP, "expected '='"); }
+                else {
+                    TP += 1;
+                    toml_space();
+                    Toml v = toml_value();
+                    if (!TBAD && table != "?") {
+                        if (collections.string_list_find(&seen, key) >= 0) { toml_error(at, quoted_name("", key, " is set twice")); }
+                        else { set_key(key, at, v); }
+                        collections.string_list_push(&seen, key);
+                    }
+                }
+            }
+        }
+        toml_line_end();
+    }
+    if (collections.string_list_find(&seen, "package.name") < 0 && NERR == 0) {
+        toml_error(loc(0, 0, 0), cat2(FILE, " lacks the name of the project: [package] name = \"...\""));
+    }
+    if (NERR == 0 && PRJ.entry == "") {
+        PRJ.entry = "src/main.ast";
+        if (!__exists(cat2(PROOT, PRJ.entry))) {
+            toml_error(loc(0, 0, 0), cat2(FILE, " sets no build.entry, and there is no src/main.ast"));
+        }
+    }
+    if (NERR != 0) { __exit(1); }
+    if (PRJ.output == "") { PRJ.output = PRJ.name; }
+    collections.string_list_free(&seen);
+}

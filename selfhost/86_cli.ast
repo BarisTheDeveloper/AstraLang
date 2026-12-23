@@ -1,0 +1,357 @@
+// ------------------------------------- commands for projects and one file ---
+// build, run, check, test, clean and new. `build p.ast` (a source without --file)
+// is the older form and stays with 80_driver.ast; the seed makes the same choice
+// (compiler/main.asm, is_project_command) and starts this program for the rest.
+struct Options {
+    String project;                 // the folder, "" for the current one
+    Bool named;                     // it was given
+    String file;
+    String output;
+    Bool debug;
+    Bool release;
+    Bool cache;                     // clean --cache
+    Bool help;
+    Int rest;                       // the argument `--`, 0: none
+}
+global Options OPT;
+
+process bad_usage(String a, String b) {
+    io.eprint("error: ");
+    io.eprint(a);
+    io.eprintln(b);
+    io.eprintln("       see: astra build --help");
+    __exit(2);
+}
+
+process is_ast(String s) -> Bool { return string.ends_with(string.to_lower(s), ".ast"); }
+
+process is_project_command(String cmd) -> Bool {
+    if (cmd == "test" || cmd == "new") { return true; }
+    if (cmd == "--help" || cmd == "-h" || cmd == "help") { return true; }
+    if (cmd != "build" && cmd != "run" && cmd != "check" && cmd != "clean") { return false; }
+    Bool option = false;
+    String first = "";
+    Bool given = false;
+    for (Int i = 2; i < __argc(); i++) {
+        String a = __argv(i);
+        if (a == "--") { break; }
+        else if (a == "-f" || a == "--file" || a == "-o" || a == "--output") { option = true; i += 1; }
+        else if (a == "--help" || a == "-h" || (a == "--cache" && cmd == "clean")) { option = true; }
+        else if (!given && (__at(a, 0) != 45 || is_ast(a))) { first = a; given = true; }
+    }
+    if (given && is_ast(first) && !__is_dir(first)) {
+        if (option) { bad_usage("these options need --file before the source: ", first); }
+        return false;
+    }
+    return option || given || __exists("astra.toml") || cmd == "clean";
+}
+
+process help() {
+    io.println("astra -- the Astra compiler and build system");
+    io.println("");
+    io.println("projects (a folder with astra.toml; without a name: the current folder)");
+    io.println("  astra new NAME                    make a project");
+    io.println("  astra build [PROJECT] [options]   make build\\PROFILE\\NAME.exe");
+    io.println("  astra run [PROJECT] [options] [-- ARGUMENTS]");
+    io.println("  astra check [PROJECT]             report errors, build nothing");
+    io.println("  astra test [PROJECT] [options]    build and run what is in tests\\");
+    io.println("  astra clean [PROJECT] [--debug | --release | --cache]");
+    io.println("");
+    io.println("one source file (it may import others)");
+    io.println("  astra build --file FILE.ast [--output PROGRAM.exe] [options]");
+    io.println("  astra run --file FILE.ast [options] [-- ARGUMENTS]");
+    io.println("  astra check --file FILE.ast");
+    io.println("");
+    io.println("options");
+    io.println("  -f, --file FILE     build this source, not a project");
+    io.println("  -o, --output FILE   name of the executable");
+    io.println("  -g, --debug         not optimized, with source lines for a debugger");
+    io.println("  -r, --release       optimized");
+    io.println("  -v, --verbose       say what happens to every module");
+    io.println("      --no-cache      compile everything, neither use nor fill the cache");
+    io.println("");
+    io.println("exit codes: 0 done, 1 errors in the program or astra.toml, 2 wrong command");
+    io.println("line, 3 a tool or file failed; run: the program's own");
+}
+
+process option_value(Int i, String what, String before) -> String {
+    if (before != "") { bad_usage("option given twice: ", __argv(i)); }
+    String v = __argv(i + 1);
+    if (i + 1 >= __argc() || v == "" || (__at(v, 0) == 45 && !is_ast(v))) { bad_usage(cat2(__argv(i), " needs "), what); }
+    return v;
+}
+
+process read_options(String cmd) {
+    Bool builds = cmd == "build" || cmd == "run" || cmd == "test";
+    for (Int i = 2; i < __argc(); i++) {
+        String a = __argv(i);
+        if (a == "--") {
+            if (cmd != "run") { bad_usage("only `run` passes arguments on: ", a); }
+            OPT.rest = i;
+            return;
+        }
+        if (a == "-h" || a == "--help") { OPT.help = true; }
+        else if ((a == "-f" || a == "--file") && (cmd == "build" || cmd == "run" || cmd == "check")) {
+            OPT.file = option_value(i, "a source file", OPT.file);
+            i += 1;
+        } else if ((a == "-o" || a == "--output") && (cmd == "build" || cmd == "run")) {
+            OPT.output = option_value(i, "a file name", OPT.output);
+            i += 1;
+        }
+        else if ((a == "-r" || a == "--release") && (builds || cmd == "clean")) { OPT.release = true; }
+        else if ((a == "-g" || a == "--debug") && (builds || cmd == "clean")) { OPT.debug = true; }
+        else if (a == "--cache" && cmd == "clean") { OPT.cache = true; }
+        else if (a == "-v" || a == "--verbose") { VERBOSE = true; }
+        else if (a == "--no-cache" && builds) { NO_CACHE = true; }
+        else if (__at(a, 0) == 45) { bad_usage(cat3("`", cmd, "` has no option "), a); }
+        else if (OPT.named) { bad_usage("unexpected argument: ", a); }
+        else { OPT.project = a; OPT.named = true; if (a == "") { bad_usage("the name of the project is empty", ""); } }
+    }
+    if (OPT.help) { return; }
+    if (OPT.named && OPT.file != "") { bad_usage("a project and --file exclude each other: ", OPT.project); }
+    if (OPT.debug && OPT.release && cmd != "clean") { bad_usage("--debug and --release exclude each other", ""); }
+}
+
+process with_slash(String dir) -> String {
+    if (dir == "" || is_sep(__at(dir, __len(dir) - 1))) { return dir; }
+    return cat2(dir, "\\");
+}
+
+// find the project and read its settings
+process open_project() {
+    PROOT = with_slash(string.replace(OPT.project, "/", "\\"));
+    String toml = cat2(PROOT, "astra.toml");
+    if (OPT.named && !__exists(OPT.project)) { bad_usage("there is no folder ", OPT.project); }
+    if (OPT.named && !__is_dir(OPT.project)) { bad_usage("a project is a folder; for one source use --file: ", OPT.project); }
+    if (!__exists(toml) || __is_dir(toml)) {
+        if (OPT.named) { bad_usage("no astra.toml in ", OPT.project); }
+        bad_usage("no astra.toml in the current folder; name a project, or a source with --file", "");
+    }
+    ROOT_FULL = dir_of(__canon(toml));
+    BUILD_HOME = ROOT_FULL;
+    BUILD = cat2(PROOT, "build\\");
+    read_project();
+    String entry = __canon(cat2(PROOT, PRJ.entry));
+    if (!string.starts_with(entry, ROOT_FULL)) { bad_usage("the entry is a link that leads out of the project: ", PRJ.entry); }
+}
+
+process set_profile(Bool release, Bool optimize) {
+    PROFILE = "debug";
+    if (release) { PROFILE = "release"; }
+    OPTIMIZE = optimize;
+    LINE_INFO = !release && !optimize;
+}
+
+process same_file(String a, String b) -> Bool {
+    String x = __canon(a);
+    if (!__ok()) { return false; }
+    String y = __canon(b);
+    return __ok() && x == y;
+}
+
+process set_output(String path) {
+    String name = base_of(path);
+    if (!string.ends_with(string.to_lower(path), ".exe") || name == "" || is_device(name)) {
+        bad_usage("the output is the name of an .exe file: ", path);
+    }
+    OUTPUT = path;
+}
+
+// fill in the plan of 84_build.ast
+process plan_project() {
+    open_project();
+    Bool release = OPT.release || (PRJ.profile == "release" && !OPT.debug);
+    if (release) { set_profile(true, PRJ.release_optimize); }
+    else { set_profile(false, PRJ.debug_optimize); }
+    FILE = cat2(PROOT, string.replace(PRJ.entry, "/", "\\"));
+    TITLE = cat3(PRJ.name, " ", PRJ.version);
+    OUTPUT = string.concat(BUILD, cat3(PROFILE, "\\", cat2(PRJ.output, ".exe")));
+    if (OPT.output != "") { set_output(OPT.output); }
+}
+
+process plan_file() {
+    FILE = OPT.file;
+    if (!is_ast(FILE) || base_of(FILE) == "") { bad_usage("a source file is named NAME.ast: ", FILE); }
+    if (!__exists(FILE)) { bad_usage("there is no file ", FILE); }
+    if (__is_dir(FILE)) { bad_usage("this is a folder, not a source file: ", FILE); }
+    ROOT_FULL = dir_of(__canon(FILE));
+    BUILD = "build\\";
+    set_profile(OPT.release, OPT.release);
+    TITLE = FILE;
+    OUTPUT = cat3(BUILD, base_of(FILE), ".exe");
+    if (OPT.output != "") { set_output(OPT.output); }
+}
+
+process plan() {
+    if (OPT.file == "") { plan_project(); return; }
+    plan_file();
+}
+
+// build\NAME.exe belongs to one source, as in the older form of the command
+process check_owner() -> String {
+    if (OPT.file == "" || OPT.output != "") { return ""; }
+    String record = cat3(BUILD, base_of(FILE), ".owner");
+    String owner = string.trim(__read(record));
+    if (__len(owner) > 2 && __exists(owner) && !same_file(owner, FILE)) {
+        io.eprintln(cat3("error: ", OUTPUT, " belongs to another source file"));
+        io.eprintln(cat2("       built from: ", owner));
+        io.eprintln("       choose another name with --output, or run 'astra clean'");
+        __exit(2);
+    }
+    return record;
+}
+
+// what clean finds in a folder without a project (compiler/main.asm keeps the list)
+process record_file(String record) {
+    if (record == "") { return; }
+    String full = plain_path(__canon(FILE));
+    if (__read(record) != full) { __write(record, full); }
+}
+
+process do_build() {
+    plan();
+    String record = check_owner();
+    build_program();
+    record_file(record);
+}
+
+process do_run() -> Int {
+    TO_STDERR = true;
+    SILENT = !VERBOSE;
+    do_build();
+    __sb_reset(6);
+    quoted(6, OUTPUT);
+    if (OPT.rest != 0) { __sb_puts(6, __args_after(OPT.rest)); }
+    Int code = __run(__sb_str(6));
+    if (code == -1 && !__exists(OUTPUT)) { stop("error: cannot run ", OUTPUT); }
+    return code;
+}
+
+process do_check() {
+    plan();
+    front_end();
+    io.println(cat2("ok: ", FILE));
+}
+
+// ------------------------------------------------------------------ clean ---
+global Int CLEANED = 0;
+process erase(String path) {
+    if (!__exists(path)) { return; }
+    if (__remove(path)) { CLEANED += 1; detail(cat2("deleted ", path)); }
+    else { io.eprintln(cat2("error: could not delete ", path)); NERR += 1; }
+}
+
+process is_key(String s) -> Bool {
+    for (Int i = 0; i < 32; i++) {
+        if (hex_value(__at(s, i)) < 0) { return false; }
+    }
+    return true;
+}
+
+// only names that a build makes
+process erase_own(String dir, String a, String b) {
+    if (!__is_dir(dir)) { return; }
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count; i++) {
+        String n = collections.string_list_get(&names, i);
+        if (__len(n) == 32 + __len(a) && is_key(n) && string.ends_with(n, a)) { erase(cat2(dir, n)); }
+        else if (__len(n) == 32 + __len(b) && is_key(n) && string.ends_with(n, b)) { erase(cat2(dir, n)); }
+    }
+    collections.string_list_free(&names);
+}
+
+process erase_program(String exe) {
+    erase(exe);
+    erase(cat3(dir_of(exe), base_of(exe), ".pdb"));
+}
+
+// Deletes what state files name as outputs below BUILD, the cache, and the
+// folders that are empty then. Anything else in build\ stays.
+process do_clean() {
+    if (OPT.named || __exists("astra.toml")) { open_project(); }
+    else { BUILD = "build\\"; BUILD_HOME = ""; }
+    Bool all = !OPT.debug && !OPT.release && !OPT.cache;
+    if (!__is_dir(BUILD)) { io.println("nothing to clean"); return; }
+    String lock = cat2(BUILD, ".astra-lock");
+    if (!__lock(lock, 60000)) { stop("error: a build is still using ", BUILD); }
+    if (!string.starts_with(__canon(lock), BUILD_HOME)) { stop("error: the build folder is a link that leads out of the project: ", BUILD); }
+    String states = cat2(BUILD, "cache\\state\\");
+    collections.StringList names = each_file(states);
+    for (Int i = 0; i < names.count; i++) {
+        String path = cat2(states, collections.string_list_get(&names, i));
+        collections.StringList lines = load_state(path);
+        String exe = field(lines, 1, "output");
+        // an --output elsewhere is the user's file now
+        Bool ours = __at(exe, 0) == 42 && !string.contains(exe, "..");
+        Bool debug = string.starts_with(exe, "*debug\\");
+        Bool release = string.starts_with(exe, "*release\\");
+        exe = cat2(BUILD, __sub(exe, 1, __len(exe)));
+        if (ours && (all || (debug && OPT.debug) || (release && OPT.release))) {
+            erase_program(exe);
+            if (!string.contains(field(lines, 1, "output"), "\\")) { erase(cat3(BUILD, base_of(exe), ".owner")); }
+            erase(path);
+        }
+        collections.string_list_free(&lines);
+    }
+    if (PRJ.output != "") {         // also when the state was lost
+        String name = cat3("\\", PRJ.output, ".exe");
+        if (all || OPT.debug) { erase_program(cat3(BUILD, "debug", name)); }
+        if (all || OPT.release) { erase_program(cat3(BUILD, "release", name)); }
+    }
+    if (all || OPT.cache) {
+        erase_own(cat2(BUILD, "cache\\obj\\"), ".obj", ".ok");
+        erase_own(states, ".txt", ".txt");
+        String tmp = cat2(BUILD, "cache\\tmp\\");
+        erase_own(tmp, ".obj", ".asm");
+        erase(cat2(tmp, "out.exe")); erase(cat2(tmp, "out.pdb")); erase(cat2(tmp, "link.rsp")); erase(cat2(tmp, "write.tmp"));
+        __rmdir(tmp);
+        __rmdir(states);
+        __rmdir(cat2(BUILD, "cache\\obj"));
+        __rmdir(cat2(BUILD, "cache"));
+    }
+    if (all) { clean_tests(); }
+    __rmdir(cat2(BUILD, "debug"));
+    __rmdir(cat2(BUILD, "release"));
+    __unlock();
+    if (all) { __rmdir(BUILD); }
+    if (NERR != 0) { __exit(3); }
+    if (CLEANED == 0) { io.println("nothing to clean"); }
+    else { io.println(cat2("cleaned ", plural(CLEANED, "file"))); }
+}
+
+// -------------------------------------------------------------------- new ---
+process make_file(String path, String text) {
+    if (!__write(path, text)) { stop("error: cannot write ", path); }
+}
+process do_new() {
+    if (!OPT.named) { bad_usage("`new` needs a name", ""); }
+    String dir = with_slash(OPT.project);
+    dir = __sub(dir, 0, __len(dir) - 1);
+    String name = __sub(dir, __len(dir_of(dir)), __len(dir));
+    if (!valid_name(name)) {
+        bad_usage("a name has letters, digits, - and _, starts with a letter, and has at most 64 characters: ", name);
+    }
+    if (__exists(dir)) { bad_usage("this exists already: ", dir); }
+    if (!__mkdir(dir) || !__mkdir(cat2(dir, "\\src")) || !__mkdir(cat2(dir, "\\tests"))) { stop("error: cannot create ", dir); }
+    make_file(cat2(dir, "\\astra.toml"), string.concat("[package]\nname = \"", string.concat(name, "\"\nversion = \"0.1.0\"\n\n[build]\nentry = \"src/main.ast\"\n")));
+    make_file(cat2(dir, "\\src\\main.ast"), "#use std.io\n#use \"greeting.ast\"\n\nprocess main() -> Int {\n    std.io.println(greeting.text(\"Astra\"));\n    return 0;\n}\n");
+    make_file(cat2(dir, "\\src\\greeting.ast"), "#use std.string\n\npub process text(String name) -> String {\n    return string.concat(\"Hello, \", string.concat(name, \"!\"));\n}\n");
+    make_file(cat2(dir, "\\tests\\greeting.ast"), "#use \"../src/greeting.ast\"\n\nprocess main() {\n    io.println(greeting.text(\"tests\"));\n}\n");
+    make_file(cat2(dir, "\\tests\\greeting.expected"), "Hello, tests!\n");
+    make_file(cat2(dir, "\\.gitignore"), "build/\n");
+    io.println(cat2("created ", dir));
+    io.println(cat2("try: astra run ", dir));
+}
+
+process project_command(String cmd) -> Int {
+    if (cmd == "help" || cmd == "-h" || cmd == "--help") { help(); return 0; }
+    read_options(cmd);
+    if (OPT.help) { help(); return 0; }
+    if (cmd == "build") { do_build(); }
+    else if (cmd == "run") { return do_run(); }
+    else if (cmd == "check") { do_check(); }
+    else if (cmd == "clean") { do_clean(); }
+    else if (cmd == "new") { do_new(); }
+    else { return do_test(); }
+    return 0;
+}
