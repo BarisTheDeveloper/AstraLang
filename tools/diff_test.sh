@@ -11,13 +11,17 @@
 #                               arguments and results, recursion, short-circuit
 #                               side effects, nested struct copies, deep
 #                               expressions, float edge values, runtime traps
+#   OPT=1                       other programs: several functions with loops,
+#                               invariants, inlinable and tail calls, small and
+#                               large structs, aliasing pointers, repeated
+#                               expressions across branches, guarded traps
 # stdout, stderr and the exit code are compared separately.
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -W 2>/dev/null || pwd)"
 ASTRA="$ROOT/build/astra.exe"
 FIRST=${1:-1}
 COUNT=${2:-120}
-WORKERS=4
+WORKERS=${JOBS:-4}                # JOBS=8: more at once
 [ -n "$SELF" ] && case $SELF in /*|?:*) ;; *) SELF="$ROOT/$SELF" ;; esac
 W="$ROOT/build/difftest"
 mkdir -p "$W"; rm -rf "$W"/w? "$W"/fail_* "$W"/result_*
@@ -192,11 +196,177 @@ process twist(Int[4] a, Int k) -> Int[4] { Int[4] b; for (Int i = 0; i < 4; i++)
   fi
 }
 
+# ---- OPT=1 ----
+# ov -> E, a variable, field or element that is in scope (I: the loop counters)
+ov() {
+  local k
+  r $((15 + ${#I[@]} * 4))
+  case $R in
+    0) E=a ;; 1) E=b ;; 2) E=c ;; 3) E=d ;; 4) E=ga ;; 5) E=p.a ;; 6) E=p.b ;; 7) E=q.p.a ;; 8) E="q.l[1]" ;;
+    9) r 60; E="$((R - 20))" ;; 10) E="gp.b" ;; 11) E="l[(a & 7)]" ;; 12) E="gl[3]" ;; 13) E="big.big[5]" ;; 14) E="q.l[2]" ;;
+    *) k=$(((R - 15) % ${#I[@]})); E=${I[$k]} ;;
+  esac
+}
+oe() {
+  local d=$1 x
+  if [ $d -le 0 ]; then ov; return; fi
+  r 25
+  case $R in
+    0|1|2) oe $((d-1)); x=$E; oe $((d-1)); E="($x + $E)" ;;
+    3|4) oe $((d-1)); x=$E; oe $((d-1)); E="($x - $E)" ;;
+    5) oe $((d-1)); x=$E; oe $((d-1)); E="($x * $E)" ;;
+    6) ov; x=$E; r 12; E="($x * $((R + 1)))" ;;
+    7) oe $((d-1)); x=$E; r 30; E="($x / $((R + 1)))" ;;
+    8) oe $((d-1)); x=$E; r 30; E="($x % $((R + 1)))" ;;
+    9) oe $((d-1)); x=$E; oe $((d-1)); E="($x ^ $E)" ;;
+    10) oe $((d-1)); x=$E; r 10; E="(($x >> $R) & 1023)" ;;
+    11) oe $((d-1)); E="sq($E)" ;;
+    12) oe $((d-1)); x=$E; ov; E="low($x, $E)" ;;
+    13) oe $((d-1)); E="side($E)" ;;
+    14) oe $((d-1)); E="l[$E & 7]" ;;
+    15) oe $((d-1)); E="gl[$E & 7]" ;;
+    16) E="addp(p)" ;;
+    17) oe $((d-1)); x=$E; ov; E="addp(mkp($x, $E))" ;;
+    18) oe $((d-1)); E="down($E & 15, a)" ;;
+    19) oe $((d-1)); x=$E; ov; E="($x / (($E & 7) + 1))" ;;
+    20) E="$SAME" ;;
+    21) E="ptr(z)" ;;
+    22) E="(b * 8 + c)" ;;
+    23) oe $((d-1)); x=$E; ov; E="($x << ($E & 15))" ;;
+    24) E="addp(q.p)" ;;
+  esac
+}
+oc() {
+  local x n
+  oe 1; x=$E; ov
+  r 6; n=$R
+  case $n in 0) E="$x == $E" ;; 1) E="$x != $E" ;; 2) E="$x < $E" ;; 3) E="$x <= $E" ;; 4) E="$x > $E" ;; 5) E="$x >= $E" ;; esac
+  r 5
+  case $R in
+    0) x=$E; ov; E="($x) && $E > 3" ;; 1) x=$E; ov; E="($x) || odd($E & 15)" ;; 2) E="!($E)" ;;
+  esac
+}
+fe() {
+  local x n
+  if [ $1 -le 0 ]; then r 4; case $R in 0) E=f ;; 1) E=q.f ;; 2) E=1.5 ;; 3) E=gf ;; esac; return; fi
+  fe $(($1-1)); x=$E; fe $(($1-1)); r 5; n=$R
+  case $n in 0) E="($x + $E)" ;; 1) E="($x - $E)" ;; 2) E="($x * $E)" ;; 3) E="half($x)" ;; 4) E="($x / ($E + 0.5))" ;; esac
+}
+os() {
+  local d=$1 pad=$2 n x k
+  r 34
+  case $R in
+    0|1|2) r 4; n=$R; oe 2; k=(a b c d); OUT+="$pad${k[$n]} = $E;"$'\n' ;;
+    3) oe 1; OUT+="${pad}ga += $E;"$'\n' ;;
+    4) oe 1; x=$E; oe 2; OUT+="${pad}l[$x & 7] = $E;"$'\n' ;;
+    5) oe 1; x=$E; oe 1; OUT+="${pad}gl[$x & 7] += $E;"$'\n' ;;
+    6) oe 2; OUT+="${pad}p.a = $E;"$'\n' ;;
+    7) oe 1; OUT+="${pad}p = mkp(p.b, $E);"$'\n' ;;
+    8) OUT+="${pad}q.p = p; p.a += 1;"$'\n' ;;
+    9) OUT+="${pad}{ P t = p; p = q.p; q.p = t; }"$'\n' ;;
+    10) oe 1; OUT+="${pad}*z = $E;"$'\n' ;;
+    11) oe 1; OUT+="${pad}upd(&p, $E);"$'\n' ;;
+    12) r 5; case $R in 0) E="&c" ;; 1) E="&l[2]" ;; 2) E="&gp.b" ;; 3) E="&ga" ;; 4) E="&p.b" ;; esac; OUT+="${pad}z = $E;"$'\n' ;;
+    13) oe 1; OUT+="${pad}big = grow(big, $E);"$'\n' ;;
+    14) OUT+="${pad}{ B k = big; k.big[5] += 1; big.big[6] = k.big[5]; gp = k.p; }"$'\n' ;;
+    15) fe 2; OUT+="${pad}f = $E;"$'\n' ;;
+    16) fe 1; OUT+="${pad}q.f = $E; gf = q.f + f;"$'\n' ;;
+    17) OUT+="${pad}{ Int t = a; a = b; b = t; }"$'\n' ;;
+    18) OUT+="${pad}q.l[0] = q.l[1] + q.l[2]; q.l[1] = $SAME; q.l[2] = $SAME;"$'\n' ;;
+    19) OUT+="${pad}{ Q u = q; u.p.b ^= 5; q = u; }"$'\n' ;;
+    20) oe 1; OUT+="${pad}if (b > 1000000) { d = gl[$E]; } "$'\n' ;;
+    21) oc; x=$E; oe 1; OUT+="${pad}if ($x) { io.println($E); }"$'\n' ;;
+    22) oc; OUT+="${pad}if ($E) { return $SAME; }"$'\n' ;;
+    23|24|25)
+      if [ $d -gt 0 ]; then
+        oc; OUT+="${pad}if ($E) {"$'\n'; os $((d-1)) "$pad    "; os $((d-1)) "$pad    "
+        OUT+="${pad}} else {"$'\n'; os $((d-1)) "$pad    "; OUT+="${pad}}"$'\n'
+      fi ;;
+    *)
+      if [ $d -gt 0 ]; then
+        LOOP=$((LOOP+1)); n=i$LOOP; r 11
+        case $R in
+          0|1) r 9; x="for (Int $n = 0; $n < $R; $n++)" ;;
+          2) x="for (Int $n = 7; $n >= 0; $n--)" ;;
+          3) x="for (Int $n = 0; $n < (b & 7); $n++)" ;;
+          4) r 3; x="for (Int $n = 1; $n <= 9; $n += $((R + 1)))" ;;
+          5) x="for (Int $n = a & 3; $n != 6; $n++)" ;;
+          6) x="for (Int $n = c & 7; $n > 1; $n -= 2)" ;;
+          7) x="for (Int $n = 0; $n < 8 && l[$n] != 5; $n++)" ;;
+          8) x="for (Int $n = 0; $n < 0; $n++)" ;;
+          9) x="for (Int $n = 0; $n < 8; $n += 1)" ;;
+          10) x="Int $n = 0; while ($n < 6)" ;;
+        esac
+        OUT+="$pad$x {"$'\n'
+        [ $R = 10 ] && OUT+="$pad    $n += 1;"$'\n'
+        I+=("$n")
+        r 8
+        case $R in
+          0) OUT+="$pad    l[$n & 7] = l[$n & 7] * 3 + b * d;"$'\n' ;;
+          1) case $x in *"< "[0-8]";"*|*"= 7;"*) OUT+="$pad    c += l[$n]; gl[$n] = b * 5 + $n;"$'\n' ;; esac ;;
+          2) OUT+="$pad    d += gl[($n + 1) & 7] / ((b & 3) + 1) + 12 * $n;"$'\n' ;;
+          3) OUT+="$pad    if ((d & 3) != 0) { d += a / (d & 3); }"$'\n' ;;
+          4) OUT+="$pad    q.l[$n % 3] += $n; f = f + $n;"$'\n' ;;
+        esac
+        os $((d-1)) "$pad    "; os $((d-1)) "$pad    "
+        r 5; if [ $R = 0 ]; then oc; OUT+="$pad    if ($E) { continue; }"$'\n'; fi
+        if [ $R = 1 ]; then oc; OUT+="$pad    if ($E) { break; }"$'\n'; fi
+        os $((d-1)) "$pad    "
+        OUT+="$pad}"$'\n'
+        unset "I[$((${#I[@]} - 1))]"
+      fi ;;
+  esac
+}
+opt_program() {
+  local n i calls=
+  RANDOM=$1; LOOP=0; I=()
+  OUT='#use std.io
+struct P { Int a; Int b; }
+struct Q { P p; Float f; Int[3] l; }
+struct B { Int[20] big; P p; }
+global Int ga = 3;
+global Float gf = 0.75;
+global Int[8] gl;
+global P gp;
+process sq(Int x) -> Int { return x * x; }
+process low(Int x, Int y) -> Int { if (x < y) { return x; } return y; }
+process side(Int x) -> Int { ga += 1; return x + ga; }
+process addp(P s) -> Int { s.a += 2; return s.a * 3 - s.b; }
+process mkp(Int x, Int y) -> P { P r; r.a = x; r.b = y; return r; }
+process upd(Ptr[P] s, Int k) { (*s).a = (*s).b + k; (*s).b = (*s).a - 1; }
+process ptr(Ptr[Int] s) -> Int { Int o = *s; *s = o + 1; return o; }
+process half(Float x) -> Float { if (x > 100.0) { return x / 2.0; } return x * 0.5 + 1.0; }
+process down(Int n, Int acc) -> Int { if (n <= 0) { return acc; } return down(n - 1, acc * 3 + n); }
+process odd(Int n) -> Bool { if (n == 0) { return false; } return even(n - 1); }
+process even(Int n) -> Bool { if (n == 0) { return true; } return odd(n - 1); }
+process grow(B s, Int k) -> B { s.big[5] += k; s.p.a = s.big[5] - s.big[6]; s.big[k & 15] += 1; return s; }
+'
+  for n in 0 1 2 3 4; do
+    OUT+="process f$n(Int a, Int b) -> Int {"$'\n''    Int c = a + 1; Int d = b - a; Float f = 0.5; P p; p.a = a; p.b = 7; Q q; q.p = p; B big; big.big[6] = b;
+    Int[8] l; l[1] = b; l[6] = 5; Ptr[Int] z = &c;'$'\n'
+    SAME=c; oe 1; SAME=$E; case $SAME in *side*|*ptr*) SAME="(a * 7 + l[2])" ;; esac
+    for i in 1 2 3 4 5 6 7; do os 2 "    "; done
+    OUT+='    io.println(a ^ b); io.println(c); io.println(d); io.println(f); io.println(p.a); io.println(p.b); io.println(q.p.a + q.p.b * 3); io.println(q.f);
+    io.println(q.l[0] + q.l[1] * 3 + q.l[2] * 5); io.println(big.big[5] + big.big[6] * 3 + big.p.a * 5 + gp.a - gp.b); io.println(ga);
+    { Int t = 0; for (Int i = 0; i < 8; i++) { t = t * 31 + l[i] + gl[i] * 7; } io.println(t); }'$'\n'
+    r 3; i=$R; oe 1
+    if [ $n -gt 0 ] && [ $i != 0 ]; then OUT+="    return f$((n - 1))($E & 63, b + 1);"$'\n}\n'; else OUT+="    return $E;"$'\n}\n'; fi
+    r 200; calls+="    io.println(f$n(0, 0)); io.println(f$n(5, $R)); io.println(f$n(-3, 1));"$'\n'
+  done
+  r 6
+  case $R in
+    0) calls+='    for (Int i = 0; i < 12; i++) { io.println(i); io.println(gl[i]); }'$'\n' ;;
+    1) calls+='    for (Int i = 3; i >= 0; i--) { io.println(i); ga = 100 / i; }'$'\n' ;;
+    2) calls+='    { Ptr[P] n = null; if (ga == 77777) { n = &gp; } for (Int i = 0; i < 3; i++) { io.println(i); io.println((*n).b); } }'$'\n' ;;
+  esac
+  OUT+="process main() {"$'\n'"$calls}"
+}
+
 worker() {
   local k=$1 seed src be flag rc ref ran=0 bad=0 traps=0
   mkdir -p "$W/w$k/build"; cd "$W/w$k" || exit 1
   for ((seed = FIRST + k; seed < FIRST + COUNT; seed += WORKERS)); do
-    program $seed
+    if [ -n "$OPT" ]; then opt_program $seed; else program $seed; fi
     src="p.ast"; printf '%s\n' "$OUT" > "$src"
     ref=""
     for be in --ast "--ir" "--ir --no-opt" ${SELF:+self "self --no-opt"}; do
