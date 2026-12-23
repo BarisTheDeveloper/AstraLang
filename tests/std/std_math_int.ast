@@ -1,0 +1,12 @@
+#use std.math
+process main() -> Int {
+    io.println(math.abs(5)); io.println(math.abs(-5)); io.println(math.abs(0)); io.println(math.abs(math.MIN_INT));
+    io.println(math.min(2, 3)); io.println(math.min(3, -3)); io.println(math.max(2, 3)); io.println(math.max(-2, -3));
+    io.println(math.clamp(5, 0, 3)); io.println(math.clamp(-5, 0, 3)); io.println(math.clamp(2, 0, 3)); io.println(math.clamp(2, 7, 1));
+    io.println(math.sign(-9)); io.println(math.sign(0)); io.println(math.sign(math.MAX_INT));
+    io.println(math.gcd(12, 18)); io.println(math.gcd(-12, 18)); io.println(math.gcd(0, 0)); io.println(math.gcd(7, 0)); io.println(math.gcd(17, 5));
+    io.println(math.pow(2, 10)); io.println(math.pow(-3, 3)); io.println(math.pow(7, 0)); io.println(math.pow(0, 0)); io.println(math.pow(2, 63)); io.println(math.pow(2, 64)); io.println(math.pow(10, 18));
+    io.println(math.pow(1, -5)); io.println(math.pow(-1, -5)); io.println(math.pow(-1, -4)); io.println(math.pow(3, -1));
+    io.println(math.MAX_INT); io.println(math.MIN_INT);
+    return 0;
+}

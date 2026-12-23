@@ -1,0 +1,159 @@
+// std.math: numbers. Int functions wrap on overflow as Int arithmetic does;
+// Float functions follow IEEE-754 (a NaN in gives a NaN out, never a stop).
+process __trunc(Float x) -> Int;
+process __sqrt(Float x) -> Float;
+
+pub const Float PI = 3.141592653589793;
+pub const Float E = 2.718281828459045;
+pub const Int MAX_INT = 9223372036854775807;
+pub const Int MIN_INT = -9223372036854775808;
+
+// from here on every Float is a whole number
+const Float WHOLE = 4503599627370496.0;
+
+// ---- Int
+
+// MIN_INT has no positive counterpart: abs(MIN_INT) is MIN_INT
+pub process abs(Int x) -> Int {
+    if (x < 0) { return -x; }
+    return x;
+}
+
+pub process min(Int a, Int b) -> Int {
+    if (b < a) { return b; }
+    return a;
+}
+
+pub process max(Int a, Int b) -> Int {
+    if (b > a) { return b; }
+    return a;
+}
+
+// x, moved into low..high; low when the range is empty (low > high)
+pub process clamp(Int x, Int low, Int high) -> Int {
+    return max(low, min(x, high));
+}
+
+// -1, 0 or 1
+pub process sign(Int x) -> Int {
+    if (x < 0) { return -1; }
+    if (x > 0) { return 1; }
+    return 0;
+}
+
+// The greatest common divisor, never negative (but gcd(MIN_INT, 0) wraps).
+pub process gcd(Int a, Int b) -> Int {
+    while (b != 0) {
+        Int rest = a % b;
+        a = b;
+        b = rest;
+    }
+    return abs(a);
+}
+
+// base to the power exponent; wraps on overflow. A negative exponent is the
+// division 1 / base^n: 0, except for the bases 1 and -1 (and 0, which divides
+// by zero and stops the program).
+pub process pow(Int base, Int exponent) -> Int {
+    if (exponent < 0) {
+        if (base == 1) { return 1; }
+        if (base == -1) {
+            if (exponent % 2 == 0) { return 1; }
+            return -1;
+        }
+        if (base == 0) { return 1 / base; }
+        return 0;
+    }
+    Int result = 1;
+    while (exponent > 0) {
+        if ((exponent & 1) == 1) { result *= base; }
+        base *= base;
+        exponent = exponent >> 1;
+    }
+    return result;
+}
+
+// ---- Float: the same names with an f, because one name has one type
+
+pub process absf(Float x) -> Float {
+    if (x < 0.0) { return -x; }
+    return x + 0.0;                     // -0.0 becomes 0.0
+}
+
+pub process minf(Float a, Float b) -> Float {
+    if (a != a) { return a; }
+    if (b < a || b != b) { return b; }
+    return a;
+}
+
+pub process maxf(Float a, Float b) -> Float {
+    if (a != a) { return a; }
+    if (b > a || b != b) { return b; }
+    return a;
+}
+
+pub process clampf(Float x, Float low, Float high) -> Float {
+    return maxf(low, minf(x, high));
+}
+
+pub process is_nan(Float x) -> Bool {
+    return x != x;
+}
+
+// neither infinite nor a NaN
+pub process is_finite(Float x) -> Bool {
+    return x - x == 0.0;
+}
+
+// NaN for a negative x
+pub process sqrt(Float x) -> Float {
+    return __sqrt(x);
+}
+
+// x to a whole power, by repeated multiplication; powf(x, 0) is 1.0
+pub process powf(Float x, Int exponent) -> Float {
+    Bool below = exponent < 0;
+    Float result = 1.0;
+    while (exponent != 0) {             // the remainder has the exponent's sign
+        if (exponent % 2 != 0) { result *= x; }
+        x *= x;
+        exponent = exponent / 2;
+    }
+    if (below) { return 1.0 / result; }
+    return result;
+}
+
+// ---- rounding: the result is a Float that is a whole number. For an Int use
+// convert.float_to_int.
+
+// toward zero
+pub process trunc(Float x) -> Float {
+    if (!(absf(x) < WHOLE)) { return x; }
+    Float whole = __trunc(x);
+    return whole;
+}
+
+// the largest whole number not above x
+pub process floor(Float x) -> Float {
+    Float whole = trunc(x);
+    if (whole > x) { return whole - 1.0; }
+    return whole;
+}
+
+// the smallest whole number not below x
+pub process ceil(Float x) -> Float {
+    Float whole = trunc(x);
+    if (whole < x) { return whole + 1.0; }
+    return whole;
+}
+
+// the nearest whole number; halves away from zero
+pub process round(Float x) -> Float {
+    Float whole = trunc(x);
+    Float rest = absf(x - whole);
+    if (rest >= 0.5) {
+        if (x < 0.0) { return whole - 1.0; }
+        return whole + 1.0;
+    }
+    return whole;
+}

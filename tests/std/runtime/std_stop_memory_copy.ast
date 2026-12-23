@@ -1,0 +1,2 @@
+#use std.memory
+process main() -> Int { memory.Block a = memory.alloc(3); memory.Block b = memory.alloc(2); memory.copy(a, 1, b); io.println("fits"); memory.copy(a, 2, b); return 0; }

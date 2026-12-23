@@ -1,0 +1,2 @@
+#use std.collections
+process main() -> Int { collections.IntQueue q = collections.int_queue_new(); return collections.int_queue_pop(&q); }

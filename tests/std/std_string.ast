@@ -1,0 +1,27 @@
+#use std.string
+process show(String s) { io.print('['); io.print(s); io.println(']'); }
+process main() -> Int {
+    io.println(string.length("")); io.println(string.length("hello")); io.println(string.length("a\0b"));
+    io.println(string.is_empty("")); io.println(string.is_empty(" "));
+    io.println(string.equal("ab", "ab")); io.println(string.equal("ab", "aB")); io.println(string.equal("", ""));
+    io.println(string.compare("a", "b")); io.println(string.compare("b", "a")); io.println(string.compare("ab", "ab"));
+    io.println(string.compare("ab", "abc")); io.println(string.compare("", "a")); io.println(string.compare("", "")); io.println(string.compare("é", "z"));
+    io.println(string.char_at("xyz", 0)); io.println(string.char_at("xyz", 2));
+    io.println(string.byte_at("A", 0)); io.println(string.byte_at("A", 1)); io.println(string.byte_at("A", -1)); io.println(string.byte_at("", 0));
+    show(string.concat("ab", "cd")); show(string.concat("", "cd")); show(string.concat("ab", "")); show(string.concat("", ""));
+    show(string.repeat("ab", 3)); show(string.repeat("ab", 0)); show(string.repeat("ab", -1)); show(string.repeat("", 5));
+    show(string.from_char('q')); io.println(string.length(string.from_char('\0')));
+    show(string.substring("hello", 1, 3)); show(string.substring("hello", 3, 99)); show(string.substring("hello", -2, 4)); show(string.substring("hello", 9, 1));
+    show(string.substring("hello", 0, 0)); show(string.substring("hello", 2, -1)); show(string.substring("hello", -9, 3)); show(string.substring("hello", 0, 9223372036854775807)); show(string.substring("hello", 2, 9223372036854775807));
+    io.println(string.find("banana", "an")); io.println(string.find("banana", "x")); io.println(string.find("banana", "")); io.println(string.find("", "a")); io.println(string.find("", "")); io.println(string.find("ab", "abc"));
+    io.println(string.find_from("banana", "an", 2)); io.println(string.find_from("banana", "an", 4)); io.println(string.find_from("banana", "an", -5)); io.println(string.find_from("banana", "", 6)); io.println(string.find_from("banana", "", 7));
+    io.println(string.find_last("banana", "an")); io.println(string.find_last("banana", "x")); io.println(string.find_last("banana", "")); io.println(string.find_last("a", "abc"));
+    io.println(string.contains("banana", "nan")); io.println(string.contains("banana", "nab"));
+    io.println(string.starts_with("banana", "ban")); io.println(string.starts_with("banana", "an")); io.println(string.starts_with("ba", "ban")); io.println(string.starts_with("ba", ""));
+    io.println(string.ends_with("banana", "ana")); io.println(string.ends_with("banana", "an")); io.println(string.ends_with("na", "ana")); io.println(string.ends_with("na", ""));
+    io.println(string.count("aaaa", "aa")); io.println(string.count("abc", "x")); io.println(string.count("abc", ""));
+    show(string.replace("banana", "an", "AN!")); show(string.replace("banana", "a", "")); show(string.replace("banana", "", "x")); show(string.replace("banana", "x", "y")); show(string.replace("", "a", "b")); show(string.replace("aaa", "aa", "b"));
+    show(string.to_upper("Az09_z!")); show(string.to_lower("AZaz[@")); show(string.to_upper(""));
+    show(string.trim("  \t a b \r\n")); show(string.trim("")); show(string.trim("   ")); show(string.trim_start("  a ")); show(string.trim_end(" a  "));
+    return 0;
+}

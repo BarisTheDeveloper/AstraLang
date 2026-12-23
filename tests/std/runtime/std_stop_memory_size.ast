@@ -1,0 +1,2 @@
+#use std.memory
+process main() -> Int { memory.Block a = memory.alloc(-1); return a.count; }

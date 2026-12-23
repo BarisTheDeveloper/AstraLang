@@ -1,0 +1,2 @@
+#use std.memory
+process main() -> Int { memory.Block b = memory.alloc(2); io.println(memory.get(b, -1)); return 0; }

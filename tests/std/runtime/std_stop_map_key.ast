@@ -1,0 +1,2 @@
+#use std.collections
+process main() -> Int { collections.IntMap m = collections.int_map_new(); io.println(collections.int_map_key(&m, 0)); return 0; }

@@ -1,0 +1,55 @@
+#use std.memory
+process twice(Ptr[Int] p) { *p = *p * 2; }
+process show(memory.Block b) {
+    for (Int i = 0; i < b.count; i++) { io.print(memory.get(b, i)); io.print(' '); }
+    io.println(b.count);
+}
+process main() -> Int {
+    memory.Block a = memory.alloc(3);
+    show(a);
+    memory.fill(a, 7);
+    memory.set(a, 1, -1);
+    twice(memory.address(a, 2));
+    show(a);
+    memory.resize(&a, 5);
+    show(a);
+    memory.Block c = memory.alloc(2);
+    memory.set(c, 0, 100);
+    memory.copy(a, 3, c);
+    show(a);
+    memory.copy(a, 0, a);
+    memory.resize(&a, 2);
+    show(a);
+    io.println(memory.compare(a, c)); io.println(memory.compare(c, a)); io.println(memory.equal(a, c)); io.println(memory.equal(a, a));
+    memory.Block longer = memory.alloc(3);
+    memory.copy(longer, 0, a);
+    io.println(memory.compare(a, longer)); io.println(memory.compare(longer, a)); io.println(memory.equal(a, longer)); io.println(memory.compare(a, a));
+    memory.release(&a);
+    show(a);
+    memory.release(&a);
+    memory.resize(&a, 1);
+    show(a);
+    memory.Block none = memory.alloc(0);
+    show(none);
+    io.println(memory.equal(none, memory.alloc(0)));
+    memory.release(&none); memory.release(&a); memory.release(&c); memory.release(&longer);
+
+    memory.StringBlock s = memory.alloc_strings(2);
+    io.println(memory.get_string(s, 1) == "");
+    memory.set_string(s, 0, "zero");
+    memory.set_string(s, 1, "one");
+    memory.resize_strings(&s, 3);
+    io.print(memory.get_string(s, 0)); io.print(memory.get_string(s, 1)); io.print(memory.get_string(s, 2)); io.println(s.count);
+    memory.resize_strings(&s, 1);
+    io.print(memory.get_string(s, 0)); io.println(s.count);
+    memory.release_strings(&s); memory.release_strings(&s);
+    io.println(s.count);
+    // the memory really comes back: 200 times 40 MB
+    for (Int i = 0; i < 200; i++) {
+        memory.Block big = memory.alloc(5000000);
+        memory.set(big, 4999999, i);
+        memory.release(&big);
+    }
+    io.println("done");
+    return 0;
+}

@@ -1,0 +1,190 @@
+// std.fs: files and directories. Paths are bytes in the ANSI code page, as on
+// the command line; both / and \ separate folders. Nothing here stops the
+// program: a function that fails says so in its result.
+//
+// The program owns a File from open_... until close. A closed File, or a copy
+// of one, is refused by every function; it can never mean another file that was
+// opened later. Files still open when the program ends are closed by Windows,
+// and nothing is lost, because write does not hold data back.
+process __ok() -> Bool;
+process __read(String path) -> String;
+process __write(String path, String data) -> Bool;
+process __exists(String path) -> Bool;
+process __is_dir(String path) -> Bool;
+process __remove(String path) -> Bool;
+process __mkdir(String path) -> Bool;
+process __rmdir(String path) -> Bool;
+process __open(String path, Int mode) -> Int;
+process __fread(Int file, Int most) -> String;
+process __fwrite(Int file, String data) -> Bool;
+process __close(Int file) -> Bool;
+process __len(String s) -> Int;
+process __at(String s, Int i) -> Int;
+process __sub(String s, Int start, Int n) -> String;
+process __sb_reset(Int h);
+process __sb_puts(Int h, String s);
+process __sb_len(Int h) -> Int;
+process __sb_str(Int h) -> String;
+
+const Int SB = 18;                      // the string builder of this module
+const Int CHUNK = 16384;
+global Bool worked = false;
+
+// Did the last read_file, read or read_line work? They return a String, which
+// has no room for an error. At the end of a file read and read_line give "" and
+// ok() is true; at_end tells the end from an empty line.
+pub process ok() -> Bool {
+    return worked;
+}
+
+// ---- whole files
+
+// everything in the file, at most 64 MiB; "" when it cannot be read
+pub process read_file(String path) -> String {
+    String data = __read(path);
+    worked = __ok();
+    return data;
+}
+
+// replaces the file, or makes it
+pub process write_file(String path, String data) -> Bool {
+    return __write(path, data);
+}
+
+// adds to the end of the file, or makes it
+pub process append_file(String path, String data) -> Bool {
+    Int file = __open(path, 2);
+    if (file < 0) { return false; }
+    Bool done = __fwrite(file, data);
+    return __close(file) && done;
+}
+
+// ---- names
+
+// is there a file or a directory of that name?
+pub process exists(String path) -> Bool {
+    return __exists(path);
+}
+
+pub process is_directory(String path) -> Bool {
+    return __is_dir(path);
+}
+
+// a directory in one that exists; true also when it is there already
+pub process make_directory(String path) -> Bool {
+    if (__is_dir(path)) { return true; }
+    return !__exists(path) && __mkdir(path) && __is_dir(path);
+}
+
+// an empty directory
+pub process remove_directory(String path) -> Bool {
+    return __rmdir(path);
+}
+
+// false when it is not there, is a directory or is in use
+pub process remove_file(String path) -> Bool {
+    if (!__exists(path) || __is_dir(path)) { return false; }
+    return __remove(path);
+}
+
+// ---- open files
+
+pub struct File {
+    Int id;                             // -1: not open
+    String ahead;                       // read from the file, not yet given out
+    Int at;                             // the next byte of it
+    Bool ended;
+}
+
+process open(String path, Int mode) -> File {
+    File f;
+    f.id = __open(path, mode);
+    return f;
+}
+
+// all three: ask is_open for the result. At most 64 files are open at a time.
+pub process open_read(String path) -> File {
+    return open(path, 0);
+}
+
+// empties the file or makes it
+pub process open_write(String path) -> File {
+    return open(path, 1);
+}
+
+// writes go to the end; makes the file if needed
+pub process open_append(String path) -> File {
+    return open(path, 2);
+}
+
+// did open_... work, and has this File not been closed?
+pub process is_open(File f) -> Bool {
+    return f.id >= 0;
+}
+
+// all of data, or false
+pub process write(File f, String data) -> Bool {
+    return f.id >= 0 && __fwrite(f.id, data);
+}
+
+// Fetch more when everything read ahead is given out; false: nothing is left.
+process refill(Ptr[File] f) -> Bool {
+    if ((*f).at < __len((*f).ahead)) { return true; }
+    if ((*f).id < 0) { worked = false; return false; }
+    if ((*f).ended) { return false; }
+    (*f).ahead = __fread((*f).id, CHUNK);
+    (*f).at = 0;
+    worked = __ok();
+    if (__len((*f).ahead) == 0) { (*f).ended = true; }
+    return !(*f).ended;
+}
+
+// The next bytes, at most `most` and at most 16384 at a time; "" at the end.
+pub process read(Ptr[File] f, Int most) -> String {
+    worked = (*f).id >= 0;
+    if (!worked || most <= 0 || !refill(f)) { return ""; }
+    String part = __sub((*f).ahead, (*f).at, most);
+    (*f).at += __len(part);
+    return part;
+}
+
+// The next line without its end (LF or CR LF); "" at the end of the file.
+pub process read_line(Ptr[File] f) -> String {
+    worked = (*f).id >= 0;
+    if (!worked) { return ""; }
+    __sb_reset(SB);
+    while (refill(f)) {
+        String ahead = (*f).ahead;
+        Int from = (*f).at;
+        Int i = from;
+        Int n = __len(ahead);
+        while (i < n && __at(ahead, i) != 10) { i += 1; }
+        __sb_puts(SB, __sub(ahead, from, i - from));
+        (*f).at = i + 1;
+        if (i < n) {
+            String line = __sb_str(SB);
+            Int last = __len(line) - 1;
+            if (__at(line, last) == 13) { return __sub(line, 0, last); }
+            return line;
+        }
+        (*f).at = n;
+    }
+    return __sb_str(SB);
+}
+
+// Is everything read? True also for a File that is not open.
+pub process at_end(Ptr[File] f) -> Bool {
+    Bool before = worked;
+    Bool more = refill(f);
+    worked = before;
+    return !more;
+}
+
+// false when it was not open (any more)
+pub process close(Ptr[File] f) -> Bool {
+    Int id = (*f).id;
+    (*f).id = -1;
+    (*f).ahead = "";
+    (*f).at = 0;
+    return id >= 0 && __close(id);
+}

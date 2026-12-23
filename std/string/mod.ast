@@ -1,0 +1,210 @@
+// std.string: text. A String is a sequence of bytes that never changes; every
+// function here that "changes" one returns a new one. Lengths and positions
+// count bytes, not characters: an ASCII character is one byte, others are more
+// in UTF-8. Upper and lower case, spaces and comparison know ASCII only.
+process __len(String s) -> Int;
+process __at(String s, Int i) -> Int;
+process __sub(String s, Int start, Int n) -> String;
+process __concat(String a, String b) -> String;
+process __chr(Int code) -> Char;
+process __ord(Char c) -> Int;
+process __sb_reset(Int h);
+process __sb_putc(Int h, Int byte);
+process __sb_puts(Int h, String s);
+process __sb_str(Int h) -> String;
+process __exit(Int code);
+
+const Int SB = 16;                      // the string builder of this module
+
+pub process length(String s) -> Int {
+    return __len(s);
+}
+
+pub process is_empty(String s) -> Bool {
+    return __len(s) == 0;
+}
+
+// the same bytes; `a == b` says the same
+pub process equal(String a, String b) -> Bool {
+    return a == b;
+}
+
+// -1, 0 or 1: a comes before b, is equal, comes after it, by byte values
+pub process compare(String a, String b) -> Int {
+    Int i = 0;
+    while (true) {
+        Int x = __at(a, i);             // -1 after the end, below every byte
+        Int y = __at(b, i);
+        if (x < y) { return -1; }
+        if (x > y) { return 1; }
+        if (x < 0) { return 0; }
+        i += 1;
+    }
+    return 0;
+}
+
+// The character at position i. Outside the string the program stops, as with an
+// array index; byte_at is the function that does not.
+pub process char_at(String s, Int i) -> Char {
+    Int code = __at(s, i);
+    if (code < 0) {
+        io.eprint("std.string: position ");
+        io.eprint(i);
+        io.eprint(" is outside a string of length ");
+        io.eprintln(__len(s));
+        __exit(101);
+    }
+    return __chr(code);
+}
+
+// the byte value 0..255 at position i, -1 outside the string
+pub process byte_at(String s, Int i) -> Int {
+    return __at(s, i);
+}
+
+pub process concat(String a, String b) -> String {
+    return __concat(a, b);
+}
+
+// s, count times; "" when count is not positive
+pub process repeat(String s, Int count) -> String {
+    __sb_reset(SB);
+    for (Int i = 0; i < count; i++) { __sb_puts(SB, s); }
+    return __sb_str(SB);
+}
+
+pub process from_char(Char c) -> String {
+    __sb_reset(SB);
+    __sb_putc(SB, __ord(c));
+    return __sb_str(SB);
+}
+
+// count bytes from start; what lies outside the string is left out
+pub process substring(String s, Int start, Int count) -> String {
+    if (count <= 0) { return ""; }
+    if (start < 0) {
+        count += start;
+        start = 0;
+        if (count <= 0) { return ""; }
+    }
+    return __sub(s, start, count);
+}
+
+// is part at position i of s?
+process matches(String s, Int i, String part) -> Bool {
+    Int n = __len(part);
+    for (Int k = 0; k < n; k++) {
+        if (__at(s, i + k) != __at(part, k)) { return false; }
+    }
+    return true;
+}
+
+// the first position of part at or after from, -1 when there is none; an empty
+// part is found at once
+pub process find_from(String s, String part, Int from) -> Int {
+    if (from < 0) { from = 0; }
+    Int last = __len(s) - __len(part);
+    for (Int i = from; i <= last; i++) {
+        if (matches(s, i, part)) { return i; }
+    }
+    return -1;
+}
+
+pub process find(String s, String part) -> Int {
+    return find_from(s, part, 0);
+}
+
+// the last position of part, -1 when there is none
+pub process find_last(String s, String part) -> Int {
+    for (Int i = __len(s) - __len(part); i >= 0; i--) {
+        if (matches(s, i, part)) { return i; }
+    }
+    return -1;
+}
+
+pub process contains(String s, String part) -> Bool {
+    return find_from(s, part, 0) >= 0;
+}
+
+pub process starts_with(String s, String start) -> Bool {
+    return matches(s, 0, start);
+}
+
+pub process ends_with(String s, String end) -> Bool {
+    Int at = __len(s) - __len(end);
+    return at >= 0 && matches(s, at, end);
+}
+
+// how often part occurs without overlapping; 0 for an empty part
+pub process count(String s, String part) -> Int {
+    Int n = 0;
+    Int step = __len(part);
+    if (step == 0) { return 0; }
+    Int i = find_from(s, part, 0);
+    while (i >= 0) {
+        n += 1;
+        i = find_from(s, part, i + step);
+    }
+    return n;
+}
+
+// s with every part replaced, from the left; an empty part changes nothing
+pub process replace(String s, String part, String by) -> String {
+    Int step = __len(part);
+    if (step == 0) { return s; }
+    __sb_reset(SB);
+    Int done = 0;
+    Int i = find_from(s, part, 0);
+    while (i >= 0) {
+        __sb_puts(SB, __sub(s, done, i - done));
+        __sb_puts(SB, by);
+        done = i + step;
+        i = find_from(s, part, done);
+    }
+    __sb_puts(SB, __sub(s, done, __len(s) - done));
+    return __sb_str(SB);
+}
+
+pub process to_upper(String s) -> String {
+    __sb_reset(SB);
+    Int n = __len(s);
+    for (Int i = 0; i < n; i++) {
+        Int c = __at(s, i);
+        if (c >= 97 && c <= 122) { c -= 32; }
+        __sb_putc(SB, c);
+    }
+    return __sb_str(SB);
+}
+
+pub process to_lower(String s) -> String {
+    __sb_reset(SB);
+    Int n = __len(s);
+    for (Int i = 0; i < n; i++) {
+        Int c = __at(s, i);
+        if (c >= 65 && c <= 90) { c += 32; }
+        __sb_putc(SB, c);
+    }
+    return __sb_str(SB);
+}
+
+process is_space(Int c) -> Bool {
+    return c == 32 || (c >= 9 && c <= 13);
+}
+
+// without the spaces, tabs and line ends at the start
+pub process trim_start(String s) -> String {
+    Int i = 0;
+    while (is_space(__at(s, i))) { i += 1; }
+    return __sub(s, i, __len(s) - i);
+}
+
+// without those at the end
+pub process trim_end(String s) -> String {
+    Int n = __len(s);
+    while (is_space(__at(s, n - 1))) { n -= 1; }
+    return __sub(s, 0, n);
+}
+
+pub process trim(String s) -> String {
+    return trim_end(trim_start(s));
+}

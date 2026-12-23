@@ -1,0 +1,74 @@
+#use std.collections
+process show(Ptr[collections.IntList] l) {
+    for (Int i = 0; i < (*l).count; i++) { io.print(collections.int_list_get(l, i)); io.print(' '); }
+    io.println((*l).count);
+}
+process main() -> Int {
+    collections.IntList l = collections.int_list_new();
+    show(&l);
+    collections.int_list_sort(&l);
+    for (Int i = 0; i < 20; i++) { collections.int_list_push(&l, (i * 7) % 20 - 5); }
+    show(&l);
+    collections.int_list_sort(&l);
+    show(&l);
+    io.println(collections.int_list_pop(&l)); io.println(collections.int_list_last(&l));
+    io.println(collections.int_list_find(&l, 3)); io.println(collections.int_list_find(&l, 99));
+    collections.int_list_set(&l, 0, 1000);
+    collections.int_list_insert(&l, 0, 1); collections.int_list_insert(&l, 20, 2); collections.int_list_insert(&l, 5, 3);
+    show(&l);
+    io.println(collections.int_list_remove(&l, 0)); io.println(collections.int_list_remove(&l, 20)); io.println(collections.int_list_remove(&l, 4));
+    show(&l);
+    collections.int_list_clear(&l);
+    show(&l);
+    collections.int_list_push(&l, 5);
+    show(&l);
+    collections.int_list_free(&l);
+    collections.int_list_free(&l);
+    show(&l);
+    // sorted, whatever the order before, with equal elements
+    Int seed = 1;
+    for (Int i = 0; i < 5000; i++) { seed = (seed * 1103515245 + 12345) & 2147483647; collections.int_list_push(&l, seed % 1000 - 500); }
+    Int sum = 0;
+    for (Int i = 0; i < l.count; i++) { sum += collections.int_list_get(&l, i); }
+    collections.int_list_sort(&l);
+    Bool good = true;
+    for (Int i = 0; i < l.count; i++) {
+        sum -= collections.int_list_get(&l, i);
+        if (i > 0 && collections.int_list_get(&l, i - 1) > collections.int_list_get(&l, i)) { good = false; }
+    }
+    io.println(good); io.println(sum);
+    collections.int_list_free(&l);
+
+    collections.StringList s = collections.split("a,b,,c", ",");
+    io.println(s.count);
+    io.println(collections.join(&s, "|"));
+    collections.string_list_push(&s, "d"); collections.string_list_set(&s, 0, "A");
+    io.println(collections.string_list_pop(&s)); io.println(collections.string_list_last(&s)); io.println(collections.string_list_get(&s, 0));
+    io.println(collections.string_list_find(&s, "c")); io.println(collections.string_list_find(&s, "zz")); io.println(collections.string_list_find(&s, ""));
+    collections.string_list_clear(&s);
+    io.println(collections.join(&s, "|") == "");
+    collections.string_list_free(&s);
+    s = collections.split("", ","); io.println(s.count); collections.string_list_free(&s);
+    s = collections.split("abc", ""); io.println(s.count); collections.string_list_free(&s);
+    s = collections.split("--a----b--", "--"); io.println(collections.join(&s, "+")); collections.string_list_free(&s);
+    s = collections.split("aaa", "aa"); io.println(collections.join(&s, "+")); collections.string_list_free(&s);
+    s = collections.string_list_new(); io.println(s.count);
+
+    collections.IntQueue q = collections.int_queue_new();
+    Int next = 0;
+    Int want = 0;
+    good = true;
+    for (Int round = 0; round < 60; round++) {
+        for (Int k = 0; k < round % 7 + 1; k++) { collections.int_queue_push(&q, next); next += 1; }
+        for (Int k = 0; k < round % 5 && q.count > 0; k++) {
+            if (collections.int_queue_peek(&q) != want || collections.int_queue_pop(&q) != want) { good = false; }
+            want += 1;
+        }
+    }
+    io.println(good); io.println(q.count == next - want);
+    while (q.count > 0) { if (collections.int_queue_pop(&q) != want) { good = false; } want += 1; }
+    io.println(good); io.println(want == next);
+    collections.int_queue_free(&q);
+    collections.int_queue_push(&q, 9); io.println(collections.int_queue_pop(&q)); collections.int_queue_free(&q);
+    return 0;
+}

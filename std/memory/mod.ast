@@ -1,0 +1,148 @@
+// std.memory: blocks of memory whose size is chosen while the program runs. A
+// block is a pointer and a count; every function here checks positions against
+// the count and stops the program (exit 101) when one is outside.
+//
+// The owner releases the block. A Block is copied like any struct, and both
+// copies mean the same memory: release it once, through one of them, and use no
+// other copy afterwards. Nothing checks that, as nothing checks `delete`.
+process __mem_new(Int count) -> Ptr[Int];
+process __mem_at(Ptr[Int] p, Int i) -> Ptr[Int];
+process __mem_new_s(Int count) -> Ptr[String];
+process __mem_at_s(Ptr[String] p, Int i) -> Ptr[String];
+process __exit(Int code);
+
+pub struct Block { Ptr[Int] start; Int count; }
+pub struct StringBlock { Ptr[String] start; Int count; }
+
+process stop(String what, Int value, Int count) {
+    io.eprint("std.memory: ");
+    io.eprint(what);
+    io.eprint(value);
+    io.eprint(", count ");
+    io.eprintln(count);
+    __exit(101);
+}
+
+process check(Int i, Int count) {
+    if (i < 0 || i >= count) { stop("no element ", i, count); }
+}
+
+process check_count(Int count) {
+    if (count < 0) { stop("a block cannot have the size ", count, 0); }
+}
+
+// ---- Int
+
+// count elements, all 0, each 8 bytes and aligned to 8; count may be 0
+pub process alloc(Int count) -> Block {
+    check_count(count);
+    Block b;
+    b.start = __mem_new(count);
+    b.count = count;
+    return b;
+}
+
+// frees the memory and leaves an empty block; an empty block may be released
+pub process release(Ptr[Block] b) {
+    Ptr[Int] start = (*b).start;
+    (*b).start = null;
+    (*b).count = 0;
+    delete start;
+}
+
+pub process get(Block b, Int i) -> Int {
+    check(i, b.count);
+    return *__mem_at(b.start, i);
+}
+
+pub process set(Block b, Int i, Int value) {
+    check(i, b.count);
+    *__mem_at(b.start, i) = value;
+}
+
+// The address of an element, for a `Ptr[Int]` parameter. It is valid until the
+// block is released or resized.
+pub process address(Block b, Int i) -> Ptr[Int] {
+    check(i, b.count);
+    return __mem_at(b.start, i);
+}
+
+pub process fill(Block b, Int value) {
+    for (Int i = 0; i < b.count; i++) { *__mem_at(b.start, i) = value; }
+}
+
+// all of from into to, starting at position at; it must fit. Both may be parts
+// of one program's data, but not one block, unless at is 0.
+pub process copy(Block to, Int at, Block from) {
+    if (at < 0 || at > to.count - from.count) { stop("the copy does not fit at ", at, to.count); }
+    for (Int i = 0; i < from.count; i++) { *__mem_at(to.start, at + i) = *__mem_at(from.start, i); }
+}
+
+// The block gets another size; its elements stay, new ones are 0. The memory
+// moves: earlier copies of b and addresses of its elements are no longer valid.
+pub process resize(Ptr[Block] b, Int count) {
+    check_count(count);
+    Block old = *b;
+    Block new_one = alloc(count);
+    Int keep = old.count;
+    if (count < keep) { keep = count; }
+    for (Int i = 0; i < keep; i++) { *__mem_at(new_one.start, i) = *__mem_at(old.start, i); }
+    *b = new_one;
+    delete old.start;
+}
+
+// -1, 0 or 1: the first difference decides, then the length
+pub process compare(Block a, Block b) -> Int {
+    for (Int i = 0; i < a.count && i < b.count; i++) {
+        Int x = *__mem_at(a.start, i);
+        Int y = *__mem_at(b.start, i);
+        if (x < y) { return -1; }
+        if (x > y) { return 1; }
+    }
+    if (a.count < b.count) { return -1; }
+    if (a.count > b.count) { return 1; }
+    return 0;
+}
+
+pub process equal(Block a, Block b) -> Bool {
+    return a.count == b.count && compare(a, b) == 0;
+}
+
+// ---- String: the same, elements start as ""
+
+pub process alloc_strings(Int count) -> StringBlock {
+    check_count(count);
+    StringBlock b;
+    b.start = __mem_new_s(count);
+    b.count = count;
+    return b;
+}
+
+// frees the block; the text of a String is never freed
+pub process release_strings(Ptr[StringBlock] b) {
+    Ptr[String] start = (*b).start;
+    (*b).start = null;
+    (*b).count = 0;
+    delete start;
+}
+
+pub process get_string(StringBlock b, Int i) -> String {
+    check(i, b.count);
+    return *__mem_at_s(b.start, i);
+}
+
+pub process set_string(StringBlock b, Int i, String value) {
+    check(i, b.count);
+    *__mem_at_s(b.start, i) = value;
+}
+
+pub process resize_strings(Ptr[StringBlock] b, Int count) {
+    check_count(count);
+    StringBlock old = *b;
+    StringBlock new_one = alloc_strings(count);
+    Int keep = old.count;
+    if (count < keep) { keep = count; }
+    for (Int i = 0; i < keep; i++) { *__mem_at_s(new_one.start, i) = *__mem_at_s(old.start, i); }
+    *b = new_one;
+    delete old.start;
+}

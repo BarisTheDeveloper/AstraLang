@@ -1,0 +1,19 @@
+#use std.convert
+process b(String s) { io.print(convert.is_int(s)); io.print(' '); io.println(convert.string_to_int(s, -7)); }
+process f(String s) { io.print(convert.is_float(s)); io.print(' '); io.println(convert.string_to_float(s, -7.5)); }
+process main() -> Int {
+    io.println(convert.int_to_string(0)); io.println(convert.int_to_string(-9223372036854775808)); io.println(convert.int_to_string(42));
+    io.println(convert.float_to_string(2.0)); io.println(convert.float_to_string(-0.125)); io.println(convert.float_to_string(1.0 / 0.0)); io.println(convert.float_to_string(123456789012345678.0)); io.println(convert.float_to_string(-0.0));
+    io.println(convert.bool_to_string(true)); io.println(convert.bool_to_string(false)); io.println(convert.char_to_string('x'));
+    io.println(convert.char_to_int('A')); io.println(convert.char_to_int('\0')); io.println(convert.int_to_char(66, '?')); io.println(convert.int_to_char(256, '?')); io.println(convert.int_to_char(-1, '?'));
+    io.println(convert.char_to_int(convert.int_to_char(255, '?')));
+    io.println(convert.bool_to_int(true)); io.println(convert.bool_to_int(false)); io.println(convert.int_to_bool(3)); io.println(convert.int_to_bool(0));
+    io.println(convert.int_to_float(3)); io.println(convert.float_to_int(3.99, 0)); io.println(convert.float_to_int(-3.99, 0));
+    io.println(convert.float_to_int(0.0 / 0.0, 5)); io.println(convert.float_to_int(1.0 / 0.0, 6)); io.println(convert.float_to_int(9223372036854775807, 7)); io.println(convert.float_to_int(-9223372036854775808, 8));
+    b("0"); b("42"); b("-42"); b("+42"); b("007"); b("9223372036854775807"); b("9223372036854775808"); b("-9223372036854775808"); b("-9223372036854775809"); b("99999999999999999999"); b("9223372036854775810");
+    b(""); b("-"); b("+"); b(" 1"); b("1 "); b("1.0"); b("12a"); b("--1"); b("0x10");
+    io.println(convert.is_bool("true")); io.println(convert.is_bool("True")); io.println(convert.string_to_bool("true", false)); io.println(convert.string_to_bool("false", true)); io.println(convert.string_to_bool("yes", true)); io.println(convert.string_to_bool("", false));
+    f("1.5"); f("-1.5"); f("+3"); f("1e3"); f("2.5E-3"); f("-0"); f("1e999"); f("-1e999"); f("1e-999");
+    f(""); f("."); f("1."); f(".5"); f("1e"); f("1e+"); f("1.5 "); f(" 1.5"); f("inf"); f("nan"); f("1,5"); f("1.2.3"); f("-");
+    return 0;
+}

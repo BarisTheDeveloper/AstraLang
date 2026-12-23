@@ -1,0 +1,17 @@
+// every line of standard input with its length; run by tools/test_std_io.sh
+#use std.io
+#use std.string
+process main() -> Int {
+    Int n = 0;
+    while (true) {
+        String line = std.io.read_line();
+        if (std.io.at_end()) { break; }
+        n += 1;
+        if (string.length(line) > 100) { line = "long"; }
+        std.io.print(n); std.io.print(":["); std.io.print(line); std.io.println("]");
+    }
+    std.io.print(n); std.io.print(" "); std.io.print(string.length(std.io.read_line())); std.io.print(" ");
+    std.io.println(std.io.at_end());
+    std.io.eprintln("done");
+    return 0;
+}

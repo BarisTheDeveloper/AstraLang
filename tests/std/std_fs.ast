@@ -1,0 +1,89 @@
+#use std.fs
+#use std.string
+process show(String s) { io.print('['); io.print(s); io.print("] "); io.println(fs.ok()); }
+process main() -> Int {
+    String dir = "build/std_fs_test";
+    String name = "build/std_fs_test/file.txt";
+    fs.remove_file(name); fs.remove_file("build/std_fs_test/other"); fs.remove_directory(dir);
+
+    // directories
+    io.println(fs.exists(dir)); io.println(fs.make_directory(dir)); io.println(fs.make_directory(dir)); io.println(fs.exists(dir)); io.println(fs.is_directory(dir));
+    io.println(fs.make_directory("build/std_fs_test/no/such/parent")); io.println(fs.remove_directory("build/std_fs_test/none"));
+
+    // whole files
+    show(fs.read_file(name));
+    io.println(fs.write_file(name, "one\ntwo\r\n\nlast")); io.println(fs.exists(name)); io.println(fs.is_directory(name)); io.println(fs.make_directory(name));
+    show(fs.read_file(name));
+    io.println(fs.append_file(name, "!")); io.println(string.length(fs.read_file(name)));
+    io.println(fs.append_file("build/std_fs_test/no/file", "x")); io.println(fs.write_file("build/std_fs_test/no/file", "x")); io.println(fs.append_file(dir, "x"));
+
+    // line by line
+    fs.File f = fs.open_read(name);
+    io.println(fs.is_open(f));
+    while (!fs.at_end(&f)) { show(fs.read_line(&f)); }
+    show(fs.read_line(&f)); show(fs.read(&f, 5));
+    io.println(fs.write(f, "x"));                       // opened for reading
+    io.println(fs.close(&f)); io.println(fs.close(&f)); io.println(fs.is_open(f)); io.println(fs.at_end(&f));
+    show(fs.read_line(&f)); show(fs.read(&f, 5));
+
+    // in pieces, mixed with lines
+    f = fs.open_read(name);
+    show(fs.read(&f, 2)); show(fs.read_line(&f)); show(fs.read(&f, 0)); show(fs.read(&f, -1)); show(fs.read(&f, 1)); show(fs.read_line(&f)); show(fs.read(&f, 99));
+    fs.close(&f);
+
+    // writing: replace, then add
+    f = fs.open_write(name);
+    fs.File copy = f;
+    io.println(fs.write(f, "abc")); io.println(fs.write(f, "")); io.println(fs.write(f, "def\n")); show(fs.read(&f, 1));
+    io.println(fs.remove_file(name));                   // in use
+    io.println(fs.close(&f)); io.println(fs.write(f, "x"));
+    fs.File g = fs.open_append(name);
+    io.println(fs.write(copy, "stale")); io.println(fs.close(&copy));   // not g, though it took the place
+    io.println(fs.write(g, "ghi")); io.println(fs.close(&g));
+    show(fs.read_file(name));
+    f = fs.open_append("build/std_fs_test/other"); io.println(fs.write(f, "\0\n")); fs.close(&f);
+    io.println(string.length(fs.read_file("build/std_fs_test/other")));
+    f = fs.open_write(name); fs.close(&f);
+    show(fs.read_file(name));
+    f = fs.open_read(name); io.println(fs.at_end(&f)); show(fs.read_line(&f)); fs.close(&f);
+
+    // what cannot be opened
+    io.println(fs.is_open(fs.open_read("build/std_fs_test/nothing"))); io.println(fs.is_open(fs.open_read(dir))); io.println(fs.is_open(fs.open_write("build/std_fs_test/no/file"))); io.println(fs.is_open(fs.open_read("")));
+    fs.File none;
+    none = fs.open_read("");
+    io.println(fs.close(&none));
+
+    // longer than one read: 5000 lines, the sum of their lengths
+    f = fs.open_write(name);
+    for (Int i = 0; i < 5000; i++) { fs.write(f, string.repeat("x", i % 50)); fs.write(f, "\r\n"); }
+    fs.close(&f);
+    f = fs.open_read(name);
+    Int lines = 0; Int bytes = 0; Int wrong = 0;
+    while (!fs.at_end(&f)) {
+        Int n = string.length(fs.read_line(&f));
+        if (n != lines % 50) { wrong += 1; }
+        lines += 1; bytes += n;
+    }
+    fs.close(&f);
+    io.println(lines); io.println(bytes); io.println(wrong);
+    f = fs.open_read(name);
+    bytes = 0;
+    while (!fs.at_end(&f)) { bytes += string.length(fs.read(&f, 1000)); }
+    fs.close(&f);
+    io.println(bytes);
+
+    // 64 at a time, and closing makes room
+    Int opened = 0;
+    fs.File[70] many;
+    for (Int i = 0; i < 70; i++) { many[i] = fs.open_read(name); if (fs.is_open(many[i])) { opened += 1; } }
+    io.println(opened);
+    for (Int i = 0; i < 70; i++) { fs.close(&many[i]); }
+    f = fs.open_read(name); io.println(fs.is_open(f)); fs.close(&f);
+
+    // cleaning up
+    io.println(fs.remove_directory(dir));               // not empty
+    io.println(fs.remove_file(dir));                    // not a file
+    io.println(fs.remove_file(name)); io.println(fs.remove_file(name)); io.println(fs.remove_file("build/std_fs_test/other"));
+    io.println(fs.remove_directory(dir)); io.println(fs.exists(dir));
+    return 0;
+}

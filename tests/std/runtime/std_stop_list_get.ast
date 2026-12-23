@@ -1,0 +1,2 @@
+#use std.collections
+process main() -> Int { collections.IntList l = collections.int_list_new(); collections.int_list_push(&l, 1); io.println(collections.int_list_get(&l, 0)); io.println(collections.int_list_get(&l, 1)); return 0; }

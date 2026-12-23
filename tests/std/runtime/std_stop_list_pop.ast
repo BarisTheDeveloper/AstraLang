@@ -1,0 +1,2 @@
+#use std.collections
+process main() -> Int { collections.IntList l = collections.int_list_new(); return collections.int_list_pop(&l); }

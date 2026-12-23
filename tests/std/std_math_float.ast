@@ -1,0 +1,24 @@
+#use std.math
+process row(Float x) {
+    io.print(math.trunc(x)); io.print(' ');
+    io.print(math.floor(x)); io.print(' ');
+    io.print(math.ceil(x)); io.print(' ');
+    io.println(math.round(x));
+}
+process main() -> Int {
+    Float zero = 0.0;
+    Float nan = zero / zero;
+    Float inf = 1.0 / zero;
+    row(2.5); row(-2.5); row(2.4); row(-2.4); row(0.5); row(-0.5); row(3.0); row(-3.0);
+    row(0.0); row(1000000000000000.5); row(inf); row(-inf); row(nan);
+    io.println(math.absf(-1.5)); io.println(math.absf(1.5)); io.println(math.absf(-0.0)); io.println(math.absf(-inf));
+    io.println(math.minf(1.5, -2.5)); io.println(math.maxf(1.5, -2.5)); io.println(math.minf(-2.5, 1.5)); io.println(math.maxf(-2.5, 1.5));
+    io.println(math.minf(nan, 1.0)); io.println(math.minf(1.0, nan)); io.println(math.maxf(nan, 1.0)); io.println(math.maxf(1.0, nan));
+    io.println(math.clampf(5.5, 0.0, 1.0)); io.println(math.clampf(-5.5, 0.0, 1.0)); io.println(math.clampf(0.25, 0.0, 1.0));
+    io.println(math.sqrt(2.0)); io.println(math.sqrt(144.0)); io.println(math.sqrt(0.0)); io.println(math.is_nan(math.sqrt(-1.0))); io.println(math.sqrt(inf));
+    io.println(math.is_nan(nan)); io.println(math.is_nan(1.0)); io.println(math.is_finite(1.0)); io.println(math.is_finite(inf)); io.println(math.is_finite(-inf)); io.println(math.is_finite(nan));
+    io.println(math.powf(2.0, 10)); io.println(math.powf(2.0, -2)); io.println(math.powf(0.0, 0)); io.println(math.powf(-1.5, 3)); io.println(math.powf(0.0, -1)); io.println(math.powf(1.0, math.MIN_INT));
+    io.println(math.PI); io.println(math.E);
+    io.println(math.round(math.PI * 100000.0) / 100000.0);
+    return 0;
+}

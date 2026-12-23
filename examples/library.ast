@@ -1,0 +1,25 @@
+// Counts the words of a text and shows the most frequent ones.
+#use std.io
+#use std.string
+#use std.convert
+#use std.collections
+
+process main() -> Int {
+    String text = "the cat and the dog and the bird";
+    collections.StringList words = collections.split(text, " ");
+    collections.IntMap counts = collections.int_map_new();
+    for (Int i = 0; i < words.count; i++) {
+        String word = collections.string_list_get(&words, i);
+        collections.int_map_set(&counts, word, collections.int_map_get(&counts, word, 0) + 1);
+    }
+    for (Int i = 0; i < counts.count; i++) {
+        Int n = collections.int_map_value(&counts, i);
+        if (n > 1) {
+            String line = string.concat(collections.int_map_key(&counts, i), ": ");
+            std.io.println(string.concat(line, convert.int_to_string(n)));
+        }
+    }
+    collections.int_map_free(&counts);
+    collections.string_list_free(&words);
+    return 0;
+}

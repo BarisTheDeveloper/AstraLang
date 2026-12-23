@@ -1,0 +1,407 @@
+// std.collections: lists, a queue and a map that grow as needed. The language
+// has no generic types, so each is written for the element types it has.
+//
+// Make one with its ..._new function, pass its address (`&list`) to the others
+// and end with ..._free. A copy of the struct is not a copy of the elements:
+// only one of the two may be used from then on. The fields can be read; writing
+// them is not supported. A position outside a list, and taking from an empty
+// list or queue, stops the program (exit 101), like an array index.
+//
+// A stack is an IntList or StringList with push, pop and last. For a size known
+// in the source, a fixed array (`Int[10]`) needs no library.
+#use std.memory
+
+process __exit(Int code);
+process __len(String s) -> Int;
+process __at(String s, Int i) -> Int;
+process __sub(String s, Int start, Int n) -> String;
+process __sb_reset(Int h);
+process __sb_puts(Int h, String s);
+process __sb_str(Int h) -> String;
+
+const Int SB = 19;                      // the string builder of this module
+
+process stop(String what) {
+    io.eprint("std.collections: ");
+    io.eprintln(what);
+    __exit(101);
+}
+
+process check(Int i, Int count) {
+    if (i < 0 || i >= count) {
+        io.eprint("std.collections: position ");
+        io.eprint(i);
+        io.eprint(" is outside a list of ");
+        io.eprintln(count);
+        __exit(101);
+    }
+}
+
+// room for one more
+process grown(Int room) -> Int {
+    if (room < 8) { return 8; }
+    return room * 2;
+}
+
+// ---- IntList
+
+pub struct IntList { memory.Block items; Int count; }
+
+pub process int_list_new() -> IntList {
+    IntList list;
+    return list;
+}
+
+pub process int_list_free(Ptr[IntList] list) {
+    memory.release(&(*list).items);
+    (*list).count = 0;
+}
+
+// adds at the end
+pub process int_list_push(Ptr[IntList] list, Int value) {
+    Int n = (*list).count;
+    if (n == (*list).items.count) { memory.resize(&(*list).items, grown(n)); }
+    memory.set((*list).items, n, value);
+    (*list).count = n + 1;
+}
+
+// takes the last one
+pub process int_list_pop(Ptr[IntList] list) -> Int {
+    Int n = (*list).count;
+    if (n == 0) { stop("pop from an empty list"); }
+    (*list).count = n - 1;
+    return memory.get((*list).items, n - 1);
+}
+
+pub process int_list_last(Ptr[IntList] list) -> Int {
+    Int n = (*list).count;
+    if (n == 0) { stop("last of an empty list"); }
+    return memory.get((*list).items, n - 1);
+}
+
+pub process int_list_get(Ptr[IntList] list, Int i) -> Int {
+    check(i, (*list).count);
+    return memory.get((*list).items, i);
+}
+
+pub process int_list_set(Ptr[IntList] list, Int i, Int value) {
+    check(i, (*list).count);
+    memory.set((*list).items, i, value);
+}
+
+// the elements from position i on move up; i may be the count
+pub process int_list_insert(Ptr[IntList] list, Int i, Int value) {
+    check(i, (*list).count + 1);
+    int_list_push(list, value);
+    memory.Block items = (*list).items;
+    for (Int k = (*list).count - 1; k > i; k--) { memory.set(items, k, memory.get(items, k - 1)); }
+    memory.set(items, i, value);
+}
+
+// takes the element at position i; those after it move down
+pub process int_list_remove(Ptr[IntList] list, Int i) -> Int {
+    check(i, (*list).count);
+    memory.Block items = (*list).items;
+    Int value = memory.get(items, i);
+    Int last = (*list).count - 1;
+    for (Int k = i; k < last; k++) { memory.set(items, k, memory.get(items, k + 1)); }
+    (*list).count = last;
+    return value;
+}
+
+// no elements; keeps the memory for new ones
+pub process int_list_clear(Ptr[IntList] list) {
+    (*list).count = 0;
+}
+
+// the first position of value, or -1
+pub process int_list_find(Ptr[IntList] list, Int value) -> Int {
+    for (Int i = 0; i < (*list).count; i++) {
+        if (memory.get((*list).items, i) == value) { return i; }
+    }
+    return -1;
+}
+
+// the element at i sinks to its place in the heap of the first n
+process sink(memory.Block items, Int i, Int n) {
+    Int value = memory.get(items, i);
+    while (2 * i + 1 < n) {
+        Int child = 2 * i + 1;
+        if (child + 1 < n && memory.get(items, child + 1) > memory.get(items, child)) { child += 1; }
+        if (memory.get(items, child) <= value) { break; }
+        memory.set(items, i, memory.get(items, child));
+        i = child;
+    }
+    memory.set(items, i, value);
+}
+
+// smallest first (heap sort: no order of the input makes it slow)
+pub process int_list_sort(Ptr[IntList] list) {
+    memory.Block items = (*list).items;
+    Int n = (*list).count;
+    for (Int i = n / 2 - 1; i >= 0; i--) { sink(items, i, n); }
+    for (Int last = n - 1; last > 0; last--) {
+        Int value = memory.get(items, last);
+        memory.set(items, last, memory.get(items, 0));
+        memory.set(items, 0, value);
+        sink(items, 0, last);
+    }
+}
+
+// ---- StringList
+
+pub struct StringList { memory.StringBlock items; Int count; }
+
+pub process string_list_new() -> StringList {
+    StringList list;
+    return list;
+}
+
+pub process string_list_free(Ptr[StringList] list) {
+    memory.release_strings(&(*list).items);
+    (*list).count = 0;
+}
+
+pub process string_list_push(Ptr[StringList] list, String value) {
+    Int n = (*list).count;
+    if (n == (*list).items.count) { memory.resize_strings(&(*list).items, grown(n)); }
+    memory.set_string((*list).items, n, value);
+    (*list).count = n + 1;
+}
+
+pub process string_list_pop(Ptr[StringList] list) -> String {
+    Int n = (*list).count;
+    if (n == 0) { stop("pop from an empty list"); }
+    (*list).count = n - 1;
+    return memory.get_string((*list).items, n - 1);
+}
+
+pub process string_list_last(Ptr[StringList] list) -> String {
+    Int n = (*list).count;
+    if (n == 0) { stop("last of an empty list"); }
+    return memory.get_string((*list).items, n - 1);
+}
+
+pub process string_list_get(Ptr[StringList] list, Int i) -> String {
+    check(i, (*list).count);
+    return memory.get_string((*list).items, i);
+}
+
+pub process string_list_set(Ptr[StringList] list, Int i, String value) {
+    check(i, (*list).count);
+    memory.set_string((*list).items, i, value);
+}
+
+pub process string_list_clear(Ptr[StringList] list) {
+    (*list).count = 0;
+}
+
+pub process string_list_find(Ptr[StringList] list, String value) -> Int {
+    for (Int i = 0; i < (*list).count; i++) {
+        if (memory.get_string((*list).items, i) == value) { return i; }
+    }
+    return -1;
+}
+
+// the parts of s between separators, always one more than there are separators;
+// an empty separator gives s as the only part
+pub process split(String s, String separator) -> StringList {
+    StringList parts = string_list_new();
+    Int step = __len(separator);
+    Int from = 0;
+    Int last = __len(s) - step;
+    if (step > 0) {
+        Int i = 0;
+        while (i <= last) {
+            Int k = 0;
+            while (k < step && __at(s, i + k) == __at(separator, k)) { k += 1; }
+            if (k == step) {
+                string_list_push(&parts, __sub(s, from, i - from));
+                i += step;
+                from = i;
+            } else { i += 1; }
+        }
+    }
+    string_list_push(&parts, __sub(s, from, __len(s) - from));
+    return parts;
+}
+
+// all elements in one String, the separator between them
+pub process join(Ptr[StringList] list, String separator) -> String {
+    __sb_reset(SB);
+    for (Int i = 0; i < (*list).count; i++) {
+        if (i > 0) { __sb_puts(SB, separator); }
+        __sb_puts(SB, memory.get_string((*list).items, i));
+    }
+    return __sb_str(SB);
+}
+
+// ---- IntQueue: first in, first out
+
+pub struct IntQueue { memory.Block items; Int first; Int count; }
+
+pub process int_queue_new() -> IntQueue {
+    IntQueue queue;
+    return queue;
+}
+
+pub process int_queue_free(Ptr[IntQueue] queue) {
+    memory.release(&(*queue).items);
+    (*queue).first = 0;
+    (*queue).count = 0;
+}
+
+// adds at the back
+pub process int_queue_push(Ptr[IntQueue] queue, Int value) {
+    Int n = (*queue).count;
+    Int room = (*queue).items.count;
+    if (n == room) {
+        // the elements in order into a larger ring
+        memory.Block larger = memory.alloc(grown(room));
+        for (Int i = 0; i < n; i++) {
+            memory.set(larger, i, memory.get((*queue).items, ((*queue).first + i) % room));
+        }
+        memory.release(&(*queue).items);
+        (*queue).items = larger;
+        (*queue).first = 0;
+        room = larger.count;
+    }
+    memory.set((*queue).items, ((*queue).first + n) % room, value);
+    (*queue).count = n + 1;
+}
+
+// takes from the front
+pub process int_queue_pop(Ptr[IntQueue] queue) -> Int {
+    if ((*queue).count == 0) { stop("pop from an empty queue"); }
+    Int value = memory.get((*queue).items, (*queue).first);
+    (*queue).first = ((*queue).first + 1) % (*queue).items.count;
+    (*queue).count -= 1;
+    return value;
+}
+
+// the one pop would take
+pub process int_queue_peek(Ptr[IntQueue] queue) -> Int {
+    if ((*queue).count == 0) { stop("peek into an empty queue"); }
+    return memory.get((*queue).items, (*queue).first);
+}
+
+// ---- IntMap: a String leads to an Int
+
+// The entries are keys[0..count) with their values; slots is a hash table of
+// positions in them, plus 1 (0: free), with linear probing, at most half full.
+pub struct IntMap { memory.StringBlock keys; memory.Block values; memory.Block slots; Int count; }
+
+pub process int_map_new() -> IntMap {
+    IntMap map;
+    return map;
+}
+
+pub process int_map_free(Ptr[IntMap] map) {
+    memory.release_strings(&(*map).keys);
+    memory.release(&(*map).values);
+    memory.release(&(*map).slots);
+    (*map).count = 0;
+}
+
+process hash(String key) -> Int {
+    Int h = 1469598103934665603;
+    Int n = __len(key);
+    for (Int i = 0; i < n; i++) { h = (h ^ __at(key, i)) * 1099511628211; }
+    return (h ^ (h >> 29)) & 9223372036854775807;
+}
+
+// the slot that holds key, or the free one where it belongs; slots is not empty
+process slot_of(Ptr[IntMap] map, String key) -> Int {
+    memory.Block slots = (*map).slots;
+    Int mask = slots.count - 1;
+    Int i = hash(key) & mask;
+    while (true) {
+        Int entry = memory.get(slots, i);
+        if (entry == 0 || memory.get_string((*map).keys, entry - 1) == key) { return i; }
+        i = (i + 1) & mask;
+    }
+    return 0;
+}
+
+// the position of the entry, or -1
+process entry_of(Ptr[IntMap] map, String key) -> Int {
+    if ((*map).count == 0) { return -1; }
+    return memory.get((*map).slots, slot_of(map, key)) - 1;
+}
+
+pub process int_map_has(Ptr[IntMap] map, String key) -> Bool {
+    return entry_of(map, key) >= 0;
+}
+
+// the value of key, or the fallback when it is not there
+pub process int_map_get(Ptr[IntMap] map, String key, Int fallback) -> Int {
+    Int entry = entry_of(map, key);
+    if (entry < 0) { return fallback; }
+    return memory.get((*map).values, entry);
+}
+
+// adds the key or replaces its value
+pub process int_map_set(Ptr[IntMap] map, String key, Int value) {
+    Int entry = entry_of(map, key);
+    if (entry >= 0) {
+        memory.set((*map).values, entry, value);
+        return;
+    }
+    Int n = (*map).count;
+    if (n == (*map).keys.count) {
+        Int room = grown(n);
+        memory.resize_strings(&(*map).keys, room);
+        memory.resize(&(*map).values, room);
+        memory.release(&(*map).slots);
+        (*map).slots = memory.alloc(room * 2);
+        for (Int i = 0; i < n; i++) {
+            memory.set((*map).slots, slot_of(map, memory.get_string((*map).keys, i)), i + 1);
+        }
+    }
+    memory.set_string((*map).keys, n, key);
+    memory.set((*map).values, n, value);
+    memory.set((*map).slots, slot_of(map, key), n + 1);
+    (*map).count = n + 1;
+}
+
+// false when the key is not there. The last entry takes its position.
+pub process int_map_remove(Ptr[IntMap] map, String key) -> Bool {
+    Int entry = entry_of(map, key);
+    if (entry < 0) { return false; }
+    memory.Block slots = (*map).slots;
+    Int mask = slots.count - 1;
+    Int hole = slot_of(map, key);
+    // close the gap: move back every later entry that may stand in it
+    Int i = (hole + 1) & mask;
+    while (memory.get(slots, i) != 0) {
+        Int home = hash(memory.get_string((*map).keys, memory.get(slots, i) - 1)) & mask;
+        if (((i - home) & mask) >= ((i - hole) & mask)) {
+            memory.set(slots, hole, memory.get(slots, i));
+            hole = i;
+        }
+        i = (i + 1) & mask;
+    }
+    memory.set(slots, hole, 0);
+    Int last = (*map).count - 1;
+    if (entry != last) {
+        String moved = memory.get_string((*map).keys, last);
+        memory.set(slots, slot_of(map, moved), entry + 1);
+        memory.set_string((*map).keys, entry, moved);
+        memory.set((*map).values, entry, memory.get((*map).values, last));
+    }
+    memory.set_string((*map).keys, last, "");
+    (*map).count = last;
+    return true;
+}
+
+// The entries by position, 0 to map.count - 1, to visit all of them: in the
+// order in which they were added, until something is removed.
+pub process int_map_key(Ptr[IntMap] map, Int i) -> String {
+    check(i, (*map).count);
+    return memory.get_string((*map).keys, i);
+}
+
+pub process int_map_value(Ptr[IntMap] map, Int i) -> Int {
+    check(i, (*map).count);
+    return memory.get((*map).values, i);
+}

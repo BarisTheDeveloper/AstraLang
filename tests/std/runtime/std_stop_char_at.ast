@@ -1,0 +1,2 @@
+#use std.string
+process main() -> Int { io.println(string.char_at("abc", 3)); return 0; }

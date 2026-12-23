@@ -1,0 +1,19 @@
+// std.io: standard input. Output is io.print, io.println, io.eprint and
+// io.eprintln (also as std.io.print and so on), which are part of the language:
+// they take a value of any printable type, and no function can.
+process __read_line() -> String;
+process __ok() -> Bool;
+
+global Bool ended = false;
+
+// The next line of standard input without its line end; "" at the end.
+pub process read_line() -> String {
+    String line = __read_line();
+    ended = !__ok();
+    return line;
+}
+
+// Did the last read_line find the end of the input instead of a line?
+pub process at_end() -> Bool {
+    return ended;
+}

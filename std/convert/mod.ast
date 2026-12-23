@@ -1,0 +1,319 @@
+// std.convert: from one type to another. Text that is not a value of the type
+// asked for gives the fallback the caller names; is_int, is_float and is_bool
+// tell beforehand. Nothing here stops the program.
+process __len(String s) -> Int;
+process __at(String s, Int i) -> Int;
+process __fmt_float(Float x) -> String;
+process __trunc(Float x) -> Int;
+process __chr(Int code) -> Char;
+process __ord(Char c) -> Int;
+process __sb_reset(Int h);
+process __sb_putc(Int h, Int byte);
+process __sb_puti(Int h, Int v);
+process __sb_str(Int h) -> String;
+
+const Int SB = 17;                      // the string builder of this module
+
+// ---- to String
+
+pub process int_to_string(Int x) -> String {
+    __sb_reset(SB);
+    __sb_puti(SB, x);
+    return __sb_str(SB);
+}
+
+// The text io.print writes: at most 6 digits after the point. It is not exact:
+// string_to_float of it can be another number.
+pub process float_to_string(Float x) -> String {
+    return __fmt_float(x);
+}
+
+pub process bool_to_string(Bool x) -> String {
+    if (x) { return "true"; }
+    return "false";
+}
+
+pub process char_to_string(Char c) -> String {
+    __sb_reset(SB);
+    __sb_putc(SB, __ord(c));
+    return __sb_str(SB);
+}
+
+// ---- Char and Bool to Int and back
+
+// the code of c, 0..255
+pub process char_to_int(Char c) -> Int {
+    return __ord(c);
+}
+
+pub process int_to_char(Int code, Char fallback) -> Char {
+    if (code < 0 || code > 255) { return fallback; }
+    return __chr(code);
+}
+
+pub process bool_to_int(Bool x) -> Int {
+    if (x) { return 1; }
+    return 0;
+}
+
+pub process int_to_bool(Int x) -> Bool {
+    return x != 0;
+}
+
+// ---- Int and Float
+
+// exact up to 2^53, the nearest Float above; the language does the same by itself
+pub process int_to_float(Int x) -> Float {
+    return x;
+}
+
+// toward zero; the fallback for a NaN and for what no Int can hold
+pub process float_to_int(Float x, Int fallback) -> Int {
+    Float half = 4611686018427387904;   // 2^62
+    if (x >= -2.0 * half && x < 2.0 * half) { return __trunc(x); }
+    return fallback;
+}
+
+// ---- from String
+
+process digit(String s, Int i) -> Int {
+    Int c = __at(s, i) - 48;
+    if (c < 0 || c > 9) { return -1; }
+    return c;
+}
+
+process is_sign(Int c) -> Bool {
+    return c == 43 || c == 45;
+}
+
+// [+|-] digits, nothing else, not even spaces, and in the range of Int
+pub process is_int(String s) -> Bool {
+    Int i = 0;
+    Bool negative = __at(s, 0) == 45;
+    if (is_sign(__at(s, 0))) { i = 1; }
+    Int n = __len(s);
+    if (i == n) { return false; }
+    Int x = 0;
+    for (; i < n; i++) {
+        Int d = digit(s, i);
+        if (d < 0) { return false; }
+        // counted downward, where there is room for the smallest Int
+        if (x < -922337203685477580) { return false; }
+        x = x * 10;
+        if (x < -9223372036854775808 + d) { return false; }
+        x -= d;
+    }
+    return negative || x != -9223372036854775808;
+}
+
+pub process string_to_int(String s, Int fallback) -> Int {
+    if (!is_int(s)) { return fallback; }
+    Int i = 0;
+    if (is_sign(__at(s, 0))) { i = 1; }
+    Int x = 0;
+    Int n = __len(s);
+    for (; i < n; i++) { x = x * 10 - digit(s, i); }
+    if (__at(s, 0) == 45) { return x; }
+    return -x;
+}
+
+pub process is_bool(String s) -> Bool {
+    return s == "true" || s == "false";
+}
+
+pub process string_to_bool(String s, Bool fallback) -> Bool {
+    if (s == "true") { return true; }
+    if (s == "false") { return false; }
+    return fallback;
+}
+
+// where the digits from position i on end
+process skip_digits(String s, Int i) -> Int {
+    while (digit(s, i) >= 0) { i += 1; }
+    return i;
+}
+
+// [+|-] digits [. digits] [e [+|-] digits], nothing else
+pub process is_float(String s) -> Bool {
+    Int i = 0;
+    if (is_sign(__at(s, 0))) { i = 1; }
+    Int end = skip_digits(s, i);
+    if (end == i) { return false; }
+    i = end;
+    if (__at(s, i) == 46) {
+        end = skip_digits(s, i + 1);
+        if (end == i + 1) { return false; }
+        i = end;
+    }
+    if (__at(s, i) == 101 || __at(s, i) == 69) {
+        i += 1;
+        if (is_sign(__at(s, i))) { i += 1; }
+        end = skip_digits(s, i);
+        if (end == i) { return false; }
+        i = end;
+    }
+    return i == __len(s);
+}
+
+// The number 0.d1d2d3... times 10^point, with enough digits that cutting the
+// rest off (but remembering that there was one) cannot change the result.
+const Int ROOM = 800;
+struct Decimal {
+    Int[820] digits;
+    Int count;
+    Int point;
+}
+global Decimal dec;
+
+process drop_zeros() {
+    while (dec.count > 0 && dec.digits[dec.count - 1] == 0) { dec.count -= 1; }
+    if (dec.count == 0) { dec.point = 0; }
+}
+
+process append(Int d) {
+    if (dec.count < ROOM) {
+        dec.digits[dec.count] = d;
+        dec.count += 1;
+    } else if (d != 0) { dec.digits[ROOM - 1] = dec.digits[ROOM - 1] | 1; }
+}
+
+// dec = dec / 2^bits, 1..50 bits
+process halve(Int bits) {
+    Int n = dec.count;
+    Int rest = 0;
+    Int read = 0;
+    // the first digit of the quotient
+    while ((rest >> bits) == 0) {
+        Int d = 0;
+        if (read < n) { d = dec.digits[read]; }
+        else if (rest == 0) { dec.count = 0; return; }
+        rest = rest * 10 + d;
+        read += 1;
+    }
+    dec.point -= read - 1;
+    dec.count = 0;
+    Int mask = (1 << bits) - 1;
+    while (read < n) {
+        Int next = dec.digits[read];    // read is ahead of what append writes
+        append(rest >> bits);
+        rest = (rest & mask) * 10 + next;
+        read += 1;
+    }
+    while (rest > 0) {
+        append(rest >> bits);
+        rest = (rest & mask) * 10;
+    }
+    drop_zeros();
+}
+
+// dec = dec * 2^bits, 1..50 bits
+process double(Int bits) {
+    Int carry = 0;
+    for (Int i = dec.count - 1; i >= 0; i--) {
+        carry += dec.digits[i] << bits;
+        dec.digits[i] = carry % 10;
+        carry = carry / 10;
+    }
+    Int more = 0;
+    for (Int left = carry; left > 0; left = left / 10) { more += 1; }
+    // room in front for the digits of the carry
+    Int n = dec.count + more;
+    for (Int i = n - 1; i >= more; i--) {
+        if (i < ROOM) { dec.digits[i] = dec.digits[i - more]; }
+        else if (dec.digits[i - more] != 0) { dec.digits[ROOM - 1] = dec.digits[ROOM - 1] | 1; }
+    }
+    for (Int i = more - 1; i >= 0; i--) {
+        dec.digits[i] = carry % 10;
+        carry = carry / 10;
+    }
+    dec.count = n;
+    if (n > ROOM) { dec.count = ROOM; }
+    dec.point += more;
+    drop_zeros();
+}
+
+process least(Int a, Int b) -> Int {
+    if (b < a) { return b; }
+    return a;
+}
+
+// by how many bits a number of that many digits is moved: 2^(3n) < 10^n
+process shift(Int digits) -> Int {
+    if (digits == 0) { return 1; }
+    return least(3 * digits, 50);
+}
+
+// dec as an Int, rounded to the nearest, halves to the even one; below 10^18
+process rounded() -> Int {
+    Int x = 0;
+    for (Int i = 0; i < dec.point; i++) {
+        x *= 10;
+        if (i < dec.count) { x += dec.digits[i]; }
+    }
+    if (dec.point < 0 || dec.point >= dec.count) { return x; }
+    Int d = dec.digits[dec.point];
+    if (d > 5 || (d == 5 && (dec.point + 1 < dec.count || (x & 1) == 1))) { return x + 1; }
+    return x;
+}
+
+// The Float nearest to the number in s, whatever its length; inf when it is too
+// large. "inf" and "nan" are not numbers: they give the fallback.
+pub process string_to_float(String s, Float fallback) -> Float {
+    if (!is_float(s)) { return fallback; }
+    dec.count = 0;
+    dec.point = 0;
+    Int i = 0;
+    if (is_sign(__at(s, 0))) { i = 1; }
+    Bool fraction = false;
+    while (digit(s, i) >= 0 || __at(s, i) == 46) {
+        if (__at(s, i) == 46) { fraction = true; }
+        else {
+            Int d = digit(s, i);
+            if (dec.count > 0 || d != 0) {
+                append(d);
+                if (!fraction) { dec.point += 1; }
+            } else if (fraction) { dec.point -= 1; }
+        }
+        i += 1;
+    }
+    if (dec.count > 0 && i < __len(s)) {
+        i += 1;
+        Bool below = __at(s, i) == 45;
+        if (is_sign(__at(s, i))) { i += 1; }
+        Int e = 0;
+        for (; digit(s, i) >= 0; i++) {
+            if (e < 100000000) { e = e * 10 + digit(s, i); }
+        }
+        if (below) { e = -e; }
+        dec.point += e;
+    }
+    drop_zeros();
+    Float x = 0.0;
+    if (dec.count > 0 && dec.point > 310) { x = 1.0 / x; }
+    else if (dec.count > 0 && dec.point > -330) {
+        // the number is dec * 2^power: bring dec to 0.5 <= dec < 1
+        Int power = 0;
+        while (dec.point > 0) {
+            Int k = shift(dec.point);
+            halve(k);
+            power += k;
+        }
+        while (dec.point < 0 || dec.digits[0] < 5) {
+            Int k = shift(-dec.point);
+            double(k);
+            power -= k;
+        }
+        // a Float has 53 bits, and fewer when it is very small
+        Int bits = 53;
+        if (power < -1021) { bits = power + 1074; }
+        if (bits >= 0) {
+            power -= bits;
+            for (; bits > 0; bits -= 50) { double(least(bits, 50)); }
+            x = rounded();
+            for (; power > 0; power--) { x *= 2.0; }
+            for (; power < 0; power++) { x *= 0.5; }
+        }
+    }
+    if (__at(s, 0) == 45) { return -x; }
+    return x;
+}

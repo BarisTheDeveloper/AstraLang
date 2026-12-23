@@ -1,0 +1,2 @@
+#use std.memory
+process main() -> Int { memory.StringBlock b = memory.alloc_strings(2); memory.set_string(b, 1, "x"); io.println(memory.get_string(b, 5)); return 0; }

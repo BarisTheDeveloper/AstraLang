@@ -1,0 +1,2 @@
+#use std.math
+process main() -> Int { io.println(math.pow(0, -1)); return 0; }

@@ -1,0 +1,2 @@
+#use std.memory
+process main() -> Int { memory.Block b = memory.alloc(1); memory.release(&b); Ptr[Int] p = memory.address(b, 0); return *p; }
