@@ -1,0 +1,500 @@
+// ---------------------------------------------------------------- modules ---
+// A module is one source file. Every module is read and lexed on its own; its
+// tokens stay a range of TK, and a position's line holds the module's number in
+// the upper half. The parser goes over the modules one by one.
+// The declaration `f` of module 3 is called `f@3` from the parser on, so later
+// passes see one program with distinct names. The main file is module 0 and
+// keeps its names. Rules and design: docs/STAGE11.md
+const Int MAX_MODS = 250;
+
+struct Mod {
+    String path;                    // what the module is: std.name or the file's full path
+    String real;                    // what to open
+    String file;                    // what diagnostics call the file
+    String src;
+    Int ns;                         // the name in front of the dot
+    Int first;                      // tokens; last is the end of file
+    Int last;
+    Bool open;                      // its imports are being loaded
+    Int parent;                     // the module that loaded it, and where
+    Int use;
+    Int imports;                    // head and tail of a list in IMPS
+    Int tail;
+}
+global Mod[250] MODS;
+global Int NMODS = 0;
+global Int CUR_MOD = 0;             // the module being parsed or checked
+
+struct Imp { Int mod; Int next; Bool std; }
+global Imp[4096] IMPS;
+global Int NIMPS = 1;               // 0 ends a list
+
+process std_name(Int m) -> Bool { return __at(MODS[m].path, 0) == 115 && __at(MODS[m].path, 3) == 46; }
+
+// start of a diagnostic label in builder 4: 'name'
+process label_name(String text) {
+    __sb_reset(4);
+    __sb_putc(4, 39);
+    __sb_puts(4, text);
+    __sb_putc(4, 39);
+}
+
+process lex_module(Int m) {
+    SRC = MODS[m].src;
+    SRC_MOD = m;
+    NLINES = 0;
+    LPOS = 0;
+    LLINE = (m << 32) + 1;
+    LCOL = 1;
+    MODS[m].first = NTOK;
+    lex_all();
+    MODS[m].last = NTOK - 1;
+}
+
+global String STD_ROOT;             // the folder that holds std/
+global Bool STD_FOUND = false;
+process find_std() {
+    if (STD_FOUND) { return; }
+    STD_FOUND = true;
+    String self = dir_of(__self());
+    STD_ROOT = self;
+    if (__exists(cat2(STD_ROOT, "std\\io\\mod.ast"))) { return; }
+    STD_ROOT = cat2(self, "..\\");
+    if (__exists(cat2(STD_ROOT, "std\\io\\mod.ast"))) { return; }
+    STD_ROOT = cat2(self, "..\\..\\");
+}
+
+process is_absolute(String path) -> Bool {
+    return __at(path, 0) == 47 || __at(path, 0) == 92 || __at(path, 1) == 58;
+}
+process beside(String file, String path) -> String {
+    if (is_absolute(path)) { return path; }
+    return cat2(dir_of(file), path);
+}
+
+process valid_path(String path) -> Bool {
+    Int n = __len(path);
+    if (n < 5 || __sub(path, n - 4, 4) != ".ast") { return false; }
+    for (Int i = 0; i < n; i++) {
+        if (__at(path, i) == 0) { return false; }
+    }
+    return true;
+}
+
+process add_import(Int from, Int m, Bool std) {
+    if (NIMPS >= 4096) { fatal_at(loc(tk_line(MODS[from].first), 1, 1), "more than 4095 imports in one program"); }
+    IMPS[NIMPS].mod = m;
+    IMPS[NIMPS].std = std;
+    if (MODS[from].imports == 0) { MODS[from].imports = NIMPS; }
+    else { IMPS[MODS[from].tail].next = NIMPS; }
+    MODS[from].tail = NIMPS;
+    NIMPS += 1;
+}
+
+// module `from` imports `m`, which is still waiting for its own imports
+process report_cycle(Int from, Int m, Loc at) {
+    Int[250] chain;
+    Int n = 0;
+    for (Int k = from; k != m; k = MODS[k].parent) {
+        chain[n] = k;
+        n += 1;
+    }
+    __sb_reset(4);
+    __sb_puts(4, "circular import: ");
+    __sb_puts(4, MODS[m].file);
+    while (n > 0) {
+        n -= 1;
+        __sb_putc(4, 58);
+        __sb_puti(4, tk_line(MODS[chain[n]].use) & 4294967295);
+        __sb_puts(4, " -> ");
+        __sb_puts(4, MODS[chain[n]].file);
+    }
+    __sb_putc(4, 58);
+    __sb_puti(4, at.line & 4294967295);
+    __sb_puts(4, " -> ");
+    __sb_puts(4, MODS[m].file);
+    err_span(129, at, __sb_str(4));
+}
+
+// load module `mod` (path, real, file and ns are set) unless it is there, and
+// make it an import of `from`
+process enter_module(Int from, Int use, Loc at, Mod mod) {
+    Bool std = __at(mod.path, 0) == 115 && __at(mod.path, 3) == 46;
+    for (Int k = 0; k < NMODS; k++) {
+        if (MODS[k].path == mod.path) {
+            if (MODS[k].open) { report_cycle(from, k, at); return; }
+            add_import(from, k, std);
+            return;
+        }
+    }
+    if (NMODS >= MAX_MODS) { fatal_at(at, "more than 250 modules in one program"); }
+    mod.src = __read(mod.real);
+    if (!__ok()) {
+        label_name(mod.file);
+        err_span(127, at, cat2("cannot read ", __sb_str(4)));
+        return;
+    }
+    Int m = NMODS;
+    NMODS += 1;
+    mod.parent = from;
+    mod.use = use;
+    MODS[m] = mod;
+    add_import(from, m, std);
+    Int before = NERR;
+    lex_module(m);
+    if (NERR != before) { summary(); __exit(1); }
+    load_imports(m);
+}
+
+process import_file(Int from, Int t) {
+    Loc at = loc(tk_line(t), tk_col(t), tk_len(t));
+    String text = STRS[tk_val(t)];
+    if (!valid_path(text)) { err_span(127, at, "a module path names an .ast file"); return; }
+    Mod mod;
+    mod.real = beside(MODS[from].real, text);
+    mod.file = beside(MODS[from].file, text);
+    mod.path = __canon(mod.real);
+    if (!__ok()) {
+        label_name(mod.file);
+        err_span(127, at, cat2("cannot read ", __sb_str(4)));
+        return;
+    }
+    mod.ns = intern(base_of(text));
+    enter_module(from, t, at, mod);
+}
+
+// `#use std.name`; t is the token `std`
+process import_std(Int from, Int t) {
+    Loc at = loc(tk_line(t), tk_col(t), tk_len(t));
+    if (NAMES[tk_val(t)] != "std" || tk_kind(t + 1) != T_DOT || tk_kind(t + 2) != T_IDENT) {
+        err_span(127, at, "a module is std.name or a file path in quotes");
+        return;
+    }
+    if (tk_line(t + 2) == at.line) { at.span = tk_col(t + 2) + tk_len(t + 2) - at.col; }
+    Mod mod;
+    mod.ns = tk_val(t + 2);
+    mod.path = cat2("std.", NAMES[mod.ns]);
+    mod.file = cat3("std/", NAMES[mod.ns], "/mod.ast");
+    find_std();
+    mod.real = cat2(STD_ROOT, mod.file);
+    if (!__exists(mod.real)) {
+        if (__exists(cat2(STD_ROOT, "std\\io\\mod.ast"))) {
+            label_name(mod.path);
+            err_span(127, at, cat2("there is no standard module ", __sb_str(4)));
+        } else { err_span(127, at, "the standard library (folder std) is not beside the compiler"); }
+        return;
+    }
+    enter_module(from, t, at, mod);
+}
+
+process load_imports(Int m) {
+    MODS[m].open = true;
+    for (Int i = MODS[m].first; i < MODS[m].last; i++) {
+        if (tk_kind(i) != T_HASH || tk_kind(i + 1) != T_IDENT || NAMES[tk_val(i + 1)] != "use") { continue; }
+        if (tk_kind(i + 2) == T_STR) { import_file(m, i + 2); }
+        else if (tk_kind(i + 2) == T_IDENT) { import_std(m, i + 2); }
+    }
+    MODS[m].open = false;
+}
+
+// the main file has been read; lex it and load everything it needs
+process load_program() {
+    MODS[0].real = FILE;
+    MODS[0].file = FILE;
+    MODS[0].src = SRC;
+    MODS[0].path = __canon(FILE);
+    if (!__ok()) { MODS[0].path = FILE; }
+    NMODS = 1;
+    lex_module(0);
+    if (NERR != 0) { return; }
+    load_imports(0);
+}
+
+// ------------------------------------------------------- names of modules ---
+global Int[65536] MANGLED;         // hash of (name, module) -> entry + 1
+struct Mangled { Int key; Int name; }
+global Mangled[65536] MNAMES;
+global Int NMANGLED = 0;
+
+process mangle_slot(Int key) -> Int {
+    Int slot = (key * 40503 ^ (key >> 7)) & 65535;
+    while (MANGLED[slot] != 0 && MNAMES[MANGLED[slot] - 1].key != key) { slot = (slot + 1) & 65535; }
+    return slot;
+}
+
+// what the declaration `name` of the current module is called
+process mangle(Int name) -> Int {
+    if (CUR_MOD == 0) { return name; }
+    Int key = name * 256 + CUR_MOD;
+    Int slot = mangle_slot(key);
+    if (MANGLED[slot] != 0) { return MNAMES[MANGLED[slot] - 1].name; }
+    if (NMANGLED >= 49152) { fatal("too many declarations in imported modules (capacity 49152)"); }
+    __sb_reset(4);
+    __sb_puts(4, NAMES[name]);
+    __sb_putc(4, 64);
+    __sb_puti(4, CUR_MOD);
+    MNAMES[NMANGLED].key = key;
+    MNAMES[NMANGLED].name = intern(__sb_str(4));
+    NMANGLED += 1;
+    MANGLED[slot] = NMANGLED;
+    return MNAMES[NMANGLED - 1].name;
+}
+
+// the same for module m, -1 when it declares nothing called so
+process mangled_in(Int name, Int m) -> Int {
+    if (m == 0) { return name; }
+    Int slot = mangle_slot(name * 256 + m);
+    if (MANGLED[slot] == 0) { return -1; }
+    return MNAMES[MANGLED[slot] - 1].name;
+}
+
+// a name as the source has it
+process plain_name(Int name) -> String {
+    String s = NAMES[name];
+    Int n = __len(s);
+    for (Int i = n - 1; i > 0 && i > n - 5; i--) {
+        if (__at(s, i) == 64) { return __sub(s, 0, i); }
+    }
+    return s;
+}
+
+// ------------------------------------------------------------- resolution ---
+const Int KD_FN = 0;
+const Int KD_VAR = 1;
+const Int KD_TYPE = 2;
+const Int Q_STD = 65536;            // a qualifier is a name, plus this for std.name
+const Int UNKNOWN = -1;             // nothing has that name
+const Int REPORTED = -2;            // there was an error
+
+process is_declared(Int kind, Int name) -> Bool {
+    if (name < 0) { return false; }
+    if (kind == KD_FN) { return NAME_FN[name] != 0; }
+    if (kind == KD_VAR) { return NAME_GL[name] != 0; }
+    return struct_of_name(name) >= 0;
+}
+process is_public(Int kind, Int name) -> Bool {
+    if (kind == KD_FN) { return (nd(FNS[NAME_FN[name] - 1].node) & F_PUB) != 0; }
+    if (kind == KD_VAR) { return (nd(GLOBALS[NAME_GL[name] - 1].node) & F_PUB) != 0; }
+    return (STRUCTS[struct_of_name(name)].vis & F_PUB) != 0;
+}
+process declared_line(Int kind, Int name) -> Int {
+    if (kind == KD_FN) { return nline(FNS[NAME_FN[name] - 1].node); }
+    if (kind == KD_VAR) { return nline(GLOBALS[NAME_GL[name] - 1].node); }
+    return tk_line(STRUCTS[struct_of_name(name)].tok);
+}
+
+process import_matches(Int i, Int qual) -> Bool {
+    if (qual < 0) { return true; }
+    if (qual >= Q_STD) { return IMPS[i].std && MODS[IMPS[i].mod].ns == qual - Q_STD; }
+    return MODS[IMPS[i].mod].ns == qual;
+}
+
+// does the current module import something called so?
+process is_import(Int qual) -> Bool {
+    for (Int i = MODS[CUR_MOD].imports; i != 0; i = IMPS[i].next) {
+        if (import_matches(i, qual)) { return true; }
+    }
+    return false;
+}
+
+process module_title(Int m) -> String {
+    if (std_name(m)) { return MODS[m].path; }
+    return MODS[m].file;
+}
+
+// a name together with how it was written
+struct Ref { Int name; Int qual; }
+process ref(Int name, Int qual) -> Ref {
+    Ref r;
+    r.name = name;
+    r.qual = qual;
+    return r;
+}
+
+// what `r` means in the current module: the name of the declaration, UNKNOWN,
+// or REPORTED
+process resolve_name(Int kind, Ref r, Loc at) -> Int {
+    if (r.qual < 0) {
+        Int own = mangled_in(r.name, CUR_MOD);
+        if (is_declared(kind, own)) { return own; }
+    }
+    Int hit = -1;
+    Int hit_mod = 0;
+    Int hidden = -1;
+    for (Int i = MODS[CUR_MOD].imports; i != 0; i = IMPS[i].next) {
+        if (!import_matches(i, r.qual)) { continue; }
+        Int m = IMPS[i].mod;
+        Int name = mangled_in(r.name, m);
+        if (!is_declared(kind, name)) { continue; }
+        if (!is_public(kind, name)) {
+            if (hidden < 0) { hidden = name; }
+        } else if (hit < 0) {
+            hit = name;
+            hit_mod = m;
+        } else if (hit != name) {
+            label_name(NAMES[r.name]);
+            __sb_puts(4, " is public in both '");
+            __sb_puts(4, module_title(hit_mod));
+            __sb_puts(4, "' and '");
+            __sb_puts(4, module_title(m));
+            __sb_putc(4, 39);
+            err_span(130, at, __sb_str(4));
+            return REPORTED;
+        }
+    }
+    if (hit >= 0) { return hit; }
+    if (hidden >= 0) {
+        Int line = declared_line(kind, hidden);
+        label_name(NAMES[r.name]);
+        __sb_puts(4, " is declared without 'pub' at ");
+        __sb_puts(4, MODS[line >> 32].file);
+        __sb_putc(4, 58);
+        __sb_puti(4, line & 4294967295);
+        err_span(128, at, __sb_str(4));
+        return REPORTED;
+    }
+    if (r.qual < 0) { return UNKNOWN; }
+    __sb_reset(4);
+    __sb_puts(4, "module '");
+    if (r.qual >= Q_STD) { __sb_puts(4, "std."); }
+    __sb_puts(4, NAMES[r.qual & 65535]);
+    if (kind == KD_FN) { __sb_puts(4, "' has no function '"); }
+    else if (kind == KD_VAR) { __sb_puts(4, "' has no variable '"); }
+    else { __sb_puts(4, "' has no type '"); }
+    __sb_puts(4, NAMES[r.name]);
+    __sb_putc(4, 39);
+    Int code = 103;
+    if (kind == KD_VAR) { code = 102; }
+    if (kind == KD_TYPE) { code = 111; }
+    err_span(code, at, __sb_str(4));
+    return REPORTED;
+}
+
+// ------------------------------------------- names written with a module ---
+// `math.` or `std.math.` at token t: the qualifier, or -1. QUAL_LEN tokens.
+global Int QUAL_LEN = 0;
+process qualifier_at(Int t) -> Int {
+    QUAL_LEN = 0;
+    if (MODS[CUR_MOD].imports == 0) { return -1; }
+    if (tk_kind(t) != T_IDENT || tk_kind(t + 1) != T_DOT) { return -1; }
+    if (tk_kind(t + 2) == T_IDENT && tk_kind(t + 3) == T_DOT && NAMES[tk_val(t)] == "std"
+        && is_import(tk_val(t + 2) + Q_STD)) {
+        QUAL_LEN = 4;
+        return tk_val(t + 2) + Q_STD;
+    }
+    if (is_import(tk_val(t))) { QUAL_LEN = 2; return tk_val(t); }
+    return -1;
+}
+
+// the position of tokens a to b, on one line
+process loc_tokens(Int a, Int b) -> Loc {
+    Loc at = loc(tk_line(a), tk_col(a), tk_len(a));
+    if (tk_line(b) == at.line) { at.span = tk_col(b) + tk_len(b) - at.col; }
+    return at;
+}
+
+process is_hidden(Int name) -> Bool {
+    return NAME_LC[name] != 0 || is_declared(KD_VAR, mangled_in(name, CUR_MOD));
+}
+
+// the qualifier an expression is, or -1; a variable of that name comes first
+process qualifier_of(Int n) -> Int {
+    if (nk(n) == N_VAR) {
+        if (is_hidden(na(n)) || !is_import(na(n))) { return -1; }
+        return na(n);
+    }
+    if (nk(n) != N_FIELD || nk(na(n)) != N_VAR) { return -1; }
+    if (NAMES[na(na(n))] != "std" || is_hidden(na(na(n))) || !is_import(nb(n) + Q_STD)) { return -1; }
+    return nb(n) + Q_STD;
+}
+
+global Int NO_NAME = 0;             // names no declaration can have
+global Int BAD_NAME = 0;            // its use was reported
+
+process set_resolved(Int n, Int name) {
+    if (name == UNKNOWN) { set_a(n, NO_NAME); }
+    else if (name == REPORTED) { set_a(n, BAD_NAME); }
+    else { set_a(n, name); }
+}
+
+// Give the names of an expression their meaning, before it is checked; the
+// variables in scope are known then.
+process bind_names(Int n) {
+    if (NMODS == 1) { return; }
+    while (n != 0) {
+        bind_name(n);
+        n = nx(n);
+    }
+}
+process bind_name(Int n) {
+    Int k = nk(n);
+    if (k == N_VAR) {
+        if (NAME_LC[na(n)] == 0) {
+            set_resolved(n, resolve_name(KD_VAR, ref(na(n), -1), loc(nline(n), ncol(n), nsp(n))));
+        }
+    } else if (k == N_CALL) {
+        if (na(n) >= 0) {
+            set_resolved(n, resolve_name(KD_FN, ref(na(n), nc(n) - 1), loc(nline(n), ncol(n), nsp(n))));
+            bind_names(nb(n));
+        }
+    } else if (k == N_FIELD) {
+        Int q = qualifier_of(na(n));
+        if (q < 0) { bind_names(na(n)); return; }
+        Int first = na(n);
+        if (nk(first) == N_FIELD) { first = na(first); }
+        span_from(n, first, n);
+        set_k(n, N_VAR);
+        set_resolved(n, resolve_name(KD_VAR, ref(nb(n), q), loc(nline(n), ncol(n), nsp(n))));
+        set_b(n, 0);
+    } else if (k == N_BINARY || k == N_INDEX || k == N_ASSIGN) {
+        bind_names(na(n));
+        bind_names(nb(n));
+    } else if (k == N_UNARY || k == N_INCDEC || k == N_ADDR || k == N_DEREF || k == N_PRINT) {
+        bind_names(na(n));
+    }
+}
+
+// a public declaration of an imported module that needs a private struct
+process check_exposed(Int ty, Int vis, Loc at) {
+    if (CUR_MOD == 0 || (vis & F_PUB) == 0) { return; }
+    while (ty > 0 && (TYS[ty].kind == TK_PTR || TYS[ty].kind == TK_ARRAY)) { ty = TYS[ty].elem; }
+    if (ty <= 0 || TYS[ty].kind != TK_STRUCT) { return; }
+    Int s = TYS[ty].sid;
+    if ((STRUCTS[s].vis & F_PUB) != 0) { return; }
+    label_name(plain_name(STRUCTS[s].name));
+    err_span(128, at, cat2("a public declaration uses the private struct ", __sb_str(4)));
+}
+
+// -------------------------------------------------------- what is needed ---
+// The main file is compiled whole; of an imported module only the functions
+// something needed calls, and the variables and texts they use.
+global Bool[2048] NEEDED;
+global Bool[1024] VAR_NEEDED;
+global Bool[32768] STR_NEEDED;      // by first literal with that text
+process find_needed() {
+    Int[2048] queue;
+    Int n = 0;
+    for (Int f = 0; f < NFNS; f++) {
+        if (nline(FNS[f].node) >> 32 == 0) {
+            NEEDED[f] = true;
+            queue[n] = f;
+            n += 1;
+        }
+    }
+    for (Int i = 0; i < n; i++) {
+        // the nodes of a function follow it up to the next one
+        for (Int at = FNS[queue[i]].node + 1; at < NNODES && nk(at) != N_FN; at++) {
+            if (nk(at) == N_VAR && nd(at) == 1) { VAR_NEEDED[nc(at)] = true; }
+            if (nk(at) == N_STR) { STR_NEEDED[STRID[na(at)]] = true; }
+            if (nk(at) != N_CALL || nc(at) < 0 || NEEDED[nc(at)]) { continue; }
+            NEEDED[nc(at)] = true;
+            queue[n] = nc(at);
+            n += 1;
+        }
+    }
+    for (Int g = 0; g < NGLOBALS; g++) {
+        Int ini = GLOBALS[g].ini;
+        if (nline(GLOBALS[g].node) >> 32 == 0) { VAR_NEEDED[g] = true; }
+        if (VAR_NEEDED[g] && ini != 0 && nk(ini) == N_STR) { STR_NEEDED[STRID[na(ini)]] = true; }
+    }
+}

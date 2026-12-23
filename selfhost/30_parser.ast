@@ -35,8 +35,8 @@ const Int F_GLOBAL = 2;
 const Int F_EXTERN = 4;
 const Int F_POSTFIX = 8;
 const Int F_PARAM = 16;
-// visibility as written on a top-level declaration (at most one); recorded for
-// the module system, no effect until there is one
+// visibility as written on a top-level declaration (at most one); only F_PUB
+// lets another module use it
 const Int F_PUB = 32;
 const Int F_PRIV = 64;
 const Int F_PROT = 128;
@@ -159,7 +159,7 @@ global Bool IN_NEW = false;         // the type after `new`
 process limit_stop(Int tok, String msg) {
     if (!PFATAL) { err_tok(203, tok, msg); }
     PFATAL = true;
-    PPOS = NTOK - 1;
+    PPOS = MODS[CUR_MOD].last;
 }
 process enter() -> Bool {
     PNEST += 1;
@@ -198,7 +198,7 @@ global Int UNKNOWN_NAME = 0;    // the last unknown type name read
 process unknown_text(Int name) -> String {
     __sb_reset(4);
     __sb_puts(4, "unknown type name '");
-    __sb_puts(4, NAMES[name]);
+    __sb_puts(4, plain_name(name));
     __sb_putc(4, 39);
     return __sb_str(4);
 }
@@ -214,6 +214,26 @@ process parse_type() -> Int {
         return TY_ERR;
     }
     return t;
+}
+
+// a name no struct has, for a name that is not declared where it is used but may
+// be in the main file; the text stays for the diagnostic
+process undeclared(Int name) -> Int {
+    if (struct_of_name(name) < 0) { return name; }
+    return intern(cat2(NAMES[name], "@"));
+}
+
+// the struct named here, which may be another module's; stops at its last token.
+// A name nothing declares is returned as it is, -1 means an error was reported.
+process resolve_type() -> Int {
+    Int t = PPOS;
+    Int qual = qualifier_at(t);
+    if (qual >= 0 && tk_kind(t + QUAL_LEN) == T_IDENT) { PPOS += QUAL_LEN; }
+    else { qual = -1; }
+    if (NMODS == 1) { return tk_val(PPOS); }
+    Int name = resolve_name(KD_TYPE, ref(tk_val(PPOS), qual), loc_tokens(t, PPOS));
+    if (name == UNKNOWN) { return undeclared(tk_val(PPOS)); }
+    return name;
 }
 
 process parse_type_in() -> Int {
@@ -240,10 +260,14 @@ process parse_type_in() -> Int {
         else if (e == TY_VOID || e == TY_ANY) { t = TY_BADPTR; }
         else { t = ty_make(TK_PTR, e, 0); }
     } else if (k == T_IDENT) {
-        note_type_name(tk_val(PPOS));
-        Int s = struct_of_name(tk_val(PPOS));
-        if (s < 0) { UNKNOWN_NAME = tk_val(PPOS); t = TY_UNK; }
-        else { t = STRUCTS[s].ty; }
+        Int name = resolve_type();
+        if (name < 0) { t = TY_ERR; }
+        else {
+            note_type_name(name);
+            Int s = struct_of_name(name);
+            if (s < 0) { UNKNOWN_NAME = name; t = TY_UNK; }
+            else { t = STRUCTS[s].ty; }
+        }
         adv();
     } else {
         perr(100, "expected a type name");
@@ -298,6 +322,18 @@ process parse_type_in() -> Int {
 }
 
 // ------------------------------------------------------------ expressions ---
+// at the dot of `io.print(` and its kin: which one, 0 for anything else
+process print_mode() -> Int {
+    // without a `(` it is a field of a variable called io
+    if (cur() != T_DOT || peek1() != T_IDENT || tk_kind(PPOS + 2) != T_LPAREN) { return 0; }
+    String m = NAMES[tk_val(PPOS + 1)];
+    if (m == "print") { return 1; }
+    if (m == "println") { return 2; }
+    if (m == "eprint") { return 3; }
+    if (m == "eprintln") { return 4; }
+    return 0;
+}
+
 process parse_primary() -> Int {
     Int k = cur();
     Int t = PPOS;
@@ -332,15 +368,17 @@ process parse_primary() -> Int {
     if (k == T_IDENT) {
         adv();
         Int name = tk_val(t);
+        Int qual = qualifier_at(t);
+        if (qual >= Q_STD && NAMES[qual - Q_STD] == "io") {
+            // std.io.println is the same thing as io.println
+            Int mark = PPOS;
+            PPOS = t + 3;
+            if (print_mode() != 0) { name = qual - Q_STD; }
+            else { PPOS = mark; }
+        }
         if (NAMES[name] == "io" && cur() == T_DOT && peek1() == T_IDENT) {
-            Int m = tk_val(PPOS + 1);
-            Int mode = 0;
-            if (NAMES[m] == "print") { mode = 1; }
-            else if (NAMES[m] == "println") { mode = 2; }
-            else if (NAMES[m] == "eprint") { mode = 3; }
-            else if (NAMES[m] == "eprintln") { mode = 4; }
-            // without a `(` it is a field of a variable called io
-            if (mode != 0 && tk_kind(PPOS + 2) == T_LPAREN) {
+            Int mode = print_mode();
+            if (mode != 0) {
                 adv();
                 adv();
                 adv();
@@ -362,7 +400,12 @@ process parse_primary() -> Int {
                 return n;
             }
         }
+        if (qual >= 0 && tk_kind(t + QUAL_LEN) == T_IDENT && tk_kind(t + QUAL_LEN + 1) == T_LPAREN) {
+            PPOS = t + QUAL_LEN + 1;
+            name = tk_val(PPOS - 1);
+        } else { qual = -1; }
         if (cur() == T_LPAREN) {
+            Loc at = loc_tokens(t, PPOS - 1);
             adv();
             Int head = 0;
             Int tail = 0;
@@ -377,7 +420,9 @@ process parse_primary() -> Int {
             }
             expect(T_RPAREN, "expected ')'");
             Int n = node2(N_CALL, t, name, head);
+            set_c(n, qual + 1);     // for bind_names()
             set_d(n, count);
+            set_pos(n, at.line, at.col, at.span);
             return n;
         }
         return node2(N_VAR, t, name, 0);
@@ -544,11 +589,14 @@ process starts_decl() -> Bool {
     Int k = cur();
     if (top_type(k)) { return true; }
     if (k != T_IDENT) { return false; }
-    if (peek1() == T_IDENT) { return true; }
-    if (peek1() != T_LBRACK) { return false; }
+    Int last = PPOS;                // of the type's name
+    if (qualifier_at(PPOS) >= 0) { last += QUAL_LEN; }
+    if (tk_kind(last) != T_IDENT) { return false; }
+    if (tk_kind(last + 1) == T_IDENT) { return true; }
+    if (tk_kind(last + 1) != T_LBRACK) { return false; }
     // `S[3] name` against `xs[0] = 1`: a name right after the brackets
     Int depth = 0;
-    Int i = PPOS + 1;
+    Int i = last + 1;
     while (tk_kind(i) != T_EOF && tk_kind(i) != T_SEMI) {
         if (tk_kind(i) == T_LBRACK) { depth += 1; }
         else if (tk_kind(i) == T_RBRACK) { depth -= 1; }
@@ -719,13 +767,18 @@ process top_add(Int n) {
 
 // struct names are known before anything is parsed, so types can use them
 process declare_struct_names() {
-    for (Int i = 0; i < NTOK - 1; i++) {
+    for (Int i = MODS[CUR_MOD].first; i < MODS[CUR_MOD].last; i++) {
         if (tk_kind(i) == K_struct && tk_kind(i + 1) == T_IDENT) {
-            Int name = tk_val(i + 1);
+            Int name = mangle(tk_val(i + 1));
             if (struct_of_name(name) >= 0) { continue; }
             if (NSTRUCTS >= 64) { err_tok(203, i + 1, "more than 64 structs"); summary(); __exit(1); }
             STRUCTS[NSTRUCTS].name = name;
             STRUCTS[NSTRUCTS].tok = i + 1;
+            STRUCTS[NSTRUCTS].mod = CUR_MOD;
+            // other modules may use it before its own is parsed
+            for (Int v = i - 1; v >= MODS[CUR_MOD].first && is_modifier(tk_kind(v)); v--) {
+                STRUCTS[NSTRUCTS].vis = STRUCTS[NSTRUCTS].vis | visibility_of(tk_kind(v));
+            }
             STRUCTS[NSTRUCTS].ty = ty_new(TK_STRUCT, 0, 0);
             TYS[NTYS - 1].sid = NSTRUCTS;
             STRUCTS[NSTRUCTS].count = -1;
@@ -741,6 +794,8 @@ global Int[4096] FUNK;               // the unknown type name of a field
 global Int[128] SD_SID;
 global Int[128] SD_FIRST;
 global Int[128] SD_COUNT;
+global Int[128] SD_TOK;
+global Int[128] SD_VIS;
 global Int NSD = 0;
 global Int[64] DUP_TOK;             // duplicate names, reported by the checker
 global Bool[64] DUP_FIELD;
@@ -759,7 +814,7 @@ process parse_struct(Int vis) {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
     Int t = adv();
-    Int s = struct_of_name(tk_val(t));
+    Int s = struct_of_name(mangle(tk_val(t)));
     Bool again = STRUCTS[s].count >= 0;
     if (again) { note_dup(t, false); }
     expect(T_LBRACE, "expected '{'");
@@ -798,6 +853,8 @@ process parse_struct(Int vis) {
         SD_SID[NSD] = s;
         SD_FIRST[NSD] = first;
         SD_COUNT[NSD] = count;
+        SD_TOK[NSD] = t;
+        SD_VIS[NSD] = vis;
         NSD += 1;
     }
     if (!again) {
@@ -811,7 +868,7 @@ process parse_fn() -> Int {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected a function name"); sync(); return 0; }
     Int t = adv();
-    Int n = node2(N_FN, t, tk_val(t), 0);
+    Int n = node2(N_FN, t, mangle(tk_val(t)), 0);
     if (cur() == K_type) {
         perr(300, "generic parameters are not implemented yet (planned: stage 3)");
         adv();
@@ -837,7 +894,7 @@ process parse_fn() -> Int {
     set_b(n, head);
     set_ty(n, TY_VOID);
     if (accept(T_ARROW)) { set_ty(n, parse_type()); }
-    String name = NAMES[na(n)];
+    String name = NAMES[tk_val(t)];
     if (cur() == T_SEMI && __len(name) >= 3 && __at(name, 0) == 95 && __at(name, 1) == 95) {
         set_d(n, F_EXTERN);
         set_c(n, node2(N_BLOCK, PPOS, 0, 0));
@@ -869,10 +926,12 @@ process visibility_of(Int k) -> Int {
     return 0;
 }
 
+process is_modifier(Int k) -> Bool { return visibility_of(k) != 0 || k == K_inline || k == K_async; }
+
 // the modifiers before a declaration; returns its visibility
 process parse_modifiers() -> Int {
     Int vis = 0;
-    while (visibility_of(cur()) != 0 || cur() == K_inline || cur() == K_async) {
+    while (is_modifier(cur())) {
         Int v = visibility_of(cur());
         if (v != 0 && vis != 0) { perr(100, "a declaration takes only one visibility modifier"); }
         else if (v != 0) { vis = v; }
@@ -883,7 +942,22 @@ process parse_modifiers() -> Int {
 
 process parse_program() {
     K_Ptr_name = intern("Ptr");
-    declare_struct_names();
+    NO_NAME = intern("");
+    BAD_NAME = intern("@");
+    for (Int m = 0; m < NMODS; m++) {
+        CUR_MOD = m;
+        declare_struct_names();
+    }
+    for (Int m = 0; m < NMODS; m++) {
+        CUR_MOD = m;
+        PPOS = MODS[m].first;
+        PNEST = 0;
+        parse_module();
+        if (PFATAL) { return; }
+    }
+}
+
+process parse_module() {
     while (cur() != T_EOF) {
         Int vis = parse_modifiers();
         Int k = cur();
@@ -913,6 +987,7 @@ process parse_program() {
             if (accept(K_const)) { flags = flags | F_CONST; } else { accept(K_global); }
             Int n = parse_decl(flags);
             if (n != 0) {
+                set_a(n, mangle(na(n)));
                 top_add(n);
                 expect(T_SEMI, "expected ';'");
             }

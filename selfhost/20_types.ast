@@ -23,7 +23,7 @@ const Int TY_VOIDARR = 10;        // Void[n]: parsed, rejected by the checker
 const Int TY_BADPTR = 11;         // Ptr[Void] or Ptr[AnyType]: likewise
 global Int NTYS = 12;
 
-struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; Int vis; }
+struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; Int vis; Int mod; }
 global St[256] STRUCTS;
 global Int NSTRUCTS = 0;
 
@@ -109,7 +109,11 @@ process ty_puts(Int h, Int t) {
     else if (t == TY_CHAR) { __sb_puts(h, "Char"); }
     else if (t == TY_VOID) { __sb_puts(h, "Void"); }
     else if (t == TY_NULL) { __sb_puts(h, "null"); }
-    else if (TYS[t].kind == TK_STRUCT) { __sb_puts(h, NAMES[STRUCTS[TYS[t].sid].name]); }
+    else if (TYS[t].kind == TK_STRUCT) {
+        Int s = TYS[t].sid;
+        if (STRUCTS[s].mod != 0) { __sb_puts(h, NAMES[MODS[STRUCTS[s].mod].ns]); __sb_putc(h, 46); }
+        __sb_puts(h, plain_name(STRUCTS[s].name));
+    }
     else if (TYS[t].kind == TK_PTR) {
         __sb_puts(h, "Ptr[");
         ty_puts(h, TYS[t].elem);

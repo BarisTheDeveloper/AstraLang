@@ -257,7 +257,7 @@ process emit_fpool() {
             else { line("0"); }
         } else {
             out("__float64__(");
-            out(__sub(SRC, TK[CVAL[c] >> 16][CVAL[c] & 65535].start, TK[CVAL[c] >> 16][CVAL[c] & 65535].len));
+            out(token_text(CVAL[c]));
             line(")");
         }
     }

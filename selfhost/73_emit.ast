@@ -506,6 +506,7 @@ process fast_return(Bool tail) {
 process is_tail_call(Int i, Int n) -> Bool {
     if (!FRAME_SAFE || HIDDEN != 0 || ib(i) != 0 || n < 0 || iop(n) != OP_RET) { return false; }
     if (ity(i) != FNS[CUR_FN].ret) { return false; }
+    if (FNS[ia(i)].ext != 0 && ity(i) == TY_FLOAT) { return false; }     // its result is in xmm0
     return ia(n) == 0 || ia(n) == operand(OK_VALUE, i);
 }
 
@@ -694,7 +695,7 @@ process emit_fast(Int b, Int at) {
             if (is_tail_call(i, n)) {
                 call_arguments(i);
                 fast_return(true);
-                out("    jmp astra_fn_"); line(NAMES[FNS[a].name]);
+                out("    jmp astra_fn_"); line(fn_symbol(a));
                 return;
             }
             call_inst(i);

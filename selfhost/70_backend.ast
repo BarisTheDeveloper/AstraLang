@@ -133,11 +133,16 @@ process num_line(String a, Int v, String b) { out(a); out_i(v); line(b); }
 
 process val_off(Int i) -> Int { return VBASE + 8 * VSLOT[i >> 16][i & 65535]; }
 
+// the text of a token in the source it came from
+process token_text(Int t) -> String {
+    return __sub(MODS[tk_line(t) >> 32].src, TK[t >> 16][t & 65535].start, tk_len(t));
+}
+
 process emit_float(Int tok, String reg) {
     out("    mov ");
     out(reg);
     out(", __float64__(");
-    out(__sub(SRC, TK[tok >> 16][tok & 65535].start, TK[tok >> 16][tok & 65535].len));
+    out(token_text(tok));
     line(")");
 }
 
@@ -381,20 +386,38 @@ process call_arguments(Int i) {
     Int first = iargs(i);
     for (Int k = 0; k < inargs(i); k++) {
         Int v = OPNDS[first + k];
-        String reg = "rcx";
-        if (k == 1) { reg = "rdx"; }
-        if (k == 2) { reg = "r8"; }
-        if (k == 3) { reg = "r9"; }
+        String reg = arg_reg(k);
         // an aggregate argument is the address of the caller's copy
         if (okind(v) == OK_LOCAL && is_agg(LOCTY[oidx(v)])) { address_of_place(reg, v); }
         else { load(reg, v); }
     }
     if (ib(i) != 0) { address_of_place("r10", ib(i)); }
+    // the runtime follows the Windows convention: Floats are in xmm registers.
+    // After all loads, which may read those registers.
+    if (FNS[ia(i)].ext != 0) {
+        for (Int k = 0; k < inargs(i); k++) {
+            if (operand_type(OPNDS[first + k]) == TY_FLOAT) {
+                num_line("    movq xmm", k, cat2(", ", arg_reg(k)));
+            }
+        }
+    }
+}
+process arg_reg(Int k) -> String {
+    if (k == 0) { return "rcx"; }
+    if (k == 1) { return "rdx"; }
+    if (k == 2) { return "r8"; }
+    return "r9";
+}
+// what the function is called in the assembly; the runtime knows no modules
+process fn_symbol(Int f) -> String {
+    if (FNS[f].ext != 0) { return plain_name(FNS[f].name); }
+    return NAMES[FNS[f].name];
 }
 process call_inst(Int i) {
     call_arguments(i);
     out("    call astra_fn_");
-    line(NAMES[FNS[ia(i)].name]);
+    line(fn_symbol(ia(i)));
+    if (FNS[ia(i)].ext != 0 && FNS[ia(i)].ret == TY_FLOAT) { line("    movq rax, xmm0"); }
 }
 
 // ------------------------------------------------------------ memory --------
@@ -750,10 +773,7 @@ process gen_fn(Int f) {
     // park the argument registers first: copying clobbers them
     Int np = FNS[f].np;
     for (Int k = 0; k < np; k++) {
-        String reg = "rcx";
-        if (k == 1) { reg = "rdx"; }
-        if (k == 2) { reg = "r8"; }
-        if (k == 3) { reg = "r9"; }
+        String reg = arg_reg(k);
         if (is_agg(LOCTY[k]) && OPTIMIZE && PSPLIT[k]) { num_line("    mov [rbp-", PPSLOT[k], out_reg_suffix(reg)); }
         else if (is_agg(LOCTY[k])) { num_line("    mov [rbp-", VBASE + 8 * k, out_reg_suffix(reg)); }
         else if (OPTIMIZE && tracked(k) && IHI[k] < 0) { }         // never read
@@ -819,10 +839,10 @@ process emit_header() {
     line("extern astra_bounds_fail");
 }
 
-// one comment per declaration with a visibility modifier: the only place where
-// visibility shows until modules use it (tools/test_selfhost_opt.sh reads it)
+// one comment per declaration of the main file with a visibility modifier (tools/test_selfhost_opt.sh
+// reads it)
 process emit_visibility(Int flags, String kind, Int name) {
-    if ((flags & (F_PUB | F_PRIV | F_PROT)) == 0) { return; }
+    if ((flags & (F_PUB | F_PRIV | F_PROT)) == 0 || __len(plain_name(name)) != __len(NAMES[name])) { return; }
     out("; ");
     if ((flags & F_PUB) != 0) { out("pub "); }
     else if ((flags & F_PRIV) != 0) { out("priv "); }
@@ -853,7 +873,7 @@ process emit_data() {
     line("\nsection .data");
     line("align 8");
     for (Int g = 0; g < NGLOBALS; g++) {
-        if (starts_zero(g)) { continue; }
+        if (starts_zero(g) || !VAR_NEEDED[g]) { continue; }
         out("astra_g");
         out_i(g);
         line(":");
@@ -868,7 +888,7 @@ process emit_data() {
                 out(".0");
             } else {
                 if (nd(ini) == 1) { out("-"); }
-                out(__sub(SRC, na(ini), nb(ini)));
+                out(token_text(ntk(ini)));
             }
             line(")");
         } else {
@@ -879,7 +899,7 @@ process emit_data() {
     line("\nsection .bss");
     line("alignb 8");
     for (Int g = 0; g < NGLOBALS; g++) {
-        if (!starts_zero(g)) { continue; }
+        if (!starts_zero(g) || !VAR_NEEDED[g]) { continue; }
         out("astra_g");
         out_i(g);
         num_line(": resb ", (TYS[GLOBALS[g].ty].size + 7) / 8 * 8, "");
@@ -889,7 +909,7 @@ process emit_data() {
     line("astra_str_empty: dq 0");
     // two lines each: NASM's time goes by the number of lines
     for (Int s = 0; s < NSTRS; s++) {
-        if (STRID[s] != s) { continue; }
+        if (STRID[s] != s || !STR_NEEDED[s]) { continue; }
         out("astra_s");
         out_i(s);
         Int n = __len(STRS[s]);
@@ -908,6 +928,7 @@ process emit_data() {
 process generate() {
     __sb_reset(2);
     number_strings();
+    find_needed();
     emit_header();
     for (Int s = 0; s < NSTRUCTS; s++) { emit_visibility(STRUCTS[s].vis, "struct ", STRUCTS[s].name); }
     for (Int n = TOP_HEAD; n != 0; n = nx(n)) {
@@ -915,9 +936,9 @@ process generate() {
         else if (nk(n) == N_VARDECL) { emit_visibility(nd(n), "global ", na(n)); }
     }
     for (Int f = 0; f < NFNS; f++) {
-        if (FNS[f].ext != 0) {
+        if (FNS[f].ext != 0 && NEEDED[f]) {
             out("extern astra_fn_");
-            line(NAMES[FNS[f].name]);
+            line(fn_symbol(f));
         }
     }
     line("\nsection .text");
@@ -927,7 +948,7 @@ process generate() {
     line("    add rsp, 40");
     line("    ret");
     for (Int f = 0; f < NFNS; f++) {
-        if (FNS[f].ext != 0) { continue; }
+        if (FNS[f].ext != 0 || !NEEDED[f]) { continue; }
         lower_fn(f);
         verify_or_die("after lowering");
         for (Int i = 0; i < NINST; i++) { USES[i >> 16][i & 65535] = 0; }

@@ -25,6 +25,7 @@ process __mkdir(String path) -> Bool;
 process __run(String cmd) -> Int;
 process __exit(Int code);
 process __self() -> String;
+process __canon(String path) -> String;
 
 // ------------------------------------------------------------ diagnostics ---
 global String FILE;
@@ -62,6 +63,10 @@ process code_title(Int code) -> String {
     if (code == 124) { return "delete needs a pointer"; }
     if (code == 125) { return "shift count out of range"; }
     if (code == 126) { return "invalid escape sequence"; }
+    if (code == 127) { return "cannot load module"; }
+    if (code == 128) { return "private declaration"; }
+    if (code == 129) { return "circular import"; }
+    if (code == 130) { return "ambiguous name"; }
     if (code == 200) { return "unsupported: too many parameters"; }
     if (code == 201) { return "too many local bytes in one function"; }
     if (code == 202) { return "unsupported: struct used by value"; }
@@ -70,6 +75,7 @@ process code_title(Int code) -> String {
 }
 
 global String SRC;
+global Int SRC_MOD = 0;             // the module SRC and LINES belong to
 // byte offset of each source line; filled on the first diagnostic
 global Int[2][65536] LINES;
 global Int NLINES = 0;
@@ -100,7 +106,7 @@ process utf8_tail(Int start, Int len, Int i) -> Int {
     return 0;
 }
 
-// a source position; col counts bytes
+// a source position; col counts bytes, the upper half of line is the module
 struct Loc { Int line; Int col; Int span; }
 process loc(Int line, Int col, Int span) -> Loc {
     Loc at;
@@ -114,9 +120,16 @@ process loc(Int line, Int col, Int span) -> Loc {
 process emit(Int code, Loc at, String label) {
     Bool warn = code < 0;
     if (warn) { code = -code; }
-    Int line = at.line;
+    Int line = at.line & 4294967295;
     Int col = at.col;
     Int span = at.span;
+    String file = FILE;
+    if (at.line >> 32 != 0) { file = MODS[at.line >> 32].file; }
+    if (at.line >> 32 != SRC_MOD) {
+        SRC_MOD = at.line >> 32;
+        SRC = MODS[SRC_MOD].src;
+        NLINES = 0;
+    }
     index_lines();
     __sb_reset(1);
     if (warn) { __sb_puts(1, "warning[W"); }
@@ -133,7 +146,7 @@ process emit(Int code, Loc at, String label) {
     if (line <= 0 || line > NLINES) {
         if (line > 0) {
             __sb_puts(1, "  --> ");
-            __sb_puts(1, FILE);
+            __sb_puts(1, file);
             __sb_putc(1, 58);
             __sb_puti(1, line);
             __sb_putc(1, 58);
@@ -157,7 +170,7 @@ process emit(Int code, Loc at, String label) {
     for (Int i = col - 1; i < col - 1 + span && width < 200; i++) { width += 1 - utf8_tail(start, len, i); }
     if (width == 0) { width = 1; }
     __sb_puts(1, "  --> ");
-    __sb_puts(1, FILE);
+    __sb_puts(1, file);
     __sb_putc(1, 58);
     __sb_puti(1, line);
     __sb_putc(1, 58);

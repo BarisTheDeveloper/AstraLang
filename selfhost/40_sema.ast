@@ -160,6 +160,7 @@ process check_call(Int n) -> Int {
     if (name >= 0) { f = NAME_FN[name] - 1; }
     // -1 marks a call whose arguments were never checked: later passes skip it
     if (f < 0) { set_c(n, -1); }
+    if (name == BAD_NAME && NMODS > 1) { return TY_ERR; }
     if (name == -1) { err_node(103, n, "only a function name or io.print can be called"); return TY_ERR; }
     if (f < 0) { err_node(103, n, "not found in this scope"); return TY_ERR; }
     CALL_DEPTH += 1;
@@ -421,6 +422,7 @@ process check_expr_in(Int n) -> Int {
             set_d(n, 1);
             return GLOBALS[g].ty;
         }
+        if (name == BAD_NAME && NMODS > 1) { return TY_ERR; }
         err_node(102, n, "not found in this scope");
         return TY_ERR;
     }
@@ -523,6 +525,7 @@ process check_expr_in(Int n) -> Int {
 }
 
 process check_cond(Int n) {
+    bind_names(n);
     Int t = check_expr(n);
     if (t != TY_BOOL && t != TY_ERR) { err_node(107, n, "conditions must be Bool"); }
 }
@@ -564,6 +567,7 @@ process check_local_decl(Int n) {
     if (ini != 0) {
         if (arrinit) {
         } else {
+            bind_names(ini);
             check_expr(ini);
             if (ty != TY_ERR && ty != TY_UNK && nty(ini) != TY_ERR) {
                 if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
@@ -599,7 +603,7 @@ process check_stmt(Int n) {
 }
 
 process check_simple(Int n, Int k) {
-    if (k == N_EXPR) { check_expr(na(n)); return; }
+    if (k == N_EXPR) { bind_names(na(n)); check_expr(na(n)); return; }
     if (k == N_IF) {
         check_cond(na(n));
         check_scoped(nb(n));
@@ -633,6 +637,7 @@ process check_simple(Int n, Int k) {
             if (CUR_RET != TY_VOID) { err_node(108, n, "returned value does not match the declared return type"); }
             return;
         }
+        bind_names(e);
         check_expr(e);
         if (nty(e) == TY_ERR) { return; }
         if (CUR_RET == TY_VOID) { err_node(108, e, "returned value does not match the declared return type"); return; }
@@ -652,6 +657,7 @@ process check_simple(Int n, Int k) {
         return;
     }
     if (k == N_DELETE) {
+        bind_names(na(n));
         Int t = check_expr(na(n));
         if (t != TY_ERR && t != TY_NULL && !is_ptr(t)) { err_node(124, na(n), "only a Ptr[T] or null can be deleted"); }
         return;
@@ -661,6 +667,7 @@ process check_simple(Int n, Int k) {
 
 process check_fn(Int f) {
     Int n = FNS[f].node;
+    CUR_MOD = nline(n) >> 32;
     NVARS = 0;
     NSCOPE = 0;
     FRAME_BYTES = 0;
@@ -688,6 +695,7 @@ process check_fn(Int f) {
 
 process declare_fn(Int n) {
     Int name = na(n);
+    CUR_MOD = nline(n) >> 32;
     Bool again = NAME_FN[name] != 0;
     if (again) { err_node(105, n, "a variable with this name already exists in this scope"); }
     if (NFNS >= 2048) { err_node(203, n, "more than 2048 functions"); summary(); __exit(1); }
@@ -713,6 +721,8 @@ process declare_fn(Int n) {
         i += 1;
         p = nx(p);
     }
+    check_exposed(nty(n), nd(n), loc(nline(n), ncol(n), nsp(n)));
+    for (p = nb(n); p != 0; p = nx(p)) { check_exposed(nty(p), nd(n), loc(nline(p), ncol(p), nsp(p))); }
     if (i > 4) { err_node(200, n, "the backend supports at most 4 parameters"); i = 5; }
     FNS[f].np = i;
     if (!again && name == intern("main")) {
@@ -748,6 +758,7 @@ process global_init(Int g, Int e) -> Int {
 
 process declare_global(Int n) {
     Int name = na(n);
+    CUR_MOD = nline(n) >> 32;
     // functions have their own names: `g` and `g()` cannot be confused
     if (NAME_GL[name] != 0) { err_node(105, n, "a variable with this name already exists in this scope"); return; }
     if (NGLOBALS >= 1024) { err_node(203, n, "more than 1024 globals"); summary(); __exit(1); }
@@ -761,6 +772,7 @@ process declare_global(Int n) {
     GLOBALS[g].node = n;
     if (nty(n) == TY_VOID) { err_node(121, n, "Void is not a value type"); GLOBALS[g].ty = TY_INT; }
     ty_layout(GLOBALS[g].ty);
+    check_exposed(nty(n), nd(n), loc(nline(n), ncol(n), nsp(n)));
     if (nb(n) != 0) { GLOBALS[g].ini = global_init(g, nb(n)); }
 }
 
@@ -837,6 +849,7 @@ process reaches(Int t, Int s) -> Bool {
 
 process check_struct(Int d) {
     Int s = SD_SID[d];
+    CUR_MOD = STRUCTS[s].mod;
     Int first = SD_FIRST[d];
     Int count = SD_COUNT[d];
     Bool cycle = false;
@@ -853,14 +866,15 @@ process check_struct(Int d) {
         if (t == TY_VOID || t == TY_VOIDARR) { err_tok(121, tok, "Void is not a value type"); }
         if (t == TY_ANY) { err_tok(300, tok, "AnyType needs runtime type info (planned: stage 3)"); }
         if (t == TY_BADPTR) { err_tok(121, tok, "a pointer cannot point to Void or AnyType"); }
+        check_exposed(t, SD_VIS[d], loc(tk_line(tok), tk_col(tok), tk_len(tok)));
     }
     Int size = ty_layout(STRUCTS[s].ty);
     // reported above: a use of the field must not be reported again
     for (Int i = 0; i < count; i++) {
         if (FIELDS[first + i].ty == TY_UNK) { FIELDS[first + i].ty = TY_ERR; }
     }
-    if (cycle) { err_tok(118, STRUCTS[s].tok, "this struct would contain itself"); }
-    else if (size > MAX_TYPE_BYTES) { err_tok(203, STRUCTS[s].tok, "a type cannot be larger than 16 MiB"); }
+    if (cycle) { err_tok(118, SD_TOK[d], "this struct would contain itself"); }
+    else if (size > MAX_TYPE_BYTES) { err_tok(203, SD_TOK[d], "a type cannot be larger than 16 MiB"); }
 }
 
 process analyze() {

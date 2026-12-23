@@ -147,7 +147,7 @@ process read_source() {
 process front_end() {
     types_init();
     read_source();
-    lex_all();
+    load_program();
     if (NERR != 0) { summary(); __exit(1); }
     parse_program();
     if (NERR != 0) { summary(); __exit(1); }
@@ -206,7 +206,8 @@ process main() -> Int {
     if (cmd == "tokens") {
         types_init();
         read_source();
-        lex_all();
+        MODS[0].src = SRC;
+        lex_module(0);
         print_tokens();
         if (NERR != 0) { return 1; }
         return 0;
