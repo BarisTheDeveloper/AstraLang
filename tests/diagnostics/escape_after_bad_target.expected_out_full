@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/escape_after_bad_target.ast:6:61
+   |
+ 6 | process share(Ptr[O] a, Ptr[O] b) { Ptr[H] n = new H; id(a).in = n; (*b).in = n; }
+   |                                                             ^^ this expression cannot be assigned
+error: could not compile 'tests/diagnostics/escape_after_bad_target.ast' due to 1 previous error

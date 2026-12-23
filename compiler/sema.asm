@@ -5053,6 +5053,17 @@ sm_taint_walk:
         mov     rcx, [rbp-8]
         cmp     dword [rcx+NA_OP], TT_ASSIGN
         jne     .done
+        ; a target that is not a place (already reported) stores nowhere: the
+        ; NA_A of such a node is no pointer expression, a call's is the callee's
+        ; name, whose NA_VID of 0 would stand for the first variable
+        mov     rcx, [rcx+NA_A]
+        call    sm_taint_root
+        cmp     dword [rax+NA_KIND], N_IDENT
+        je      .place
+        cmp     dword [rax+NA_KIND], N_DEREF
+        jne     .done
+.place:
+        mov     rcx, [rbp-8]
         call    sm_alias_assign           ; rcx = the assignment
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_B]

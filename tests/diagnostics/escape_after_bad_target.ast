@@ -1,0 +1,8 @@
+// `id(a).in` is not a place, so that assignment is one error and stores
+// nowhere: it must not link `a` with `n` and make the store in f an E0120.
+struct H { Ptr[Int] p; }
+struct O { Ptr[H] in; }
+process id(Ptr[O] x) -> O { return *x; }
+process share(Ptr[O] a, Ptr[O] b) { Ptr[H] n = new H; id(a).in = n; (*b).in = n; }
+process f(Ptr[O] o) { Int y = 1; Ptr[O] l = new O; share(o, l); Ptr[H] t = (*l).in; (*t).p = &y; }
+process main() { }
