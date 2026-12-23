@@ -1,0 +1,499 @@
+// ---------------------------------------------------------- dominators ------
+// Cooper, Harvey and Kennedy: iterate idom over the reverse postorder until it
+// is stable. a dominates b when every path from the entry to b passes a.
+global Int[65536] RPO;              // reverse postorder
+global Int NRPO = 0;
+global Int[65536] RPON;             // block -> its place in it, -1: unreachable
+global Int[65536] IDOM;
+global Int[65536] DOMD;             // depth in the dominator tree
+global Int[65536] DFSTACK;
+global Int[65536] DFSTATE;
+
+// predecessors as lists
+global Int[65536] PHEAD;
+global Int[2][65536] PBLOCK;
+global Int[2][65536] PNEXT;
+global Int NPREDS = 0;
+
+process add_pred(Int s, Int b) {
+    PBLOCK[NPREDS >> 16][NPREDS & 65535] = b;
+    PNEXT[NPREDS >> 16][NPREDS & 65535] = PHEAD[s];
+    PHEAD[s] = NPREDS;
+    NPREDS += 1;
+}
+process pred_block(Int e) -> Int { return PBLOCK[e >> 16][e & 65535]; }
+process pred_next(Int e) -> Int { return PNEXT[e >> 16][e & 65535]; }
+
+process compute_dominators() {
+    for (Int b = 0; b < NBLOCK; b++) { RPON[b] = -1; DFSTATE[b] = 0; PHEAD[b] = -1; IDOM[b] = -1; }
+    NPREDS = 0;
+    Int top = 1;
+    Int post = NBLOCK;              // filled from the end
+    DFSTACK[0] = 0;
+    RPON[0] = 0;
+    while (top > 0) {
+        Int b = DFSTACK[top - 1];
+        Int s = -1;
+        if (DFSTATE[b] == 0) { s = succ2(b); }
+        else if (DFSTATE[b] == 1) { s = succ1(b); }
+        else {
+            post -= 1;
+            RPO[post] = b;
+            top -= 1;
+            continue;
+        }
+        DFSTATE[b] += 1;
+        if (s >= 0 && RPON[s] < 0) {
+            RPON[s] = 0;
+            DFSTACK[top] = s;
+            top += 1;
+        }
+    }
+    NRPO = NBLOCK - post;
+    for (Int k = 0; k < NRPO; k++) { RPO[k] = RPO[post + k]; RPON[RPO[k]] = k; }
+    for (Int k = 0; k < NRPO; k++) {
+        Int b = RPO[k];
+        if (succ1(b) >= 0) { add_pred(succ1(b), b); }
+        if (succ2(b) >= 0) { add_pred(succ2(b), b); }
+    }
+    IDOM[0] = 0;
+    Bool changed = true;
+    while (changed) {
+        changed = false;
+        for (Int k = 1; k < NRPO; k++) {
+            Int b = RPO[k];
+            Int d = -1;
+            for (Int e = PHEAD[b]; e != -1; e = pred_next(e)) {
+                Int p = pred_block(e);
+                if (IDOM[p] < 0) { continue; }
+                if (d < 0) { d = p; continue; }
+                Int q = p;
+                while (q != d) {
+                    while (RPON[q] > RPON[d]) { q = IDOM[q]; }
+                    while (RPON[d] > RPON[q]) { d = IDOM[d]; }
+                }
+            }
+            if (d != IDOM[b]) { IDOM[b] = d; changed = true; }
+        }
+    }
+    DOMD[0] = 0;
+    for (Int k = 1; k < NRPO; k++) { DOMD[RPO[k]] = DOMD[IDOM[RPO[k]]] + 1; }
+}
+
+process dominates(Int a, Int b) -> Bool {
+    if (RPON[a] < 0 || RPON[b] < 0) { return false; }
+    while (DOMD[b] > DOMD[a]) { b = IDOM[b]; }
+    return a == b;
+}
+
+// --------------------------------------------------- memory: what aliases ---
+// The root of an address is the local or global it stays inside (indexes are
+// checked, field distances are constants), or 0 when only the pointer is known.
+// A local escapes when its address is stored, passed or compared with nothing
+// known; until then no pointer and no callee can reach it.
+global Int[4][65536] ROOT;
+global Bool[65536] ESCAPES;
+
+process root_of(Int v) -> Int {
+    Int k = okind(v);
+    if (k == OK_LOCAL || k == OK_GLOBAL) { return v; }
+    if (k == OK_VALUE) { return ROOT[oidx(v) >> 16][oidx(v) & 65535]; }
+    return 0;
+}
+process escape(Int v) {
+    if (okind(v) != OK_VALUE) { return; }
+    Int r = root_of(v);
+    if (okind(r) == OK_LOCAL) { ESCAPES[oidx(r)] = true; }
+}
+
+process find_roots() {
+    for (Int l = 0; l < NLOCAL; l++) { ESCAPES[l] = false; }
+    for (Int i = 0; i < NINST; i++) {
+        Int op = iop(i);
+        Int r = 0;
+        if (op == OP_ADDR || op == OP_FIELD || op == OP_INDEX || op == OP_NONNULL) { r = root_of(ia(i)); }
+        ROOT[i >> 16][i & 65535] = r;
+        if (op == OP_STORE || op == OP_STIND) { escape(ib(i)); }
+        else if (op == OP_CALL) {
+            for (Int k = 0; k < inargs(i); k++) {
+                // an aggregate named as an argument is only read, before the callee starts
+                if (okind(OPNDS[iargs(i) + k]) != OK_LOCAL) { escape(OPNDS[iargs(i) + k]); }
+            }
+        } else if (op == OP_RET) { escape(ia(i)); }
+    }
+}
+
+process hidden_local(Int r) -> Bool { return okind(r) == OK_LOCAL && !ESCAPES[oidx(r)]; }
+
+// may a write inside root w change what is read inside root r?
+process may_alias(Int r, Int w) -> Bool {
+    if (r != 0 && w != 0) { return r == w; }
+    if (r == 0) { return !hidden_local(w); }
+    return !hidden_local(r);
+}
+
+const Int WR_NONE = -1;             // writes no memory
+const Int WR_CALL = -2;             // writes whatever a callee can reach
+
+// the root instruction i writes, or one of the above; a second one in WR_ALSO
+process writes_root(Int i) -> Int {
+    Int op = iop(i);
+    if (op == OP_STORE) {
+        if (okind(ia(i)) == OK_LOCAL && !TAKEN[oidx(ia(i))]) { return WR_NONE; }
+        return ia(i);
+    }
+    if (op == OP_STIND || op == OP_COPY || op == OP_ZERO) { return root_of(ia(i)); }
+    if (op == OP_CALL) { return WR_CALL; }
+    if (op == OP_DELETE) { return 0; }
+    return WR_NONE;
+}
+
+process write_changes(Int i, Int w, Int r) -> Bool {
+    if (w == WR_NONE) { return false; }
+    if (w == WR_CALL) { return !hidden_local(r) || ib(i) == r; }
+    return may_alias(r, w);
+}
+
+// ------------------------------------------------ expressions by number -----
+// Two instructions get one number when they compute the same operation from
+// operands of the same numbers; a load counts as an operation on its place.
+// What the value depends on (scalar locals, memory roots) is kept as a list, so
+// a store can say which numbers it makes stale.
+const Int EX_MAX = 8192;
+const Int EX_DEPS = 5;
+const Int DEP_MEM = 1099511627776;  // 2^40: a memory root, else a local
+struct Expr { Int op; Int ty; Int a; Int b; Int args; Int nargs; Int chain; Int deps; Int at; Int val; Int killed; Int cand; }
+global Expr[8192] EX;
+global Int NEX = 0;
+global Int[1024] EXHASH;
+global Int[4][65536] EXOF;          // instruction -> its number, -1: none
+struct Dep { Int on; Int of; Int next; Int along; }     // next: of the expression, along: of the local or memory list
+global Dep[40960] DEPS;
+global Int NDEPS = 0;
+global Int[65536] LDEPS;            // local -> dependencies on it
+global Int MDEPS = -1;
+global Int[65536] CCANON;           // constant -> the first one equal to it
+global Int[1024] CHASH;
+global Int[65536] CCHAIN;
+
+process ex_of(Int i) -> Int { return EXOF[i >> 16][i & 65535]; }
+
+process number_constants() {
+    for (Int h = 0; h < 1024; h++) { CHASH[h] = -1; }
+    for (Int c = 0; c < NCONST; c++) {
+        Int h = (CVAL[c] * 31 + CTYPE[c]) & 1023;
+        Int k = CHASH[h];
+        while (k != -1 && (CVAL[k] != CVAL[c] || CTYPE[k] != CTYPE[c])) { k = CCHAIN[k]; }
+        if (k == -1) {
+            k = c;
+            CCHAIN[c] = CHASH[h];
+            CHASH[h] = c;
+        }
+        CCANON[c] = k;
+    }
+}
+
+// what stands for operand v in an expression; its number if that is still good
+process ex_key(Int v) -> Int {
+    if (okind(v) == OK_CONST) { return operand(OK_CONST, CCANON[oidx(v)]); }
+    if (okind(v) == OK_VALUE) {
+        Int e = ex_of(oidx(v));
+        if (e >= 0 && EX[e].killed < oidx(v)) { return operand(9, e); }
+    }
+    return v;
+}
+
+process ex_op(Int i) -> Bool {
+    Int op = iop(i);
+    if (op >= OP_ADD && op <= OP_CMPLT) { return true; }
+    return op == OP_LOAD || op == OP_LDIND || (op >= OP_DIV && op <= OP_NONNULL);
+}
+
+process add_dep(Int e, Int on) -> Bool {
+    Int n = 0;
+    for (Int d = EX[e].deps; d != -1; d = DEPS[d].next) {
+        if (DEPS[d].on == on) { return true; }
+        n += 1;
+    }
+    if (n >= EX_DEPS || NDEPS >= 40960) { return false; }
+    DEPS[NDEPS].on = on;
+    DEPS[NDEPS].of = e;
+    DEPS[NDEPS].next = EX[e].deps;
+    EX[e].deps = NDEPS;
+    if (on >= DEP_MEM) { DEPS[NDEPS].along = MDEPS; MDEPS = NDEPS; }
+    else { DEPS[NDEPS].along = LDEPS[on]; LDEPS[on] = NDEPS; }
+    NDEPS += 1;
+    return true;
+}
+process add_deps_of(Int e, Int key) -> Bool {
+    if (okind(key) != 9) { return true; }
+    for (Int d = EX[oidx(key)].deps; d != -1; d = DEPS[d].next) {
+        if (!add_dep(e, DEPS[d].on)) { return false; }
+    }
+    return true;
+}
+
+process ex_find(Int op, Int ty, Expr k) -> Int {
+    Int h = ((k.a & 1048575) * 31 + (k.b & 1048575) * 17 + k.args * 7 + op) & 1023;
+    for (Int e = EXHASH[h]; e != -1; e = EX[e].chain) {
+        if (EX[e].op == op && EX[e].ty == ty && EX[e].a == k.a && EX[e].b == k.b && EX[e].args == k.args
+            && EX[e].nargs == k.nargs) { return e; }
+    }
+    if (NEX >= EX_MAX) { return -1; }
+    Int e = NEX;
+    NEX += 1;
+    k.op = op;
+    k.ty = ty;
+    k.deps = -1;
+    k.at = -1;
+    k.killed = -1;
+    k.cand = -1;
+    k.val = 0;
+    k.chain = -1;
+    EX[e] = k;
+    Bool ok = add_deps_of(e, k.a) && add_deps_of(e, k.b);
+    if (op == OP_LOAD) {
+        if (okind(k.a) == OK_LOCAL && !TAKEN[oidx(k.a)]) { ok = ok && add_dep(e, oidx(k.a)); }
+        else { ok = ok && add_dep(e, DEP_MEM + k.a); }
+    }
+    if (!ok) { EX[e].killed = IV_NONE; EX[e].op = -1; return -1; }      // too much to follow
+    EX[e].chain = EXHASH[h];
+    EXHASH[h] = e;
+    return e;
+}
+
+process ex_kill_local(Int l, Int i) {
+    for (Int d = LDEPS[l]; d != -1; d = DEPS[d].along) { EX[DEPS[d].of].killed = i; }
+}
+process ex_kill_memory(Int i) {
+    Int w = writes_root(i);
+    if (w == WR_NONE) { return; }
+    for (Int d = MDEPS; d != -1; d = DEPS[d].along) {
+        if (write_changes(i, w, DEPS[d].on - DEP_MEM)) { EX[DEPS[d].of].killed = i; }
+    }
+}
+
+process ex_number(Int i) -> Int {
+    Expr k;
+    k.a = ex_key(ia(i));
+    k.b = ex_key(ib(i));
+    k.args = iargs(i);
+    k.nargs = inargs(i);
+    if (iop(i) == OP_INDEX) { k.nargs = k.nargs | 1; }      // checked or not, the address is the same
+    Int e = ex_find(iop(i), ity(i), k);
+    if (e >= 0 && iop(i) == OP_LDIND && !add_dep(e, DEP_MEM + root_of(ia(i)))) { EX[e].op = -1; EX[e].killed = IV_NONE; return -1; }
+    return e;
+}
+
+// is computing it again worth more than a register?
+process ex_worth(Int i) -> Bool {
+    Int op = iop(i);
+    if (op == OP_LOAD) { return okind(ia(i)) != OK_LOCAL || TAKEN[oidx(ia(i))]; }
+    if (op == OP_MUL || op == OP_DIV || op == OP_MOD || op == OP_INDEX || op == OP_NONNULL
+        || op == OP_LDIND || op == OP_ITOF || op == OP_NEG) { return true; }
+    if (op == OP_SHL || op == OP_SHR) { return okind(ib(i)) != OK_CONST; }
+    if (op == OP_ADD || op == OP_SUB) { return ity(i) == TY_FLOAT; }
+    if (op == OP_CMPEQ) { return operand_type(ia(i)) == TY_STRING; }
+    return false;
+}
+
+// ------------------------------------- common subexpressions, all blocks ----
+// Available expressions: e is available where every path from the entry has
+// computed it and nothing it depends on has been written since. Per block
+//     gen = computed here and good at the end,   kill = made stale here
+//     in  = the intersection of out over the predecessors (entry: nothing)
+//     out = gen | (in - kill)
+// started from "everything" and iterated down to the greatest fixed point. A
+// computation whose value is available becomes a load of a temporary, which the
+// other computations store into. A check that can trap is only ever dropped when
+// it has been made on every path, so no trap is lost, and none is added.
+const Int AV_MAX = 1024;            // candidates in one function
+const Int AV_WORDS = 131072;
+global Int[2][65536] AV_GEN;
+global Int[2][65536] AV_KILL;
+global Int[2][65536] AV_IN;
+global Int[1024] AV_EX;             // candidate -> expression
+global Int[1024] AV_TEMP;           // its temporary, -1: none
+global Int NAV = 0;
+global Int[65536] OCC;              // computations of candidates that open their block's run
+global Bool[65536] OCC_UP;          // nothing before it in the block touches what it needs
+global Int[65536] OCC_BLOCK;
+global Int NOCC = 0;
+
+process rd2(Int x) -> Int { return AV_IN[x >> 16][x & 65535]; }
+
+process number_block(Int b, Bool global_too) {
+    Int first = BFIRST[b];
+    for (Int i = first; i < first + BCOUNT[b]; i++) {
+        Int op = iop(i);
+        EXOF[i >> 16][i & 65535] = -1;
+        if (op == OP_NOP) { continue; }
+        // operands replaced earlier in this block
+        if (op == OP_CBR) { IR[i >> 16][i & 65535].args = resolve(iargs(i), first); continue; }
+        if (op == OP_BR) { continue; }
+        if (op == OP_CALL) {
+            for (Int j = 0; j < inargs(i); j++) { OPNDS[iargs(i) + j] = resolve(OPNDS[iargs(i) + j], first); }
+        } else {
+            set_ia(i, resolve(ia(i), first));
+            set_ib(i, resolve(ib(i), first));
+        }
+        if (i - first < 65536) { ALIASV[i - first] = 0; }
+        ROOT[i >> 16][i & 65535] = 0;
+        if (op == OP_ADDR || op == OP_FIELD || op == OP_INDEX || op == OP_NONNULL) { ROOT[i >> 16][i & 65535] = root_of(ia(i)); }
+        if (ex_op(i)) {
+            if (i - first >= 65536) { continue; }       // past what resolve() can redirect
+            Int e = ex_number(i);
+            if (e < 0) { continue; }
+            EXOF[i >> 16][i & 65535] = e;
+            if (EX[e].at >= first && EX[e].at > EX[e].killed) {
+                Int have = EX[e].val;
+                if (op == OP_LOAD && okind(ia(i)) == OK_LOCAL && !TAKEN[oidx(ia(i))]) { have = operand(OK_VALUE, EX[e].at); }
+                if (operand_type(have) == ity(i)) {
+                    if (op == OP_NONNULL) { have = ia(i); }
+                    ALIASV[i - first] = have;
+                    IR[i >> 16][i & 65535].op = OP_NOP;
+                    OPT_CHANGES += 1;
+                    continue;
+                }
+            }
+            if (global_too && ex_worth(i) && NOCC < 65536) {
+                if (EX[e].cand < 0 && NAV < AV_LIMIT) { EX[e].cand = NAV; AV_EX[NAV] = e; AV_TEMP[NAV] = -1; NAV += 1; }
+                if (EX[e].cand >= 0) {
+                    OCC[NOCC] = i;
+                    OCC_BLOCK[NOCC] = b;
+                    OCC_UP[NOCC] = EX[e].killed < first;
+                    NOCC += 1;
+                }
+            }
+            EX[e].at = i;
+            EX[e].val = operand(OK_VALUE, i);
+            continue;
+        }
+        if (op == OP_STORE && okind(ia(i)) == OK_LOCAL && !TAKEN[oidx(ia(i))]) {
+            ex_kill_local(oidx(ia(i)), i);
+            continue;
+        }
+        ex_kill_memory(i);
+        // what was just written can be read back without a load
+        if (op == OP_STIND || op == OP_STORE) {
+            Expr k;
+            k.a = ex_key(ia(i));
+            k.b = 0;
+            k.args = iargs(i);
+            k.nargs = inargs(i);
+            Int e = -1;
+            Int ty = operand_type(ib(i));
+            if (op == OP_STORE) { e = ex_find(OP_LOAD, ty, k); }
+            else if (inargs(i) == 1) {
+                e = ex_find(OP_LDIND, ty, k);
+                if (e >= 0 && !add_dep(e, DEP_MEM + root_of(ia(i)))) { EX[e].op = -1; EX[e].killed = IV_NONE; e = -1; }
+            }
+            if (e >= 0 && EX[e].killed <= i) { EX[e].at = i + 0; EX[e].val = ib(i); EX[e].killed = i - 1; }
+        }
+    }
+}
+
+global Int AV_LIMIT = 0;
+
+process cse_begin() {
+    number_constants();
+    NEX = 0;
+    NDEPS = 0;
+    MDEPS = -1;
+    NAV = 0;
+    NOCC = 0;
+    for (Int h = 0; h < 1024; h++) { EXHASH[h] = -1; }
+    for (Int l = 0; l < NLOCAL; l++) { LDEPS[l] = -1; }
+    AV_LIMIT = AV_MAX;
+    if (NBLOCK > 0 && AV_WORDS / NBLOCK * 32 < AV_LIMIT) { AV_LIMIT = AV_WORDS / NBLOCK * 32; }
+}
+
+// true: something is marked, rebuild() applies it
+process global_cse() -> Bool {
+    find_roots();
+    cse_begin();
+    Int w = (AV_LIMIT + 31) / 32;
+    if (w == 0) { return false; }
+    for (Int b = 0; b < NBLOCK; b++) {
+        number_block(b, true);
+        Int at = b * w;
+        for (Int x = at; x < at + w; x++) { AV_GEN[x >> 16][x & 65535] = 0; AV_KILL[x >> 16][x & 65535] = 0; }
+        for (Int c = 0; c < NAV; c++) {
+            Int e = AV_EX[c];
+            Int x = at + (c >> 5);
+            Int bit = 1 << (c & 31);
+            if (EX[e].killed >= BFIRST[b]) { AV_KILL[x >> 16][x & 65535] |= bit; }
+            if (EX[e].at >= BFIRST[b] && EX[e].at > EX[e].killed && okind(EX[e].val) == OK_VALUE
+                && oidx(EX[e].val) == EX[e].at) { AV_GEN[x >> 16][x & 65535] |= bit; }
+        }
+    }
+    if (NOCC < 2) { return false; }
+    // a kill in a block numbered before the candidate existed
+    for (Int b = 0; b < NBLOCK; b++) { late_kills(b, w); }
+    compute_dominators();
+    w = (NAV + 31) / 32;
+    Int all = 4294967295;
+    Int stride = (AV_LIMIT + 31) / 32;
+    for (Int b = 0; b < NBLOCK; b++) {
+        for (Int x = b * stride; x < b * stride + w; x++) { AV_IN[x >> 16][x & 65535] = all; }
+    }
+    for (Int x = 0; x < w; x++) { AV_IN[0][x] = 0; }
+    Bool changed = true;
+    while (changed) {
+        changed = false;
+        for (Int k = 1; k < NRPO; k++) {
+            Int b = RPO[k];
+            for (Int j = 0; j < w; j++) {
+                Int v = all;
+                for (Int e = PHEAD[b]; e != -1; e = pred_next(e)) {
+                    Int x = pred_block(e) * stride + j;
+                    v &= AV_GEN[x >> 16][x & 65535] | (AV_IN[x >> 16][x & 65535] & ~AV_KILL[x >> 16][x & 65535]);
+                }
+                Int x = b * stride + j;
+                if (v != AV_IN[x >> 16][x & 65535]) { AV_IN[x >> 16][x & 65535] = v; changed = true; }
+            }
+        }
+    }
+    Bool any = false;
+    for (Int o = 0; o < NOCC; o++) {
+        Int i = OCC[o];
+        if (iop(i) == OP_NOP || !OCC_UP[o] || RPON[OCC_BLOCK[o]] < 0) { continue; }
+        Int c = EX[ex_of(i)].cand;
+        if ((rd2(OCC_BLOCK[o] * stride + (c >> 5)) >> (c & 31) & 1) == 0) { continue; }
+        any = true;
+        if (iop(i) == OP_NONNULL) { set_act(i, ACT_SAME, 0); continue; }
+        if (AV_TEMP[c] < 0) { AV_TEMP[c] = new_temp(ity(i)); }
+        set_act(i, ACT_LOAD, AV_TEMP[c]);
+    }
+    if (!any) { return false; }
+    for (Int o = 0; o < NOCC; o++) {
+        Int i = OCC[o];
+        if (iop(i) == OP_NOP || act(i) != 0) { continue; }
+        Int c = EX[ex_of(i)].cand;
+        if (AV_TEMP[c] >= 0) { set_act(i, ACT_SAVE, AV_TEMP[c]); }
+    }
+    return true;
+}
+
+// number_block saw only the dependencies known when it ran; a store in an early
+// block also makes stale what a later block computes for the first time
+process late_kills(Int b, Int w) {
+    for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+        Int op = iop(i);
+        if (op == OP_STORE && okind(ia(i)) == OK_LOCAL && !TAKEN[oidx(ia(i))]) {
+            for (Int d = LDEPS[oidx(ia(i))]; d != -1; d = DEPS[d].along) { late_kill(DEPS[d].of, b, w); }
+            continue;
+        }
+        Int r = writes_root(i);
+        if (r == WR_NONE) { continue; }
+        for (Int d = MDEPS; d != -1; d = DEPS[d].along) {
+            if (write_changes(i, r, DEPS[d].on - DEP_MEM)) { late_kill(DEPS[d].of, b, w); }
+        }
+    }
+}
+process late_kill(Int e, Int b, Int w) {
+    Int c = EX[e].cand;
+    if (c < 0) { return; }
+    Int x = b * w + (c >> 5);
+    AV_KILL[x >> 16][x & 65535] |= 1 << (c & 31);
+}

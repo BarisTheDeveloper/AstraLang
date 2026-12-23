@@ -78,6 +78,35 @@ process float_load(Int xn, Int v, Int in_rax) {
 }
 
 // mnemonic xmm0, the Float operand v
+// d = a op b directly in the register of the local it is stored to; false: not possible
+process float_direct(Int op, Int a, Int b, Int d) -> Bool {
+    Int wb = float_where(b, CUR_RAX);
+    if (wb == FW_GPR) { return false; }
+    if (wb == FW_XMM && FKN == d) {
+        if (a == b) { return false; }
+        if (op != OP_ADD && op != OP_MUL) { return false; }
+        Int t = a;
+        a = b;
+        b = t;
+        if (float_where(b, CUR_RAX) == FW_GPR) { return false; }
+    }
+    float_load(d, a, CUR_RAX);
+    return float_direct_op(op, b, d);
+}
+process float_direct_op(Int op, Int b, Int d) -> Bool {
+    if (op == OP_ADD) { out("    addsd xmm"); }
+    else if (op == OP_SUB) { out("    subsd xmm"); }
+    else if (op == OP_MUL) { out("    mulsd xmm"); }
+    else { out("    divsd xmm"); }
+    out_i(d); out(", ");
+    Int w = float_where(b, CUR_RAX);
+    if (w == FW_XMM) { out("xmm"); out_i(FKN); }
+    else if (w == FW_X0) { out("xmm0"); }
+    else { float_mem(); }
+    line("");
+    return true;
+}
+
 process float_op(String mn, Int v, Int in_rax) {
     Int w = float_where(v, in_rax);
     if (w == FW_GPR) {
@@ -95,13 +124,14 @@ process float_op(String mn, Int v, Int in_rax) {
 // will instruction n read the value me, left in xmm0, as its first operand?
 process float_takes(Int n, Int me) -> Bool {
     Int no = iop(n);
-    if ((no == OP_ADD || no == OP_SUB || no == OP_MUL || no == OP_DIV) && ity(n) == TY_FLOAT) {
+    if ((no == OP_ADD || no == OP_MUL) && ity(n) == TY_FLOAT) { return ia(n) != ib(n); }     // either one
+    if ((no == OP_SUB || no == OP_DIV) && ity(n) == TY_FLOAT) {
         return ia(n) == me && ib(n) != me;
     }
     if (no == OP_CMPEQ || no == OP_CMPLT || no == OP_CMPLE) {
         return operand_type(ia(n)) == TY_FLOAT && ia(n) == me && ib(n) != me;
     }
-    if (no == OP_STORE) { return ib(n) == me && operand_type(me) == TY_FLOAT; }
+    if (no == OP_STORE || no == OP_STIND) { return ib(n) == me && operand_type(me) == TY_FLOAT; }
     return false;
 }
 

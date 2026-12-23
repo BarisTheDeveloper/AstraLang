@@ -1,0 +1,15 @@
+// Division by constants uses a multiplication; a variable divisor does not.
+process same(Int x) -> Int {
+    Int bad = 0; Int a = 3; Int b = 7; Int c = 10; Int d = 641; Int e = 2147483647; Int f = 64; Int g = 1000;
+    if (x / 3 != x / a || x % 3 != x % a) { bad += 1; } if (x / 7 != x / b || x % 7 != x % b) { bad += 1; }
+    if (x / 10 != x / c || x % 10 != x % c) { bad += 1; } if (x / 641 != x / d || x % 641 != x % d) { bad += 1; }
+    if (x / 2147483647 != x / e || x % 2147483647 != x % e) { bad += 1; } if (x / 64 != x / f || x % 64 != x % f) { bad += 1; }
+    if (x / 1000 != x / g || x % 1000 != x % g) { bad += 1; }
+    return bad;
+}
+process main() {
+    Int bad = 0; Int top = 1 << 63;
+    for (Int i = -200; i < 200; i++) { bad += same(i); bad += same(top + i); bad += same(i * 2147483647); bad += same(i * 641 - 1); }
+    io.println(bad); io.println(-7 / 3); io.println(-7 % 3); io.println(top / 10); io.println(top % 10); io.println(top / -1); io.println(top % -1);
+    Int n = -7; io.println(n / 3); io.println(n % 3); io.println(n / 4); io.println(n % 4); io.println(n / -3); io.println(n % -3);
+}

@@ -1,0 +1,415 @@
+// ------------------------------------------------- rebuilding a function ----
+// Passes that only change or remove instructions work in place. A pass that has
+// to add some marks what it wants and calls rebuild(), which writes the function
+// anew from a copy of the old one:
+//     * unreachable blocks and removed instructions are left out,
+//     * a block whose only successor has no other predecessor is joined with it,
+//     * ACT/ACT_T: replace the instruction by a load of local ACT_T, or keep it
+//       and also store its value there,
+//     * WANTPRE: put a block in front of a loop header, entered from outside the
+//       loop only, holding clones of the values listed in PREFIRST (LICM),
+//     * SR: an aggregate local is replaced by one scalar local per field.
+global Inst[4][65536] OIR;
+global Int[65536] OBF;
+global Int[65536] OBC;
+global Int[4][65536] RMAP;          // old value -> new operand
+global Int[65536] BMAP;             // old block -> new one
+global Int[65536] PMAP;             // old header -> its preheader
+global Int[65536] BFROM;            // new block -> the old block its last branch is from
+global Int[65536] NPRED;
+global Bool[65536] BDONE;
+global Int[65536] UPRED;            // a predecessor of the block
+
+const Int ACT_LOAD = 1;
+const Int ACT_SAVE = 2;
+const Int ACT_SAME = 3;             // the value is that of operand a
+const Int ACT_MOVE = 4;             // keep it, and read it from local ACT_T from here on
+const Int ACT_BUMP = 5;             // a store of an induction variable: step its products too
+global Int[1024] SRTEMP;            // products of induction variables (64_loops.ast)
+global Int[1024] SRSTEP;
+global Int[1024] SRNEXT;
+global Int[4][65536] ACT;
+global Int[4][65536] ACT_T;
+global Bool[65536] WANTPRE;
+global Int[65536] PREFIRST;         // header -> first hoisted value, linked by HNEXT
+global Int[8192] HINST;             // hoisted: instruction, local, next (-1: none)
+global Int[8192] HTEMP;
+global Int[8192] HNEXT;
+global Int[8192] HHEAD;            // the header it is hoisted out of
+global Int NHOIST = 0;
+
+global Int[65536] SR;               // aggregate local -> 1 + its first scalar local
+global Bool SR_ANY = false;
+
+process act(Int i) -> Int { return ACT[i >> 16][i & 65535]; }
+process set_act(Int i, Int what, Int t) {
+    ACT[i >> 16][i & 65535] = what;
+    ACT_T[i >> 16][i & 65535] = t;
+}
+
+// forget all marks; NINST and NBLOCK must be final
+process marks_clear() {
+    for (Int i = 0; i < NINST; i++) { ACT[i >> 16][i & 65535] = 0; }
+    for (Int b = 0; b < NBLOCK; b++) { WANTPRE[b] = false; PREFIRST[b] = -1; }
+    NHOIST = 0;
+}
+
+process rb_op(Int v) -> Int {
+    if (okind(v) != OK_VALUE) { return v; }
+    Int i = oidx(v);
+    return RMAP[i >> 16][i & 65535];
+}
+
+process set_args(Int i, Int args, Int nargs) {
+    IR[i >> 16][i & 65535].args = args;
+    IR[i >> 16][i & 65535].nargs = nargs;
+}
+
+// a scalar local that is not in the frame layout of the source: its slot, if
+// it needs one, comes from assign_slots
+process new_temp(Int ty) -> Int {
+    if (NLOCAL >= 65536) { fatal_node("too many locals and temporaries in one function (capacity 65536)"); }
+    LOCTY[NLOCAL] = ty;
+    LOFF[NLOCAL] = 0;
+    TAKEN[NLOCAL] = false;
+    SR[NLOCAL] = 0;
+    NLOCAL += 1;
+    return NLOCAL - 1;
+}
+
+process load_local(Int l) -> Int { return emit1(OP_LOAD, LOCTY[l], operand(OK_LOCAL, l)); }
+
+// clone the pure value i of the old function with everything it needs
+process clone_value(Int v) -> Int {
+    if (okind(v) != OK_VALUE) { return v; }
+    Inst x = OIR[oidx(v) >> 16][oidx(v) & 65535];
+    Int a = clone_part(x.a);
+    Int b = clone_part(x.b);
+    Int n = emit_inst(x.op, x.ty);
+    set_ia(n, a);
+    set_ib(n, b);
+    set_args(n, x.args, x.nargs);
+    return operand(OK_VALUE, n);
+}
+
+// an operand of a clone: one that has been moved itself is read back
+// (one that comes later in the same preheader is not there yet)
+global Int HNOW = -1;               // the hoisted value being emitted
+process is_moved_yet(Int t) -> Bool {
+    if (HNOW < 0) { return true; }
+    Int k = t - HTEMP[0];           // the temporaries of one pass are numbered in a row
+    if (k < 0 || k >= 8192 || k <= HNOW || HTEMP[k] != t) { return true; }
+    return HHEAD[k] != HHEAD[HNOW];
+}
+process clone_part(Int v) -> Int {
+    if (okind(v) == OK_VALUE && act(oidx(v)) == ACT_LOAD && is_moved_yet(ACT_T[oidx(v) >> 16][oidx(v) & 65535])) { return load_local(ACT_T[oidx(v) >> 16][oidx(v) & 65535]); }
+    return clone_value(v);
+}
+
+// the scalar at byte `off` of the aggregate (place or pointer) v
+process part_read(Int v, Int off, Int ty) -> Int {
+    if (okind(v) == OK_LOCAL && SR[oidx(v)] != 0) { return load_local(SR[oidx(v)] - 1 + off / 8); }
+    Int x = emit1(OP_LDIND, ty, v);
+    set_args(oidx(x), off, 1);
+    return x;
+}
+process part_write(Int v, Int off, Int x) {
+    if (okind(v) == OK_LOCAL && SR[oidx(v)] != 0) {
+        store_place(operand(OK_LOCAL, SR[oidx(v)] - 1 + off / 8), x);
+        return;
+    }
+    Int s = oidx(emit2(OP_STIND, TY_VOID, v, x));
+    set_args(s, off, 1);
+}
+
+process is_split(Int v) -> Bool { return okind(v) == OK_LOCAL && SR[oidx(v)] != 0; }
+
+// an instruction that names a split aggregate; false: copy it as it is
+process rb_split(Int i) -> Bool {
+    Inst x = OIR[i >> 16][i & 65535];
+    if (x.op == OP_LDIND && is_split(x.a)) {
+        RMAP[i >> 16][i & 65535] = part_read(x.a, x.args, x.ty);
+        return true;
+    }
+    if (x.op == OP_STIND && is_split(x.a)) {
+        part_write(x.a, x.args, rb_op(x.b));
+        return true;
+    }
+    if (x.op == OP_ZERO && is_split(x.a)) {
+        for (Int off = 0; off < TYS[x.ty].size; off += 8) {
+            part_write(x.a, x.args + off, zero_const(leaf_type(x.ty, off)));
+        }
+        return true;
+    }
+    if (x.op == OP_COPY && (is_split(x.a) || is_split(x.b))) {
+        Int dst = rb_op(x.a);
+        Int src = rb_op(x.b);
+        for (Int off = 0; off < TYS[x.ty].size; off += 8) {
+            part_write(dst, x.args + off, part_read(src, x.nargs + off, leaf_type(x.ty, off)));
+        }
+        return true;
+    }
+    return false;
+}
+
+process rb_inst(Int i) {
+    Inst x = OIR[i >> 16][i & 65535];
+    if (x.op == OP_NOP) { return; }
+    Int what = act(i);
+    if (what == ACT_LOAD) {
+        RMAP[i >> 16][i & 65535] = load_local(ACT_T[i >> 16][i & 65535]);
+        return;
+    }
+    if (what == ACT_SAME) { RMAP[i >> 16][i & 65535] = rb_op(x.a); return; }
+    if (SR_ANY && rb_split(i)) { return; }
+    Int n = emit_inst(x.op, x.ty);
+    if (x.op == OP_CALL) {
+        for (Int k = 0; k < x.nargs; k++) { OPNDS[x.args + k] = rb_op(OPNDS[x.args + k]); }
+    }
+    if (x.op == OP_CBR) { x.args = rb_op(x.args); }
+    set_ia(n, rb_op(x.a));
+    set_ib(n, rb_op(x.b));
+    set_args(n, x.args, x.nargs);
+    RMAP[i >> 16][i & 65535] = operand(OK_VALUE, n);
+    if (what == ACT_SAVE || what == ACT_MOVE) { store_place(operand(OK_LOCAL, ACT_T[i >> 16][i & 65535]), operand(OK_VALUE, n)); }
+    if (what == ACT_MOVE) { RMAP[i >> 16][i & 65535] = load_local(ACT_T[i >> 16][i & 65535]); }
+    if (what == ACT_BUMP) {
+        for (Int k = ACT_T[i >> 16][i & 65535]; k != -1; k = SRNEXT[k]) {
+            Int t = SRTEMP[k];
+            store_place(operand(OK_LOCAL, t), emit2(OP_ADD, TY_INT, load_local(t), const_int(SRSTEP[k])));
+        }
+    }
+}
+
+process old_last(Int b) -> Int { return OBF[b] + OBC[b] - 1; }
+
+process count_preds() {
+    find_reachable();
+    for (Int b = 0; b < NBLOCK; b++) { NPRED[b] = 0; UPRED[b] = -1; }
+    NPRED[0] = 1;                   // entered from outside
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (!REACH[b]) { continue; }
+        Int s = succ1(b);
+        if (s >= 0) { NPRED[s] += 1; UPRED[s] = b; }
+        s = succ2(b);
+        if (s >= 0) { NPRED[s] += 1; }
+    }
+}
+
+// (of the old function) does block b end in a plain jump?
+process succ_only(Int b) -> Bool {
+    Int last = old_last(b);
+    return OIR[last >> 16][last & 65535].op == OP_BR;
+}
+
+process rebuild() {
+    count_preds();
+    Int oldn = NINST;
+    Int oldb = NBLOCK;
+    for (Int i = 0; i < oldn; i++) { OIR[i >> 16][i & 65535] = IR[i >> 16][i & 65535]; }
+    for (Int b = 0; b < oldb; b++) { OBF[b] = BFIRST[b]; OBC[b] = BCOUNT[b]; BDONE[b] = !REACH[b]; }
+    NINST = 0;
+    NBLOCK = 0;
+    for (Int turn = 0; turn < oldb * 2; turn++) {
+        Int b = turn;
+        if (turn >= oldb) { b = turn - oldb; }
+        if (BDONE[b]) { continue; }
+        // only reached by a jump from a later block: it will be joined to that one
+        if (turn == b && b != 0 && NPRED[b] == 1 && UPRED[b] > b && !WANTPRE[b] && succ_only(UPRED[b])) { continue; }
+        if (WANTPRE[b]) {
+            PMAP[b] = new_block();
+            for (Int h = PREFIRST[b]; h != -1; h = HNEXT[h]) {
+                HNOW = h;
+                store_place(operand(OK_LOCAL, HTEMP[h]), clone_value(operand(OK_VALUE, HINST[h])));
+            }
+            HNOW = -1;
+            emit_br(-1 - b);        // the header itself
+            BFROM[NBLOCK - 1] = -1;
+        }
+        Int nb = new_block();
+        if (b == 0 && SR_ANY) { split_params(); }
+        Int cur = b;
+        while (true) {
+            BDONE[cur] = true;
+            BMAP[cur] = nb;
+            Int last = old_last(cur);
+            Inst t = OIR[last >> 16][last & 65535];
+            Int to = -1;
+            if (t.op == OP_BR && NPRED[t.a] == 1 && !BDONE[t.a] && !WANTPRE[t.a]) { to = t.a; }
+            for (Int i = OBF[cur]; i < last; i++) { rb_inst(i); }
+            if (to < 0) { rb_inst(last); BFROM[nb] = cur; break; }
+            cur = to;
+        }
+    }
+    OPEN = false;
+    for (Int b = 0; b < NBLOCK; b++) {
+        Int last = BFIRST[b] + BCOUNT[b] - 1;
+        Int op = iop(last);
+        if (op != OP_BR && op != OP_CBR) { continue; }
+        set_ia(last, rb_target(ia(last), BFROM[b]));
+        if (op == OP_CBR) { set_ib(last, rb_target(ib(last), BFROM[b])); }
+    }
+    SR_ANY = false;
+    marks_clear();
+}
+
+process rb_target(Int t, Int from) -> Int {
+    if (t < 0) { return BMAP[-1 - t]; }
+    if (WANTPRE[t] && !dominates(t, from)) { return PMAP[t]; }
+    return BMAP[t];
+}
+
+// ------------------------------------------------- addresses as offsets -----
+// `s.a.b`, `(*p).x` and `v[3]` are a base and a distance known here. LDIND,
+// STIND, COPY, ZERO, INDEX and the RET of an aggregate can take the base (a
+// local or global itself, or a pointer value) and the distance:
+//     LDIND  a, args = offset,           nargs = 1
+//     STIND  a, args = offset,           nargs = 1
+//     COPY   a, b, args / nargs = offsets of a / b,  ty = the aggregate
+//     ZERO   a, args = offset,           ty = the aggregate
+//     INDEX  a, b, args = offset,        nargs = 4 * array type + 2 (+1: in range)
+//     RET    is rewritten to COPY into the caller's block (OP_RESULT)
+
+global Int[4][65536] ABASE;         // address value -> base operand
+global Int[4][65536] AOFF;          // and distance from it
+
+process idx_array(Int i) -> Int {   // the array type an INDEX goes into
+    if ((inargs(i) & 2) != 0) { return inargs(i) >> 2; }
+    return TYS[operand_type(ia(i))].elem;
+}
+process idx_safe(Int i) -> Bool { return (inargs(i) & 1) != 0; }
+
+process abase(Int v) -> Int {
+    if (okind(v) != OK_VALUE) { return v; }
+    return ABASE[oidx(v) >> 16][oidx(v) & 65535];
+}
+process aoff(Int v) -> Int {
+    if (okind(v) != OK_VALUE) { return 0; }
+    return AOFF[oidx(v) >> 16][oidx(v) & 65535];
+}
+
+process const_index(Int i) -> Int {
+    if (okind(ib(i)) != OK_CONST) { return -1; }
+    Int x = CVAL[oidx(ib(i))];
+    if (x < 0 || x >= TYS[idx_array(i)].len) { return -1; }
+    return x;
+}
+
+process fold_addresses() {
+    for (Int i = 0; i < NINST; i++) {
+        Int op = iop(i);
+        if (op == OP_NOP) { continue; }
+        Int base = operand(OK_VALUE, i);
+        Int off = 0;
+        if (op == OP_ADDR) { base = ia(i); }
+        else if (op == OP_FIELD) { base = abase(ia(i)); off = aoff(ia(i)) + CVAL[oidx(ib(i))]; }
+        else if (op == OP_INDEX) {
+            Int at = const_index(i);
+            Int arr = idx_array(i);
+            Int from = abase(ia(i));
+            Int more = aoff(ia(i));
+            if (at >= 0) { base = from; off = more + at * TYS[TYS[arr].elem].size; if ((inargs(i) & 2) != 0) { off += iargs(i); } }
+            else if ((inargs(i) & 2) == 0) {
+                set_ia(i, from);
+                set_args(i, more, arr * 4 + 2 + (inargs(i) & 1));
+            } else {
+                set_ia(i, from);
+                set_args(i, more + iargs(i), inargs(i));
+            }
+        } else if ((op == OP_LDIND || op == OP_STIND) && inargs(i) == 0) {
+            Int more = aoff(ia(i));
+            set_ia(i, abase(ia(i)));
+            set_args(i, more, 1);
+        } else if ((op == OP_LDIND || op == OP_STIND) && okind(ia(i)) == OK_VALUE) {
+            Int more = aoff(ia(i)) + iargs(i);
+            set_ia(i, abase(ia(i)));
+            set_args(i, more, 1);
+        } else if (op == OP_COPY || op == OP_ZERO) {
+            if (ity(i) == TY_VOID) {
+                IR[i >> 16][i & 65535].ty = TYS[operand_type(ia(i))].elem;
+                set_args(i, 0, 0);
+            }
+            Int da = iargs(i) + aoff(ia(i));
+            Int db = inargs(i);
+            set_ia(i, abase(ia(i)));
+            if (op == OP_COPY) { db += aoff(ib(i)); set_ib(i, abase(ib(i))); }
+            set_args(i, da, db);
+        }
+        ABASE[i >> 16][i & 65535] = base;
+        AOFF[i >> 16][i & 65535] = off;
+    }
+}
+
+// ---------------------------------------- scalar replacement of aggregates --
+// A struct (or small array) that is only ever reached at distances known here,
+// and copied or zeroed as a whole, becomes one scalar local per field.
+const Int SR_MAX = 128;             // bytes
+
+// the type of the scalar at byte off of t, or 0
+process leaf_type(Int t, Int off) -> Int {
+    while (is_agg(t)) {
+        if (TYS[t].kind == TK_ARRAY) {
+            Int e = TYS[TYS[t].elem].size;
+            t = TYS[t].elem;
+            off = off % e;
+            continue;
+        }
+        Int s = TYS[t].sid;
+        Int at = -1;
+        for (Int k = 0; k < STRUCTS[s].count; k++) {
+            Int f = STRUCTS[s].first + k;
+            if (FIELDS[f].dup == 0 && FIELDS[f].off <= off) { at = f; }
+        }
+        if (at < 0) { return TY_INT; }          // a struct without fields
+        off -= FIELDS[at].off;
+        t = FIELDS[at].ty;
+    }
+    return t;
+}
+
+process sr_block(Int v) {
+    if (okind(v) == OK_LOCAL) { SR[oidx(v)] = 0; }
+}
+
+// does the aggregate parameter k arrive as scalars?
+process split_params() {
+    for (Int k = 0; k < FNS[CUR_FN].np; k++) {
+        if (SR[k] == 0) { continue; }
+        Int p = emit2(OP_PARAMP, ty_make(TK_PTR, LOCTY[k], 0), 0, const_int(k));
+        for (Int off = 0; off < TYS[LOCTY[k]].size; off += 8) {
+            part_write(operand(OK_LOCAL, k), off, part_read(p, off, leaf_type(LOCTY[k], off)));
+        }
+        PSPLIT[k] = true;
+    }
+}
+global Bool[4] PSPLIT;
+
+process split_aggregates() -> Bool {
+    find_taken();
+    Int have = NLOCAL;
+    Bool any = false;
+    for (Int l = 0; l < have; l++) {
+        SR[l] = 0;
+        if (is_agg(LOCTY[l]) && TYS[LOCTY[l]].size <= SR_MAX) { SR[l] = 1; any = true; }
+    }
+    if (!any) { return false; }
+    for (Int i = 0; i < NINST; i++) {
+        Int op = iop(i);
+        if (op == OP_NOP || op == OP_BR || op == OP_CBR) { continue; }
+        if (op == OP_CALL) {
+            sr_block(ib(i));
+            for (Int k = 0; k < inargs(i); k++) { sr_block(OPNDS[iargs(i) + k]); }
+        } else if (op == OP_INDEX) { sr_block(ia(i)); }
+        else if (op == OP_ADDR && uses_of(i) != 0) { sr_block(ia(i)); }
+    }
+    any = false;
+    for (Int l = 0; l < have; l++) {
+        if (SR[l] == 0) { continue; }
+        Int t = LOCTY[l];
+        SR[l] = NLOCAL + 1;
+        for (Int off = 0; off < TYS[t].size; off += 8) { new_temp(leaf_type(t, off)); }
+        any = true;
+    }
+    SR_ANY = any;
+    return any;
+}

@@ -1,0 +1,126 @@
+// ------------------------------------------------------------ inlining ------
+// Small functions are lowered in place of the call (50_lower.ast): parameters
+// become fresh locals, `return` stores the result and leaves the body. What may
+// be inlined is a property of the callee alone, so that `splits` can answer the
+// same for a call before and after its neighbours are lowered:
+//     * defined here, does not call itself, takes no address, has no loop,
+//     * tiny (INL_TINY), or at most INL_COST of work and INL_GROWTH over all the
+//       places that call it,
+//     * at most INL_BYTES of aggregates (parameters, locals, result).
+// A call is still a call when the caller has used up its budget, or when the
+// callee is already being inlined (mutual recursion) or INL_MAXDEPTH deep.
+const Int INL_NO = 1;
+const Int INL_STRAIGHT = 2;         // one block, at most one return, at the end
+const Int INL_BRANCHY = 3;
+const Int INL_TINY = 6;
+const Int INL_COST = 30;
+const Int INL_GROWTH = 150;         // cost times number of calls in the program
+const Int INL_BYTES = 256;
+const Int INL_BUDGET = 600;         // nodes inlined into one function
+const Int INL_MAXDEPTH = 4;
+
+global Int[2048] INLK;              // function -> INL_*, 0: not looked at
+global Int[2048] INLCOST;
+global Int INS_F = 0;               // the scan: function, and what was seen
+global Int INS_BYTES = 0;
+global Bool INS_SELF = false;
+global Bool INS_ADDR = false;
+global Bool INS_LOOP = false;
+global Bool INS_FORK = false;       // a branch
+global Int INS_RETS = 0;
+
+process ins_list(Int n) -> Int {
+    Int c = 0;
+    while (n != 0) { c += ins_node(n); n = nx(n); }
+    return c;
+}
+
+process ins_node(Int n) -> Int {
+    if (n == 0) { return 0; }
+    Int k = nk(n);
+    if (k == N_BLOCK) { return ins_list(na(n)); }
+    if (k == N_VARDECL) {
+        if (is_agg(nty(n))) { INS_BYTES += TYS[nty(n)].size; }
+        return 1 + ins_node(nb(n));
+    }
+    if (k == N_IF) { INS_FORK = true; return 1 + ins_node(na(n)) + ins_node(nb(n)) + ins_node(nc(n)); }
+    if (k == N_WHILE) { INS_LOOP = true; return 1 + ins_node(na(n)) + ins_node(nb(n)); }
+    if (k == N_FOR) { INS_LOOP = true; return 1 + ins_node(na(n)) + ins_node(nb(n)) + ins_node(nc(n)) + ins_node(nd(n)); }
+    if (k == N_RETURN) { INS_RETS += 1; return ins_node(na(n)); }
+    if (k == N_ADDR) { INS_ADDR = true; return 1 + ins_node(na(n)); }
+    if (k == N_CALL) {
+        if (nc(n) == INS_F) { INS_SELF = true; }
+        return 2 + ins_list(nb(n));
+    }
+    if (k == N_BINARY) {
+        if (nc(n) == T_ANDAND || nc(n) == T_OROR) { INS_FORK = true; }
+        return 1 + ins_node(na(n)) + ins_node(nb(n));
+    }
+    if (k == N_INDEX) { return 4 + ins_node(na(n)) + ins_node(nb(n)); }
+    if (k == N_ASSIGN) { return 1 + ins_node(na(n)) + ins_node(nb(n)); }
+    if (k == N_PRINT) { return 4 + ins_node(na(n)); }
+    if (k == N_EXPR || k == N_FIELD) { return ins_node(na(n)); }
+    if (k == N_INCDEC || k == N_UNARY || k == N_DEREF || k == N_DELETE || k == N_ITOF) { return 1 + ins_node(na(n)); }
+    return 0;
+}
+
+process ins_scan(Int f) -> Int {
+    INS_F = f;
+    INS_BYTES = 0;
+    INS_SELF = false;
+    INS_ADDR = false;
+    INS_LOOP = false;
+    INS_FORK = false;
+    INS_RETS = 0;
+    for (Int p = nb(FNS[f].node); p != 0; p = nx(p)) {
+        if (is_agg(nty(p))) { INS_BYTES += TYS[nty(p)].size; }
+    }
+    if (is_agg(FNS[f].ret)) { INS_BYTES += TYS[FNS[f].ret].size; }
+    return ins_node(nc(FNS[f].node));
+}
+
+global Int[2048] INLCALLS;          // function -> calls of it in the program
+global Bool INL_COUNTED = false;
+process count_calls() {
+    INL_COUNTED = true;
+    for (Int n = 1; n < NNODES; n++) {
+        if (nk(n) == N_CALL && nc(n) >= 0) { INLCALLS[nc(n)] += 1; }
+    }
+}
+
+process inline_kind(Int f) -> Int {
+    if (!OPTIMIZE) { return INL_NO; }
+    if (INLK[f] != 0) { return INLK[f]; }
+    if (!INL_COUNTED) { count_calls(); }
+    Int kind = INL_NO;
+    if (FNS[f].ext == 0 && f != MAIN_FN) {
+        Int cost = ins_scan(f);
+        INLCOST[f] = cost + 1;
+        if ((cost <= INL_TINY || (cost <= INL_COST && cost * INLCALLS[f] <= INL_GROWTH)) && INS_BYTES <= INL_BYTES && !INS_SELF && !INS_ADDR && !INS_LOOP) {
+            kind = INL_BRANCHY;
+            if (!INS_FORK) {
+                Int last = 0;
+                if (nk(nc(FNS[f].node)) == N_BLOCK) { last = na(nc(FNS[f].node)); }
+                while (last != 0 && nx(last) != 0) { last = nx(last); }
+                if (INS_RETS == 0 || (INS_RETS == 1 && last != 0 && nk(last) == N_RETURN)) { kind = INL_STRAIGHT; }
+            }
+        }
+    }
+    INLK[f] = kind;
+    return kind;
+}
+
+// Does the function end in calls of itself whose result it returns, and does no
+// pointer to its frame exist? Then such a call can reuse the frame.
+process has_tail_self(Int n, Int f) -> Bool {
+    while (n != 0) {
+        Int k = nk(n);
+        if (k == N_RETURN && na(n) != 0 && nk(na(n)) == N_CALL && nc(na(n)) == f) { return true; }
+        if (k == N_BLOCK && has_tail_self(na(n), f)) { return true; }
+        if (k == N_IF && (has_tail_self(nb(n), f) || has_tail_self(nc(n), f))) { return true; }
+        if (k == N_WHILE && has_tail_self(nb(n), f)) { return true; }
+        if (k == N_FOR && has_tail_self(nd(n), f)) { return true; }
+        n = nx(n);
+    }
+    return false;
+}

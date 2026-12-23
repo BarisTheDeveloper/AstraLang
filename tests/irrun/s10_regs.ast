@@ -1,0 +1,26 @@
+// Register pressure, values that live across calls, joins and loops, Int and Float.
+global Int g = 1;
+process touch(Int a) -> Int { for (Int i = 0; i < 2; i++) { g = g * 3 + a; } return g; }
+process ftouch(Float a) -> Float { Float s = a; for (Int i = 0; i < 3; i++) { s = s * 0.5 + 1.0; } return s; }
+process many(Int a, Int b, Int c, Int d) -> Int {
+    Int e = a + b; Int f = b + c; Int h = c + d; Int i = d + a; Int j = a * b; Int k = b * c; Int l = c * d; Int m = d * a;
+    Int n = e ^ f; Int o = h ^ i; Int p = j ^ k; Int q = l ^ m;
+    for (Int r = 0; r < 3; r++) { a += e; b += f; c += h; d += i; e += j; f += k; h += l; i += m; j += n; k += o; l += p; m += q; }
+    return a + b * 3 + c * 5 + d * 7 + e * 11 + f * 13 + h * 17 + i * 19 + j * 23 + k * 29 + l * 31 + m * 37 + n + o + p + q;
+}
+process across(Int a, Int b, Int c, Int d) -> Int { Int e = a * b; Int r = touch(c); Int s = touch(e) + a; if (s > r) { b += touch(d); } return a + b * 2 + c * 3 + d * 5 + e * 7 + r * 11 + s; }
+process floats(Float a, Float b, Float c, Float d) -> Float {
+    Float e = a + b; Float f = b + c; Float h = c + d; Float i = d + a; Float j = a * b; Float k = b * c; Float l = c * d; Float m = d * a;
+    Float n = e - f; Float o = h - i; Float p = j - k; Float q = l - m;
+    Float r = ftouch(a) + ftouch(q);
+    for (Int t = 0; t < 3; t++) { a = a + e * 0.5; b = b + f; c = c + ftouch(h); d = d + i; e = e + j; f = f - k; h = h + l; i = i - m; }
+    return a + b + c + d + e + f + h + i + j + k + l + m + n + o + p + q + r;
+}
+process join(Int a, Bool x, Bool y) -> Int { Int r = a; Int s = a + 1; if (x) { r = s * 2; if (y) { s = touch(r); } } else { Int t = r; r = s; s = t; } return r * 1000 + s; }
+process order(Int a, Int b, Int c, Int d) -> Int { return a * 1000 + b * 100 + c * 10 + d; }
+process main() {
+    io.println(many(1, 2, 3, 4)); io.println(across(1, 2, 3, 4)); io.println(floats(1.0, 2.5, -3.0, 0.25));
+    io.println(join(1, true, true)); io.println(join(1, true, false)); io.println(join(1, false, true));
+    Int a = 1; Int b = 2; Int c = 3; Int d = 4;
+    for (Int i = 0; i < 3; i++) { io.println(order(d, c, b, a)); Int t = a; a = b; b = c; c = d; d = t; io.println(order(b, a, d, c)); }
+}

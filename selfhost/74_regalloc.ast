@@ -182,8 +182,201 @@ process assign_class(Bool floats, Int nregs, Int threshold) -> Int {
     return used;
 }
 
+// Frame slots. The slots given while lowering follow the scopes of the source,
+// but the optimizer reads scalars after their scope has ended (an inlined body,
+// a copy looked through), so a scalar that stays in memory gets a slot by its
+// interval here. Aggregates and locals somebody points at keep theirs.
+global Int[65536] BYLO;                 // locals in memory, by start of interval
+global Int[256] SLOTEND;                // last position the slot is needed at
+
+// locals the final code still names: the others (a struct that was split into
+// its fields, for one) get no room
+global Bool[65536] NAMED;
+process name_place(Int v) { if (okind(v) == OK_LOCAL) { NAMED[oidx(v)] = true; } }
+process find_named() {
+    for (Int l = 0; l < NLOCAL; l++) { NAMED[l] = false; }
+    for (Int k = 0; k < FNS[CUR_FN].np; k++) {
+        if (is_agg(LOCTY[k]) && !PSPLIT[k]) { NAMED[k] = true; }        // copied by the prologue
+    }
+    for (Int i = 0; i < NINST; i++) {
+        Int op = iop(i);
+        if (op == OP_NOP || op == OP_BR || op == OP_CBR) { continue; }
+        name_place(ib(i));
+        if (op == OP_CALL) {
+            for (Int k = 0; k < inargs(i); k++) { name_place(OPNDS[iargs(i) + k]); }
+        } else { name_place(ia(i)); }
+    }
+}
+
+process assign_slots() {
+    Int base = HIDDEN;
+    Int n = 0;
+    find_named();
+    for (Int l = 0; l < NLOCAL; l++) {
+        if (!tracked(l)) { if (NAMED[l] && LOFF[l] > base) { base = LOFF[l]; } }
+        else if (IHI[l] >= 0 && REGOF[l] == 0 && XREGOF[l] == 0) { BYLO[n] = l; n += 1; }
+    }
+    for (Int gap = n / 2; gap > 0; gap /= 2) {
+        for (Int a = gap; a < n; a++) {
+            Int x = BYLO[a];
+            Int k = a - gap;
+            while (k >= 0 && ILO[BYLO[k]] > ILO[x]) {
+                BYLO[k + gap] = BYLO[k];
+                k -= gap;
+            }
+            BYLO[k + gap] = x;
+        }
+    }
+    Int used = 0;
+    for (Int a = 0; a < n; a++) {
+        Int l = BYLO[a];
+        Int s = -1;
+        for (Int k = 0; k < used && k < 256; k++) {
+            if (SLOTEND[k] < ILO[l]) { s = k; break; }
+        }
+        if (s < 0) { s = used; used += 1; }
+        if (s < 256) { SLOTEND[s] = IHI[l]; }
+        LOFF[l] = base + 8 + 8 * s;
+    }
+    TOPMAX = base + 8 * used;
+}
+
+// General registers. rbx and r12-r15 survive calls and cost a save and a
+// restore; rsi, rdi and r8-r11 are free but only for an interval no call (or
+// other instruction that uses them) falls into. CLOB counts those instructions
+// up to each position. Of a call's own operands, rsi, rdi, r10 and r11 are still
+// intact when it is made (the arguments go to rcx, rdx, r8, r9).
+global Int[4][65536] CLOB;
+global Int[4][65536] CLOBCALL;          // the calls among them
+global Int[65536] HINT;                 // local -> the local it is first a copy of, + 1
+global Int[4096] ICAND;
+
+// 0: leaves the free registers alone, 1: a call, 2: something else that does not
+process clobbers(Int i) -> Int {
+    Int op = iop(i);
+    if (op == OP_CALL) { return 1; }
+    if (op == OP_PRINT || op == OP_NEW || op == OP_DELETE) { return 2; }
+    if (op == OP_CMPEQ && operand_type(ia(i)) == TY_STRING) { return 2; }
+    if ((op == OP_COPY || op == OP_ZERO) && TYS[ity(i)].size > MOVE_MAX) { return 2; }
+    return 0;
+}
+
+process find_clobbers() {
+    for (Int l = 0; l < NLOCAL; l++) { HINT[l] = 0; }
+    Int pos = 0;
+    Int n = 0;
+    Int calls = 0;
+    for (Int b = 0; b < NBLOCK; b++) {
+        if (!REACH[b]) { continue; }
+        for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+            Int c = 0;
+            if (iop(i) != OP_NOP) { c = clobbers(i); }
+            if (c != 0) { n += 1; }
+            if (c == 1) { calls += 1; }
+            CLOB[pos >> 16][pos & 65535] = n;
+            CLOBCALL[pos >> 16][pos & 65535] = calls;
+            pos += 1;
+            if (iop(i) != OP_STORE || okind(ia(i)) != OK_LOCAL || okind(ib(i)) != OK_VALUE) { continue; }
+            Int v = oidx(ib(i));
+            if (iop(v) == OP_LOAD && okind(ia(v)) == OK_LOCAL && tracked(oidx(ia(v)))) { HINT[oidx(ia(i))] = oidx(ia(v)) + 1; }
+        }
+    }
+}
+
+process free_regs_ok(Int l, Int r) -> Bool {
+    if (r <= 5) { return true; }
+    Int lo = ILO[l];
+    Int hi = IHI[l];
+    Int before = 0;
+    if (l < FNS[CUR_FN].np) {
+        // a parameter is moved while the later ones still wait in r8 and r9,
+        // and before the prologue copies aggregates with rsi and rdi
+        if ((r == 8 && l != 2) || (r == 9 && l != 3)) { return false; }
+        if (r <= 7) {
+            for (Int k = 0; k < FNS[CUR_FN].np; k++) {
+                if (is_agg(LOCTY[k]) && !PSPLIT[k]) { return false; }
+            }
+        }
+    }
+    if (lo > 0) { before = CLOB[lo >> 16][lo & 65535]; }
+    if (hi >= NPOS) { return CLOB[(NPOS - 1) >> 16][(NPOS - 1) & 65535] == 0; }
+    Int inside = CLOB[hi >> 16][hi & 65535] - before;
+    if (inside == 1 && r != 8 && r != 9 && hi > lo
+        && CLOBCALL[hi >> 16][hi & 65535] != CLOBCALL[(hi - 1) >> 16][(hi - 1) & 65535]) { return true; }
+    return inside == 0;
+}
+
+process assign_general() {
+    Int nc = 0;
+    for (Int l = 0; l < NLOCAL; l++) {
+        if (!tracked(l) || WEIGHT[l] == 0 || IHI[l] < 0 || XREGOF[l] != 0) { continue; }
+        if (nc < 4096) { ICAND[nc] = l; nc += 1; continue; }
+        Int lo = 0;
+        for (Int k = 1; k < nc; k++) {
+            if (WEIGHT[ICAND[k]] < WEIGHT[ICAND[lo]]) { lo = k; }
+        }
+        if (WEIGHT[l] > WEIGHT[ICAND[lo]]) { ICAND[lo] = l; }
+    }
+    for (Int gap = nc / 2; gap > 0; gap /= 2) {
+        for (Int a = gap; a < nc; a++) {
+            Int x = ICAND[a];
+            Int k = a - gap;
+            while (k >= 0 && ILO[ICAND[k]] > ILO[x]) { ICAND[k + gap] = ICAND[k]; k -= gap; }
+            ICAND[k + gap] = x;
+        }
+    }
+    for (Int r = 0; r < 16; r++) { REGWHO[r] = -1; }
+    for (Int a = 0; a < nc; a++) {
+        Int l = ICAND[a];
+        Int free = 0;
+        for (Int r = 1; r <= 11; r++) {
+            if (REGWHO[r] >= 0 && IHI[REGWHO[r]] < ILO[l]) { REGWHO[r] = -1; }
+        }
+        // a copy of a local that ends here takes its register: no move at all
+        if (HINT[l] != 0) {
+            Int m = HINT[l] - 1;
+            Int r = REGOF[m];
+            if (r != 0 && (REGWHO[r] < 0 || (REGWHO[r] == m && IHI[m] <= ILO[l])) && free_regs_ok(l, r)) { free = r; }
+        }
+        for (Int r = 6; r <= 11 && free == 0; r++) {
+            if (REGWHO[r] < 0 && free_regs_ok(l, r)) { free = r; }
+        }
+        for (Int r = 1; r <= 5 && free == 0; r++) {
+            if (REGWHO[r] < 0) { free = r; }
+        }
+        if (free == 0) {
+            Int victim = 0;
+            for (Int r = 1; r <= 11; r++) {
+                if (REGWHO[r] < 0 || !free_regs_ok(l, r)) { continue; }
+                if (victim == 0 || WEIGHT[REGWHO[r]] < WEIGHT[REGWHO[victim]]) { victim = r; }
+            }
+            if (victim == 0 || WEIGHT[l] <= WEIGHT[REGWHO[victim]]) { continue; }
+            REGOF[REGWHO[victim]] = 0;
+            free = victim;
+        }
+        REGWHO[free] = l;
+        REGOF[l] = free;
+    }
+    // a saved register must carry enough weight to pay for its save and restore
+    Int used = 0;
+    for (Int r = 1; r <= 5; r++) {
+        Int sum = 0;
+        for (Int a = 0; a < nc; a++) {
+            if (REGOF[ICAND[a]] == r) { sum += WEIGHT[ICAND[a]]; }
+        }
+        Int to = 0;
+        if (sum > 2) { used += 1; to = used; }
+        for (Int a = 0; a < nc; a++) {
+            if (REGOF[ICAND[a]] == r) { REGOF[ICAND[a]] = to; }
+        }
+    }
+    NSAVED = used;
+}
+
 process allocate_registers() {
     compute_intervals();
     NXSAVED = assign_class(true, 10, 4);
-    NSAVED = assign_class(false, 5, 2);
+    find_clobbers();
+    assign_general();
+    assign_slots();
 }

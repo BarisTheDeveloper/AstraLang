@@ -1,0 +1,26 @@
+// Large structs as arguments and results: the copies that may be left out, and
+// the ones somebody could notice.
+struct L { Int[30] v; Int k; }
+global L gl;
+global Ptr[L] gp;
+process spoil(L l, Int k) -> Int { for (Int i = 0; i < 30; i++) { l.v[i] = k; } l.k = -k; return l.v[3] + l.k; }     // writes its own copy
+process grow(L l, Int k) -> L { for (Int i = 0; i < 30; i++) { l.v[i] += k; } l.k += 1; return l; }
+process touch(Int k) -> Int { for (Int i = 0; i < 1; i++) { gl.k += k; } return k; }
+process first(L a, L b, Int k) -> Int { for (Int i = 0; i < 2; i++) { a.k += b.v[i]; b.k += k; } return a.k * 1000 + b.k; }
+process peek(L l) -> Int { l.k = 5; for (Int i = 0; i < 1; i++) { (*gp).k = 77; } return l.k * 100 + l.v[0]; }     // changes the original
+process fromold(Int k) -> L { L r; for (Int i = 0; i < 30; i++) { r.v[i] = (*gp).v[29 - i] + k; } r.k = (*gp).k; return r; }
+process main() {
+    L l; l.v[3] = 4; l.k = 9;
+    io.println(spoil(l, 6)); io.println(l.v[3] * 10 + l.k);
+    l = grow(l, 2); io.println(l.v[3] * 10 + l.k); l = grow(grow(l, 1), 1); io.println(l.v[3] * 10 + l.k);
+    L m = grow(l, 5); io.println(m.v[3] - l.v[3]);
+    io.println(first(l, l, 3)); io.println(first(l, m, l.k)); io.println(l.k);
+    gl = l; io.println(first(gl, l, touch(4))); io.println(gl.k);       // copied before touch() changes it
+    gp = &gl; io.println(peek(gl)); io.println(gl.k);
+    for (Int i = 0; i < 30; i++) { gl.v[i] = i; }
+    l = fromold(100); io.println(l.v[0]); io.println(l.v[29]); io.println(l.k);       // reads through a pointer to the end
+    gl = fromold(1); io.println(gl.v[0]); io.println(gl.v[29]); gl = fromold(1); io.println(gl.v[0]);     // into what it reads
+    L[2] two; two[1] = grow(l, 1); two[0] = two[1]; two[1].k = 0; io.println(two[0].k + spoil(two[1], 2)); io.println(two[1].v[5]);
+    // one variable, several lives, calls between them
+    Int t = l.k * 3; io.println(t); t = touch(2) ^ 5; io.println(t); if (t > 3) { t = touch(1); t += 4; } io.println(t); t = t * t; touch(1); io.println(t);
+}

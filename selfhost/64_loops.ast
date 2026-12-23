@@ -1,0 +1,530 @@
+// --------------------------------------------------------------- loops ------
+// A back edge goes to a block that dominates its source; the loop is that
+// header and everything that reaches the back edge without passing it. Loops
+// with one header are one loop. LIN lists the blocks of the loop being looked
+// at, LMARK says whether a block is one of them.
+global Int[4096] LHEADER;
+global Int[4096] LPARENT;           // the loop around it, -1: none
+global Int NLOOPS = 0;
+global Int[65536] INNER;            // block -> innermost loop, -1: none
+global Int[65536] LMARK;            // block -> stamp of the last loop it was found in
+global Int LSTAMP = 0;
+global Int[65536] LIN;
+global Int NLIN = 0;
+
+process loop_blocks(Int h) {
+    LSTAMP += 1;
+    LMARK[h] = LSTAMP;
+    LIN[0] = h;
+    NLIN = 1;
+    for (Int e = PHEAD[h]; e != -1; e = pred_next(e)) { loop_add(pred_block(e), h); }
+    for (Int k = 1; k < NLIN; k++) {
+        for (Int e = PHEAD[LIN[k]]; e != -1; e = pred_next(e)) {
+            Int p = pred_block(e);
+            if (LMARK[p] != LSTAMP) { LMARK[p] = LSTAMP; LIN[NLIN] = p; NLIN += 1; }
+        }
+    }
+}
+process loop_add(Int p, Int h) {
+    if (LMARK[p] == LSTAMP || !dominates(h, p)) { return; }
+    LMARK[p] = LSTAMP;
+    LIN[NLIN] = p;
+    NLIN += 1;
+}
+process in_loop(Int b) -> Bool { return LMARK[b] == LSTAMP; }
+
+// outer loops come first: a header is earlier in the reverse postorder than
+// the headers inside its loop
+process find_loops() {
+    compute_dominators();
+    NLOOPS = 0;
+    for (Int b = 0; b < NBLOCK; b++) { INNER[b] = -1; }
+    for (Int k = 0; k < NRPO && NLOOPS < 4096; k++) {
+        Int h = RPO[k];
+        Bool back = false;
+        for (Int e = PHEAD[h]; e != -1; e = pred_next(e)) {
+            if (dominates(h, pred_block(e))) { back = true; break; }
+        }
+        if (!back) { continue; }
+        LHEADER[NLOOPS] = h;
+        LPARENT[NLOOPS] = INNER[h];
+        loop_blocks(h);
+        for (Int j = 0; j < NLIN; j++) { INNER[LIN[j]] = NLOOPS; }
+        NLOOPS += 1;
+    }
+}
+
+// ------------------------------------------------- what a loop changes -------
+global Int[65536] LSTORED;          // local -> stamp of the loop that stores it
+global Int[256] LWRITES;            // memory roots written in the loop (instructions)
+global Int NLWRITES = 0;            // 257: too many, everything may change
+
+process loop_effects() {
+    NLWRITES = 0;
+    for (Int k = 0; k < NLIN; k++) {
+        Int b = LIN[k];
+        for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+            Int op = iop(i);
+            if (op == OP_STORE && okind(ia(i)) == OK_LOCAL) { LSTORED[oidx(ia(i))] = LSTAMP; }
+            if (op == OP_NOP || writes_root(i) == WR_NONE) { continue; }
+            if (NLWRITES < 256) { LWRITES[NLWRITES] = i; NLWRITES += 1; }
+            else { NLWRITES = 257; }
+        }
+    }
+}
+process loop_writes(Int r) -> Bool {
+    if (NLWRITES > 256) { return true; }
+    for (Int k = 0; k < NLWRITES; k++) {
+        if (write_changes(LWRITES[k], writes_root(LWRITES[k]), r)) { return true; }
+    }
+    return false;
+}
+
+// ------------------------------------------------ loop-invariant motion ------
+// A value is invariant when its operation has no effect and cannot trap, and its
+// operands are constants, invariant values, scalars the loop does not store or
+// memory it does not write. It is computed in the preheader into a temporary.
+// One that can trap is moved only from the header, before anything that prints,
+// calls or could trap first: there it runs whenever the loop is entered.
+global Int[4][65536] INV;           // instruction -> 1 + the cost of computing it, 0: varies
+
+process inv_of(Int v) -> Int {      // the same for an operand
+    if (okind(v) != OK_VALUE) { return 1; }
+    return INV[oidx(v) >> 16][oidx(v) & 65535];
+}
+
+// can it trap?
+process can_trap(Int i) -> Bool {
+    Int op = iop(i);
+    if (op == OP_INDEX) { return !idx_safe(i) && const_index(i) < 0; }
+    if (op == OP_NONNULL || op == OP_NEW || op == OP_DELETE || op == OP_CALL) { return true; }
+    if (op == OP_LDIND || op == OP_STIND) { return okind(ia(i)) != OK_LOCAL && okind(ia(i)) != OK_GLOBAL && !safe_pointer(ia(i)); }
+    if (op == OP_COPY) { return !place_like(ia(i)) || !place_like(ib(i)); }
+    if (op == OP_ZERO) { return !place_like(ia(i)); }
+    if (op == OP_SHL || op == OP_SHR) {
+        return okind(ib(i)) != OK_CONST || CVAL[oidx(ib(i))] < 0 || CVAL[oidx(ib(i))] > 63;
+    }
+    if (op == OP_DIV || op == OP_MOD) {
+        if (ity(i) == TY_FLOAT) { return false; }
+        return okind(ib(i)) != OK_CONST || CVAL[oidx(ib(i))] == 0;
+    }
+    return false;
+}
+process place_like(Int v) -> Bool { return okind(v) == OK_LOCAL || okind(v) == OK_GLOBAL || safe_pointer(v); }
+
+// an address inside a local or global, computed without a check of its own
+// that could still fail
+process safe_pointer(Int v) -> Bool {
+    if (okind(v) != OK_VALUE) { return false; }
+    Int i = oidx(v);
+    if (iop(i) == OP_ADDR || iop(i) == OP_RESULT || iop(i) == OP_PARAMP) { return true; }
+    if (iop(i) == OP_INDEX) {
+        if (can_trap(i)) { return false; }
+        return okind(ia(i)) == OK_LOCAL || okind(ia(i)) == OK_GLOBAL || safe_pointer(ia(i));
+    }
+    if (iop(i) == OP_FIELD) { return safe_pointer(ia(i)); }
+    return false;
+}
+
+process op_cost(Int i) -> Int {
+    Int op = iop(i);
+    if (op == OP_LOAD) {
+        if (okind(ia(i)) == OK_LOCAL && !TAKEN[oidx(ia(i))]) { return 0; }
+        return 2;
+    }
+    if (op == OP_DIV || op == OP_MOD) { return 12; }
+    if (op == OP_MUL || op == OP_INDEX || op == OP_LDIND) { return 3; }
+    if (ity(i) == TY_FLOAT || op == OP_NONNULL) { return 3; }
+    if (op == OP_CMPEQ && operand_type(ia(i)) == TY_STRING) { return 9; }
+    return 1;
+}
+
+process invariant(Int i, Bool always) -> Int {
+    Int op = iop(i);
+    Bool plain = (op >= OP_ADD && op <= OP_CMPLT) || (op >= OP_DIV && op <= OP_NONNULL) || op == OP_LDIND || op == OP_LOAD;
+    if (!plain) { return 0; }
+    if (op == OP_LOAD) {
+        if (okind(ia(i)) == OK_LOCAL && !TAKEN[oidx(ia(i))]) {
+            if (LSTORED[oidx(ia(i))] == LSTAMP) { return 0; }
+        } else if (loop_writes(ia(i))) { return 0; }
+        return 1 + op_cost(i);
+    }
+    Int a = inv_of(ia(i));
+    Int b = inv_of(ib(i));
+    if (a == 0 || b == 0) { return 0; }
+    if (op == OP_LDIND && loop_writes(root_of(ia(i)))) { return 0; }
+    if (can_trap(i) && !always) { return 0; }
+    return a + b - 1 + op_cost(i);
+}
+
+const Int LICM_MAX = 10;            // values moved out of one loop
+
+process hoist(Int i, Int h) -> Int {
+    HINST[NHOIST] = i;
+    HTEMP[NHOIST] = new_temp(ity(i));
+    HNEXT[NHOIST] = -1;
+    HHEAD[NHOIST] = h;
+    if (PREFIRST[h] < 0) { PREFIRST[h] = NHOIST; }
+    else {
+        Int k = PREFIRST[h];
+        while (HNEXT[k] != -1) { k = HNEXT[k]; }        // in program order: so traps stay in order
+        HNEXT[k] = NHOIST;
+    }
+    WANTPRE[h] = true;
+    NHOIST += 1;
+    return HTEMP[NHOIST - 1];
+}
+
+// the invariant value v feeds something that varies
+process hoist_use(Int v, Int h, Bool traps) {
+    if (okind(v) != OK_VALUE) { return; }
+    Int i = oidx(v);
+    Int cost = INV[i >> 16][i & 65535] - 1;
+    if (cost < 2 || act(i) != 0 || NHOIST >= 8000) { return; }
+    if (LMOVED >= LICM_MAX && !traps) { return; }
+    LMOVED += 1;
+    set_act(i, ACT_LOAD, hoist(i, h));
+}
+global Int LMOVED = 0;
+
+process move_invariants() -> Bool {
+    find_roots();
+    find_loops();
+    if (NLOOPS == 0) { return false; }
+    for (Int k = 0; k < NLOOPS; k++) {
+        Int h = LHEADER[k];
+        loop_blocks(h);
+        loop_effects();
+        LMOVED = 0;
+        for (Int j = 0; j < NLIN; j++) {
+            Int b = LIN[j];
+            Bool always = b == h;       // still certain to run, and nothing seen before it
+            for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+                Int op = iop(i);
+                INV[i >> 16][i & 65535] = 0;
+                if (op == OP_NOP) { continue; }
+                if (act(i) != 0) { INV[i >> 16][i & 65535] = 1; continue; }     // moved further out already
+                Int c = invariant(i, always);
+                INV[i >> 16][i & 65535] = c;
+                if (c != 0) {
+                    // a checked value must really be moved for a later check to pass it
+                    if (can_trap(i)) { hoist_use(operand(OK_VALUE, i), h, true); if (act(i) == 0) { always = false; } }
+                    continue;
+                }
+                if (op == OP_PRINT || can_trap(i)) { always = false; }
+                if (op == OP_CBR) { hoist_use(iargs(i), h, false); continue; }
+                if (op == OP_CALL) {
+                    for (Int a = 0; a < inargs(i); a++) { hoist_use(OPNDS[iargs(i) + a], h, false); }
+                    continue;
+                }
+                if (op == OP_BR) { continue; }
+                hoist_use(ia(i), h, false);
+                hoist_use(ib(i), h, false);
+            }
+        }
+    }
+    return NHOIST > 0;
+}
+
+// ------------------------------------------------- induction variables -------
+// A basic induction variable of a loop is a scalar with one store in it, i = i +
+// c, in a block that belongs to no inner loop and goes straight back to the
+// header. When the header tests it against a constant and it starts at one, its
+// range between the test and the step is known, and that is enough to
+//     * drop the bounds checks of indexes built from it,
+//     * replace i * c by a sum stepped along with i (strength reduction).
+struct Iv { Int l; Int loop; Int step; Int store; Int block; Int inside; Int lo; Int hi; Int after; }
+global Iv[512] IVS;
+global Int NIVS = 0;
+const Int IV_FAR = 1099511627776;   // 2^40: no bound
+
+global Int RLO = 0;                 // result of range_of
+global Int RHI = 0;
+
+global Int[4][65536] BLOCKOF;
+
+// the constant the local holds at the end of block p, or -IV_FAR * 4 if unknown
+process const_at_end(Int p, Int l) -> Int {
+    for (Int steps = 0; steps < 8; steps++) {
+        for (Int i = BFIRST[p] + BCOUNT[p] - 1; i >= BFIRST[p]; i--) {
+            if (iop(i) == OP_STORE && ia(i) == operand(OK_LOCAL, l)) {
+                if (okind(ib(i)) == OK_CONST && CTYPE[oidx(ib(i))] == TY_INT) { return CVAL[oidx(ib(i))]; }
+                return -4 * IV_FAR;
+            }
+        }
+        // only one way to get here: look there
+        if (PHEAD[p] == -1 || pred_next(PHEAD[p]) != -1 || p == 0) { return -4 * IV_FAR; }
+        p = pred_block(PHEAD[p]);
+    }
+    return -4 * IV_FAR;
+}
+
+process is_load_of(Int v, Int l) -> Bool {
+    return okind(v) == OK_VALUE && iop(oidx(v)) == OP_LOAD && ia(oidx(v)) == operand(OK_LOCAL, l);
+}
+process int_const(Int v) -> Bool { return okind(v) == OK_CONST && CTYPE[oidx(v)] == TY_INT; }
+process far(Int x) -> Bool { return x >= IV_FAR || x <= -IV_FAR; }
+
+process find_ivs() {
+    NIVS = 0;
+    for (Int b = 0; b < NBLOCK; b++) {
+        for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) { BLOCKOF[i >> 16][i & 65535] = b; }
+    }
+    for (Int k = 0; k < NLOOPS; k++) {
+        Int h = LHEADER[k];
+        loop_blocks(h);
+        loop_count_stores();
+        Int from = NIVS;
+        for (Int j = 0; j < NLIN; j++) {
+            Int s = LIN[j];
+            if (INNER[s] != k || succ1(s) != h || succ2(s) >= 0) { continue; }
+            for (Int i = BFIRST[s]; i < BFIRST[s] + BCOUNT[s]; i++) {
+                if (iop(i) != OP_STORE || okind(ia(i)) != OK_LOCAL) { continue; }
+                Int l = oidx(ia(i));
+                if (!tracked(l) || LOCTY[l] != TY_INT || STORES_AT[l] != LSTAMP || STORES_N[l] != 1) { continue; }
+                Int v = ib(i);
+                if (okind(v) != OK_VALUE) { continue; }
+                Int u = oidx(v);
+                Int step = 0;
+                if (iop(u) == OP_ADD && is_load_of(ia(u), l) && int_const(ib(u))) { step = CVAL[oidx(ib(u))]; }
+                else if (iop(u) == OP_ADD && is_load_of(ib(u), l) && int_const(ia(u))) { step = CVAL[oidx(ia(u))]; }
+                else if (iop(u) == OP_SUB && is_load_of(ia(u), l) && int_const(ib(u))) { step = -CVAL[oidx(ib(u))]; }
+                if (step == 0 || far(step) || NIVS >= 512) { continue; }
+                IVS[NIVS].l = l;
+                IVS[NIVS].loop = k;
+                IVS[NIVS].step = step;
+                IVS[NIVS].store = i;
+                IVS[NIVS].block = s;
+                IVS[NIVS].lo = -IV_FAR;
+                IVS[NIVS].hi = IV_FAR;
+                IVS[NIVS].after = -1;
+                NIVS += 1;
+            }
+        }
+        for (Int v = from; v < NIVS; v++) { iv_bounds(v, h); }
+    }
+}
+
+global Int[65536] STORES_AT;
+global Int[65536] STORES_N;
+process loop_count_stores() {
+    for (Int j = 0; j < NLIN; j++) {
+        Int b = LIN[j];
+        for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+            if (iop(i) != OP_STORE || okind(ia(i)) != OK_LOCAL) { continue; }
+            Int l = oidx(ia(i));
+            if (STORES_AT[l] != LSTAMP) { STORES_AT[l] = LSTAMP; STORES_N[l] = 0; }
+            STORES_N[l] += 1;
+        }
+    }
+}
+
+process iv_bounds(Int v, Int h) {
+    Int last = BFIRST[h] + BCOUNT[h] - 1;
+    if (iop(last) != OP_CBR || okind(iargs(last)) != OK_VALUE || IVS[v].block == h) { return; }
+    Int c = oidx(iargs(last));
+    Bool yes = in_loop(ia(last));
+    if (yes == in_loop(ib(last))) { return; }
+    Int body = ib(last);
+    if (yes) { body = ia(last); }
+    // the test must be the only way into the body
+    if (pred_next(PHEAD[body]) != -1) { return; }
+    Int lo = -IV_FAR;
+    Int hi = IV_FAR;
+    Int l = IVS[v].l;
+    if (iop(c) != OP_CMPLT) { return; }
+    if (is_load_of(ia(c), l) && int_const(ib(c))) {
+        Int k = CVAL[oidx(ib(c))];
+        if (far(k)) { return; }
+        if (yes) { hi = k - 1; } else { lo = k; }       // i < k      !(i < k)
+    } else if (is_load_of(ib(c), l) && int_const(ia(c))) {
+        Int k = CVAL[oidx(ia(c))];
+        if (far(k)) { return; }
+        if (yes) { lo = k + 1; } else { hi = k; }       // k < i      !(k < i)
+    } else { return; }
+    // it only moves away from where it starts
+    Int start = 0;
+    Bool known = false;
+    for (Int e = PHEAD[h]; e != -1; e = pred_next(e)) {
+        Int p = pred_block(e);
+        if (in_loop(p)) { continue; }
+        Int x = const_at_end(p, l);
+        if (far(x)) { return; }
+        if (!known) { start = x; known = true; }
+        else if (IVS[v].step > 0) { if (x < start) { start = x; } }
+        else if (x > start) { start = x; }
+    }
+    if (!known) { return; }
+    if (IVS[v].step > 0) {
+        if (hi == IV_FAR) { return; }       // it could wrap around
+        lo = start;
+    } else {
+        if (lo == -IV_FAR) { return; }
+        hi = start;
+    }
+    IVS[v].lo = lo;
+    IVS[v].hi = hi;
+    IVS[v].after = body;
+}
+
+process range_set(Int lo, Int hi) -> Bool {
+    if (far(lo) || far(hi)) { return false; }
+    RLO = lo;
+    RHI = hi;
+    return true;
+}
+
+// the range of an Int value; false when nothing is known
+process range_of(Int v, Int depth) -> Bool {
+    if (okind(v) == OK_CONST) {
+        if (CTYPE[oidx(v)] != TY_INT) { return false; }
+        return range_set(CVAL[oidx(v)], CVAL[oidx(v)]);
+    }
+    if (okind(v) != OK_VALUE || depth > 8) { return false; }
+    Int i = oidx(v);
+    Int op = iop(i);
+    if (op == OP_LOAD) {
+        if (okind(ia(i)) != OK_LOCAL) { return false; }
+        Int l = oidx(ia(i));
+        Int b = BLOCKOF[i >> 16][i & 65535];
+        for (Int k = 0; k < NIVS; k++) {
+            if (IVS[k].l != l || IVS[k].after < 0) { continue; }
+            if (IVS[k].block == b && i > IVS[k].store) { continue; }
+            if (!dominates(IVS[k].after, b)) { continue; }
+            // inside the loop, not after it: the loop's blocks are those whose
+            // chain of loops contains it
+            Int at = INNER[b];
+            while (at != -1 && at != IVS[k].loop) { at = LPARENT[at]; }
+            if (at < 0) { continue; }
+            return range_set(IVS[k].lo, IVS[k].hi);
+        }
+        return false;
+    }
+    if (op == OP_AND) {
+        Int c = ib(i);
+        if (!int_const(c)) { c = ia(i); }
+        if (int_const(c) && CVAL[oidx(c)] >= 0) { return range_set(0, CVAL[oidx(c)]); }
+        return false;
+    }
+    if (op != OP_ADD && op != OP_SUB && op != OP_MUL && op != OP_MOD && op != OP_SHR) { return false; }
+    if (!range_of(ia(i), depth + 1)) {
+        if (op == OP_MOD && int_const(ib(i)) && CVAL[oidx(ib(i))] > 0) { return range_set(1 - CVAL[oidx(ib(i))], CVAL[oidx(ib(i))] - 1); }
+        return false;
+    }
+    Int lo = RLO;
+    Int hi = RHI;
+    if (!range_of(ib(i), depth + 1)) { return false; }
+    if (op == OP_ADD) { return range_set(lo + RLO, hi + RHI); }
+    if (op == OP_SUB) { return range_set(lo - RHI, hi - RLO); }
+    if (op == OP_MUL) {
+        // small non-negative factors only, so that nothing overflows
+        if (lo < 0 || RLO < 0 || hi > 1048576 || RHI > 524288) { return false; }
+        return range_set(lo * RLO, hi * RHI);
+    }
+    if (op == OP_MOD) {
+        if (RLO != RHI || RLO <= 0) { return false; }
+        if (lo >= 0) { return range_set(0, RLO - 1); }
+        return range_set(1 - RLO, RLO - 1);
+    }
+    if (RLO != RHI || RLO < 0 || RLO > 63 || lo < 0) { return false; }
+    return range_set(lo >> RLO, hi >> RLO);
+}
+
+// mark the indexes that cannot fail (nargs, bit 0)
+process drop_checks() {
+    for (Int i = 0; i < NINST; i++) {
+        if (iop(i) != OP_INDEX || idx_safe(i)) { continue; }
+        if (!range_of(ib(i), 0)) { continue; }
+        if (RLO < 0 || RHI >= TYS[idx_array(i)].len) { continue; }
+        set_args(i, iargs(i), inargs(i) | 1);
+    }
+}
+
+// i * c, c no power of two, anywhere in the loop: a sum that starts as i * c in
+// the preheader and gets step * c wherever i gets step (all modulo 2^64)
+process reduce_strength() -> Bool {
+    Int n = 0;
+    for (Int k = 0; k < NIVS; k++) {
+        Int l = IVS[k].l;
+        Int h = LHEADER[IVS[k].loop];
+        loop_blocks(h);
+        Int first = -1;
+        for (Int j = 0; j < NLIN; j++) {
+            Int b = LIN[j];
+            for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
+                if (iop(i) != OP_MUL || ity(i) != TY_INT || act(i) != 0) { continue; }
+                if (!is_load_of(ia(i), l) || !int_const(ib(i))) { continue; }
+                Int c = CVAL[oidx(ib(i))];
+                if (c == 0 || c == 1 || c == -1 || power_of_two(c) != 0) { continue; }
+                // both the load and the product on one side of the step
+                if (b == IVS[k].block && oidx(ia(i)) < IVS[k].store && i > IVS[k].store) { continue; }
+                Int r = first;
+                while (r != -1 && SRSTEP[r] != IVS[k].step * c) { r = SRNEXT[r]; }
+                if (r == -1) {
+                    if (n >= 1024 || NHOIST >= 8000) { continue; }
+                    r = n;
+                    n += 1;
+                    SRSTEP[r] = IVS[k].step * c;
+                    SRTEMP[r] = hoist(i, h);
+                    SRNEXT[r] = first;
+                    first = r;
+                }
+                set_act(i, ACT_LOAD, SRTEMP[r]);
+            }
+        }
+        if (first != -1) { set_act(IVS[k].store, ACT_BUMP, first); }
+    }
+    return n > 0;
+}
+
+// ------------------------------------------------------- the entry test ------
+// `for (i = 0; i < 10; ...)`: the first test is known to succeed. When the header
+// does nothing but test, and constants decide the test for an edge from outside,
+// that edge goes past it. The loop then starts at its body, which runs at least
+// once.
+process entry_test(Int p, Int h) -> Int {
+    Int last = BFIRST[h] + BCOUNT[h] - 1;
+    if (iop(last) != OP_CBR || okind(iargs(last)) != OK_VALUE) { return -1; }
+    for (Int i = BFIRST[h]; i < last; i++) {
+        Int op = iop(i);
+        if (op != OP_NOP && op != OP_LOAD && op != OP_CMPLT && op != OP_CMPEQ) { return -1; }
+        if (op == OP_LOAD && (okind(ia(i)) != OK_LOCAL || TAKEN[oidx(ia(i))])) { return -1; }
+    }
+    Int c = oidx(iargs(last));
+    if (iop(c) != OP_CMPLT && iop(c) != OP_CMPEQ) { return -1; }
+    if (operand_type(ia(c)) != TY_INT) { return -1; }
+    Int x = entry_value(ia(c), p);
+    Int y = entry_value(ib(c), p);
+    if (x <= -IV_FAR || y <= -IV_FAR) { return -1; }
+    Bool yes = x < y;
+    if (iop(c) == OP_CMPEQ) { yes = x == y; }
+    if (yes) { return ia(last); }
+    return ib(last);
+}
+process entry_value(Int v, Int p) -> Int {
+    if (okind(v) == OK_CONST) {
+        if (far(CVAL[oidx(v)])) { return -4 * IV_FAR; }
+        return CVAL[oidx(v)];
+    }
+    if (okind(v) != OK_VALUE || iop(oidx(v)) != OP_LOAD) { return -4 * IV_FAR; }
+    Int x = const_at_end(p, oidx(ia(oidx(v))));
+    if (far(x)) { return -4 * IV_FAR; }
+    return x;
+}
+
+process skip_entry_tests() -> Bool {
+    Bool any = false;
+    find_loops();
+    for (Int k = 0; k < NLOOPS; k++) {
+        Int h = LHEADER[k];
+        for (Int e = PHEAD[h]; e != -1; e = pred_next(e)) {
+            Int p = pred_block(e);
+            if (dominates(h, p) || succ2(p) >= 0) { continue; }
+            Int to = entry_test(p, h);
+            if (to < 0) { continue; }
+            set_ia(BFIRST[p] + BCOUNT[p] - 1, to);
+            any = true;
+        }
+    }
+    return any;
+}

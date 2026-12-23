@@ -1,0 +1,5 @@
+// The bounds check of a loop that runs too far fails at the same round: what was
+// printed before must be there. The division is invariant, but comes later.
+global Int[4] a;
+process run(Int n, Int zero) { for (Int i = 0; i < n; i++) { io.println(i); a[i] = i; if (i == 100) { io.println(1 / zero); } } }
+process main() { run(4, 0); run(6, 0); }

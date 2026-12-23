@@ -1,0 +1,16 @@
+// Global constants are used as values; variables of the same shape are not.
+const Int N = 6;
+const Int NEG = -4;
+const Float HALF = 0.5;
+const Float NHALF = -0.5;
+const Float WHOLE = 3;
+const Bool YES = true;
+const Char CH = 'q';
+const String NAME = "name";
+global Int v = 6;
+process grow() { v += N; }
+process main() {
+    Int[8] a; a[N] = N * NEG; io.println(a[6]); io.println(a[N] / NEG); io.println(HALF + NHALF); io.println(WHOLE * HALF); io.println(-NHALF);
+    if (YES && CH == 'q') { io.println(NAME); } io.println(NAME == "name"); io.println(CH);
+    Int before = v; grow(); io.println(before); io.println(v); Int s = 0; for (Int i = 0; i < N; i++) { s += i; } io.println(s);
+}

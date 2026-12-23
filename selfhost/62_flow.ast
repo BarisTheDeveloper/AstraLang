@@ -158,6 +158,8 @@ process cp_put(Int b, Int l, Int st, Int opd) {
 }
 
 process same_const(Int p, Int q) -> Bool {
+    if (p == q) { return true; }
+    if (okind(p) != OK_CONST || okind(q) != OK_CONST) { return false; }
     return CTYPE[oidx(p)] == CTYPE[oidx(q)] && CVAL[oidx(p)] == CVAL[oidx(q)];
 }
 
@@ -181,6 +183,23 @@ process cp_meet(Int s) -> Bool {
     return changed;
 }
 
+// A local that was given the value of another local is a copy of it until either
+// is stored again; the operand is then the other local. NCOPIES says whether a
+// store has to look for copies to end.
+global Int[65536] LASTSTORE;            // local -> last store of it seen in this block
+global Int NCOPIES = 0;
+global Bool TRACK_COPIES = false;
+
+// the local v was loaded from, if it has not been stored since; else -1
+process copied_from(Int v, Int first) -> Int {
+    if (!TRACK_COPIES || okind(v) != OK_VALUE) { return -1; }
+    Int i = oidx(v);
+    if (iop(i) != OP_LOAD || okind(ia(i)) != OK_LOCAL) { return -1; }
+    Int m = oidx(ia(i));
+    if (!tracked(m) || (LASTSTORE[m] >= first && LASTSTORE[m] > i)) { return -1; }
+    return m;
+}
+
 process flow_constants() -> Bool {
     CP_OK = false;
     if (NBLOCK * NLOCAL > CP_MAX || NLOCAL == 0) { return false; }
@@ -188,6 +207,8 @@ process flow_constants() -> Bool {
         CPREACHED[b] = false;
         for (Int l = 0; l < NLOCAL; l++) { cp_put(b, l, 0, 0); }
     }
+    TRACK_COPIES = NLOCAL <= 1500;
+    for (Int l = 0; l < NLOCAL; l++) { LASTSTORE[l] = -1; }
     CPREACHED[0] = true;
     for (Int l = 0; l < NLOCAL; l++) { cp_put(0, l, 2, 0); }
     Bool changed = true;
@@ -195,13 +216,27 @@ process flow_constants() -> Bool {
         changed = false;
         for (Int b = 0; b < NBLOCK; b++) {
             if (!CPREACHED[b]) { continue; }
-            for (Int l = 0; l < NLOCAL; l++) { CPTS[l] = cp_get(b, l); CPTO[l] = cp_opd(b, l); }
+            NCOPIES = 0;
+            for (Int l = 0; l < NLOCAL; l++) {
+                CPTS[l] = cp_get(b, l);
+                CPTO[l] = cp_opd(b, l);
+                if (CPTS[l] == 1 && okind(CPTO[l]) == OK_LOCAL) { NCOPIES += 1; }
+            }
             for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
                 if (iop(i) != OP_STORE || okind(ia(i)) != OK_LOCAL) { continue; }
                 Int l = oidx(ia(i));
                 if (!tracked(l)) { continue; }
                 Int v = ib(i);
+                Int m = copied_from(v, BFIRST[b]);
+                if (m == l) { continue; }           // x = x
+                if (NCOPIES > 0) {
+                    for (Int c = 0; c < NLOCAL; c++) {
+                        if (CPTS[c] == 1 && CPTO[c] == ia(i)) { CPTS[c] = 2; CPTO[c] = 0; }
+                    }
+                }
+                LASTSTORE[l] = i;
                 if (okind(v) == OK_CONST && foldable_type(CTYPE[oidx(v)])) { CPTS[l] = 1; CPTO[l] = v; }
+                else if (m >= 0) { CPTS[l] = 1; CPTO[l] = operand(OK_LOCAL, m); NCOPIES += 1; }
                 else { CPTS[l] = 2; CPTO[l] = 0; }
             }
             Int s1 = succ1(b);

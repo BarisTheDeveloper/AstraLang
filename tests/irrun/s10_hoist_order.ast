@@ -1,0 +1,15 @@
+// Found by tools/diff_test.sh (EXT=1, seed 60119) while Stage 10 was written: a
+// value moved out of the loop was used by another one placed before it.
+struct S { Int f0; Int f1; }
+global Int g1 = -7;
+process main() {
+    Int v0 = 1; Int v1 = -2; Int v2 = 300; Int v3 = 4000000000; Int v4 = 0; Int v5 = -9;
+    Int[4] arr; arr[0] = 5; arr[1] = -6; arr[2] = 7; arr[3] = 8;
+    S s; s.f0 = 11; s.f1 = -12;
+    for (Int i1 = 0; i1 < 6; i1++) {
+        g1 += arr[((v2 / (v1 % 7 + 8)) % 4 + 4) % 4];
+        v3 = (((v3 / (s.f0 % 7 + 8)) / ((v1 * g1) % 7 + 8)) ^ ((g1 % (s.f1 % 9 + 10)) >> 10));
+    }
+        { Ptr[Int] p = &v1; *p = *p + 3; io.println(*p); }
+    io.println(v0); io.println(v1); io.println(v2); io.println(v3); io.println(v4); io.println(v5);
+}

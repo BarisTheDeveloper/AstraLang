@@ -31,6 +31,14 @@ process is_pure(Int op) -> Bool {
         || op == OP_ADDR || op == OP_NEG || op == OP_ITOF || op == OP_FIELD;
 }
 
+// can an instruction whose value nobody reads go? A check that can fail stays.
+process removable(Int i) -> Bool {
+    Int op = iop(i);
+    if (is_pure(op) || op == OP_RESULT || op == OP_PARAMP) { return true; }
+    if (op == OP_INDEX || op == OP_LDIND || op == OP_DIV || op == OP_MOD || op == OP_SHL || op == OP_SHR) { return !can_trap(i); }
+    return false;
+}
+
 process const_value(Int v) -> Int { return CVAL[oidx(v)]; }
 
 // the value of an operand after folding
@@ -124,7 +132,7 @@ process earlier_equal(Int i, Int first) -> Int {
     for (Int j = i - 1; j >= first && j >= i - 64; j--) {
         Int oj = iop(j);
         if (op == OP_LOAD && oj == OP_STORE && ia(j) == ia(i)) { return -1; }
-        if (oj == op && ity(j) == ity(i) && ia(j) == ia(i) && ib(j) == ib(i)) { return j; }
+        if (oj == op && ity(j) == ity(i) && ia(j) == ia(i) && ib(j) == ib(i) && iargs(j) == iargs(i) && inargs(j) == inargs(i)) { return j; }
     }
     return -1;
 }
@@ -200,14 +208,18 @@ process optimize_block(Int blk) {
     OPT_FIRST = first;
     for (Int k = 0; k < count && k < 65536; k++) { ALIASV[k] = 0; }
     EPOCH += 1;
+    NCOPIES = 0;
+    TRACK_COPIES = NLOCAL <= 1500;
     if (CP_SEED && CP_OK) {
         for (Int l = 0; l < NLOCAL; l++) {
+            LASTSTORE[l] = -1;
             if (tracked(l) && cp_get(blk, l) == 1) {
                 KNOWN[l] = cp_opd(blk, l);
                 KSTAMP[l] = EPOCH;
+                if (okind(KNOWN[l]) == OK_LOCAL) { NCOPIES += 1; }
             }
         }
-    }
+    } else { TRACK_COPIES = false; }
     for (Int k = 0; k < count; k++) {
         Int i = first + k;
         Int op = iop(i);
@@ -239,16 +251,32 @@ process optimize_block(Int blk) {
         set_ib(i, resolve(ib(i), first));
         if (op == OP_STORE && okind(ia(i)) == OK_LOCAL) {
             Int l = oidx(ia(i));
+            Int m = -1;
+            if (tracked(l)) { m = copied_from(ib(i), first); }
+            if (m == l) { IR[i >> 16][i & 65535].op = OP_NOP; continue; }       // x = x
+            if (NCOPIES > 0) {
+                for (Int c = 0; c < NLOCAL; c++) {
+                    if (KSTAMP[c] == EPOCH && KNOWN[c] == ia(i)) { KSTAMP[c] = 0; }
+                }
+            }
             KSTAMP[l] = 0;
+            LASTSTORE[l] = i;
             if (!TAKEN[l] && okind(ib(i)) == OK_CONST) {
                 KNOWN[l] = ib(i);
                 KSTAMP[l] = EPOCH;
+            } else if (m >= 0) {
+                KNOWN[l] = operand(OK_LOCAL, m);
+                KSTAMP[l] = EPOCH;
+                NCOPIES += 1;
             }
             continue;
         }
         if (op == OP_LOAD && okind(ia(i)) == OK_LOCAL && k < 65536) {
             Int l = oidx(ia(i));
-            if (KSTAMP[l] == EPOCH && operand_type(KNOWN[l]) == ity(i)) {
+            if (KSTAMP[l] == EPOCH && okind(KNOWN[l]) == OK_LOCAL) {
+                set_ia(i, KNOWN[l]);            // read the original instead
+                OPT_CHANGES += 1;
+            } else if (KSTAMP[l] == EPOCH && operand_type(KNOWN[l]) == ity(i)) {
                 ALIASV[k] = KNOWN[l];
                 IR[i >> 16][i & 65535].op = OP_NOP;
                 OPT_CHANGES += 1;
@@ -279,21 +307,15 @@ process sweep_uses() {
     }
     // uses come after definitions, so one backward pass is enough
     for (Int i = NINST - 1; i >= 0; i--) {
-        if (is_pure(iop(i)) && uses_of(i) == 0) {
+        if (uses_of(i) == 0 && removable(i)) {
             count_operands(i, -1);
             IR[i >> 16][i & 65535].op = OP_NOP;
         }
     }
 }
 
-process optimize_fn() {
-    find_taken();
-    for (Int b = 0; b < NBLOCK; b++) {
-        optimize_block(b);
-        dead_stores(b);
-    }
-    // constants that reach a block along every path to it, then what they fold
-    for (Int round = 0; round < 3; round++) {
+process propagate(Int rounds) {
+    for (Int round = 0; round < rounds; round++) {
         if (!flow_constants()) { break; }
         Int before = OPT_CHANGES;
         CP_SEED = true;
@@ -303,6 +325,9 @@ process optimize_fn() {
     }
     thread_jumps();
     sweep_uses();
+}
+
+process drop_stores() {
     // stores no path reads; removing them can leave loads unused, which can
     // make earlier stores dead in turn
     for (Int round = 0; round < 4; round++) {
@@ -310,4 +335,46 @@ process optimize_fn() {
         thread_jumps();             // blocks that held only those stores now just jump
         sweep_uses();
     }
+}
+
+process optimize_fn() {
+    for (Int k = 0; k < 4; k++) { PSPLIT[k] = false; }
+    marks_clear();
+    find_taken();
+    for (Int b = 0; b < NBLOCK; b++) {
+        optimize_block(b);
+        dead_stores(b);
+    }
+    // constants that reach a block along every path to it, then what they fold
+    propagate(3);
+    fold_addresses();
+    sweep_uses();
+    split_aggregates();
+    rebuild();
+    find_taken();
+    propagate(3);
+    drop_stores();
+    // joining blocks lets the block-local passes see more
+    rebuild();
+    for (Int round = 0; round < 2; round++) {
+        if (!global_cse()) { break; }
+        sweep_uses();
+        rebuild();
+        propagate(1);
+    }
+    find_loops();
+    find_ivs();
+    drop_checks();
+    if (NLOOPS > 0) {
+        if (reduce_strength()) { rebuild(); propagate(1); }
+        if (skip_entry_tests()) { rebuild(); }
+        if (move_invariants()) { rebuild(); propagate(1); }
+    }
+    sweep_uses();
+    drop_stores();
+    rebuild();
+    direct_aggregates();
+    split_ranges();
+    keep_values();
+    count_preds();
 }

@@ -365,6 +365,58 @@ process main() -> Int {
     vt_ret();
     vt_expect("print pointer", "value cannot be printed");
 
+    // the forms the optimizer makes: a place or pointer and a distance
+    vt_start(TY_VOID);
+    x = vt_local(arr);
+    v = emit1(OP_LDIND, TY_INT, x);
+    set_args(oidx(v), 24, 1);
+    emit2(OP_COPY, arr, x, vt_local(arr));
+    v = emit2(OP_INDEX, pint, x, vt_int());
+    set_args(oidx(v), 0, 4 * arr + 2);
+    vt_ret();
+    vt_expect("folded, valid", "");
+
+    vt_start(TY_VOID);
+    v = emit1(OP_LDIND, TY_INT, vt_local(arr));
+    set_args(oidx(v), 32, 1);
+    vt_ret();
+    vt_expect("folded load past the end", "access outside the object");
+
+    vt_start(TY_VOID);
+    emit_inst(OP_STIND, TY_VOID);
+    set_ia(0, vt_local(arr));
+    set_ib(0, vt_int());
+    set_args(0, -8, 1);
+    vt_ret();
+    vt_expect("folded store before the start", "access outside the object");
+
+    vt_start(TY_VOID);
+    emit2(OP_COPY, arr, vt_local(arr), vt_local(TY_INT));
+    vt_ret();
+    vt_expect("copy from something smaller", "access outside the object");
+
+    vt_start(TY_VOID);
+    v = emit2(OP_INDEX, pint, vt_local(arr), vt_int());
+    set_args(oidx(v), 0, 4 * pint + 2);
+    vt_ret();
+    vt_expect("folded index of no array", "index of something that is not an array");
+
+    vt_start(TY_VOID);
+    v = emit2(OP_INDEX, pint, vt_local(arr), vt_int());
+    set_args(oidx(v), 8, 4 * arr + 2);
+    vt_ret();
+    vt_expect("folded index past the end", "access outside the object");
+
+    vt_start(TY_INT);
+    emit_inst(OP_RESULT, pint);
+    emit1(OP_RET, TY_VOID, vt_int());
+    vt_expect("result address of a scalar function", "wrong result type");
+
+    vt_start(TY_VOID);
+    emit2(OP_PARAMP, parr, 0, const_int(0));
+    vt_ret();
+    vt_expect("parameter that does not exist", "not an aggregate parameter");
+
     io.print("verifier cases: run ");
     io.print(VT_RUN);
     io.print(", failed ");

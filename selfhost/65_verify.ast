@@ -112,6 +112,17 @@ process ir_check_binary(Int i, Int op) {
     }
 }
 
+// `bytes` bytes at distance off of a place or of what a pointer points to
+process ir_check_part(Int v, Int i, Int off, Int bytes) {
+    Int t = 0;
+    if (okind(v) == OK_LOCAL || okind(v) == OK_GLOBAL) { t = ir_place_of(v); }
+    else { t = ir_pointee(v, i); }
+    if (t < 0) { return; }
+    Int size = 8;
+    if (is_agg(t)) { size = TYS[t].size; }
+    if (off < 0 || off + bytes > size) { vbad("access outside the object"); }
+}
+
 process ir_check_inst(Int i) {
     Int op = iop(i);
     Int ty = ity(i);
@@ -125,7 +136,7 @@ process ir_check_inst(Int i) {
         if (rt == TY_VOID) {
             if (ia(i) != 0) { vbad("return type mismatch"); }
         } else if (ia(i) == 0) {
-            vbad("return type mismatch");
+            if (!OPTIMIZE || !ir_agg_type(rt)) { vbad("return type mismatch"); }     // else written through OP_RESULT
         } else if (ir_agg_type(rt)) {
             if (ir_pointee(ia(i), i) != rt) { vbad("return type mismatch"); }
         } else if (ir_value_of(ia(i), i) != rt) {
@@ -158,6 +169,26 @@ process ir_check_inst(Int i) {
         if (ir_value_of(ia(i), i) != TY_INT) { vbad("operand type mismatch"); }
     } else if (op == OP_ADDR) {
         if (!ir_pointer_to(ty, ir_place_of(ia(i)))) { vbad("wrong result type"); }
+    } else if (op == OP_RESULT) {
+        if (!ir_agg_type(FNS[CUR_FN].ret) || !ir_pointer_to(ty, FNS[CUR_FN].ret)) { vbad("wrong result type"); }
+    } else if (op == OP_PARAMP) {
+        if (okind(ib(i)) != OK_CONST || CVAL[oidx(ib(i))] < 0 || CVAL[oidx(ib(i))] >= FNS[CUR_FN].np
+            || !ir_pointer_to(ty, LOCTY[CVAL[oidx(ib(i))]])) { vbad("not an aggregate parameter"); }
+    } else if ((op == OP_LDIND || op == OP_STIND) && inargs(i) == 1) {
+        Int e = ty;
+        if (op == OP_STIND) { e = ir_value_of(ib(i), i); }
+        if (!ir_scalar_type(e)) { vbad("operand type mismatch"); }
+        ir_check_part(ia(i), i, iargs(i), 8);
+    } else if ((op == OP_COPY || op == OP_ZERO) && ty != TY_VOID) {
+        if (!ir_agg_type(ty)) { vbad("copy of something that is not an aggregate"); return; }
+        ir_check_part(ia(i), i, iargs(i), TYS[ty].size);
+        if (op == OP_COPY) { ir_check_part(ib(i), i, inargs(i), TYS[ty].size); }
+    } else if (op == OP_INDEX && (inargs(i) & 2) != 0) {
+        Int a = inargs(i) >> 2;
+        if (a < 12 || a >= NTYS || TYS[a].kind != TK_ARRAY) { vbad("index of something that is not an array"); return; }
+        if (ir_value_of(ib(i), i) != TY_INT) { vbad("index is not an Int"); }
+        if (!ir_pointer_to(ty, TYS[a].elem)) { vbad("wrong result type"); }
+        ir_check_part(ia(i), i, iargs(i), TYS[a].size);
     } else if (op == OP_FIELD) {
         Int s = ir_pointee(ia(i), i);
         if (s < 12 || TYS[s].kind != TK_STRUCT) { vbad("field of something that is not a struct"); return; }

@@ -1,0 +1,77 @@
+// The assembly of each function is checked by tools/test_selfhost_opt.sh: "yes"
+// functions show the transformation, "no" functions must not.
+global Int g = 5;
+global Int[16] ga;
+const Int LIMIT = 77;
+struct P { Int a; Int b; }
+struct L { Int[40] v; Int k; }
+process small(Int x) -> Int { return x * 3 + 1; }
+process loops(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s ^= i; } return s; }
+process outside(Ptr[Int] p) -> Int { Int s = 0; for (Int i = 0; i < 3; i++) { s += *p; } return s; }
+process pair(Int a, Int b) -> P { P p; p.a = a; p.b = b; return p; }
+// inlining
+process inline_yes(Int a) -> Int { return small(a) + small(a + 1); }
+process inline_no_loop(Int a) -> Int { return loops(a) + 1; }
+process inline_no_rec(Int n) -> Int { if (n <= 1) { return 1; } return n * inline_no_rec(n - 1); }
+// tail calls
+process tail_self(Int n, Int acc) -> Int { if (n == 0) { return acc; } return tail_self(n - 1, acc + n); }
+process tail_other(Int n) -> Int { return loops(n + 1); }
+process tail_no_after(Int n) -> Int { return loops(n) + 1; }
+process tail_no_address(Int n) -> Int { Int x = n; return outside(&x); }
+// leaf functions
+process leaf_yes(Int a, Int b) -> Int { return (a ^ b) + a * b; }
+process leaf_no(Int a) -> Int { return loops(a) - a; }
+// structs in registers; copies
+process split_yes(Int a, Int b) -> Int { P p; p.a = a; p.b = b; P q = p; q.a += 1; return q.a * q.b; }
+process split_no(Int a) -> Int { P p; p.a = a; Ptr[Int] z = &p.b; *z = a; return outside(z) + p.b; }
+process copy_small(Ptr[P] p, Ptr[P] q) { *p = *q; }
+process copy_large(Ptr[L] p, Ptr[L] q) { *p = *q; }
+// expressions from another block
+process cse_yes(Int a, Int b, Bool c) -> Int { Int x = 0; if (c) { x = a * b + 1; } else { x = a * b + 2; } return x + a * b; }
+process cse_no(Int a, Int b, Bool c) -> Int { Int x = 0; if (c) { x = a * b; } return x + a * b; }
+process load_yes() -> Int { Int x = g; if (x > 3) { x += 1; } return x + g; }
+process load_no() -> Int { Int x = g; if (x > 3) { g = x - 1; } return x + g; }
+// loops
+process licm_yes(Int n, Int a, Int b) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s ^= a * b + i; } return s; }
+process licm_no_trap(Int n, Int a, Int b) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { if (i > 5) { s ^= a / b; } } return s; }
+process check_yes() -> Int { Int s = 0; for (Int i = 0; i < 16; i++) { s += ga[i]; } return s; }
+process check_no(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s += ga[i]; } return s; }
+process mask_yes(Int i) -> Int { return ga[i & 15]; }
+process mask_no(Int i) -> Int { return ga[i & 31]; }
+process strength_yes(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s ^= i * 37; } return s; }
+process strength_no(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s ^= i * s; } return s; }
+process entry_yes() -> Int { Int s = 0; for (Int i = 0; i < 99; i++) { s ^= i; } return s; }
+process entry_no(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s ^= i; } return s; }
+// arithmetic and constants
+process divide_yes(Int a) -> Int { return a / 7; }
+process divide_no(Int a, Int b) -> Int { return a / b; }
+process const_yes(Int a) -> Int { return a + LIMIT; }
+process const_no(Int a) -> Int { return a + g; }
+// registers: across a call only rbx, r12-r15; without one no save at all
+process regs_call(Int a, Int b) -> Int { Int r = loops(a); return r + a * b; }
+process regs_free(Int a, Int b, Int c) -> Int { Int s = 0; for (Int i = 0; i < a; i++) { s = (s ^ b) + (c ^ i); } return s; }
+process xmm_loop(Int n, Float x) -> Float { Float s = 0.0; for (Int i = 0; i < n; i++) { s = s + x; } return s; }
+// one variable with two lives; the first must not keep a register over the call
+process range_yes(Int a) -> Int { Int t = a ^ 5; g = t * t; t = loops(3) ^ 7; return t * t; }
+process range_no(Int a) -> Int { Int t = a ^ 5; g = t * t; Int u = loops(3) ^ 7; return u * t; }
+// aggregate arguments and results
+process total(L l) -> Int { Int s = l.k; for (Int i = 0; i < 40; i++) { s += l.v[i]; } return s; }
+process made(Int k) -> L { L l; for (Int i = 0; i < 40; i++) { l.v[i] = i + k; } l.k = k; return l; }
+process arg_yes(Int k) -> Int { L l; l.v[k & 15] = 7; return total(l); }
+process arg_no(Int k) -> Int { L l; l.v[k & 15] = 7; return both(l, loops(k)); }
+process both(L l, Int k) -> Int { l.k = k; Int s = 0; for (Int i = 0; i < 40; i++) { s += l.v[i] + l.k; } return s; }
+process result_yes(Int k) -> Int { L l; l = made(k); return l.v[k & 15]; }
+process result_no(Int k) -> Int { L l; Ptr[L] p = &l; l = made(k); return (*p).v[k & 15]; }
+process main() -> Int {
+    io.println(range_yes(2)); io.println(range_no(2)); io.println(g); io.println(arg_yes(3)); io.println(arg_no(3)); io.println(result_yes(3)); io.println(result_no(3));
+    P p = pair(1, 2); P q = pair(3, 4); copy_small(&p, &q);
+    Ptr[L] l = new L; Ptr[L] m = new L; (*m).k = 9; copy_large(l, m);
+    for (Int i = 0; i < 16; i++) { ga[i] = i * i; }
+    io.println(inline_yes(2)); io.println(inline_no_loop(4)); io.println(inline_no_rec(6)); io.println(tail_self(100, 0)); io.println(tail_other(4));
+    io.println(tail_no_after(4)); io.println(tail_no_address(5)); io.println(leaf_yes(5, 6)); io.println(leaf_no(6)); io.println(split_yes(3, 4)); io.println(split_no(3));
+    io.println(p.a * 10 + p.b); io.println((*l).k); io.println(cse_yes(2, 3, true)); io.println(cse_no(2, 3, false)); io.println(load_yes()); io.println(load_no());
+    io.println(licm_yes(5, 6, 7)); io.println(licm_no_trap(3, 1, 0)); io.println(check_yes()); io.println(check_no(16)); io.println(mask_yes(19)); io.println(mask_no(35));
+    io.println(strength_yes(6)); io.println(strength_no(4)); io.println(entry_yes()); io.println(entry_no(9)); io.println(divide_yes(-50)); io.println(divide_no(50, -7));
+    io.println(const_yes(1)); io.println(const_no(1)); io.println(regs_call(3, 4)); io.println(regs_free(4, 5, 6)); io.println(xmm_loop(4, 0.5));
+    return 0;
+}

@@ -1,0 +1,785 @@
+// -------------------------------------------- code for optimized builds -----
+// Works on the final IR of a function. An Int-like value is in one of three
+// places when it is read:
+//     * the register (or frame slot) of the scalar local it was loaded from,
+//     * rax, when the instruction that computed it is the last one emitted and
+//       this is its only use (CUR_RAX),
+//     * an immediate.
+// keep_values() gives every other value a scalar local of its own first, so all
+// of them take part in register allocation. A result that the next instruction
+// stores into a register local is computed there directly (DREG).
+// rax, rcx and rdx are scratch.
+global Int CUR_RAX = -1;            // the value in rax, -1: none
+global Int CUR_MEM = -1;            // a load of a global that its user, the next instruction, does itself
+global Bool FRAMELESS = false;      // a leaf that needs no stack at all
+global Bool FRAME_SAFE = false;     // no address of the frame is known outside
+global Bool NEED_NULL = false;      // trap stubs after the function
+global Bool NEED_BOUNDS = false;
+global Bool NEED_SHIFT = false;
+global Bool NEED_ZERO = false;
+
+process is_frame_load(Int i) -> Bool { return iop(i) == OP_LOAD && SRC_OF[i >> 16][i & 65535] != 0; }
+
+// the next instruction that produces code
+process next_real(Int i, Int end) -> Int {
+    for (Int j = i + 1; j < end; j++) {
+        if (iop(j) != OP_NOP && !is_frame_load(j)) { return j; }
+    }
+    return -1;
+}
+
+// can instruction n read value i, its only use, from rax (from xmm0 for a Float)?
+process reads_rax(Int n, Int i) -> Bool {
+    if (n < 0) { return false; }
+    Int op = iop(n);
+    Int me = operand(OK_VALUE, i);
+    if (uses_value(n, me) != 1) { return false; }
+    if (op == OP_PRINT) { return CVAL[oidx(ia(n))] < 3; }
+    if (op == OP_RET || op == OP_CALL) { return true; }
+    if (ity(i) == TY_FLOAT) { return float_takes(n, me); }
+    if (op == OP_COPY || op == OP_ZERO) { return TYS[ity(n)].size <= MOVE_MAX; }
+    return op != OP_BR;
+}
+
+process makes_value(Int i) -> Bool {
+    Int op = iop(i);
+    return op != OP_NOP && ity(i) != TY_VOID && op != OP_BR && op != OP_CBR && op != OP_RET;
+}
+
+process float_crosses_call(Int i, Int end) -> Bool {
+    Int left = uses_of(i);
+    Int me = operand(OK_VALUE, i);
+    for (Int j = i + 1; j < end && left > 0; j++) {
+        if (iop(j) == OP_NOP) { continue; }
+        left -= uses_value(j, me);
+        if (left > 0 && clobbers_xmm(j)) { return true; }
+    }
+    return false;
+}
+
+// a checked pointer is the pointer: its users read the original
+process look_through_checks() {
+    for (Int b = 0; b < NBLOCK; b++) {
+        Int first = BFIRST[b];
+        for (Int k = 0; k < BCOUNT[b] && k < 65536; k++) {
+            Int i = first + k;
+            ALIASV[k] = 0;
+            Int op = iop(i);
+            if (op == OP_NOP || op == OP_BR) { continue; }
+            if (op == OP_CBR) { IR[i >> 16][i & 65535].args = resolve(iargs(i), first); continue; }
+            if (op == OP_CALL) {
+                for (Int j = 0; j < inargs(i); j++) { OPNDS[iargs(i) + j] = resolve(OPNDS[iargs(i) + j], first); }
+                continue;
+            }
+            set_ia(i, resolve(ia(i), first));
+            set_ib(i, resolve(ib(i), first));
+            if (op == OP_NONNULL) { ALIASV[k] = ia(i); }
+        }
+    }
+}
+
+process keep_values() {
+    look_through_checks();
+    sweep_uses();
+    for (Int b = 0; b < NBLOCK; b++) {
+        propagate_copies(b);
+        Int end = BFIRST[b] + BCOUNT[b];
+        for (Int i = BFIRST[b]; i < end; i++) {
+            if (!makes_value(i) || uses_of(i) == 0 || is_frame_load(i) || NLOCAL > 65000) { continue; }
+            if (uses_of(i) == 1 && reads_rax(next_real(i, end), i)) { continue; }
+            if (ity(i) == TY_FLOAT && !float_crosses_call(i, end)) { continue; }
+            set_act(i, ACT_MOVE, new_temp(ity(i)));
+        }
+    }
+    rebuild();
+    sweep_uses();
+}
+
+// ------------------------------------------------------------- operands ------
+const Int SK_REG = 1;
+const Int SK_IMM = 2;
+const Int SK_MEM = 3;               // a frame slot or a global
+const Int SK_WIDE = 4;              // has to be loaded first
+global String SREG;
+
+// where value v is; SREG names the register when it is in one
+process where(Int v) -> Int {
+    if (okind(v) == OK_VALUE) {
+        Int i = oidx(v);
+        if (i == CUR_MEM) { return SK_MEM; }
+        if (i == CUR_RAX) { SREG = "rax"; return SK_REG; }
+        Int l = SRC_OF[i >> 16][i & 65535];
+        if (l == 0) {
+            if (XLOC[i >> 16][i & 65535] != 0) { return SK_WIDE; }
+            return SK_MEM;
+        }
+        if (REGOF[l - 1] != 0) { SREG = reg_name(REGOF[l - 1]); return SK_REG; }
+        if (XREGOF[l - 1] != 0) { return SK_WIDE; }
+        return SK_MEM;
+    }
+    if (immediate(v)) { return SK_IMM; }
+    return SK_WIDE;
+}
+
+process num_line_part(String a, Int n, String b) { out(a); out_i(n); out(b); }
+
+// print the operand; where() must say it is no SK_WIDE
+process put(Int v) {
+    Int k = where(v);
+    if (k == SK_REG) { out(SREG); return; }
+    if (k == SK_IMM) { out_i(CVAL[oidx(v)]); return; }
+    Int i = oidx(v);
+    if (i == CUR_MEM) { num_line_part("qword [rel astra_g", oidx(ia(i)), "]"); return; }
+    Int l = SRC_OF[i >> 16][i & 65535];
+    out("qword [rbp-");
+    if (l != 0) { out_i(LOFF[l - 1]); } else { out_i(val_off(i)); }
+    out("]");
+}
+
+process in_reg(Int v, String r) -> Bool { return where(v) == SK_REG && SREG == r; }
+
+// r = v, unless it is there
+process bring(String r, Int v) {
+    if (in_reg(v, r)) { return; }
+    load(r, v);
+}
+
+// a register holding v: its own, or r after loading it
+process reg_of(Int v, String r) -> String {
+    if (where(v) == SK_REG) { return SREG; }
+    load(r, v);
+    return r;
+}
+
+// ------------------------------------------------------------ the parts ------
+global String DREG;                 // where the result of this instruction goes
+global Bool DLOCAL = false;         // it is a local's register, not rax
+
+// the result was left in register r
+process finish(String r) {
+    if (r != DREG) { out("    mov "); out(DREG); out(", "); line(r); }
+}
+
+process zero_bool(Int v) -> Bool { return okind(v) == OK_CONST && CTYPE[oidx(v)] == TY_BOOL && CVAL[oidx(v)] == 0; }
+
+process two(String op, String a, String b) {
+    out("    "); out(op); out(" "); out(a); out(", "); line(b);
+}
+
+process fast_arith(Int op, Int a, Int b) {
+    Bool swaps = op != OP_SUB;
+    if (swaps && !(in_reg(a, DREG) && okind(b) != OK_CONST) && (okind(a) == OK_CONST || in_reg(b, "rax") || in_reg(b, DREG))) {
+        Int t = a;
+        a = b;
+        b = t;
+    }
+    String to = DREG;
+    if (!swaps && in_reg(b, "rax")) {
+        line("    mov rcx, rax");
+        CUR_RAX = -1;
+        bring_apart(to, a, "sub", "rcx");
+        return;
+    }
+    if (in_reg(b, to) && !in_reg(a, to)) { to = "rax"; }
+    Int kb = where(b);
+    Int x = 0;
+    if (kb == SK_IMM) { x = CVAL[oidx(b)]; }
+    if (where(a) == SK_REG && SREG != to) {
+        String ra = SREG;
+        // one instruction for a sum in another register
+        if ((op == OP_ADD || op == OP_SUB) && kb == SK_IMM && x != -2147483647) {
+            if (op == OP_SUB) { x = -x; }
+            out("    lea "); out(to); out(", ["); out(ra);
+            if (x >= 0) { out("+"); }
+            out_i(x); line("]");
+            finish(to);
+            return;
+        }
+        if (op == OP_ADD && kb == SK_REG) {
+            where(b);
+            out("    lea "); out(to); out(", ["); out(ra); out("+"); out(SREG); line("]");
+            finish(to);
+            return;
+        }
+        if (op == OP_MUL && (x == 3 || x == 5 || x == 9)) {
+            out("    lea "); out(to); out(", ["); out(ra); out("+"); out(ra); num_line("*", x - 1, "]");
+            finish(to);
+            return;
+        }
+    }
+    if (kb == SK_IMM && op == OP_MUL && power_of_two(x) == 0) {
+        Bool loaded = where(a) == SK_WIDE || where(a) == SK_IMM;
+        if (loaded) { load(to, a); }
+        out("    imul "); out(to); out(", ");
+        if (loaded) { out(to); } else { put(a); }
+        num_line(", ", x, "");
+        finish(to);
+        return;
+    }
+    if (kb == SK_WIDE) { load("rcx", b); }
+    bring(to, a);
+    if (kb == SK_IMM && op == OP_MUL) {
+        out("    shl "); out(to); num_line(", ", power_of_two(x), "");
+        finish(to);
+        return;
+    }
+    out("    ");
+    if (op == OP_ADD) { out("add "); }
+    else if (op == OP_SUB) { out("sub "); }
+    else if (op == OP_MUL) { out("imul "); }
+    else if (op == OP_AND) { out("and "); }
+    else if (op == OP_OR) { out("or "); }
+    else { out("xor "); }
+    out(to); out(", ");
+    if (kb == SK_WIDE) { out("rcx"); }
+    else { put(b); }
+    line("");
+    finish(to);
+}
+
+// to = a, then to op= r
+process bring_apart(String to, Int a, String op, String r) {
+    bring(to, a);
+    two(op, to, r);
+    finish(to);
+}
+
+// Division by a constant d > 2 that is no power of two: multiply by 2^p / d
+// rounded up and keep the high half (Warren, Hacker's Delight, 10-1). The pair
+// below is computed with 64-bit arithmetic; MAGIC_M is taken as signed.
+global Int MAGIC_M = 0;
+global Int MAGIC_S = 0;
+process below(Int a, Int b) -> Bool {       // unsigned a < b
+    Int top = 1 << 63;
+    return (a ^ top) < (b ^ top);
+}
+process find_magic(Int d) {
+    Int most = ~(1 << 63);
+    Int q2 = most / d;                      // 2^63 / d and what is left
+    Int r2 = most % d + 1;
+    if (r2 == d) { q2 += 1; r2 = 0; }
+    Int nc = most - r2;
+    Int q1 = 1;                             // 2^63 / nc
+    Int r1 = (1 << 63) - nc;
+    Int p = 63;
+    while (true) {
+        p += 1;
+        q1 = q1 * 2;
+        r1 = r1 * 2;
+        if (!below(r1, nc)) { q1 += 1; r1 -= nc; }
+        q2 = q2 * 2;
+        r2 = r2 * 2;
+        if (r2 >= d) { q2 += 1; r2 -= d; }
+        Int delta = d - r2;
+        if (!(q1 < delta || (q1 == delta && r1 == 0))) { break; }
+    }
+    MAGIC_M = q2 + 1;
+    MAGIC_S = p - 64;
+}
+
+process divide_by(Int op, Int a, Int d) {
+    find_magic(d);
+    String x = reg_of(a, "rcx");
+    if (x == "rax") { line("    mov rcx, rax"); x = "rcx"; CUR_RAX = -1; }
+    num_line("    mov rax, ", MAGIC_M, "");
+    out("    imul "); line(x);
+    if (MAGIC_M < 0) { two("add", "rdx", x); }
+    if (MAGIC_S != 0) { num_line("    sar rdx, ", MAGIC_S, ""); }
+    two("mov", "rax", x);
+    line("    shr rax, 63");
+    line("    add rax, rdx");               // the quotient
+    if (op == OP_DIV) { finish("rax"); return; }
+    num_line("    imul rax, rax, ", d, "");
+    if (x == "rcx") { line("    sub rcx, rax"); finish("rcx"); return; }
+    line("    neg rax");
+    two("add", "rax", x);
+    finish("rax");
+}
+
+// shifts and divisions: rax, rcx and rdx are theirs
+process fast_slow_arith(Int op, Int a, Int b) {
+    if (okind(b) == OK_CONST) {
+        Int x = CVAL[oidx(b)];
+        if ((op == OP_SHL || op == OP_SHR) && x >= 0 && x < 64) {
+            bring(DREG, a);
+            if (op == OP_SHL) { out("    shl "); } else { out("    sar "); }
+            out(DREG); num_line(", ", x, "");
+            return;
+        }
+        Int n = power_of_two(x);
+        if ((op == OP_DIV || op == OP_MOD) && n != 0) {
+            // rounds towards zero: a negative value is biased first
+            bring("rax", a);
+            line("    cqo");
+            num_line("    and edx, ", x - 1, "");
+            line("    add rax, rdx");
+            if (op == OP_DIV) { num_line("    sar rax, ", n, ""); }
+            else {
+                num_line("    and eax, ", x - 1, "");
+                line("    sub rax, rdx");
+            }
+            finish("rax");
+            return;
+        }
+        if ((op == OP_DIV || op == OP_MOD) && x > 2 && x <= 2147483647) { divide_by(op, a, x); return; }
+    }
+    if (in_reg(b, "rax")) { line("    mov rcx, rax"); CUR_RAX = -1; }
+    else { load("rcx", b); }
+    bring("rax", a);
+    if (op == OP_SHL || op == OP_SHR) {
+        if (okind(b) != OK_CONST || CVAL[oidx(b)] < 0 || CVAL[oidx(b)] > 63) {
+            NEED_SHIFT = true;
+            line("    cmp rcx, 63");
+            line("    ja .xshift");
+        }
+        if (op == OP_SHL) { line("    shl rax, cl"); } else { line("    sar rax, cl"); }
+        finish("rax");
+        return;
+    }
+    if (okind(b) == OK_CONST && CVAL[oidx(b)] != 0 && CVAL[oidx(b)] != -1) {
+        line("    cqo");
+        line("    idiv rcx");
+    } else {
+        // zero traps; -1 negates (idiv would fault on the minimum Int)
+        Int general = new_label();
+        Int done = new_label();
+        NEED_ZERO = true;
+        line("    test rcx, rcx");
+        line("    jz .xzero");
+        line("    cmp rcx, -1");
+        jump_to("    jne", general);
+        line("    neg rax");
+        line("    xor edx, edx");
+        jump_to("    jmp", done);
+        label_def(general);
+        line("    cqo");
+        line("    idiv rcx");
+        label_def(done);
+    }
+    if (op == OP_MOD) { finish("rdx"); } else { finish("rax"); }
+}
+
+process branch_cc(Int cc, Int yes, Int no, Int next) {
+    // the way back into a loop is the likely one
+    if (no != next && (next < 0 || no < next) && (yes < no || (next >= 0 && yes >= next))) {
+        put_jump(cc_not(cc), no);
+        if (yes != next) { num_line("    jmp .b", yes, ""); }
+        return;
+    }
+    if (yes == next) { put_jump(cc_not(cc), no); return; }
+    put_jump(cc, yes);
+    if (no != next) { num_line("    jmp .b", no, ""); }
+}
+const Int CC_E = 0;                 // a condition and its opposite differ in bit 0
+const Int CC_NE = 1;
+const Int CC_L = 2;
+const Int CC_GE = 3;
+const Int CC_LE = 4;
+const Int CC_G = 5;
+process cc_not(Int cc) -> Int { return cc ^ 1; }
+process cc_name(Int cc) -> String {
+    if (cc == CC_E) { return "e"; }
+    if (cc == CC_NE) { return "ne"; }
+    if (cc == CC_L) { return "l"; }
+    if (cc == CC_GE) { return "ge"; }
+    if (cc == CC_LE) { return "le"; }
+    return "g";
+}
+process put_jump(Int cc, Int b) { out("    j"); out(cc_name(cc)); num_line(" .b", b, ""); }
+
+// compare two Int-like values; returns the condition that says yes
+process fast_compare(Int op, Int a, Int b) -> Int {
+    Int cc = CC_E;
+    if (op == OP_CMPLT) { cc = CC_L; }
+    if (op == OP_CMPLE) { cc = CC_LE; }
+    if (where(a) == SK_IMM) {
+        Int t = a;
+        a = b;
+        b = t;
+        if (cc == CC_L) { cc = CC_G; }
+        else if (cc == CC_LE) { cc = CC_GE; }
+    }
+    Int kb = where(b);
+    if (kb == SK_WIDE) { load("rcx", b); }
+    Int ka = where(a);
+    if (ka == SK_IMM || ka == SK_WIDE || (ka == SK_MEM && kb == SK_MEM)) {
+        if (in_reg(b, "rax")) { line("    mov rcx, rax"); CUR_RAX = -1; kb = SK_WIDE; }
+        load("rax", a);
+        out("    cmp rax");
+    } else if (ka == SK_REG && kb == SK_IMM && CVAL[oidx(b)] == 0) {
+        where(a);
+        out("    test "); out(SREG); out(", "); line(SREG);
+        return cc;
+    } else { out("    cmp "); put(a); }
+    out(", ");
+    if (kb == SK_WIDE) { line("rcx"); }
+    else { put(b); line(""); }
+    return cc;
+}
+
+// an index: checks it and describes the element as a memory operand
+global String AM_IDX;
+process fast_index(Int i) {
+    Int arr = idx_array(i);
+    Int size = TYS[TYS[arr].elem].size;
+    Int off = 0;
+    if ((inargs(i) & 2) != 0) { off = iargs(i); }
+    String ix = reg_of(ib(i), "rcx");
+    if (!idx_safe(i)) {
+        NEED_BOUNDS = true;
+        out("    cmp "); out(ix); num_line(", ", TYS[arr].len, "");
+        line("    jae .xbounds");
+    }
+    if (size != 8) {
+        out("    imul rcx, "); out(ix); num_line(", ", size, "");
+        ix = "rcx";
+    } else if (ix == "rax" && okind(ia(i)) != OK_LOCAL) {
+        line("    mov rcx, rax");
+        ix = "rcx";
+        CUR_RAX = -1;
+    }
+    AM_IDX = ix;
+    AM_SCALE = size == 8;
+    AM_OFF = off;
+    if (okind(ia(i)) == OK_LOCAL) { AM_KIND = 5; AM_AT = LOFF[oidx(ia(i))] - off; return; }
+    AM_KIND = 4;
+    if (okind(ia(i)) == OK_GLOBAL) {
+        num_line("    lea rax, [rel astra_g", oidx(ia(i)), "]");
+        AM_REG = "rax";
+        return;
+    }
+    AM_REG = reg_of(ia(i), "rax");
+}
+global Bool AM_SCALE = false;
+global Bool AM_READY = false;       // set by the index just before
+
+// the address of a load or store: base in `r` if it needs a register
+process fast_address(Int v, Int off, String r) {
+    if (AM_READY) { AM_READY = false; return; }
+    AM_OFF = off;
+    if (okind(v) == OK_LOCAL) { AM_KIND = 1; AM_AT = LOFF[oidx(v)] - off; return; }
+    if (okind(v) == OK_GLOBAL) { AM_KIND = 2; AM_AT = oidx(v); return; }
+    AM_KIND = 3;
+    AM_REG = reg_of(v, r);
+}
+
+process fast_store(Int i) {
+    Int a = ia(i);
+    Int b = ib(i);
+    Int w = 0;
+    if (operand_type(b) == TY_FLOAT) {
+        w = float_where(b, CUR_RAX);
+        if (w == FW_X0 || w == FW_XMM) {
+            Int xn = 0;
+            if (w == FW_XMM) { xn = FKN; }
+            fast_address(a, iargs(i), "rcx");
+            out("    movsd "); mem(0); out(", xmm"); out_i(xn); line("");
+            return;
+        }
+    }
+    Int k = where(b);
+    String from = "rdx";
+    if (k == SK_REG) { from = SREG; }
+    else if (k != SK_IMM) { load("rdx", b); }
+    fast_address(a, iargs(i), "rcx");
+    if (k == SK_IMM) { out("    mov qword "); mem(0); num_line(", ", CVAL[oidx(b)], ""); return; }
+    out("    mov "); mem(0); out(", "); line(from);
+}
+
+process fast_return(Bool tail) {
+    for (Int r = 1; r <= NSAVED; r++) {
+        out("    mov ");
+        out(reg_name(r));
+        num_line(", [rbp-", SAVEBASE + 8 * r, "]");
+    }
+    for (Int x = 1; x <= NXSAVED; x++) {
+        out("    movdqu xmm");
+        out_i(5 + x);
+        num_line(", [rbp-", XSAVEBASE + 16 * x, "]");
+    }
+    if (!FRAMELESS) { line("    leave"); }
+    if (!tail) { line("    ret"); }
+}
+
+// may the call i be a jump? It is the last thing the function does, its result
+// is the function's, and nobody can know an address in this frame.
+process is_tail_call(Int i, Int n) -> Bool {
+    if (!FRAME_SAFE || HIDDEN != 0 || ib(i) != 0 || n < 0 || iop(n) != OP_RET) { return false; }
+    if (ity(i) != FNS[CUR_FN].ret) { return false; }
+    return ia(n) == 0 || ia(n) == operand(OK_VALUE, i);
+}
+
+process find_frame_safety() {
+    FRAME_SAFE = true;
+    for (Int i = 0; i < NINST; i++) {
+        Int op = iop(i);
+        if (op == OP_CALL) {
+            if (ib(i) != 0) { FRAME_SAFE = false; }
+            for (Int k = 0; k < inargs(i); k++) {
+                if (okind(OPNDS[iargs(i) + k]) == OK_LOCAL) { FRAME_SAFE = false; }
+            }
+        } else if ((op == OP_ADDR || op == OP_INDEX) && okind(ia(i)) == OK_LOCAL) { FRAME_SAFE = false; }
+    }
+}
+
+// does instruction n read an operand wherever it is?
+process takes_memory(Int n) -> Bool {
+    Int op = iop(n);
+    if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_AND || op == OP_OR || op == OP_XOR
+        || op == OP_CMPLT || op == OP_CMPLE || op == OP_CMPEQ) {
+        Int t = operand_type(ia(n));
+        return t != TY_FLOAT && t != TY_STRING;
+    }
+    return op == OP_CALL || op == OP_DIV || op == OP_MOD || op == OP_SHL || op == OP_SHR || op == OP_DELETE;
+}
+
+process emit_fast(Int b, Int at) {
+    propagate_copies(b);
+    XIN = -1;
+    XNEXT = -1;
+    CUR_RAX = -1;
+    CUR_MEM = -1;
+    AM_READY = false;
+    Int first = BFIRST[b];
+    Int end = first + BCOUNT[b];
+    for (Int i = first; i < end; i++) { XLOC[i >> 16][i & 65535] = 0; }
+    for (Int r = 2; r <= 5; r++) { XTLAST[r] = -1; }
+    Int i = first - 1;
+    while (true) {
+        i = next_real(i, end);
+        if (i < 0) { return; }
+        Int op = iop(i);
+        Int ty = ity(i);
+        Int a = ia(i);
+        Int bb = ib(i);
+        XIN = XNEXT;
+        XNEXT = -1;
+        Int n = next_real(i, end);
+        Int me = operand(OK_VALUE, i);
+        Bool single = makes_value(i) && uses_of(i) == 1;
+        Int forward = -1;
+        if (single && reads_rax(n, i)) { forward = i; }
+        DREG = "rax";
+        DLOCAL = false;
+        if (forward == i && ty != TY_FLOAT && iop(n) == OP_STORE && okind(ia(n)) == OK_LOCAL && REGOF[oidx(ia(n))] != 0) {
+            DREG = reg_name(REGOF[oidx(ia(n))]);
+            DLOCAL = true;
+        }
+        Bool is_float = false;      // the result is in xmm0
+        if (op == OP_CMPEQ || op == OP_CMPLT || op == OP_CMPLE) {
+            Int cty = operand_type(a);
+            Bool fuse = single && n >= 0 && iop(n) == OP_CBR;
+            if (cty == TY_FLOAT) {
+                float_compare(op, a, bb, CUR_RAX);
+                if (fuse) { float_branch(op, ia(n), ib(n), b_next(at)); return; }
+                if (op == OP_CMPEQ) {
+                    line("    sete al");
+                    line("    setnp cl");
+                    line("    and al, cl");
+                } else if (op == OP_CMPLT) { line("    seta al"); }
+                else { line("    setae al"); }
+                line("    movzx eax, al");
+            } else if (cty == TY_STRING) {
+                if (in_reg(bb, "rax")) { line("    mov rcx, rax"); CUR_RAX = -1; }
+                else { load("rcx", bb); }
+                bring("rax", a);
+                compare_flags(op, cty, i);
+                line("    movzx eax, al");
+            } else {
+                Int cc = fast_compare(op, a, bb);
+                CUR_MEM = -1;
+                // "is it false" of the answer: the opposite condition
+                while (!fuse && single && n >= 0 && iop(n) == OP_CMPEQ && ia(n) == me && ty == TY_BOOL && zero_bool(ib(n))) {
+                    cc = cc_not(cc);
+                    i = n;
+                    me = operand(OK_VALUE, i);
+                    single = uses_of(i) == 1;
+                    n = next_real(i, end);
+                    forward = -1;
+                    if (single && reads_rax(n, i)) { forward = i; }
+                    DREG = "rax";
+                    DLOCAL = false;
+                    if (forward == i && iop(n) == OP_STORE && okind(ia(n)) == OK_LOCAL && REGOF[oidx(ia(n))] != 0) {
+                        DREG = reg_name(REGOF[oidx(ia(n))]);
+                        DLOCAL = true;
+                    }
+                    fuse = single && n >= 0 && iop(n) == OP_CBR;
+                }
+                if (fuse) { branch_cc(cc, ia(n), ib(n), b_next(at)); return; }
+                out("    set"); out(cc_name(cc)); line(" al");
+                line("    movzx eax, al");
+            }
+            finish("rax");
+        } else if (op == OP_LOAD) {
+            if (ty == TY_FLOAT && okind(a) == OK_GLOBAL) {
+                num_line("    movsd xmm0, [rel astra_g", oidx(a), "]");
+                is_float = true;
+            } else if (forward == i && !DLOCAL && ty != TY_FLOAT && okind(a) == OK_GLOBAL && takes_memory(n)) {
+                CUR_MEM = i;
+                CUR_RAX = -1;
+                continue;
+            } else { load(DREG, a); }
+        } else if (op == OP_STORE) {
+            Bool stored = false;
+            if (operand_type(bb) == TY_FLOAT) { stored = float_store(a, bb, CUR_RAX); }
+            if (!stored) { fast_store_place(a, bb); }
+        } else if (ty == TY_FLOAT && (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV)) {
+            if (forward == i && iop(n) == OP_STORE && okind(ia(n)) == OK_LOCAL && XREGOF[oidx(ia(n))] != 0
+                && float_direct(op, a, bb, XREGOF[oidx(ia(n))])) {
+                CUR_RAX = -1;
+                i = n;              // the store is done
+                continue;
+            }
+            if ((op == OP_ADD || op == OP_MUL) && okind(bb) == OK_VALUE && oidx(bb) == XIN && a != bb) {
+                a = bb;                 // the second operand is in xmm0 already
+                bb = ia(i);
+            }
+            float_load(0, a, CUR_RAX);
+            if (op == OP_ADD) { float_op("addsd", bb, CUR_RAX); }
+            else if (op == OP_SUB) { float_op("subsd", bb, CUR_RAX); }
+            else if (op == OP_MUL) { float_op("mulsd", bb, CUR_RAX); }
+            else { float_op("divsd", bb, CUR_RAX); }
+            is_float = true;
+        } else if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_AND || op == OP_OR || op == OP_XOR) {
+            fast_arith(op, a, bb);
+        } else if (op == OP_DIV || op == OP_MOD || op == OP_SHL || op == OP_SHR) {
+            fast_slow_arith(op, a, bb);
+        } else if (op == OP_NEG) {
+            bring("rax", a);
+            line("    btc rax, 63");
+        } else if (op == OP_ITOF) {
+            String r = reg_of(a, "rax");
+            line("    pxor xmm0, xmm0");
+            two("cvtsi2sd", "xmm0", r);
+            is_float = true;
+        } else if (op == OP_ADDR) {
+            address_of_place(DREG, a);
+        } else if (op == OP_FIELD) {
+            String r = reg_of(a, "rax");
+            Int off = CVAL[oidx(bb)];
+            if (off == 0) { finish(r); }
+            else { out("    lea "); out(DREG); out(", ["); out(r); num_line("+", off, "]"); }
+        } else if (op == OP_INDEX) {
+            fast_index(i);
+            if (single && n >= 0 && (iop(n) == OP_LDIND || iop(n) == OP_STIND) && ia(n) == me && iargs(n) == 0
+                && uses_value(n, me) == 1) {
+                AM_READY = true;            // the access itself does the addition
+                CUR_RAX = -1;
+                continue;
+            }
+            out("    lea "); out(DREG); out(", "); mem(0); line("");
+        } else if (op == OP_NONNULL) {
+            String r = reg_of(a, "rax");
+            NEED_NULL = true;
+            out("    test "); out(r); out(", "); line(r);
+            line("    jz .xnull");
+            if (uses_of(i) != 0) { finish(r); }
+        } else if (op == OP_LDIND) {
+            fast_address(a, iargs(i), "rax");
+            if (ty == TY_FLOAT) { out("    movsd xmm0, "); mem(0); line(""); is_float = true; }
+            else { out("    mov "); out(DREG); out(", "); mem(0); line(""); }
+        } else if (op == OP_STIND) { fast_store(i); }
+        else if (op == OP_RESULT) { out("    mov "); out(DREG); num_line(", [rbp-", HIDDEN, "]"); }
+        else if (op == OP_PARAMP) { out("    mov "); out(DREG); num_line(", [rbp-", PPSLOT[CVAL[oidx(bb)]], "]"); }
+        else if (op == OP_COPY) { copy_block(i); }
+        else if (op == OP_ZERO) { zero_block(i); }
+        else if (op == OP_NEW) {
+            num_line("    mov ecx, ", TYS[TYS[ty].elem].size, "");
+            line("    call astra_halloc");
+            finish("rax");
+        } else if (op == OP_DELETE) {
+            load("rcx", a);
+            line("    call astra_hfree");
+        } else if (op == OP_CALL) {
+            if (is_tail_call(i, n)) {
+                call_arguments(i);
+                fast_return(true);
+                out("    jmp astra_fn_"); line(NAMES[FNS[a].name]);
+                return;
+            }
+            call_inst(i);
+            if (ty != TY_VOID) { finish("rax"); }
+        } else if (op == OP_PRINT) { print_inst(i); }
+        else if (op == OP_BR) {
+            if (a < b && a != at && rotatable(a)) { emit_fast(a, at); return; }
+            if (a != b_next(at)) { num_line("    jmp .b", a, ""); }
+            return;
+        } else if (op == OP_CBR) {
+            String r = reg_of(iargs(i), "rax");
+            out("    test "); out(r); out(", "); line(r);
+            branch_cc(CC_NE, a, bb, b_next(at));
+            return;
+        } else if (op == OP_RET) {
+            if (a != 0) { bring("rax", a); } else { line("    xor eax, eax"); }
+            fast_return(false);
+            return;
+        }
+        CUR_MEM = -1;
+        if (DLOCAL) {
+            CUR_RAX = -1;
+            i = n;                  // the store is done
+            continue;
+        }
+        CUR_RAX = -1;
+        if (!makes_value(i) || uses_of(i) == 0) { continue; }
+        if (is_float) { CUR_RAX = float_result(i, forward, end); continue; }
+        if (forward == i) { CUR_RAX = i; continue; }
+        Int t = 0;
+        if (ty == TY_FLOAT) { t = float_temp(i, end); }
+        if (t != 0) {
+            XLOC[i >> 16][i & 65535] = t;
+            out("    movq xmm"); out_i(t); line(", rax");
+            continue;
+        }
+        num_line("    mov [rbp-", val_off(i), "], rax");
+    }
+}
+
+process fast_store_place(Int a, Int v) {
+    if (okind(a) == OK_LOCAL && REGOF[oidx(a)] != 0) { bring(reg_name(REGOF[oidx(a)]), v); return; }
+    Int k = where(v);
+    String r = "rax";
+    if (k == SK_REG) { r = SREG; }
+    else if (k != SK_IMM) { load("rax", v); }
+    out("    mov ");
+    if (k == SK_IMM) { out("qword "); }
+    if (okind(a) == OK_GLOBAL) { out("[rel astra_g"); out_i(oidx(a)); }
+    else { out("[rbp-"); out_i(LOFF[oidx(a)]); }
+    if (k == SK_IMM) { num_line("], ", CVAL[oidx(v)], ""); }
+    else { out("], "); line(r); }
+}
+
+// where failed checks go; the calls do not return
+process emit_stubs() {
+    stub(NEED_NULL, "null", "astra_null_deref");
+    stub(NEED_BOUNDS, "bounds", "astra_bounds_fail");
+    stub(NEED_SHIFT, "shift", "astra_shift_range");
+    stub(NEED_ZERO, "zero", "astra_div_zero");
+}
+process stub(Bool needed, String name, String handler) {
+    if (!needed) { return; }
+    out(".x"); out(name); line(":");
+    if (FRAMELESS) { line("    sub rsp, 40"); }     // align the stack, leave shadow space
+    out("    call "); line(handler);
+}
+
+// value slots a block of the final IR needs
+process count_slots(Int b) -> Int {
+    propagate_copies(b);
+    Int n = 0;
+    Int end = BFIRST[b] + BCOUNT[b];
+    for (Int i = BFIRST[b]; i < end; i++) {
+        if (!makes_value(i) || uses_of(i) == 0 || is_frame_load(i)) { continue; }
+        if (uses_of(i) == 1 && reads_rax(next_real(i, end), i)) { continue; }
+        VSLOT[i >> 16][i & 65535] = n;
+        n += 1;
+    }
+    return n;
+}
+
+process is_leaf() -> Bool {
+    for (Int i = 0; i < NINST; i++) {
+        if (clobbers(i) != 0) { return false; }
+    }
+    return true;
+}

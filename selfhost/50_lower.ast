@@ -40,6 +40,8 @@ const Int OP_ZERO = 29;
 const Int OP_NEW = 30;
 const Int OP_DELETE = 31;
 const Int OP_PRINT = 32;
+const Int OP_RESULT = 33;           // the address the caller wants the aggregate at
+const Int OP_PARAMP = 34;           // the address of the caller's copy of parameter b
 const Int OP_NOP = 0;               // removed by the optimizer
 
 struct Inst { Int op; Int ty; Int a; Int b; Int args; Int nargs; }
@@ -60,7 +62,8 @@ global Int[65536] CTYPE;            // constants: type, value
 global Int[65536] CVAL;
 global Int NCONST = 0;
 
-global Int[8192] VMAP;              // sema variable -> IR local
+global Int[65536] VMAP;             // VM_BASE + sema variable -> IR local
+global Int VM_BASE = 0;             // of the function being lowered (inlined ones follow)
 global Int CUR_FN = 0;
 global Bool OPEN = false;           // may the current block take instructions?
 global Int LOOP_COND = -1;
@@ -202,9 +205,9 @@ process emit_copy(Int dst, Int src) { emit2(OP_COPY, TY_VOID, dst, src); }
 process var_place(Int n) -> Int {
     if (nk(n) == N_VAR) {
         if (nd(n) == 1) { return operand(OK_GLOBAL, nc(n)); }
-        return operand(OK_LOCAL, VMAP[nc(n)]);
+        return operand(OK_LOCAL, VMAP[VM_BASE + nc(n)]);
     }
-    return operand(OK_LOCAL, VMAP[nc(n)]);
+    return operand(OK_LOCAL, VMAP[VM_BASE + nc(n)]);
 }
 
 // ------------------------------------------------------------ expressions ---
@@ -220,7 +223,32 @@ process splits(Int n) -> Bool {
     if (k == N_UNARY || k == N_FIELD || k == N_DEREF || k == N_ADDR || k == N_INCDEC || k == N_ITOF) {
         return splits(na(n));
     }
-    if (k == N_CALL) { return splits_list(nb(n)); }
+    if (k == N_CALL) { return inline_kind(nc(n)) == INL_BRANCHY || splits_calls(nc(n), 0) || splits_list(nb(n)); }
+    return false;
+}
+// a straight callee may call a branchy one, which is then inlined into it
+process splits_calls(Int f, Int depth) -> Bool {
+    if (inline_kind(f) != INL_STRAIGHT) { return inline_kind(f) == INL_BRANCHY; }
+    if (depth > INL_MAXDEPTH) { return true; }
+    return calls_split(nc(FNS[f].node), depth);
+}
+process calls_split(Int n, Int depth) -> Bool {
+    if (n == 0) { return false; }
+    Int k = nk(n);
+    if (k == N_BLOCK || k == N_CALL) {
+        if (k == N_CALL && splits_calls(nc(n), depth + 1)) { return true; }
+        Int c = na(n);
+        if (k == N_CALL) { c = nb(n); }
+        while (c != 0) {
+            if (calls_split(c, depth)) { return true; }
+            c = nx(c);
+        }
+        return false;
+    }
+    if (k == N_VARDECL) { return calls_split(nb(n), depth); }
+    if (k == N_ASSIGN || k == N_INDEX || k == N_BINARY) { return calls_split(na(n), depth) || calls_split(nb(n), depth); }
+    if (k == N_EXPR || k == N_RETURN || k == N_FIELD || k == N_INCDEC || k == N_UNARY || k == N_DEREF
+        || k == N_ADDR || k == N_DELETE || k == N_ITOF || k == N_PRINT) { return calls_split(na(n), depth); }
     return false;
 }
 process splits_list(Int n) -> Bool {
@@ -270,6 +298,19 @@ process lower_place(Int n) -> Int {
     return 0;
 }
 
+// a global constant is its value; 0: it has to be loaded
+process const_global(Int g) -> Int {
+    if (!OPTIMIZE || GLOBALS[g].isconst == 0) { return 0; }
+    Int ty = GLOBALS[g].ty;
+    Int ini = GLOBALS[g].ini;
+    if (ini == 0) { return zero_const(ty); }
+    Int k = nk(ini);
+    if (k == N_NULL) { return new_const(ty, 0); }
+    if (k == N_FLOAT && nd(ini) != 1) { return lower_expr(ini); }
+    if (k == N_STR || ((k == N_INT || k == N_BOOL || k == N_CHAR) && ty != TY_FLOAT)) { return new_const(ty, na(ini)); }
+    return 0;
+}
+
 process lower_expr(Int n) -> Int {
     Int k = nk(n);
     if (k == N_INT) { return new_const(TY_INT, na(n)); }
@@ -285,6 +326,10 @@ process lower_expr(Int n) -> Int {
     if (k == N_ITOF) { return emit1(OP_ITOF, TY_FLOAT, lower_expr(na(n))); }
     if (k == N_VAR) {
         if (is_agg(nty(n))) { return lower_place(n); }
+        if (nd(n) == 1) {
+            Int c = const_global(nc(n));
+            if (c != 0) { return c; }
+        }
         return load_place(var_place(n), nty(n));
     }
     if (k == N_FIELD || k == N_INDEX || k == N_DEREF) {
@@ -495,6 +540,7 @@ process lower_call(Int n) -> Int {
         a = nx(a);
     }
     for (Int i = 0; i < count; i++) { vals[i] = release(vals[i]); }
+    if (inline_now(f)) { return lower_inline(f, vals, count); }
     Int ret = FNS[f].ret;
     Int out = 0;
     if (is_agg(ret)) { out = operand(OK_LOCAL, new_local(ret)); }
@@ -513,6 +559,141 @@ process lower_call(Int n) -> Int {
     if (out != 0) { return addr_of(out, ret); }
     if (ret == TY_VOID) { return 0; }
     return operand(OK_VALUE, i);
+}
+
+// ------------------------------------------------- the body of a callee ------
+global Int INL_DEPTH = 0;           // 0: the function itself
+global Int INL_LEFT = 0;            // what is left of the caller's budget
+global Int[8] INL_STACK;            // the functions being inlined
+global Int INL_RETS = -1;           // branches to the end of the inlined body
+global Int INL_OUT = 0;             // where its return stores the result
+global Int INL_VALUE = 0;           // the result of a straight body
+global Bool INL_FLAT = false;       // it is one
+
+process inline_now(Int f) -> Bool {
+    if (inline_kind(f) == INL_NO || INL_DEPTH >= INL_MAXDEPTH || INLCOST[f] > INL_LEFT) { return false; }
+    if (VM_BASE + FN_NVAR[INL_STACK[INL_DEPTH]] + FN_NVAR[f] > 65536 || NINST > 200000 || NLOCAL > 60000) { return false; }
+    for (Int d = 0; d <= INL_DEPTH; d++) {
+        if (INL_STACK[d] == f) { return false; }
+    }
+    return true;
+}
+
+// the arguments are evaluated (an aggregate one is a copy of its own, which
+// becomes the parameter)
+process lower_inline(Int f, Int[4] vals, Int count) -> Int {
+    Int ret = FNS[f].ret;
+    Bool flat = inline_kind(f) == INL_STRAIGHT;
+    Int out = 0;
+    if (ret != TY_VOID && (!flat || is_agg(ret))) { out = operand(OK_LOCAL, new_local(ret)); }
+    Int base = VM_BASE;
+    Int rets = INL_RETS;
+    Int outer = INL_OUT;
+    Bool was_flat = INL_FLAT;
+    Int cond_save = LOOP_COND;
+    Int breaks_save = LOOP_BREAKS;
+    Int conts_save = LOOP_CONTS;
+    Int at = AT_NODE;
+    INL_LEFT -= INLCOST[f];
+    Int inner = VM_BASE + FN_NVAR[INL_STACK[INL_DEPTH]];
+    Int p = nb(FNS[f].node);
+    for (Int k = 0; k < count; k++) {
+        if (okind(vals[k]) == OK_LOCAL) { VMAP[inner + nc(p)] = oidx(vals[k]); }
+        else {
+            Int l = new_local(nty(p));
+            VMAP[inner + nc(p)] = l;
+            store_place(operand(OK_LOCAL, l), vals[k]);
+        }
+        p = nx(p);
+    }
+    VM_BASE = inner;
+    INL_DEPTH += 1;
+    INL_STACK[INL_DEPTH] = f;
+    INL_RETS = -1;
+    INL_OUT = out;
+    INL_FLAT = flat;
+    INL_VALUE = 0;
+    lower_body(nc(FNS[f].node));
+    Int value = INL_VALUE;
+    if (flat) {
+        // no return at the end: nothing was returned
+        if (value == 0 && ret != TY_VOID) {
+            if (is_agg(ret)) { emit1(OP_ZERO, TY_VOID, addr_of(out, ret)); }
+            else { value = zero_const(ret); }
+        }
+    } else {
+        if (OPEN) {
+            if (is_agg(ret)) { emit1(OP_ZERO, TY_VOID, addr_of(out, ret)); }
+            else if (ret != TY_VOID) { store_place(out, zero_const(ret)); }
+            Int ref = emit_br(INL_RETS);
+            INL_RETS = ref;
+        }
+        Int end = new_block();
+        patch_chain(INL_RETS, end);
+    }
+    INL_DEPTH -= 1;
+    VM_BASE = base;
+    INL_RETS = rets;
+    INL_OUT = outer;
+    INL_FLAT = was_flat;
+    INL_VALUE = 0;
+    LOOP_COND = cond_save;
+    LOOP_BREAKS = breaks_save;
+    LOOP_CONTS = conts_save;
+    AT_NODE = at;
+    if (ret == TY_VOID) { return 0; }
+    if (is_agg(ret)) { return addr_of(out, ret); }
+    if (flat) { return value; }
+    return load_place(out, ret);
+}
+
+// `return e` inside an inlined body
+process inline_return(Int e) {
+    Int ret = FNS[INL_STACK[INL_DEPTH]].ret;
+    if (e != 0) {
+        if (is_agg(ret)) {
+            Int src = lower_place(e);
+            emit_copy(addr_of(INL_OUT, ret), src);
+            INL_VALUE = 1;
+        } else {
+            Int v = lower_expr(e);
+            if (INL_FLAT) { INL_VALUE = v; }
+            else { store_place(INL_OUT, v); }
+        }
+    }
+    if (INL_FLAT) { return; }
+    Int ref = emit_br(INL_RETS);
+    INL_RETS = ref;
+}
+
+// a call of the function itself in tail position: the arguments become the
+// parameters and the body starts again
+global Int TAIL_HEAD = -1;
+process lower_tail_self(Int e) {
+    Int[4] vals;
+    Int count = 0;
+    Int a = nb(e);
+    while (a != 0 && count < 4) {
+        Int want = nty(a);
+        if (is_agg(want)) {
+            Int src = lower_place(a);
+            Int tmp = operand(OK_LOCAL, new_local(want));
+            emit_copy(addr_of(tmp, want), src);
+            vals[count] = tmp;
+        } else {
+            vals[count] = lower_expr(a);
+            if (splits_list(nx(a))) { vals[count] = spill(vals[count]); }
+        }
+        count += 1;
+        a = nx(a);
+    }
+    for (Int i = 0; i < count; i++) { vals[i] = release(vals[i]); }
+    for (Int i = 0; i < count; i++) {           // parameter i is local i
+        Int p = operand(OK_LOCAL, i);
+        if (is_agg(LOCTY[i])) { emit_copy(addr_of(p, LOCTY[i]), addr_of(vals[i], LOCTY[i])); }
+        else { store_place(p, vals[i]); }
+    }
+    emit_br(TAIL_HEAD);
 }
 
 process lower_print(Int n) {
@@ -556,20 +737,25 @@ process lower_decl(Int n) {
         if (ini != 0) { v = lower_expr(ini); }
         else { v = zero_const(ty); }
         Int l = new_local(ty);
-        VMAP[nc(n)] = l;
+        VMAP[VM_BASE + nc(n)] = l;
         store_place(operand(OK_LOCAL, l), v);
         return;
     }
     Int src = 0;
     if (ini != 0) { src = lower_place(ini); }
     Int l = new_local(ty);
-    VMAP[nc(n)] = l;
+    VMAP[VM_BASE + nc(n)] = l;
     Int dst = addr_of(operand(OK_LOCAL, l), ty);
     if (ini != 0) { emit_copy(dst, src); }
     else { emit1(OP_ZERO, TY_VOID, dst); }
 }
 
 process emit_ret(Int v) {
+    if (OPTIMIZE && is_agg(FNS[CUR_FN].ret)) {      // the copy is an instruction like any other
+        Int to = operand(OK_VALUE, emit_inst(OP_RESULT, ty_make(TK_PTR, FNS[CUR_FN].ret, 0)));
+        emit_copy(to, v);
+        v = 0;
+    }
     emit1(OP_RET, TY_VOID, v);
     OPEN = false;
 }
@@ -587,7 +773,9 @@ process lower_stmt(Int n) {
     }
     if (k == N_RETURN) {
         Int e = na(n);
+        if (INL_DEPTH > 0) { inline_return(e); return; }
         if (e == 0) { emit_ret(0); return; }
+        if (TAIL_HEAD >= 0 && nk(e) == N_CALL && nc(e) == CUR_FN) { lower_tail_self(e); return; }
         Int rt = FNS[CUR_FN].ret;
         if (is_agg(rt)) { emit_ret(lower_place(e)); }
         else { emit_ret(lower_expr(e)); }
@@ -618,44 +806,80 @@ process lower_stmt(Int n) {
     fatal("internal: unknown statement");
 }
 
+// Lower a condition as control flow: CT and CF are the chains of branches taken
+// when it is true and when it is false. Without optimization it is a value.
+global Int CT = -1;
+global Int CF = -1;
+process join_chains(Int a, Int b) -> Int {
+    if (a == -1) { return b; }
+    Int ref = a;
+    while (get_target(ref) != -1) { ref = get_target(ref); }
+    set_target(ref, b);
+    return a;
+}
+process lower_cond(Int n) {
+    if (OPTIMIZE && nk(n) == N_UNARY && nc(n) == T_BANG) {
+        lower_cond(na(n));
+        Int t = CT;
+        CT = CF;
+        CF = t;
+        return;
+    }
+    if (OPTIMIZE && nk(n) == N_BINARY && (nc(n) == T_ANDAND || nc(n) == T_OROR)) {
+        Bool is_or = nc(n) == T_OROR;
+        lower_cond(na(n));
+        Int t = CT;
+        Int f = CF;
+        Int rhs = new_block();
+        if (is_or) { patch_chain(f, rhs); } else { patch_chain(t, rhs); }
+        lower_cond(nb(n));
+        if (is_or) { CT = join_chains(t, CT); } else { CF = join_chains(f, CF); }
+        return;
+    }
+    Int ref = emit_cbr(lower_expr(n));
+    CT = ref;
+    CF = ref + 1;
+}
+
 process lower_if(Int n) {
-    Int cond = lower_expr(na(n));
-    Int then_ref = emit_cbr(cond);
-    Int else_ref = then_ref + 1;
+    lower_cond(na(n));
+    Int then_ref = CT;
+    Int else_ref = CF;
     Int to_merge1 = -1;
     Int to_merge2 = -1;
-    set_target(then_ref, new_block());
+    patch_chain(then_ref, new_block());
     lower_body(nb(n));
     if (OPEN) { to_merge1 = emit_br(-1); }
     if (nc(n) == 0) { to_merge2 = else_ref; }
     else {
-        set_target(else_ref, new_block());
+        patch_chain(else_ref, new_block());
         lower_body(nc(n));
         if (OPEN) { to_merge2 = emit_br(-1); }
     }
     if (to_merge1 == -1 && to_merge2 == -1) { return; }
     Int merge = new_block();
     if (to_merge1 != -1) { set_target(to_merge1, merge); }
-    if (to_merge2 != -1) { set_target(to_merge2, merge); }
+    if (to_merge2 != -1) { patch_chain(to_merge2, merge); }
 }
 
 process lower_while(Int n) {
     Int enter_ = emit_br(-1);
     Int header = new_block();
     set_target(enter_, header);
-    Int cond = lower_expr(na(n));
-    Int body_ref = emit_cbr(cond);
+    lower_cond(na(n));
+    Int body_ref = CT;
+    Int out_ref = CF;
     Int cond_save = LOOP_COND;
     Int breaks_save = LOOP_BREAKS;
     Int conts_save = LOOP_CONTS;
     LOOP_COND = header;
     LOOP_BREAKS = -1;
     LOOP_CONTS = -1;
-    set_target(body_ref, new_block());
+    patch_chain(body_ref, new_block());
     lower_body(nb(n));
     if (OPEN) { emit_br(header); }
     Int out = new_block();
-    set_target(body_ref + 1, out);
+    patch_chain(out_ref, out);
     patch_chain(LOOP_BREAKS, out);
     LOOP_COND = cond_save;
     LOOP_BREAKS = breaks_save;
@@ -673,10 +897,12 @@ process lower_for(Int n) {
     Int header = new_block();
     set_target(enter_, header);
     Int body_ref = 0;
+    Int out_ref = 0;
     Bool conditional = nb(n) != 0;
     if (conditional) {
-        Int cond = lower_expr(nb(n));
-        body_ref = emit_cbr(cond);
+        lower_cond(nb(n));
+        body_ref = CT;
+        out_ref = CF;
     } else {
         body_ref = emit_br(-1);
     }
@@ -686,7 +912,7 @@ process lower_for(Int n) {
     LOOP_COND = -1;
     LOOP_BREAKS = -1;
     LOOP_CONTS = -1;
-    set_target(body_ref, new_block());
+    patch_chain(body_ref, new_block());
     lower_body(nd(n));
     if (OPEN) {
         Int ref = emit_br(LOOP_CONTS);      // chained with the continues
@@ -697,7 +923,7 @@ process lower_for(Int n) {
     if (nc(n) != 0) { lower_expr(na(nc(n))); }
     emit_br(header);
     Int out = new_block();
-    if (conditional) { set_target(body_ref + 1, out); }
+    if (conditional) { patch_chain(out_ref, out); }
     patch_chain(LOOP_BREAKS, out);
     LOOP_COND = cond_save;
     LOOP_BREAKS = breaks_save;
@@ -718,6 +944,10 @@ process lower_fn(Int f) {
     LOOP_COND = -1;
     LOOP_BREAKS = -1;
     LOOP_CONTS = -1;
+    VM_BASE = 0;
+    INL_DEPTH = 0;
+    INL_LEFT = INL_BUDGET;
+    INL_STACK[0] = f;
     Int n = FNS[f].node;
     Int p = nb(n);
     while (p != 0) {                        // parameter k is local k
@@ -725,6 +955,15 @@ process lower_fn(Int f) {
         p = nx(p);
     }
     new_block();
+    TAIL_HEAD = -1;
+    if (OPTIMIZE && has_tail_self(nc(n), f)) {
+        ins_scan(f);
+        if (!INS_ADDR) {
+            Int ref = emit_br(-1);
+            TAIL_HEAD = new_block();
+            set_target(ref, TAIL_HEAD);
+        }
+    }
     lower_body(nc(n));
     if (!OPEN) { return; }
     // a path reaches the end: Void returns, anything else returns zero

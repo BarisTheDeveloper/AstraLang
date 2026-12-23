@@ -1,0 +1,125 @@
+// Two late passes over the optimized IR, before registers are given out.
+//
+// split_ranges(): one local, several lives. When the value of a store does not
+// leave its block, the store and the loads that read it get a local of their
+// own, so that the allocator sees a short interval instead of one that spans
+// everything between the first and the last use of the variable.
+//
+// direct_aggregates(): an aggregate argument is the address of a copy made by the
+// caller, but every function copies (or reads) its aggregate parameters before it
+// does anything else (docs/FUNCTION_ABI.md). The caller's copy is only needed if
+// the original can change between the copy and the call. In the same way a result
+// goes straight to the variable it is assigned to, if nobody can see that
+// variable while the call runs, that is if no pointer to it was ever stored or passed on.
+global Int[65536] SPSTORES;         // local -> stores to it
+global Int[65536] SPNAME;           // local -> the local that holds its value now
+global Int[65536] SPSEEN;           // the last block + 1 that SPNAME was set for
+global Bool[65536] SPOUT;           // does the value at this point leave the block?
+global Bool[65536] SPOWN;           // store (by distance from the block start) -> stays inside
+
+process split_ranges() {
+    if (!flow_live()) { return; }
+    Int old = NLOCAL;
+    for (Int l = 0; l < old; l++) { SPSTORES[l] = 0; SPSEEN[l] = 0; }
+    for (Int k = 0; k < FNS[CUR_FN].np; k++) { SPSTORES[k] = 1; }
+    for (Int i = 0; i < NINST; i++) {
+        if (iop(i) == OP_STORE && okind(ia(i)) == OK_LOCAL) { SPSTORES[oidx(ia(i))] += 1; }
+    }
+    // keep the bit sets of the next analysis inside its tables
+    Int room = LV_SECTION / NBLOCK * 32 / 2;
+    for (Int b = 0; b < NBLOCK; b++) {
+        Int first = BFIRST[b];
+        if (!REACH[b] || BCOUNT[b] > 65536) { continue; }
+        Bool any = false;
+        for (Int i = first; i < first + BCOUNT[b]; i++) {
+            if (iop(i) != OP_STORE || okind(ia(i)) != OK_LOCAL || SPSTORES[oidx(ia(i))] < 2) { continue; }
+            Int l = oidx(ia(i));
+            SPOUT[l] = lv_get(LV_OUT, b, l);
+            any = true;
+        }
+        if (!any) { continue; }
+        for (Int i = first + BCOUNT[b] - 1; i >= first; i--) {
+            if (iop(i) != OP_STORE || okind(ia(i)) != OK_LOCAL || SPSTORES[oidx(ia(i))] < 2) { continue; }
+            Int l = oidx(ia(i));
+            SPOWN[i - first] = !SPOUT[l] && tracked(l);
+            SPOUT[l] = false;       // what is stored earlier ends here
+            SPNAME[l] = l;
+            SPSEEN[l] = b + 1;
+        }
+        for (Int i = first; i < first + BCOUNT[b]; i++) {
+            Int op = iop(i);
+            if ((op != OP_STORE && op != OP_LOAD) || okind(ia(i)) != OK_LOCAL) { continue; }
+            Int l = oidx(ia(i));
+            if (l >= old || SPSTORES[l] < 2) { continue; }
+            if (op == OP_STORE) {
+                SPNAME[l] = l;
+                if (SPOWN[i - first] && NLOCAL < 60000 && NLOCAL < room) { SPNAME[l] = new_temp(LOCTY[l]); }
+            } else if (SPSEEN[l] != b + 1) { continue; }
+            set_ia(i, operand(OK_LOCAL, SPNAME[l]));
+        }
+    }
+}
+
+global Int[65536] DANAMES;          // local -> places in the code that name it
+
+process da_name(Int v) { if (okind(v) == OK_LOCAL) { DANAMES[oidx(v)] += 1; } }
+
+process direct_aggregates() {
+    for (Int l = 0; l < NLOCAL; l++) { DANAMES[l] = 0; }
+    Bool calls = false;
+    for (Int i = 0; i < NINST; i++) {
+        Int op = iop(i);
+        if (op == OP_NOP || op == OP_BR || op == OP_CBR) { continue; }
+        da_name(ib(i));
+        if (op == OP_CALL) {
+            calls = true;
+            for (Int k = 0; k < inargs(i); k++) { da_name(OPNDS[iargs(i) + k]); }
+            continue;
+        }
+        da_name(ia(i));
+    }
+    if (!calls) { return; }
+    find_roots();
+    for (Int b = 0; b < NBLOCK; b++) {
+        Int end = BFIRST[b] + BCOUNT[b];
+        for (Int i = BFIRST[b]; i < end; i++) {
+            Int op = iop(i);
+            if (op == OP_COPY && whole_locals(i) && DANAMES[oidx(ia(i))] == 2) { direct_argument(i, end); }
+            if (op != OP_CALL || ib(i) == 0 || DANAMES[oidx(ib(i))] != 2) { continue; }
+            Int n = i + 1;
+            while (n < end && iop(n) == OP_NOP) { n += 1; }
+            if (n >= end || iop(n) != OP_COPY || !whole_locals(n) || ib(n) != ib(i) || ESCAPES[oidx(ia(n))]) { continue; }
+            set_ib(i, ia(n));
+            IR[n >> 16][n & 65535].op = OP_NOP;
+        }
+    }
+}
+
+// is copy i one of a whole local to another?
+process whole_locals(Int i) -> Bool {
+    if (okind(ia(i)) != OK_LOCAL || okind(ib(i)) != OK_LOCAL || iargs(i) != 0 || inargs(i) != 0) { return false; }
+    return LOCTY[oidx(ia(i))] == ity(i) && LOCTY[oidx(ib(i))] == ity(i);
+}
+
+process direct_argument(Int c, Int end) {
+    Int tmp = ia(c);
+    Int from = ib(c);
+    for (Int i = c + 1; i < end; i++) {
+        Int op = iop(i);
+        if (op == OP_CALL) {
+            Bool found = false;
+            for (Int k = 0; k < inargs(i); k++) {
+                if (OPNDS[iargs(i) + k] == tmp) { OPNDS[iargs(i) + k] = from; found = true; }
+            }
+            if (found) {
+                IR[c >> 16][c & 65535].op = OP_NOP;
+                DANAMES[oidx(tmp)] = 0;
+            }
+            return;                 // another call might change the original
+        }
+        // nothing but this may write memory in between
+        if ((op == OP_COPY || op == OP_ZERO) && okind(ia(i)) == OK_LOCAL && ia(i) != from) { continue; }
+        if (op == OP_COPY || op == OP_ZERO || op == OP_STIND || op == OP_DELETE || op == OP_PRINT || op == OP_NEW) { return; }
+        if (op == OP_STORE && (okind(ia(i)) != OK_LOCAL || !tracked(oidx(ia(i))))) { return; }
+    }
+}

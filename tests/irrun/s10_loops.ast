@@ -1,0 +1,27 @@
+// Loop optimizations: moved invariants, stepped products, dropped checks and
+// entry tests. A trap must not happen in a loop that would not have reached it.
+global Int g = 3;
+global Int[10] ga;
+process inv(Int n, Int a, Int b) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s += a * b + i; } return s; }
+process never(Int n, Int a, Int b) -> Int { Int s = 1; for (Int i = 0; i < n; i++) { s += a / b; } return s; }           // b == 0, n == 0
+process guard(Int n, Int a, Int b) -> Int { Int s = 1; for (Int i = 0; i < n; i++) { if (b != 0) { s += a / b; } } return s; }
+process stored(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s += g * 2; if (i == 2) { g = 10; } } return s; }
+process called(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s = s * 3 + g; touch(); } return s; }
+process touch() { for (Int i = 0; i < 1; i++) { g += 1; } }
+process through(Ptr[Int] p, Int n) -> Int { Int k = 4; Ptr[Int] q = p; if (n > 100) { q = &k; } Int s = 0; for (Int i = 0; i < n; i++) { s += *p * 5; *q = *q + 1; } return s; }
+process steps(Int k) -> Int { Int s = 0; for (Int i = 0; i < 10; i += 3) { s = s * 100 + i * 12 + k; } return s; }
+process down() -> Int { Int s = 0; for (Int i = 9; i >= 0; i--) { s = s * 3 + ga[i]; } return s; }
+process shifted(Int k) -> Int { Int s = 0; for (Int i = 0; i < 9; i++) { s += ga[i + 1] - ga[i] * k; } return s; }
+process changedin() -> Int { Int s = 0; for (Int i = 0; i < 10; i++) { s += i * 8; if (i == 4) { i += 3; } } return s; }  // two stores of i
+process wraps() -> Int { Int top = 9223372036854775807; Int n = 0; for (Int i = top - 2; i > 0; i++) { n += 1; } return n; }  // i overflows
+process nested(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { for (Int j = 0; j < i; j++) { s += (n * n) ^ (i * j); } } return s; }
+process leave(Int n) -> Int { Int i = 0; while (true) { if (i * 6 > n) { break; } i += 1; } return i; }
+process floats(Int n, Float x) -> Float { Float s = 0.0; for (Int i = 0; i < n; i++) { s = s + x * 0.1; } return s; }     // not n * x
+process firstonly(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { Int fresh; fresh += i; s += fresh; if (s > 50) { return i; } } return s; }
+process main() {
+    for (Int i = 0; i < 10; i++) { ga[i] = i * i - 3; }
+    io.println(inv(5, 6, 7)); io.println(inv(0, 6, 7)); io.println(never(0, 5, 0)); io.println(never(2, 5, 2)); io.println(guard(4, 5, 0)); io.println(guard(4, 5, 2));
+    io.println(stored(6)); io.println(called(4)); io.println(g); Int v = 2; io.println(through(&v, 4)); io.println(v);
+    io.println(steps(1)); io.println(down()); io.println(shifted(2)); io.println(changedin()); io.println(wraps());
+    io.println(nested(7)); io.println(leave(50)); io.println(floats(10, 1.0)); io.println(floats(10, 1.0) == 1.0); io.println(firstonly(5)); io.println(firstonly(50));
+}

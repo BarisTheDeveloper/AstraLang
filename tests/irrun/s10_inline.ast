@@ -1,0 +1,33 @@
+// Inlining (docs/STAGE10.md): what may be inlined and what must keep its meaning.
+global Int log = 0;
+struct P { Int a; Int b; }
+process note(Int x) -> Int { log = log * 10 + x; return x; }
+process sub2(Int a, Int b) -> Int { return a - b; }
+process twice(Int x) -> Int { x += x; return x; }                   // changes its own copy only
+process pick(Int x) -> Int { if (x < 0) { return -1; } if (x == 0) { return 0; } return 1; }
+process unused(Int a, Int b) -> Int { return a; }
+process fact(Int n) -> Int { if (n <= 1) { return 1; } return n * fact(n - 1); }       // recursive: a call
+process ping(Int n) -> Int { if (n <= 0) { return 7; } return pong(n - 1) + 1; }       // and in a circle
+process pong(Int n) -> Int { if (n <= 0) { return 9; } return ping(n - 1) + 2; }
+process addr(Int x) -> Int { Ptr[Int] p = &x; *p += 5; return x; }  // address taken
+process sum(Int n) -> Int { Int s = 0; for (Int i = 0; i < n; i++) { s += i; } return s; }
+process mk(Int a, Int b) -> P { P p; p.a = a; p.b = b; return p; }
+process norm(P p) -> Int { p.a = p.a * p.a; return p.a + p.b * p.b; }
+process fresh() -> Int { Int x; x += 1; return x; }                 // starts at zero every time
+process nothing(Int k) { if (k > 2) { log += k; return; } log -= 1; }
+process main() {
+    // arguments are evaluated once, left to right, even when not used
+    io.println(sub2(note(1), note(2))); io.println(log);
+    io.println(unused(note(3), note(4))); io.println(log);
+    Int x = 5;
+    io.println(twice(x)); io.println(x);
+    io.println(twice(twice(twice(x)))); io.println(twice(x) - x);
+    io.println(pick(-4) * 100 + pick(0) * 10 + pick(8));
+    io.println(fact(10)); io.println(ping(7)); io.println(addr(x)); io.println(x); io.println(sum(10));
+    P p = mk(3, 4);
+    io.println(norm(p)); io.println(p.a); io.println(norm(mk(x, norm(mk(1, 2)))));
+    for (Int i = 0; i < 4; i++) { io.print(fresh()); io.print(" "); nothing(i); }
+    io.println(log);
+    Bool b = pick(x) == 1 && pick(note(-6)) == -1 || pick(note(9)) == 1;
+    io.println(b); io.println(log);
+}
