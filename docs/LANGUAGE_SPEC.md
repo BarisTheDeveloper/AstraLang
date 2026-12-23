@@ -228,7 +228,9 @@ a name it does not provide fails at link time.
 | `__self() -> String` | path of the running executable |
 
 Strings made by these functions are never freed. The standard library uses more
-of them, listed in `STDLIB.md`; they are internal and may change. Modules may
+of them, listed in `STDLIB.md`, and so does the build system (`__rename`, `__lock`,
+`__unlock`, `__list`, `__run_to`, `__ticks`, `__args_after`, described in
+`runtime/runtime.asm`); they are internal and may change. Modules may
 declare the same one, each for itself.
 
 ## 5. Statements
@@ -479,6 +481,9 @@ simple statements). A program has at most 250 modules and 4095 imports. All are 
 it reports what `build` would. The full table is in `ABI_HARDENING.md`.
 
 ### Command line
+
+Projects (`astra.toml`) and `--file` are described in `STAGE12.md`. For
+`astra build file.ast`:
 
 `build` and `run` need a file named `<name>.ast` and write `build\<name>.exe`
 (for the same name in two directories, the second is refused while the first

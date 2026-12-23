@@ -65,7 +65,15 @@ compile successfully while emitting the warning in `*.expected_warn`.
 * If a stale `LINK` environment variable is set, MSVC's linker treats it as
   default options and fails. Unset it before building.
 
+## Projects
+
+`astra new`, `build`, `run`, `check`, `test` and `clean` for a folder with
+`astra.toml`, and `--file` for one source, are described in `docs/STAGE12.md`
+(options, configuration, cache). They need `build/self/astrac.exe`
+(`bash tools/bootstrap.sh`). What follows is about the form `astra build file.ast`.
+
 ## Command line behaviour
+
 
 * `--debug`, `--release` and `--ultra` conflict with each other (exit 2);
   repeating one is allowed. `check`, `tokens`, `clean`, `explain`, `version`

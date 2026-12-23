@@ -39,8 +39,9 @@ no thread support at all.
 string, math, convert, memory, collections, fs); `std.time`,
 `std.process` and the others are not.
 
-**Stage 8 — tooling.** `astra fmt`, `astra test`, `astra debug`, LSP server,
-VS Code extension. The directory skeleton exists; none of it is implemented.
+**Stage 8 — tooling.** Projects, incremental builds, `astra new` and `astra test`
+are done (`docs/STAGE12.md`). `astra fmt`, `astra debug`, LSP server, VS Code
+extension: none of it is implemented.
 
 **Stage 9 — IR and optimizer.** Introduce a real intermediate representation,
 then constant folding, dead code elimination, and register allocation. The

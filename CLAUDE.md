@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **3998/3998** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
+| Tests | **4790/4790** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -61,7 +61,7 @@ runtime info, async, exceptions, cross-block optimisation, inlining.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 3998/3998
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 4790/4790
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -97,6 +97,15 @@ later passes know nothing of modules. After a change there also run
 `bash tools/test_selfhost_modules.sh`. `std/` is found relative to the compiler's
 own path: a copied `astra.exe` needs a copy of `std/`.
 
+**Stage 12 (done)**: projects (`astra.toml`), incremental builds, `new`, `test`
+(`docs/STAGE12.md`). All of it is in the self-hosted compiler (`selfhost/75_units.ast`,
+`82`-`88`); the seed only forwards the command line (`try_project` in
+`compiler/main.asm`, which must decide as `is_project_command` does). An object is
+reused when its key (`unit_key`) matches, so anything new that the code of a module
+depends on must go into that key. After a change there: `bash
+tests/run_build_tests.sh` and `JOBS=8 bash tools/diff_build.sh 1 80 6` (random edits:
+incremental and fresh builds must be byte-identical).
+
 **Stage 10 (done)**: the optimizer and code generator of the self-hosted
 compiler (`docs/STAGE10.md`: passes, invariants, limits, measurements). The
 seed's code generator is unchanged. After a change there: `bash
@@ -121,7 +130,8 @@ bash tests/run_tests.sh             # full suite
 bash tests/run_tests.sh --verbose   # per-test names
 ```
 
-CLI: `build/astra.exe {build,run,check,clean,explain,tokens,version} <file.ast>`
+CLI: `build/astra.exe {build,run,check,clean,explain,tokens,version} <file.ast>`,
+and for projects and `--file`: `docs/STAGE12.md`
 
 Run the compiler from the repo root: the driver resolves `build\<base>.asm`
 relative to the **current directory**, so running a fixture from elsewhere
@@ -245,6 +255,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   arena exhaustion) under `build/gen_*`.
 * `== cli ==` checks argument, name and path limits and the parser error cap,
   using `build/cli_tmp/` and `build/cli_*`.
+* `tests/run_build_tests.sh` (section `self-build`): the build system, in
+  `build/bs_tmp/`; `tests/build/config/{good,bad}/*.toml` with the lines the output
+  must have.
 * A fixture missing its marker file is a **failure**, not a skip.
 * Line endings are normalised, so a CRLF checkout does not fail everything.
 

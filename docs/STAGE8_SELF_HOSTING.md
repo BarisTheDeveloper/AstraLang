@@ -37,7 +37,11 @@ diagnostics about the compiler itself refer to that file.
 | `selfhost/72_float.ast` | Float operands and results |
 | `selfhost/73_emit.ast` | code of optimized builds |
 | `selfhost/74_regalloc.ast` | registers and frame slots |
-| `selfhost/80_driver.ast` | command line, `toolchain.conf`, NASM and linker |
+| `selfhost/75_units.ast` | one object per module: names, keys (`docs/STAGE12.md`) |
+| `selfhost/80_driver.ast` | older command line, `toolchain.conf`, NASM and linker |
+| `selfhost/82_toml.ast` | `astra.toml` |
+| `selfhost/84_build.ast` | build plan, cache, linking |
+| `selfhost/86_cli.ast`, `88_test.ast` | commands for projects and `--file`; `astra test` |
 
 ## Build and use
 

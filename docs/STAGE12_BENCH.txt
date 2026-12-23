@@ -1,0 +1,66 @@
+Stage 12 build times. Written by tools/bench_build.sh; see docs/STAGE12.md.
+Command: bash tools/bench_build.sh 11
+Machine: Intel Core i5-13400F (6 fast and 4 slow cores), 16 GB, NVMe SSD, Windows 11
+Pro 26300, power plan Ultimate Performance, Defender on. Files in the disk cache.
+Times are of the whole command, processes included. The tenth largest module gets a
+comment in "one_module"; "dependency" adds a function to m1, which others import.
+
+program: 11660 lines, 21 files and 3 library modules named; runs: 11
+case (ms)                                   median       min       max
+direct_seed_old_form                       90471.5   89023.5   91451.1
+direct_astrac_old_form                      1523.6    1474.4    1760.6
+direct_astrac_no_opt                        2454.6    2419.2    2552.7
+debug_initial                               4753.5    4622.4    5672.6
+debug_unchanged                               39.8      30.6      62.1
+debug_one_module                             444.4     416.2     503.7
+debug_dependency                            4598.7    4378.0    4914.8
+debug_link_only                              237.2     213.1     287.0
+debug_no_cache                              4588.8    4410.7    4781.4
+release_initial                             2621.2    2479.5    2713.2
+release_unchanged                             39.8      32.0      61.5
+release_one_module                           298.8     283.2     388.8
+release_dependency                          2464.7    2205.0    2531.8
+release_link_only                            150.3     123.3     210.9
+release_no_cache                            2496.9    2205.7    2608.9
+release_unchanged_through_astra_exe           57.6      39.8      78.4
+file_release_initial                        2588.4    2498.7    3045.2
+file_release_unchanged                        43.3      30.3      56.8
+
+debug_initial: [2/4] Cache: 0 reused, 25 to compile
+debug_unchanged: Up to date: app\build\debug\app.exe
+debug_one_module: [2/4] Cache: 24 reused, 1 to compile
+debug_dependency: [2/4] Cache: 5 reused, 20 to compile
+debug_link_only: [2/4] Cache: 25 reused, 0 to compile
+release_initial: [2/4] Cache: 0 reused, 25 to compile
+release_unchanged: Up to date: app\build\release\app.exe
+release_one_module: [2/4] Cache: 24 reused, 1 to compile
+release_dependency: [2/4] Cache: 5 reused, 20 to compile
+release_link_only: [2/4] Cache: 25 reused, 0 to compile
+
+size of app/build/cache after a debug and a release build with edits: 3619 KB in 46 objects
+
+all values, ms x 10:
+direct_seed_old_form: 905413 905880 903191 890235 904715 907272 907644 914511 903503 890282 903670 
+direct_astrac_old_form: 15236 14793 14744 15282 16561 14937 17606 14912 14867 15969 16191 
+direct_astrac_no_opt: 24415 24546 25285 24575 24382 24748 24891 24450 24192 25527 24241 
+debug_initial: 47860 47921 47853 47905 46224 47508 56726 47463 47535 47254 47377 
+debug_unchanged: 341 411 361 398 368 464 544 321 621 538 306 
+debug_one_module: 4926 5037 4471 4444 4351 4378 4510 4340 4310 4801 4162 
+debug_dependency: 43780 45651 46491 45972 45160 45826 49148 46834 47067 47084 45987 
+debug_link_only: 2344 2434 2244 2349 2418 2413 2870 2131 2243 2389 2372 
+debug_no_cache: 46150 47814 44771 45888 46041 46255 45447 44107 45032 45908 45475 
+release_initial: 26530 24795 26212 25008 26748 24809 27132 25819 26991 25838 26394 
+release_unchanged: 615 419 501 389 352 398 492 320 382 413 389 
+release_one_module: 3009 2832 2850 2837 2988 3283 3888 2987 2859 3676 3022 
+release_dependency: 22050 25080 24647 24335 24664 23560 25191 22749 24962 22417 25318 
+release_link_only: 1451 1332 1918 1957 1398 2048 2109 1233 1503 1307 1695 
+release_no_cache: 23437 24969 24320 24310 25219 26089 25506 24412 25420 22057 25749 
+release_unchanged_through_astra_exe: 654 601 576 669 443 470 784 406 418 603 398 
+file_release_initial: 25189 26530 25884 26902 25867 25186 30452 24987 26026 25232 27531 
+file_release_unchanged: 568 551 345 533 430 303 475 488 339 433 332 
+
+peak memory of the compiler process (not NASM or the linker), median of 5:
+build src/p.ast : 27 MB (exit 0)
+build app --release --no-cache : 30 MB (exit 0)
+build app --debug --no-cache : 29 MB (exit 0)
+build app --release : 7 MB (exit 0)
