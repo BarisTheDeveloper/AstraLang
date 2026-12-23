@@ -17,6 +17,7 @@ extern WriteFile
 extern GetFullPathNameA
 extern CloseHandle
 extern GetFileAttributesA
+extern GetCommandLineA
 extern lstrcmpiA
 
 global astra_compiler_entry
@@ -64,6 +65,17 @@ msg_usage:
         db "astra -- compiler for the Astra programming language", 10
         db 10
         db "usage:", 10
+        db 10
+        db "projects (a folder with astra.toml), or one source with --file:", 10
+        db "  astra new NAME", 10
+        db "  astra build [PROJECT | --file FILE.ast] [--output FILE.exe] [--release]", 10
+        db "  astra run   [PROJECT | --file FILE.ast] [--release] [-- ARGUMENTS]", 10
+        db "  astra check [PROJECT | --file FILE.ast]", 10
+        db "  astra test  [PROJECT]", 10
+        db "  astra clean [PROJECT] [--debug | --release | --cache]", 10
+        db "  astra build --help          (all options)", 10
+        db 10
+        db "one source file:", 10
         db "  astra build [--debug|--release|--ultra] [file.ast]", 10
         db "  astra run   [--release] [file.ast]", 10
         db "  astra check [file.ast]", 10
@@ -74,10 +86,11 @@ msg_usage:
         db "  astra tokens [file.ast]     (developer: dump the token stream)", 10
         db "  astra version", 10
         db 10
-        db "not implemented in this build: fmt, test, debug, lsp, install,", 10
+        db "not implemented in this build: fmt, debug, lsp, install,", 10
         db "remove, update, lock, list, search, info", 10, 0
 msg_version: db "astra 0.1.0 (stage 2, x86-64 Windows, compiler written in NASM)", 10, 0
-msg_nofile:  db "error: no input file (expected main.ast)", 10, 0
+msg_nofile:  db "error: no input file (expected main.ast)", 10
+        db "       and no astra.toml here: name a project or a source file", 10, 0
 msg_noread:  db "error: cannot read source file: ", 0
 msg_path_long: db "error: source path too long (max 1000 bytes)", 10, 0
 msg_path_win:  db "error: source path too long (Windows allows 259 characters for the full path)", 10, 0
@@ -142,6 +155,27 @@ a_update:  db "update"
 a_lock:    db "lock"
 a_list:    db "list"
 
+p_toml:    db "astra.toml", 0
+p_cache:   db "build\cache", 0
+p_astrac1: db "self\astrac.exe", 0
+p_astrac2: db "astrac.exe", 0
+msg_noself: db "error: this command is part of the compiler written in Astra, and there is no", 10
+        db "       build\self\astrac.exe; make it with: bash tools/bootstrap.sh", 10, 0
+f_rest:    db "--"
+f_cache:   db "--cache"
+f_help:    db "--help"
+f_h:       db "-h"
+a_new:     db "new"
+opts_plain:                               ; options that only the new form has
+        db 6, "--help"
+        db 2, "-h"
+        db 0
+opts_value:
+        db 2, "-f"
+        db 6, "--file"
+        db 2, "-o"
+        db 8, "--output"
+        db 0
 f_debug:   db "--debug"
 f_release: db "--release"
 f_ultra:   db "--ultra"
@@ -1493,9 +1527,10 @@ cmd_clean:
         mov     rbp, rsp
         sub     rsp, 96
         lea     rcx, [rel c_lock]         ; not while a build is writing
-        call    sys_lock                  ; (held until the process exits)
-        cmp     rax, -1
+        call    sys_lock                  ; (held until the process exits or
+        cmp     rax, -1                   ; the caller closes it)
         je      .locked_out
+        mov     [build_lock], rax
         lea     rcx, [rel c_manifest]
         call    sys_read_file
         test    rax, rax
@@ -2034,6 +2069,251 @@ load_toolchain:
 ; ---------------------------------------------------------------------------
 ; comp_main() -> eax
 ; ---------------------------------------------------------------------------
+; ---------------------------------------------------------------------------
+; arg_in(ecx = index, rdx = list of length-prefixed words, 0 ends it) -> eax
+; ---------------------------------------------------------------------------
+arg_in:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+        mov     [rbp-16], rdx
+.word:
+        mov     rdx, [rbp-16]
+        movzx   r8d, byte [rdx]
+        test    r8d, r8d
+        jz      .no
+        inc     rdx
+        lea     rax, [rdx+r8]
+        mov     [rbp-16], rax
+        mov     ecx, [rbp-8]
+        call    arg_is
+        test    eax, eax
+        jz      .word
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; arg_ends_ast(ecx = index) -> eax = 1 when the argument ends in .ast
+; ---------------------------------------------------------------------------
+arg_ends_ast:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    arg_text
+        cmp     rdx, 4
+        jb      .no
+        mov     eax, [rax+rdx-4]
+        or      eax, 0x20202000
+        cmp     eax, 0x7473612E
+        jne     .no
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; try_project(ecx = 1 for clean) -- build, run, check and clean of a project or
+; with --file are done by the compiler written in Astra (selfhost/86_cli.ast,
+; is_project_command makes the same choice). Returns when the command is the
+; older form with a source file, which this program does itself:
+;   * the first plain argument is <name>.ast and no folder,
+;   * or it is an existing file, or a missing one with a dot in its name
+;     (refused by pick_source's callers),
+;   * or there is none, no --file, --output or --help, and no astra.toml.
+; ---------------------------------------------------------------------------
+try_project:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], ecx
+        mov     qword [rbp-16], 2         ; index
+        mov     qword [rbp-24], 0         ; an option of the new form was seen
+        mov     qword [rbp-32], 0         ; index of the first plain argument
+.arg:
+        mov     rcx, [rbp-16]
+        cmp     rcx, [sys_argc]
+        jae     .decide
+        lea     rdx, [rel f_rest]
+        mov     r8d, 2
+        call    arg_is
+        test    eax, eax
+        jnz     .decide                   ; what follows is for the program
+        mov     ecx, [rbp-16]
+        lea     rdx, [rel opts_plain]
+        call    arg_in
+        test    eax, eax
+        jnz     .option
+        mov     ecx, [rbp-16]
+        lea     rdx, [rel opts_value]
+        call    arg_in
+        test    eax, eax
+        jz      .plain
+        inc     qword [rbp-16]
+.option:
+        mov     qword [rbp-24], 1
+        jmp     .next
+.plain:
+        cmp     dword [rbp-8], 0
+        je      .name
+        mov     ecx, [rbp-16]
+        lea     rdx, [rel f_cache]
+        mov     r8d, 7
+        call    arg_is
+        test    eax, eax
+        jnz     .option
+.name:
+        cmp     qword [rbp-32], 0
+        jne     .next
+        mov     ecx, [rbp-16]
+        call    arg_ends_ast
+        test    eax, eax
+        jnz     .first
+        mov     ecx, [rbp-16]
+        call    arg_text
+        test    rdx, rdx
+        jz      .first
+        cmp     byte [rax], '-'
+        je      .next
+.first:
+        mov     rax, [rbp-16]
+        mov     [rbp-32], rax
+.next:
+        inc     qword [rbp-16]
+        jmp     .arg
+.decide:
+        cmp     qword [rbp-32], 0
+        je      .no_name
+        mov     ecx, [rbp-32]
+        call    arg_text
+        test    rdx, rdx
+        jz      .legacy
+        mov     [rbp-40], rdx
+        mov     rcx, rax
+        call    copy_cstr
+        mov     rcx, rax
+        call    GetFileAttributesA
+        cmp     eax, -1
+        je      .missing
+        test    eax, 0x10
+        jnz     forward                   ; a folder, whatever its name
+        mov     ecx, [rbp-32]
+        call    arg_ends_ast
+        test    eax, eax
+        jnz     .legacy
+        cmp     qword [rbp-24], 0
+        jne     forward
+        jmp     .legacy
+.missing:
+        mov     ecx, [rbp-32]
+        call    arg_ends_ast
+        test    eax, eax
+        jnz     .legacy
+        cmp     qword [rbp-24], 0
+        jne     forward
+        mov     ecx, [rbp-32]
+        call    arg_text
+.dot:
+        cmp     byte [rax+rdx-1], '\'
+        je      forward
+        cmp     byte [rax+rdx-1], '/'
+        je      forward
+        cmp     byte [rax+rdx-1], '.'
+        je      .legacy
+        dec     rdx
+        jnz     .dot
+        jmp     forward
+.no_name:
+        cmp     qword [rbp-24], 0
+        jne     forward
+        lea     rcx, [rel p_toml]
+        call    sys_file_exists
+        test    eax, eax
+        jnz     forward
+.legacy:
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; forward -- run astrac.exe with this command line and end with its exit code.
+; Jumped to; never returns.
+; ---------------------------------------------------------------------------
+forward:
+        and     rsp, -16
+        sub     rsp, 48
+        lea     rdx, [rel p_astrac1]
+        call    .have
+        test    eax, eax
+        jnz     .found
+        lea     rdx, [rel p_astrac2]
+        call    .have
+        test    eax, eax
+        jnz     .found
+        lea     rcx, [rel msg_noself]
+        call    out_c
+        mov     ecx, 3
+        call    ExitProcess
+.found:
+        call    sb_reset
+        lea     rcx, [rel q]
+        call    sb_cstr
+        lea     rcx, [rel fname_buf]
+        call    sb_cstr
+        lea     rcx, [rel q]
+        call    sb_cstr
+        ; the command line after the program's name, untouched
+        call    GetCommandLineA
+        xor     edx, edx                  ; inside quotes
+.skip:
+        mov     cl, [rax]
+        test    cl, cl
+        jz      .tail
+        cmp     cl, '"'
+        jne     .space
+        xor     edx, 1
+.space:
+        test    edx, edx
+        jnz     .more
+        cmp     cl, ' '
+        je      .tail
+        cmp     cl, 9
+        je      .tail
+.more:
+        inc     rax
+        jmp     .skip
+.tail:
+        mov     rcx, rax
+        call    sb_cstr
+        mov     rcx, [sb_ptr]
+        call    sys_run
+        mov     ecx, eax
+        call    ExitProcess
+.have:                                    ; rdx = path below selfdir -> fname_buf, eax
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rdx
+        call    sb_reset
+        mov     rcx, [selfdir]
+        call    sb_cstr
+        mov     rcx, [rbp-8]
+        call    sb_cstr
+        mov     rcx, [sb_ptr]
+        mov     rdx, [sb_len]
+        call    copy_cstr
+        mov     rcx, rax
+        call    sys_file_exists
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 comp_main:
         push    rbp
         mov     rbp, rsp
@@ -2104,6 +2384,18 @@ comp_main:
         test    eax, eax
         jnz     .help
         mov     ecx, 1
+        lea     rdx, [rel f_help]
+        mov     r8d, 6
+        call    arg_is
+        test    eax, eax
+        jnz     .help
+        mov     ecx, 1
+        lea     rdx, [rel f_h]
+        mov     r8d, 2
+        call    arg_is
+        test    eax, eax
+        jnz     .help
+        mov     ecx, 1
         lea     rdx, [rel a_explain]
         mov     r8d, 7
         call    arg_is
@@ -2127,7 +2419,13 @@ comp_main:
         mov     r8d, 4
         call    arg_is
         test    eax, eax
-        jnz     .unimpl
+        jnz     .project
+        mov     ecx, 1
+        lea     rdx, [rel a_new]
+        mov     r8d, 3
+        call    arg_is
+        test    eax, eax
+        jnz     .project
         mov     ecx, 1
         lea     rdx, [rel a_install]
         mov     r8d, 7
@@ -2200,13 +2498,28 @@ comp_main:
         leave
         ret
 .clean:
+        mov     ecx, 1
+        call    try_project
         mov     ecx, 0
         mov     edx, ARGS_NONE
         call    check_args
         call    cmd_clean
+        test    eax, eax
+        jnz     .cleaned
+        mov     rcx, [build_lock]         ; the other program takes it next
+        call    CloseHandle
+        lea     rcx, [rel p_cache]
+        call    sys_file_exists           ; also what `build --file` left
+        test    eax, eax
+        jnz     forward
+.cleaned:
         leave
         ret
+.project:
+        jmp     forward
 .build:
+        xor     ecx, ecx
+        call    try_project
         mov     ecx, 1
         mov     edx, ARGS_MODES
         call    check_args
@@ -2220,6 +2533,8 @@ comp_main:
         leave
         ret
 .run:
+        xor     ecx, ecx
+        call    try_project
         mov     ecx, 1
         mov     edx, ARGS_MODES
         call    check_args
@@ -2246,6 +2561,8 @@ comp_main:
         leave
         ret
 .check:
+        xor     ecx, ecx
+        call    try_project
         mov     ecx, 1
         mov     edx, ARGS_CHECK
         call    check_args
