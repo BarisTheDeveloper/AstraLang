@@ -79,12 +79,12 @@ process ins_scan(Int f) -> Int {
     return ins_node(nc(FNS[f].node));
 }
 
-global Int[2048] INLCALLS;          // function -> calls of it in the program
+global Int[2048] INLCALLS;          // function -> calls of it in the program (in the unit, see 75_units.ast)
 global Bool INL_COUNTED = false;
 process count_calls() {
     INL_COUNTED = true;
     for (Int n = 1; n < NNODES; n++) {
-        if (nk(n) == N_CALL && nc(n) >= 0) { INLCALLS[nc(n)] += 1; }
+        if (nk(n) == N_CALL && nc(n) >= 0 && in_unit(n)) { INLCALLS[nc(n)] += 1; }
     }
 }
 

@@ -52,7 +52,7 @@ process float_mem() {
     Int k = okind(v);
     if (k == OK_VALUE) { out("qword [rbp-"); out_i(val_off(oidx(v))); out("]"); }
     else if (k == OK_LOCAL) { out("qword [rbp-"); out_i(LOFF[oidx(v)]); out("]"); }
-    else if (k == OK_GLOBAL) { out("qword [rel astra_g"); out_i(oidx(v)); out("]"); }
+    else if (k == OK_GLOBAL) { out("qword [rel "); out_g(oidx(v)); out("]"); }
     else {
         FCUSED[oidx(v)] = true;
         out("qword [rel astra_fc"); out_i(CUR_FN); out("_"); out_i(oidx(v)); out("]");
@@ -201,7 +201,7 @@ process float_store(Int a, Int v, Int in_rax) -> Bool {
     Int n = 0;
     if (w == FW_XMM) { n = FKN; }
     if (okind(a) == OK_GLOBAL) {
-        out("    movsd qword [rel astra_g"); out_i(oidx(a)); out("], xmm"); out_i(n); line("");
+        out("    movsd qword [rel "); out_g(oidx(a)); out("], xmm"); out_i(n); line("");
     } else if (REGOF[oidx(a)] != 0) {
         out("    movq "); out(reg_name(REGOF[oidx(a)])); out(", xmm"); out_i(n); line("");
     } else {

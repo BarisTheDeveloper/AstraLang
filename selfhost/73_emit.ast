@@ -129,7 +129,7 @@ process put(Int v) {
     if (k == SK_REG) { out(SREG); return; }
     if (k == SK_IMM) { out_i(CVAL[oidx(v)]); return; }
     Int i = oidx(v);
-    if (i == CUR_MEM) { num_line_part("qword [rel astra_g", oidx(ia(i)), "]"); return; }
+    if (i == CUR_MEM) { out("qword [rel "); out_g(oidx(ia(i))); out("]"); return; }
     Int l = SRC_OF[i >> 16][i & 65535];
     out("qword [rbp-");
     if (l != 0) { out_i(LOFF[l - 1]); } else { out_i(val_off(i)); }
@@ -444,7 +444,7 @@ process fast_index(Int i) {
     if (okind(ia(i)) == OK_LOCAL) { AM_KIND = 5; AM_AT = LOFF[oidx(ia(i))] - off; return; }
     AM_KIND = 4;
     if (okind(ia(i)) == OK_GLOBAL) {
-        num_line("    lea rax, [rel astra_g", oidx(ia(i)), "]");
+        gline("    lea rax, [rel ", oidx(ia(i)), "]");
         AM_REG = "rax";
         return;
     }
@@ -613,7 +613,7 @@ process emit_fast(Int b, Int at) {
             finish("rax");
         } else if (op == OP_LOAD) {
             if (ty == TY_FLOAT && okind(a) == OK_GLOBAL) {
-                num_line("    movsd xmm0, [rel astra_g", oidx(a), "]");
+                gline("    movsd xmm0, [rel ", oidx(a), "]");
                 is_float = true;
             } else if (forward == i && !DLOCAL && ty != TY_FLOAT && okind(a) == OK_GLOBAL && takes_memory(n)) {
                 CUR_MEM = i;
@@ -744,7 +744,7 @@ process fast_store_place(Int a, Int v) {
     else if (k != SK_IMM) { load("rax", v); }
     out("    mov ");
     if (k == SK_IMM) { out("qword "); }
-    if (okind(a) == OK_GLOBAL) { out("[rel astra_g"); out_i(oidx(a)); }
+    if (okind(a) == OK_GLOBAL) { out("[rel "); out_g(oidx(a)); }
     else { out("[rbp-"); out_i(LOFF[oidx(a)]); }
     if (k == SK_IMM) { num_line("], ", CVAL[oidx(v)], ""); }
     else { out("], "); line(r); }

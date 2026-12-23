@@ -82,6 +82,7 @@ process oidx(Int v) -> Int { return v & 4294967295; }
 process operand(Int kind, Int index) -> Int { return kind << 32 | index; }
 
 global Int AT_NODE = 0;           // the statement being lowered
+global Int[4][65536] ILINE;        // the source line an instruction comes from (for LINE_INFO)
 process fatal_node(String msg) {
     if (AT_NODE == 0) { fatal(msg); }
     fatal_at(loc(nline(AT_NODE), ncol(AT_NODE), nsp(AT_NODE)), msg);
@@ -93,6 +94,7 @@ process emit_inst(Int op, Int ty) -> Int {
     x.op = op;
     x.ty = ty;
     IR[NINST >> 16][NINST & 65535] = x;
+    if (LINE_INFO) { ILINE[NINST >> 16][NINST & 65535] = nline(AT_NODE); }
     BCOUNT[NBLOCK - 1] += 1;
     NINST += 1;
     return NINST - 1;
@@ -933,6 +935,7 @@ process lower_for(Int n) {
 
 process lower_fn(Int f) {
     CUR_FN = f;
+    if (LINE_INFO) { AT_NODE = FNS[f].node; }
     NINST = 0;
     NBLOCK = 0;
     NOPNDS = 0;

@@ -2,6 +2,8 @@
 // concatenated in name order and compiled as one program
 // (tools/build_selfhost.sh).
 #use std.io
+#use std.string
+#use std.collections
 
 // ---------------------------------------------------------------- runtime ---
 process __argc() -> Int;
@@ -26,6 +28,15 @@ process __run(String cmd) -> Int;
 process __exit(Int code);
 process __self() -> String;
 process __canon(String path) -> String;
+process __is_dir(String path) -> Bool;
+process __rmdir(String path) -> Bool;
+process __rename(String from, String to) -> Bool;
+process __lock(String path, Int milliseconds) -> Bool;
+process __unlock();
+process __list(String directory) -> String;
+process __run_to(String cmd, String out_file, String err_file, Int milliseconds) -> Int;
+process __ticks() -> Int;
+process __args_after(Int i) -> String;
 
 // ------------------------------------------------------------ diagnostics ---
 global String FILE;
@@ -116,7 +127,7 @@ process loc(Int line, Int col, Int span) -> Loc {
     return at;
 }
 
-// write one diagnostic; a negative code is a warning
+// write one diagnostic; a negative code is a warning, 0 an error in astra.toml
 process emit(Int code, Loc at, String label) {
     Bool warn = code < 0;
     if (warn) { code = -code; }
@@ -133,16 +144,19 @@ process emit(Int code, Loc at, String label) {
     index_lines();
     __sb_reset(1);
     if (warn) { __sb_puts(1, "warning[W"); }
+    else if (code == 0) { __sb_puts(1, "error: invalid project file\n"); }
     else { __sb_puts(1, "error[E"); }
     Int d = 1000;
-    for (Int k = 0; k < 4; k++) {
+    for (Int k = 0; k < 4 && code != 0; k++) {
         __sb_putc(1, 48 + code / d % 10);
         d /= 10;
     }
-    __sb_puts(1, "]: ");
-    if (warn) { __sb_puts(1, "unused variable"); }
-    else { __sb_puts(1, code_title(code)); }
-    __sb_putc(1, 10);
+    if (code != 0) {
+        __sb_puts(1, "]: ");
+        if (warn) { __sb_puts(1, "unused variable"); }
+        else { __sb_puts(1, code_title(code)); }
+        __sb_putc(1, 10);
+    }
     if (line <= 0 || line > NLINES) {
         if (line > 0) {
             __sb_puts(1, "  --> ");
