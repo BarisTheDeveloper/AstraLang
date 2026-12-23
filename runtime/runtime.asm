@@ -41,6 +41,11 @@ global astra_hfree
 global astra_null_deref
 global astra_chkstk
 
+%define HS_NSB      24                  ; string builders: 0..15 programs, 16..23 std and runtime
+%define HS_FMT      23                  ; the one print_float writes into for __fmt_float
+%define HS_NFILE    64                  ; open files; a power of two
+%define HS_INBUF    4096
+%define HS_MAXARG   256
 %define HEAP_CAP      0x40000000          ; live bytes: 1 GiB
 %define HEAP_DEAD_MAX 32768               ; freed addresses kept over a rehash
 
@@ -193,6 +198,7 @@ astra_print_str:
         jz      .done
         cmp     qword [rt_target], 2
         je      .to_err
+        ja      .to_builder
         cmp     qword [rt_stdout], 0
         jne     .use_out
         mov     rcx, -11
@@ -217,6 +223,13 @@ astra_print_str:
         mov     qword [rsp+32], 0
         call    WriteFile
 .done:
+        leave
+        ret
+.to_builder:                              ; __fmt_float
+        mov     r8, rdx
+        mov     rdx, rcx
+        mov     ecx, HS_FMT
+        call    hs_append
         leave
         ret
 
@@ -887,6 +900,9 @@ extern DeleteFileA
 extern Sleep
 extern GetFileAttributesA
 extern MoveFileExA
+extern GetFinalPathNameByHandleA
+extern SetFilePointer
+extern RemoveDirectoryA
 
 global astra_fn___argc
 global astra_fn___argv
@@ -909,9 +925,24 @@ global astra_fn___mkdir
 global astra_fn___remove
 global astra_fn___exists
 global astra_fn___sleep
-
-%define HS_NSB      16                  ; string builders
-%define HS_MAXARG   256
+global astra_fn___canon
+global astra_fn___fmt_float
+global astra_fn___concat
+global astra_fn___read_line
+global astra_fn___open
+global astra_fn___fread
+global astra_fn___fwrite
+global astra_fn___close
+global astra_fn___is_dir
+global astra_fn___rmdir
+global astra_fn___trunc
+global astra_fn___sqrt
+global astra_fn___chr
+global astra_fn___ord
+global astra_fn___mem_new
+global astra_fn___mem_at
+global astra_fn___mem_new_s
+global astra_fn___mem_at_s
 
 section .bss
 hs_ok:          resq 1
@@ -921,6 +952,12 @@ hs_parsed:      resq 1
 hs_sb_ptr:      resq HS_NSB
 hs_sb_len:      resq HS_NSB
 hs_sb_cap:      resq HS_NSB
+hs_files:       resq HS_NFILE           ; Win32 handles, 0 = free
+hs_file_no:     resq HS_NFILE           ; the number the program has for it
+hs_file_last:   resq 1
+hs_in_pos:      resd 1                  ; buffered standard input
+hs_in_len:      resd 1
+hs_in_buf:      resb HS_INBUF
 
 section .text
 
@@ -1552,3 +1589,393 @@ astra_fn___exists:                      ; (path) -> Bool
         add     rsp, 40
         ret
 
+; ---------------------------------------------------------------------------
+;  Used by the standard library (std/) and, __canon, by the compiler.
+;  docs/STDLIB.md lists who uses what.
+; ---------------------------------------------------------------------------
+astra_fn___canon:                       ; (path) -> the one full path of a file
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 1104
+        mov     [rbp-8], rbx
+        mov     qword [hs_ok], 0
+        call    hs_cstr
+        mov     rcx, rax
+        xor     edx, edx                ; no access needed to ask for the name
+        mov     r8d, 7                  ; share everything
+        xor     r9d, r9d
+        mov     qword [rsp+32], 3       ; OPEN_EXISTING
+        mov     qword [rsp+40], 0x80    ; no FILE_FLAG_BACKUP_SEMANTICS: files only
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        cmp     rax, -1
+        je      .fail
+        mov     rbx, rax
+        mov     rcx, rax
+        lea     rdx, [rbp-1040]
+        mov     r8d, 1024
+        xor     r9d, r9d
+        call    GetFinalPathNameByHandleA
+        mov     [rbp-16], eax
+        mov     rcx, rbx
+        call    CloseHandle
+        mov     edx, [rbp-16]
+        test    edx, edx
+        jz      .fail
+        cmp     edx, 1024
+        jae     .fail
+        mov     qword [hs_ok], 1
+        lea     rcx, [rbp-1040]
+        call    hs_make
+        jmp     .out
+.fail:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+astra_fn___fmt_float:                   ; (x) -> String, the text io.print writes
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     rax, [rt_target]
+        mov     [rbp-8], rax
+        mov     qword [rt_target], 3
+        lea     rax, [hs_sb_len]
+        mov     qword [rax+HS_FMT*8], 0
+        call    astra_print_float
+        mov     rax, [rbp-8]
+        mov     [rt_target], rax
+        mov     ecx, HS_FMT
+        call    astra_fn___sb_str
+        leave
+        ret
+
+astra_fn___concat:                      ; (a, b) -> String
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .a
+        mov     rax, [rcx]
+.a:
+        test    rdx, rdx
+        jz      .b
+        add     rax, [rdx]
+.b:
+        mov     rcx, rax
+        call    hs_new
+        lea     r8, [rax+8]
+        mov     rcx, [rbp-8]
+        call    .copy
+        mov     rcx, [rbp-16]
+        call    .copy
+        leave
+        ret
+.copy:                                  ; rcx = String, r8 = where; keeps rax
+        test    rcx, rcx
+        jz      .copied
+        mov     r9, [rcx]
+.next:
+        test    r9, r9
+        jz      .copied
+        mov     dl, [rcx+8]
+        mov     [r8], dl
+        inc     rcx
+        inc     r8
+        dec     r9
+        jmp     .next
+.copied:
+        ret
+
+; one line of standard input without its line end; __ok is false at the end
+astra_fn___read_line:                   ; () -> String
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rbx
+        mov     qword [hs_ok], 0
+        lea     rax, [hs_sb_len]
+        mov     qword [rax+HS_FMT*8], 0
+.next:
+        mov     eax, [hs_in_pos]
+        cmp     eax, [hs_in_len]
+        jb      .have
+        mov     dword [hs_in_pos], 0
+        mov     dword [hs_in_len], 0
+        mov     ecx, -10                ; STD_INPUT_HANDLE
+        call    GetStdHandle
+        mov     rcx, rax
+        lea     rdx, [hs_in_buf]
+        mov     r8d, HS_INBUF
+        lea     r9, [hs_in_len]
+        mov     qword [rsp+32], 0
+        call    ReadFile
+        test    eax, eax
+        jz      .end                    ; a closed pipe ends the input too
+        cmp     dword [hs_in_len], 0
+        je      .end
+        jmp     .next
+.have:
+        inc     dword [hs_in_pos]
+        mov     qword [hs_ok], 1
+        lea     rcx, [hs_in_buf]
+        movzx   ebx, byte [rcx+rax]
+        cmp     bl, 10
+        je      .end
+        mov     ecx, HS_FMT
+        mov     edx, ebx
+        call    astra_fn___sb_putc
+        jmp     .next
+.end:
+        lea     rax, [hs_sb_len]        ; CR LF is one line end
+        mov     rdx, [rax+HS_FMT*8]
+        test    rdx, rdx
+        jz      .make
+        cmp     bl, 10
+        jne     .make
+        lea     rcx, [hs_sb_ptr]
+        mov     rcx, [rcx+HS_FMT*8]
+        cmp     byte [rcx+rdx-1], 13
+        jne     .make
+        dec     qword [rax+HS_FMT*8]
+.make:
+        mov     ecx, HS_FMT
+        call    astra_fn___sb_str
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; ---- open files. A program holds a number, never a Win32 handle. The number is
+; count * HS_NFILE + table entry and is given out once, so a wrong or closed one
+; is an error and nothing else, also when the entry is in use again.
+astra_fn___open:                        ; (path, 0 read | 1 replace | 2 append) -> number or -1
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rdx
+        mov     [rbp-24], rcx
+        mov     qword [hs_ok], 0
+        xor     ebx, ebx
+        lea     rax, [hs_files]
+.slot:
+        cmp     ebx, HS_NFILE
+        jae     .fail
+        cmp     qword [rax+rbx*8], 0
+        je      .free
+        inc     ebx
+        jmp     .slot
+.free:
+        cmp     qword [rbp-16], 2
+        ja      .fail
+        mov     rcx, [rbp-24]
+        call    hs_cstr
+        mov     rcx, rax
+        mov     edx, 0x80000000         ; GENERIC_READ, OPEN_EXISTING, share read
+        mov     r8d, 1
+        mov     eax, 3
+        cmp     qword [rbp-16], 0
+        je      .go
+        mov     edx, 0x40000000         ; GENERIC_WRITE, CREATE_ALWAYS
+        mov     eax, 2
+        cmp     qword [rbp-16], 1
+        je      .go
+        mov     eax, 4                  ; OPEN_ALWAYS
+.go:
+        xor     r9d, r9d
+        mov     [rsp+32], rax
+        mov     qword [rsp+40], 0x80
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        cmp     rax, -1
+        je      .fail
+        lea     rcx, [hs_files]
+        mov     [rcx+rbx*8], rax
+        mov     rdx, [hs_file_last]
+        add     rdx, HS_NFILE
+        mov     [hs_file_last], rdx
+        lea     rcx, [hs_file_no]
+        lea     rcx, [rcx+rbx*8]
+        add     rbx, rdx
+        mov     [rcx], rbx
+        cmp     qword [rbp-16], 2
+        jne     .ok
+        mov     rcx, rax
+        xor     edx, edx
+        xor     r8d, r8d
+        mov     r9d, 2                  ; FILE_END
+        call    SetFilePointer
+.ok:
+        mov     qword [hs_ok], 1
+        mov     rax, rbx
+        jmp     .out
+.fail:
+        mov     rax, -1
+.out:
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; hs_file(rcx = number) -> rax = handle or 0, rdx = table entry; __ok is false
+hs_file:
+        xor     eax, eax
+        mov     [hs_ok], rax
+        mov     edx, ecx
+        and     edx, HS_NFILE-1
+        lea     r8, [hs_file_no]
+        cmp     [r8+rdx*8], rcx
+        jne     .r
+        lea     r8, [hs_files]
+        mov     rax, [r8+rdx*8]
+.r:
+        ret
+
+astra_fn___fread:                       ; (number, at most n bytes) -> String, "" at the end
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rsi
+        mov     rsi, rdx
+        call    hs_file
+        test    rax, rax
+        jz      .fail
+        mov     rbx, rax
+        cmp     rsi, 0x4000000          ; 64 MiB; a negative count is above it too
+        ja      .fail
+        mov     rcx, rsi
+        call    hs_new
+        mov     rcx, rbx
+        mov     rbx, rax
+        lea     rdx, [rax+8]
+        mov     r8, rsi
+        lea     r9, [rbp-24]
+        mov     qword [rbp-24], 0
+        mov     qword [rsp+32], 0
+        call    ReadFile
+        test    eax, eax
+        jz      .fail
+        mov     qword [hs_ok], 1
+        mov     eax, [rbp-24]
+        mov     [rbx], rax
+        mov     rax, rbx
+        jmp     .out
+.fail:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        leave
+        ret
+
+astra_fn___fwrite:                      ; (number, s) -> Bool: all of it was written
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rdx
+        call    hs_file
+        test    rax, rax
+        jz      .no
+        mov     rcx, rax
+        mov     rdx, [rbp-8]
+        test    rdx, rdx
+        jz      .yes
+        mov     r8, [rdx]
+        test    r8, r8
+        jz      .yes
+        mov     [rbp-16], r8
+        add     rdx, 8
+        lea     r9, [rbp-24]
+        mov     qword [rbp-24], 0
+        mov     qword [rsp+32], 0
+        call    WriteFile
+        test    eax, eax
+        jz      .no
+        mov     eax, [rbp-24]
+        cmp     rax, [rbp-16]
+        jne     .no
+.yes:
+        mov     qword [hs_ok], 1
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+astra_fn___close:                       ; (number) -> Bool: it was open
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        call    hs_file
+        test    rax, rax
+        jz      .out
+        lea     rcx, [hs_files]
+        mov     qword [rcx+rdx*8], 0
+        mov     rcx, rax
+        call    CloseHandle
+        mov     qword [hs_ok], 1
+        mov     eax, 1
+.out:
+        leave
+        ret
+
+astra_fn___is_dir:                      ; (path) -> Bool
+        sub     rsp, 40
+        call    hs_cstr
+        mov     rcx, rax
+        call    GetFileAttributesA
+        xor     ecx, ecx
+        cmp     eax, -1
+        cmove   eax, ecx
+        shr     eax, 4                  ; FILE_ATTRIBUTE_DIRECTORY
+        and     eax, 1
+        add     rsp, 40
+        ret
+
+astra_fn___rmdir:                       ; (path) -> Bool: an empty directory was removed
+        sub     rsp, 40
+        call    hs_cstr
+        mov     rcx, rax
+        call    RemoveDirectoryA
+        test    eax, eax
+        setne   al
+        movzx   eax, al
+        add     rsp, 40
+        ret
+
+astra_fn___trunc:                       ; (Float) -> Int toward zero; min when it does not fit
+        cvttsd2si rax, xmm0
+        ret
+
+astra_fn___sqrt:                        ; (Float) -> Float
+        sqrtsd  xmm0, xmm0
+        ret
+
+astra_fn___chr:                         ; (Int) -> Char, the low byte
+astra_fn___ord:                         ; (Char) -> Int
+        movzx   eax, cl
+        ret
+
+; blocks of 8-byte elements, for std.memory. `delete` frees them.
+astra_fn___mem_new:                     ; (elements) -> Ptr[Int], zeroed
+astra_fn___mem_new_s:                   ; (elements) -> Ptr[String]
+        mov     rax, HEAP_CAP/8
+        cmp     rcx, rax
+        jbe     .fits
+        mov     rcx, rax                ; too many, or negative: out of memory
+        inc     rcx
+.fits:
+        shl     rcx, 3
+        jmp     astra_halloc
+
+astra_fn___mem_at:                      ; (Ptr[Int], i) -> address of element i, unchecked
+astra_fn___mem_at_s:                    ; (Ptr[String], i)
+        lea     rax, [rcx+rdx*8]
+        ret
