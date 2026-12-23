@@ -25,8 +25,18 @@ diagnostics about the compiler itself refer to that file.
 | `selfhost/40_sema.ast` | names, types, limits, frame accounting |
 | `selfhost/45_escape.ast` | the `E0120` lifetime analysis |
 | `selfhost/50_lower.ast` | AST to typed IR (same operations and evaluation order as the seed) |
-| `selfhost/60_opt.ast` | block-local constant folding and dead value removal |
-| `selfhost/70_backend.ast` | IR to NASM text |
+| `selfhost/48_inline.ast` | which functions are inlined (Stage 10; so are the files below up to 74, see `docs/STAGE10.md`) |
+| `selfhost/60_opt.ast` | block-local folding, dead values, the order of the passes |
+| `selfhost/61_rebuild.ast` | writes the IR again after a pass; addresses, scalar replacement |
+| `selfhost/62_flow.ast` | liveness, constants and copies across blocks, dead stores |
+| `selfhost/63_cse.ast` | dominators, common subexpressions, redundant loads |
+| `selfhost/64_loops.ast` | loop optimizations |
+| `selfhost/65_verify.ast` | the IR verifier |
+| `selfhost/66_calls.ast` | aggregates passed without a copy, live-range splitting |
+| `selfhost/70_backend.ast` | IR to NASM text: functions, data, and `--no-opt` code |
+| `selfhost/72_float.ast` | Float operands and results |
+| `selfhost/73_emit.ast` | code of optimized builds |
+| `selfhost/74_regalloc.ast` | registers and frame slots |
 | `selfhost/80_driver.ast` | command line, `toolchain.conf`, NASM and linker |
 
 ## Build and use

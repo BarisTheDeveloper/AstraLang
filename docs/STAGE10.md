@@ -1,6 +1,8 @@
 # Stage 10: Advanced optimization and compiler performance
 
-Status: **in progress.**
+Status: **complete** (limits at the end). The first part of this file is the record
+of the first half of the stage; the completion work started from `718b4e2` and is
+described from "Optimizer and code generator" on.
 
 ## Verified starting point
 
@@ -135,165 +137,305 @@ call-heavy code can be placement, not code quality. A speed-up or slow-down in
 such a benchmark is only claimed when it is larger than that or confirmed by
 an aligned control.
 
-## Optimizer and code generator work (self-hosted compiler)
+## Optimizer and code generator (self-hosted compiler)
 
 All of it is in `selfhost/` (the seed's IR backend is unchanged) and only runs
-with the optimizer on; `--no-opt` keeps the old, simple paths.
+with the optimizer on; `--no-opt` keeps the old, simple paths (its output for
+the compiler's own source did not change by a byte when the emitters were
+separated).
 
-### Data-flow foundation (`62_flow.ast`)
+### Architecture
 
-* CFG successors from the terminator of each block (`BR`: one, `CBR`: two).
-* Per block bit sets over the *tracked* locals (not address-taken, not
-  aggregates): `USE`, `DEF`, `IN`, `OUT`; backward liveness solved by
-  iterating to a fixed point (monotone: sets only grow, so it ends).
-* Forward constant lattice per block entry and local: unreached / constant /
-  unknown; meet keeps a constant only if every reaching path stores the same
-  one; results iterate to a fixed point (states move only 0 -> 1 -> 2).
+The IR of a function is a list of blocks. A value never leaves its block; only
+locals cross blocks. So every pass that carries a value from one block to
+another does it with a new local (a *temporary*), and register allocation is
+allocation of locals.
+
+A pass decides, and marks; `rebuild()` (`61_rebuild.ast`) then writes the
+function again. The marks are: replace the instruction by a load of a
+temporary, save its result in one, use its operand instead, move it into a
+preheader, add a step after it. `rebuild()` also makes preheaders, joins a
+block to its only predecessor, drops unreachable code and splits aggregates.
+The IR verifier (`65_verify.ast`) runs after lowering and after the last pass, in
+every build.
+
+| Order | Pass | File |
+|---|---|---|
+| 0 | inlining; self tail calls become loops; conditions as control flow; global constants | `48_inline.ast`, `50_lower.ast` |
+| 1 | block-local folding, copy and constant propagation across blocks, jump threading | `60_opt.ast`, `62_flow.ast` |
+| 2 | addresses become a place or pointer plus a distance; aggregates are split into scalars | `61_rebuild.ast` |
+| 3 | dead stores, to a fixed point | `62_flow.ast` |
+| 4 | common subexpressions and redundant loads across blocks (two rounds) | `63_cse.ast` |
+| 5 | loops: ranges, bounds checks, strength reduction, entry tests, invariants | `64_loops.ast` |
+| 6 | aggregate arguments and results without a copy; live-range splitting | `66_calls.ast` |
+| 7 | values used more than once get a local | `73_emit.ast` |
+| 8 | register and frame slot allocation | `74_regalloc.ast` |
+| 9 | emission | `73_emit.ast`, `72_float.ast`, `70_backend.ast` |
+
+### Data flow (`62_flow.ast`)
+
+* Liveness of the *tracked* locals (scalars whose address is never taken):
+  backward, bit sets, iterated to a fixed point.
+* Constants and copies per block entry: unreached / this operand / unknown;
+  the meet keeps an operand only if every reaching path agrees. States only
+  move one way, so the iteration ends. A copy `x = y` ends when either is
+  stored.
+* Reaching definitions are not kept as sets of their own. The two questions
+  asked of them ("which operand reaches here on all paths", "does the value of
+  this store leave its block") are answered by the two analyses above.
 * Budget: `blocks x words` must fit the tables, else the analysis is skipped
   for that function. That loses an optimization, never correctness.
-* Invariants relied on: values never cross blocks (only locals do);
-  address-taken locals are never tracked, so a store through a pointer or a
-  call cannot change a tracked local; unreachable blocks never contribute.
 
-### Optimizations built on it (`60_opt.ast`)
+### Common subexpressions and loads (`63_cse.ast`)
 
-* Global dead-store elimination: a store to a tracked local that is not live
-  out of any later path is removed (loop-carried values stay live through the
-  back edge). A store whose value has a side effect keeps the effect.
-* Constant propagation across blocks: constants that reach a block along every
-  path seed its local folding; loads become constants, arithmetic and compares
-  fold, and a branch on a known condition becomes a jump (then jump threading
-  removes the dead path). Division and shifts are never folded where they
-  could trap, as before.
-* Tests: `tests/irself/opt_shape.ast` + `tools/test_selfhost_opt.sh` assert
-  the generated shape (they fail on the previous compiler), and
-  `tests/irrun/flow_dead_stores`, `flow_constants` run the cases that must
-  *not* be optimized (loop-carried, read on one path, changed in the loop,
-  read after a call, parameters, merged-different).
+Expressions are numbered by operator, type and operands. Per block: which are
+computed and still valid at its end, and which are ended in it; forward
+availability (intersection over the predecessors) to a fixed point. An
+occurrence that is available on every path reads a temporary that the earlier
+ones save. An expression ends when a local it reads is stored, or, for a load,
+when something may write that memory:
+
+* memory is told apart by *root*: a local, a global, or an unknown pointer;
+* a local that no pointer was ever stored or passed on for can only be written by
+  name; everything else may be written through any pointer and by any call;
+* a store also makes the stored value available to a later load of the place.
+
+Division, checks and dereferences are only reused, never computed earlier.
+Dominators (`compute_dominators`) are used by the loop passes.
+
+### Loops (`64_loops.ast`)
+
+* Natural loops from back edges whose target dominates their source; nesting
+  by containment. A loop with two entries is not touched.
+* Invariants move to a preheader, outermost loop first. **An operation that can
+  trap** (division by something not known to be safe, a checked index, a
+  dereference, a shift by an unknown count) is moved only from the loop header,
+  before anything the program could observe. The entry test is part of the
+  loop, so a loop that runs zero times still executes what its header held, and
+  only that. Traps keep their order.
+* Induction variables: one store per iteration, constant step, known start;
+  their range follows from the loop test. It must not be able to overflow.
+  With it: bounds checks that cannot fail are dropped, the entry test is
+  dropped when the first iteration is certain, products with a constant become
+  additions. A masked index (`a[i & 15]`) needs no check anywhere.
+* Float expressions are moved but never reassociated.
+
+### Calls
+
+* **Inlining** (`48_inline.ast`) at lowering. Candidates have no loop, take no
+  address, are not recursive (directly or in a circle), not external. Cost: 6 or
+  less always; up to 30 if cost times the number of calls in the program is at
+  most 150; 600 per calling function; depth 4. Arguments are evaluated once,
+  in order, into locals of the caller. Diagnostics are produced before
+  lowering and cannot change.
+* **Tail calls**: to itself, a loop; to another function, `leave` and `jmp`. Not
+  when a pointer into the frame may exist, an aggregate is passed or returned.
+* **Leaf functions** that need no memory have no frame.
+* **Aggregates**: the caller's copy of an argument is left out when nothing can
+  change the original before the call (the callee copies first thing). A result
+  goes straight to its variable if nobody can see that variable.
+
+### Aggregates and memory
+
+* A struct or array of up to 128 bytes that is only used by field or constant
+  index is split into scalars.
+* Copies of up to 96 bytes are 8-byte moves (wider loads after narrower stores
+  would stall), larger ones `rep movsb`.
+* Loads and stores use the address directly: `[rbp-n]`, `[rel g+n]`, `[reg+n]`,
+  `[reg+reg*8]`.
+* Locals in memory share frame slots by live interval. A local whose address was
+  taken keeps its slot to itself.
 
 ### Register allocation (`74_regalloc.ast`)
 
-Linear scan over live intervals replaces "the five heaviest locals own a
-register for the whole function". Intervals come from liveness (loop heads and
-latches included) plus the last use of loads read straight from a register;
-spill choice is by loop-depth-weighted use count; a register is only used if
-its locals pay for the save and restore. General registers (rbx, r12-r15) and
-xmm6..xmm15 are allocated by the same routine. Result: eight sequential
-loops with their own local went from 47 frame reads to 7. The compiler still
-reaches a bootstrap fixed point.
+Linear scan over live intervals, weights by loop depth, the lightest interval
+is evicted. General registers: `rbx`, `r12`-`r15` survive calls and cost a save;
+`rsi`, `rdi`, `r8`-`r11` are free but only for an interval without a call or
+anything else that uses them. A copy of a local that ends there takes its
+register (coalescing). Live ranges are split where a variable gets a new value
+that stays inside a block. Joins need no moves because a local has one place in
+the whole function. `rax`, `rcx`, `rdx` are scratch. Stack alignment and shadow
+space are as in `docs/FUNCTION_ABI.md`.
 
-### Float code generation (`72_float.ast`)
+### Float code (`72_float.ast`)
 
-Float locals live in xmm6..xmm15 (callee-saved, saved in the prologue and
-restored before every return), temporaries within a block in xmm2..xmm5 when no
-call (which clobbers them) lies between definition and last use; operands are
-read in place (`addsd xmm0, [mem]`), constants come from a per-function pool,
-compares branch directly. NaN is handled through the parity flag; the
-fixture `tests/irrun/float_regs` covers every compare form with NaN, inf and
--0.0, more float locals than registers, floats across calls and recursion.
-An interleaved side measurement during development gave 571 ms before and
-482 ms after for locals and operands in registers. It is not the Stage 9
-baseline: that is 549 ms (`float`, `base`, table above), measured by
-`tools/bench_stage10.sh`. The result that counts is the final run of that
-script; temporaries were only timed under load and are not claimed.
+Locals in `xmm6`-`xmm15`, temporaries in `xmm2`-`xmm5` while no call intervenes;
+operands are read in place, results computed in the register of the local they
+go to; constants come from a per-function pool; compares branch directly. NaN
+is handled through the parity flag.
 
-### Control flow in the emitter
+### Arithmetic and branches
 
-Branches to the next block are omitted, conditional branches to it inverted
-(including float compares), and a short loop test is emitted again at the back
-edge so a loop executes one conditional branch per iteration. A block
-emitted twice is correct because labels belong to the layout position, not the
-body. `tests/irrun/loop_rotation`.
+* Division and remainder by a constant: a multiplication (or shifts); checked
+  against `idiv` for 14 divisors on 4 million values during development, and
+  permanently in `tests/irrun/s10_divide`.
+* Loops test at the bottom; branches to the next block are left out.
+* Every function starts on a 16-byte boundary.
 
-## Verification (compiler of commit 9045ea9)
+### Tests
+
+* `tests/irrun/s10_*.ast`: what must not change, for every group above
+  (evaluation order, aliasing, zero-trip loops, order of traps, overflow, NaN,
+  recursion, structs, register pressure). The expected output comes from the
+  seed's AST backend; all backends run them.
+* `tests/irself/opt_stage10.ast` with `tools/test_selfhost_opt.sh`: for each
+  transformation one function where it must happen and one where it must not,
+  checked in the assembly. The compiler before this work fails 20 of them.
+* `tests/irself/verify_main.ast`: 63 broken functions the verifier must reject.
+* `tools/diff_test.sh` with `OPT=1`: random programs aimed at these passes.
+
+## Compile time
+
+Phases of the self-hosted compiler, measured with a patched copy that stops
+after each phase (9 runs each, median, ms; idle machine):
+
+| | own source | a small program |
+|---|---|---|
+| process start | 52 | 55 |
+| lexer, parser, checks, lowering | 31 | 0 (noise) |
+| optimizer | 95 | 5 |
+| registers and emission | 29 | (noise) |
+| NASM | 1039 | 17 |
+| link.exe | 49 | 32 |
+
+NASM is about 80 % of a large build, and its time goes by the number of lines:
+other layouts of the same lines (`near`, white space, string format) changed at
+most 5 %, `-O0` and `-Ox` are far slower than the `-O1` in use. So the way to a
+faster build is less assembly:
+
+* the optimizations above, frames without unused room, labels only where needed;
+* string literals with the same text share one copy, two lines each;
+* own source: 1 958 669 -> 1 378 415 bytes of assembly, 1515 -> 1168 ms;
+* many small functions (`manyfn`): 601 -> 366 ms. The 9 % that Stage 10 had lost
+  there are more than regained;
+* small programs: no measurable difference (process start, NASM and the linker);
+* functions at the token limit of the compiler (up to 19 800 statements): six of
+  the eight shapes tried build in about half the time, one unchanged, one 1.3 times slower
+  (28 000 calls of one inlinable function). Everything that compiled before
+  still does.
+
+## Benchmark
+
+`tools/bench_stage10.sh`; raw output in `docs/STAGE10_BENCH.txt` (last two
+sections). Interleaved runs, ms, median (best) of 7. Every output equals the
+seed's. The machine was idle at the start (load 2-7 %), but the medians are noisy
+(two modes, roughly 1 : 1.7), so the best run is given too and a gain is claimed only
+where both agree.
+
+| program | seed | seed `--no-opt` | seed `--ast` | Stage 9 | now | now `--no-opt` | now / Stage 9, median | now / Stage 9, best | before / now, best (second run) |
+|---|---|---|---|---|---|---|---|---|---|
+| alloc | 70 (55) | 66 (59) | 73 (59) | 67 (53) | 65 (55) | 65 (53) | 0.97 | 1.04 | 57 / 56 |
+| arith | 760 (466) | 954 (478) | 570 (464) | 1023 (478) | 269 (256) | 961 (477) | 0.26 | 0.54 | 474 / 259 |
+| array | 394 (292) | 574 (274) | 547 (301) | 412 (360) | 211 (168) | 776 (388) | 0.51 | 0.47 | 189 / 172 |
+| branch | 838 (527) | 543 (532) | 854 (587) | 886 (554) | 340 (330) | 857 (577) | 0.38 | 0.60 | 621 / 342 |
+| calls | 167 (120) | 128 (120) | 138 (137) | 113 (106) | 55 (43) | 155 (145) | 0.49 | 0.41 | 102 / 52 |
+| float | 405 (394) | 492 (474) | 1507 (879) | 588 (582) | 394 (358) | 1217 (697) | 0.67 | 0.62 | 354 / 362 |
+| loop | 86 (79) | 92 (81) | 131 (115) | 96 (88) | 110 (70) | 168 (154) | 1.15 | 0.80 | 79 / 71 |
+| ptr | 157 (149) | 269 (144) | 219 (141) | 160 (146) | 152 (144) | 158 (153) | 0.95 | 0.99 | 146 / 140 |
+| recur | 232 (218) | 291 (218) | 277 (259) | 270 (234) | 187 (174) | 241 (228) | 0.69 | 0.74 | 192 / 183 |
+| string | 346 (194) | 207 (195) | 246 (235) | 385 (195) | 101 (94) | 239 (238) | 0.26 | 0.48 | 193 / 98 |
+| struct | 264 (243) | 289 (259) | 303 (291) | 345 (335) | 54 (48) | 484 (374) | 0.16 | 0.14 | 349 / 45 |
+| geometric mean | | | | | | | 0.50 | 0.56 | |
+
+* Claimed against Stage 9: `struct`, `arith`, `string`, `calls`, `array`,
+  `branch`, `float`, `recur`.
+* Not claimed: `alloc`, `ptr` (bound by the heap and by memory latency), `loop` (median
+  slower, best faster; 15 more interleaved runs against 718b4e2: 88 -> 75 ms),
+  `largefn` and `manyfn` as programs (they mostly measure process start).
+* No benchmark is measurably slower than in Stage 9 or than before this work.
+* The seed is unchanged; its numbers differ from the first baseline because the
+  machine was slower on this day, which is why every column is timed in one run.
+
+| compiling the compiler's own source | seed | Stage 9 | now | now `--no-opt` |
+|---|---|---|---|---|
+| time, ms (median of 3) | 55514 | 1515 | 1168 | 1978 |
+| assembly, bytes | 1 957 052 | 1 958 669 | 1 378 415 | 2 782 711 |
+| executable, bytes | 398 336 | 456 192 | 338 432 | 633 856 |
+| peak memory, MB | 33.1 | 18.6 | 21.0 | 21.0 |
+
+Clean build of the seed: 2.2-2.4 s. (The source is larger than at the first
+baseline.) Peak memory rose by 2.4 MB, the tables of the new passes.
+
+## Verification
+
+Compilers of `b0a3d42`, from a fresh build.
 
 | Check | Result |
 |---|---|
-| Full suite, serial, one process (`tests/run_tests.sh`) | 3490 passed, 0 failed, exit 0 (53 min) |
-| Bootstrap: seed -> stage1 -> stage2 -> stage3 | stage2 and stage3 identical, assembly and executable |
-| Differential, seeds 30000-30399, `EXT=1`: seed `--ast`, IR, IR `--no-opt`, self-hosted, self-hosted `--no-opt` | 400 same, 0 mismatched, exit 0; 64 programs ended in a trap (output and exit code equal) |
-| Diagnostics, 600 mutated programs, seed against self-hosted | 600 identical, exit 0; 532 rejected |
-| `tools/run_ir_tests.sh --release` (seed; not part of the suite) | 310 passed, 0 failed |
-| `tools/test_stress.sh` | 62 passed, 0 failed |
+| Full suite, serial, one process (`tests/run_tests.sh`) | 3665 passed, 0 failed, exit 0 (49 min) |
+| Bootstrap | stage2 and stage3 identical |
+| `tools/run_ir_tests.sh`, also `--no-opt`, `--release` | 338 passed, 0 failed, exit 0, each |
+| `tools/run_ir_tests.sh --ast` | 290 passed, 0 failed, exit 0 |
+| `tools/test_stress.sh`, seed and self-hosted | 62 passed, 0 failed, exit 0, each |
+| Diagnostics, 600 mutated programs from 41000, seed against self-hosted | 600 identical, exit 0; 514 rejected |
+| Random programs, `EXT=1`, 70000-70399 | 400 same, 0 mismatched, exit 0; 79 ended in a trap |
+| Random programs, `OPT=1`, 8000-8399 | 400 same, 0 mismatched, exit 0; 203 ended in a trap |
+| Random programs, 40000-40199 | 200 same, 0 mismatched, exit 0 |
 
-3490 = 3446 of Stage 9 + 44 results from the new fixtures. The stage3 compiler
-is compiled by itself with every optimization on, so float registers, data
-flow, register allocation, branch layout and loop rotation are all exercised
-by the bootstrap; `tools/test_selfhost_opt.sh` checks their generated shape.
+The random programs compare the seed (`--ast`, IR, IR `--no-opt`) and the self-hosted
+compiler (with and without `--no-opt`): output and exit code. Everything but the
+serial suite ran at the same time in a separate copy of the repository. A further
+900 `OPT=1` programs (5000-5899) had no mismatch on a build from shortly before.
+3665 = 3559 before this work + 106 results from new tests.
 
-### Defects found by the verification
+One parallel run before the last fixes ended 3656 passed, 1 failed (the limit test
+below), and one random run was thrown away: `tools/bootstrap.sh` had deleted
+`build/astra.exe` under it.
 
-* Diagnostics seed 21145: for `Nope[2][3] x = 4;` the seed reports E0300 and
-  E0111, the self-hosted compiler reported only E0111. It predates this stage.
-  Fixed; `tests/diagnostics/array_unknown_elem_init`.
+### Defects found while this was written
 
-### False alarms, and their cause
+* Invariant motion could read a value moved to the same preheader before it was
+  computed. Found by `tools/diff_test.sh` with `EXT=1` (seeds 60119, 60155, 60188);
+  fixed, `tests/irrun/s10_hoist_order`.
+* The register allocator did not count a call at the very first position of a
+  live interval. Found by reading; no program is known to show it.
+* A test of the call-argument limit no longer reached it, because its empty
+  function was inlined. The function now has a loop; what is required is unchanged.
 
-* A differential run in which every seed "differed", and four isolated
-  output differences (`loop_rotation`, `string`, `struct`, `alloc`), came from
-  two copies of the same command writing the same executables: a command that
-  had timed out was still running. The log of the second copy shows the same
-  random differences. Alone, the 400 seeds have no mismatch and the four
-  programs gave the same output in 12 of 12 rebuilds each.
-* `tools/diff_diag.sh` takes the compiler as its third argument, not from
-  `SELF=`; one run therefore tested an older compiler and was repeated.
+### The seed build that failed once
 
-### Running the suite in parallel
+On 2026-12-22 one `build --ir --no-opt` of random seed 40124 failed and never
+again (315 repetitions). Its message was lost, so the cause **is not proven**.
+What was shown: both compilers failed when another process, such as a virus
+scanner, held `build\x.asm` or `build\x.obj` of the previous build for a moment;
+only the `.exe` was waited for. Both now wait up to 5 s for all three
+(`tools/test_held_files.sh`, part of the suite). If it was something else, it can
+come back; `tools/diff_test.sh` now reports the error text.
 
-`tools/run_tests_parallel.sh [JOBS]` runs the same tests in 15 parts, each in its
-own copy of the repository. `SECTIONS` and `SHARD` in `tests/run_tests.sh` select
-a part; without them that script runs everything, as before.
-Measured with 6 jobs on a busy machine: 3490 passed, 0 failed, exit 0, 23 minutes
-(serial: 53). A failure of one part, or a part that does not report, fails the run.
+### The parallel runner
 
-## Final benchmark
+`tools/run_tests_parallel.sh` runs the same tests in parts, each in its own copy
+of the repository. A part must end with its totals, and they must agree with its
+exit code. During this work it reported a real failure (the limit test above) with
+exit 1. The final result is from the serial run all the same.
 
-`tools/bench_stage10.sh`, same method as the baseline; raw output in
-`docs/STAGE10_BENCH.txt`. Median ms of 7 interleaved runs, all outputs equal
-to the seed's. Base is the Stage 9 compiler, timed again in the same run because
-the machine was about 6 % slower than for the baseline.
+## Globals and visibility
 
-| | seed | base (Stage 9) | self (now) | self/base | self/seed |
-|---|---|---|---|---|---|
-| float | 392 | 582 | 355 | **0.61** | 0.91 |
-| recur | 212 | 240 | 192 | **0.80** | 0.91 |
-| array | 208 | 198 | 185 | **0.93** | 0.89 |
-| loop | 72 | 76 | 72 | 0.95 | 1.00 |
-| calls | 113 | 99 | 96 | 0.97 | 0.85 |
-| branch | 550 | 569 | 557 | 0.98 | 1.01 |
-| arith | 484 | 488 | 482 | 0.99 | 1.00 |
-| ptr | 137 | 145 | 144 | 0.99 | 1.05 |
-| struct | 246 | 335 | 342 | 1.02 | 1.39 |
-| string | 181 | 187 | 192 | 1.03 | 1.06 |
-| alloc | 52 | 59 | 52 | 0.88 (noise) | 1.00 |
-| geometric mean | | | | **0.914** | 0.997 |
-
-* Real gains: `float` (39 % less time), `recur` (20 %), `array` (7 %). The other
-  differences are 5 % or less, within what placement and noise can do, and are
-  not claimed. `alloc` is noise as well: its best runs are 50 and 51 ms.
-  Without it the mean is 0.917.
-* No benchmark is measurably slower. `struct` did not improve and is the
-  largest remaining gap to the seed (1.39).
-* Compile time: the 11 small programs equal; many small functions (`manyfn`)
-  347 -> 379 ms, 9 % slower, the price of the new analyses; one large function
-  105 -> 97 ms; the compiler's own source 541 -> 547 ms (seed: 10852 ms).
-* Peak memory on its own source 13.9 -> 14.6 MB. Its assembly is 2.5 % and its
-  executable 3.7 % smaller than what the Stage 9 compiler makes of the same source.
+No change in this stage. `global`, `pub` and `priv` behave as
+`docs/GLOBALS_AND_VISIBILITY.md` says: visibility is parsed, checked and recorded,
+not enforced, because there are no modules. Its fixtures are part of the suite.
 
 ## Status
 
-* Implemented and tested: everything under "Optimizer and code generator work",
-  function alignment, no stack probe for small frames.
-* Measured: the final benchmark above.
-* **Not implemented**: loop-invariant code motion, induction-variable strength
-  reduction, common subexpressions across blocks, dominator tree, live-interval
-  splitting, tail calls, inlining, aggregate (struct copy) optimization,
-  compile-time profiling of the compiler.
+**Complete**, with these limits:
 
-### Known limitations
+* All of it is in the self-hosted compiler. The seed keeps its Stage 9 code
+  generator.
+* A live interval is one range without holes. A range is split only where a
+  value stays inside a block; there is no splitting around calls.
+* `xmm` locals are always callee-saved registers, so a small float function pays
+  for saving them. Float calls pass arguments as before (`docs/FUNCTION_ABI.md`).
+* A load through a pointer is not folded into the instruction that uses it.
+* Not inlined: functions with loops, with addresses taken, recursive ones, and those
+  over the cost limits. No inlining across a function pointer (there are none).
+* Tail calls are not made when an aggregate is passed or returned or a pointer into
+  the frame may exist.
+* Strength reduction and range analysis need a constant step and, for ranges, a
+  constant start and bound. No unrolling, no vectorization.
+* Alias information is per variable, not per field or element; nothing is known
+  about what a callee writes.
+* Functions beyond the table sizes are compiled without the pass concerned.
 
-* A function whose blocks x locals exceed the data-flow tables is compiled
-  without the cross-block passes.
-* Loop rotation repeats short loop tests, which costs code size.
-* Programs of many small functions compile about 9 % slower than in Stage 9.
-* All of it is in the self-hosted compiler; the seed's code generator is unchanged.
+Deferred, none of it needed for correctness: a second allocation pass for split
+intervals, caller-saved `xmm` locals, summaries of what functions write, the same
+optimizer for the seed, and replacing NASM, which is most of the compile time.

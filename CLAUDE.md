@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **3559/3559** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
+| Tests | **3665/3665** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -61,7 +61,7 @@ runtime info, modules, async, exceptions, cross-block optimisation, inlining.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 3559/3559
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 3665/3665
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -86,6 +86,13 @@ change to the language or to a diagnostic goes into both. See
 for byte. `tools/diff_diag.sh` mutates fixtures and compares both;
 `tools/test_stress.sh` covers large, deep and malformed input. See
 `docs/STAGE8_1_HARDENING.md`.
+
+**Stage 10 (done)**: the optimizer and code generator of the self-hosted
+compiler (`docs/STAGE10.md`: passes, invariants, limits, measurements). The
+seed's code generator is unchanged. After a change there: `bash
+tools/bootstrap.sh`, `bash tools/test_selfhost_opt.sh`, and random programs with
+`SELF=build/self/astrac.exe OPT=1 bash tools/diff_test.sh FIRST COUNT`. A value
+of the IR never leaves its block; passes mark, `rebuild()` rewrites.
 
 ## Ground rules that keep this project honest
 
