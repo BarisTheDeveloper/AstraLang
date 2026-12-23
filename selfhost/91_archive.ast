@@ -1,0 +1,579 @@
+// ------------------------------------ GitHub, archives, the package cache ---
+// A package comes from GitHub through Git (git.exe from PATH), which does HTTPS,
+// redirects and the credentials of private repositories. Only these run:
+//     git ls-remote URL                      tags and branches
+//     git fetch --depth 1 URL COMMIT         into a new, empty repository
+//     git ls-tree, git cat-file, git archive on that repository
+// Nothing is checked out, so no hook, filter or script of a package can run. The
+// archive is unpacked here, not by a program, after every path in it was looked at.
+//
+// HOME (%ASTRA_HOME%, else %LOCALAPPDATA%\Astra):
+//     cache\archives\<sha256>.tar      a package; the name is the hash of its content
+//     cache\index\<hash>.txt           which content a commit has
+//     cache\tmp\                       unfinished files, emptied by the next command
+//     packages\NAME\VERSION-COMMIT\    installed globally (93_packages.ast)
+//     global.lock, .astra-lock
+global String HOME = "";
+global String GIT = "";
+global Bool OFFLINE = false;
+
+const Int MAX_FILES = 4096;
+const Int MAX_FILE = 16777216;      // 16 MiB
+const Int MAX_TOTAL = 33554432;     // 32 MiB unpacked
+const Int MAX_PACK = 67108864;      // 64 MiB downloaded
+const Int GIT_MS = 600000;
+
+process find_home() {
+    if (HOME != "") { return; }
+    HOME = __getenv("ASTRA_HOME");
+    if (!__ok() || HOME == "") {
+        String data = __getenv("LOCALAPPDATA");
+        if (!__ok() || data == "") { stop("error: neither ASTRA_HOME nor LOCALAPPDATA is set", ""); }
+        HOME = cat2(with_slash(data), "Astra");
+    }
+    HOME = with_slash(string.replace(HOME, "/", "\\"));
+    if (__at(HOME, 1) != 58 && !string.starts_with(HOME, "\\\\")) { stop("error: ASTRA_HOME must be a full path: ", HOME); }
+}
+
+process open_home() {
+    find_home();
+    need_dir(HOME);
+    if (!__lock(cat2(HOME, ".astra-lock"), 60000)) { stop("error: another astra is still changing ", HOME); }
+    need_dir(cat2(HOME, "cache\\"));
+    need_dir(cat2(HOME, "cache\\archives\\"));
+    need_dir(cat2(HOME, "cache\\index\\"));
+    delete_tree(cat2(HOME, "cache\\tmp"));
+    need_dir(cat2(HOME, "cache\\tmp\\"));
+}
+
+// a folder and what is in it; a link is removed and not followed
+process delete_tree(String dir) {
+    Int kind = __attributes(dir);
+    if (kind == -1) { return; }
+    if ((kind & 1024) == 0) {
+        collections.StringList names = each_file(cat2(dir, "\\"));
+        for (Int i = 0; i < names.count; i++) {
+            String n = collections.string_list_get(&names, i);
+            if (__at(n, __len(n) - 1) == 92) { delete_tree(cat3(dir, "\\", __sub(n, 0, __len(n) - 1))); }
+            else {
+                String f = cat3(dir, "\\", n);
+                if (!__remove(f)) { __unprotect(f); __remove(f); }      // Git's files are read-only
+            }
+        }
+        collections.string_list_free(&names);
+    }
+    for (Int tries = 0; tries < 20 && !__rmdir(dir) && __attributes(dir) != -1; tries++) { __sleep(50); }
+}
+
+// -------------------------------------------------------------------- git ---
+// Looked for in PATH only: Windows would also try the current folder, where a
+// project could have put a git.exe.
+process find_git() {
+    if (GIT != "") { return; }
+    collections.StringList dirs = collections.split(__getenv("PATH"), ";");
+    for (Int i = 0; i < dirs.count && GIT == ""; i++) {
+        String d = string.replace(string.trim(collections.string_list_get(&dirs, i)), "\"", "");
+        if (__at(d, 1) != 58 && !string.starts_with(d, "\\\\")) { continue; }
+        String g = cat2(with_slash(d), "git.exe");
+        if (__exists(g) && !__is_dir(g)) { GIT = g; }
+    }
+    collections.string_list_free(&dirs);
+    if (GIT == "") { stop("error: packages from GitHub need Git, and there is no git.exe in PATH (https://git-scm.com)", ""); }
+    __setenv("GIT_TERMINAL_PROMPT", "0");       // fail instead of asking
+    __setenv("GCM_INTERACTIVE", "never");
+    __setenv("GIT_ASKPASS", "");                // with core.askPass= below: no window either
+    __setenv("GIT_DIR", "");                    // as set for a hook that runs astra
+    __setenv("GIT_WORK_TREE", "");
+    __setenv("GIT_INDEX_FILE", "");
+    __setenv("GIT_OBJECT_DIRECTORY", "");
+    __setenv("LC_ALL", "C");
+}
+
+process tmp_file(String name) -> String { return cat3(HOME, "cache\\tmp\\", name); }
+
+// the line of the error text that says most, without user:password@
+process git_reason() -> String {
+    String text = string.replace(__read(tmp_file("err.txt")), "\r", "");
+    collections.StringList lines = collections.split(text, "\n");
+    String best = "";
+    for (Int i = 0; i < lines.count; i++) {
+        String s = string.trim(collections.string_list_get(&lines, i));
+        if (s == "" || string.starts_with(s, "hint:")) { continue; }
+        if (best == "" || (!string.starts_with(best, "fatal:") && string.starts_with(s, "fatal:"))) { best = s; }
+    }
+    collections.string_list_free(&lines);
+    while (true) {
+        Int at = string.find(best, "@");
+        Int from = string.find_last(__sub(best, 0, at), "//");
+        if (at < 0 || from < 0) { return best; }
+        best = cat2(__sub(best, 0, from + 2), __sub(best, at + 1, __len(best)));
+    }
+    return best;
+}
+
+process git_failed(Int code, String what, String repo) {
+    io.eprint("error: cannot get ");
+    io.eprint(what);
+    io.eprint(" of ");
+    io.eprintln(repo);
+    if (code == -2) { io.eprintln("       Git did not finish in 10 minutes"); __exit(3); }
+    if (code == -3) { io.eprintln("       it is larger than a package may be (64 MiB)"); __exit(3); }
+    String why = git_reason();
+    String low = string.to_lower(__read(tmp_file("err.txt")));
+    if (string.contains(low, "not found") || string.contains(low, "does not exist") || string.contains(low, "could not read username")
+        || string.contains(low, "terminal prompts disabled") || string.contains(low, "authentication failed") || string.contains(low, "not appear to be a git")) {
+        io.eprintln("       there is no such repository, or it is private and Git has no login for it");
+    } else if (string.contains(low, "429") || string.contains(low, "403") || string.contains(low, "rate limit")) {
+        io.eprintln("       GitHub refuses for now (too many requests, or no access); try again later");
+    } else if (string.contains(low, "could not resolve") || string.contains(low, "failed to connect") || string.contains(low, "timed out") || string.contains(low, "connection")) {
+        io.eprintln("       no connection to GitHub");
+    } else if (string.contains(low, "not our ref") || string.contains(low, "remote ref")) {
+        io.eprintln("       the repository has no such commit");
+    }
+    if (why != "") { io.eprintln(cat2("       git: ", why)); }
+    __exit(3);
+}
+
+process git(String repo_dir, String arguments) -> Int {
+    find_git();
+    __sb_reset(6);
+    quoted(6, GIT);
+    // no plain http, no hooks, no conversion of line ends, one pack per fetch
+    __sb_puts(6, " -c protocol.http.allow=never -c protocol.git.allow=never -c core.hooksPath=NUL -c core.autocrlf=false -c core.eol=lf");
+    __sb_puts(6, " -c core.askPass= -c core.attributesFile=NUL -c gc.auto=0 -c maintenance.auto=false -c fetch.unpackLimit=1");
+    if (repo_dir != "") { __sb_puts(6, " --git-dir="); quoted(6, repo_dir); }
+    __sb_putc(6, 32);
+    __sb_puts(6, arguments);
+    return __run_to(__sb_str(6), tmp_file("out.txt"), tmp_file("err.txt"), GIT_MS);
+}
+
+process repo_url(String repo) -> String { return cat3("https://github.com/", repo, ".git"); }
+
+// --------------------------------------------------------- tags, branches ---
+struct Remote { String id; String refs; }
+global Remote[500] REMOTES;
+global Int NREMOTES = 0;
+
+process need_network(String what, String repo) {
+    if (!OFFLINE) { return; }
+    io.eprint("error: --offline, and this needs ");
+    io.eprint(what);
+    io.eprint(" of ");
+    io.eprintln(repo);
+    __exit(3);
+}
+
+// "COMMIT<tab>refs/tags/v1.0.0<lf>..."; asked once per command
+process refs_of(String repo) -> String {
+    String id = string.to_lower(repo);
+    for (Int i = 0; i < NREMOTES; i++) {
+        if (REMOTES[i].id == id) { return REMOTES[i].refs; }
+    }
+    need_network("the tags", repo);
+    detail(cat2("asking GitHub for the tags of ", repo));
+    __write_limit(MAX_PACK);
+    Int code = git("", cat2("ls-remote --heads --tags ", repo_url(repo)));
+    if (code != 0) { git_failed(code, "the tags", repo); }
+    String text = cat2("\n", string.replace(__read(tmp_file("out.txt")), "\r", ""));
+    if (NREMOTES < 500) {
+        REMOTES[NREMOTES].id = id;
+        REMOTES[NREMOTES].refs = text;
+        NREMOTES += 1;
+    }
+    return text;
+}
+
+// the commit of refs/tags/x or refs/heads/x, "" without one
+process ref_commit(String repo, String ref) -> String {
+    String text = refs_of(repo);
+    Int at = string.find(text, cat3("\t", ref, "^{}\n"));     // what an annotated tag points to
+    if (at < 0) { at = string.find(text, cat3("\t", ref, "\n")); }
+    if (at < 40) { return ""; }
+    String commit = __sub(text, at - 40, 40);
+    if (!is_hex40(commit)) { stop("error: Git gave no commit id (only SHA-1 repositories are supported): ", repo); }
+    return commit;
+}
+
+// the names below refs/tags/ in the order Git gives
+process tags_of(String repo) -> collections.StringList {
+    collections.StringList lines = collections.split(refs_of(repo), "\n");
+    collections.StringList tags = collections.string_list_new();
+    for (Int i = 0; i < lines.count; i++) {
+        String s = collections.string_list_get(&lines, i);
+        if (__sub(s, 40, 11) != "\trefs/tags/" || string.ends_with(s, "^{}")) { continue; }
+        s = __sub(s, 51, __len(s));
+        if (valid_ref(s)) { collections.string_list_push(&tags, s); }
+    }
+    collections.string_list_free(&lines);
+    return tags;
+}
+
+// -------------------------------------------------------------------- tar ---
+struct Entry { String name; Int at; Int size; }
+global Entry[4096] TAR;             // the files of the archive in TAR_TEXT
+global Int NTAR = 0;
+global String TAR_TEXT;
+global String TAR_WHAT;             // for messages
+
+process refuse(String why, String name) {
+    __sb_reset(10);
+    for (Int i = 0; i < __len(name) && i < 200; i++) {      // no control characters on the screen
+        Int c = __at(name, i);
+        if (c < 32 || c > 126) { c = 63; }
+        __sb_putc(10, c);
+    }
+    io.eprint("error: ");
+    io.eprint(TAR_WHAT);
+    io.eprint(" is refused: ");
+    io.eprint(why);
+    if (name != "") { io.eprint(" "); }
+    io.eprintln(__sb_str(10));
+    __exit(1);
+}
+
+// a relative path with / that means the same file on every Windows
+process check_path(String p) {
+    Int n = __len(p);
+    if (n == 0) { refuse("a file without a name", p); }
+    if (n > 150) { refuse("a path is too long (150):", p); }
+    Int from = 0;
+    for (Int i = 0; i <= n; i++) {
+        Int c = __at(p, i);
+        if (i < n && c != 47) {
+            if (c < 32 || c > 126 || c == 92 || c == 58 || c == 42 || c == 63 || c == 34 || c == 60 || c == 62 || c == 124) {
+                refuse("a path has a character that is not allowed:", p);
+            }
+            continue;
+        }
+        String part = __sub(p, from, i - from);
+        if (part == "") { refuse("a path is absolute or has an empty part:", p); }
+        if (part == "." || part == "..") { refuse("a path leads out of the package:", p); }
+        Int last = __at(part, __len(part) - 1);
+        if (last == 46 || last == 32) { refuse("a name ends in a dot or a space:", p); }
+        if (is_device(part)) { refuse("a name is a Windows device:", p); }
+        if (string.to_lower(part) == ".git") { refuse("a path is inside .git:", p); }
+        from = i + 1;
+    }
+}
+
+process tar_octal(Int at, Int n) -> Int {
+    Int v = 0;
+    Bool any = false;
+    for (Int i = at; i < at + n; i++) {
+        Int c = __at(TAR_TEXT, i);
+        if (c == 32 && !any) { continue; }
+        if (c == 32 || c == 0) { break; }
+        if (c < 48 || c > 55) { return -1; }
+        v = v * 8 + c - 48;
+        any = true;
+    }
+    if (!any) { return -1; }
+    return v;
+}
+process tar_field(Int at, Int n) -> String {
+    Int k = 0;
+    while (k < n && __at(TAR_TEXT, at + k) > 0) { k += 1; }
+    return __sub(TAR_TEXT, at, k);
+}
+
+// "LEN path=NAME\n" of a pax header
+process pax_path(Int at, Int size) -> String {
+    Int end = at + size;
+    String found = "";
+    while (at < end) {
+        Int n = number_at(TAR_TEXT, at);
+        Int space = at;
+        while (space < end && __at(TAR_TEXT, space) != 32) { space += 1; }
+        if (n < 5 || at + n > end || space >= at + n) { refuse("the archive is damaged", ""); }
+        String field = __sub(TAR_TEXT, space + 1, at + n - space - 2);
+        if (string.starts_with(field, "path=")) { found = __sub(field, 5, __len(field)); }
+        else if (string.starts_with(field, "linkpath=") || string.starts_with(field, "size=")) { refuse("the archive has a header that is not supported", ""); }
+        at += n;
+    }
+    return found;
+}
+
+// heap sort of TAR by name, as bytes
+process tar_sift(Int i, Int n) {
+    while (2 * i + 1 < n) {
+        Int k = 2 * i + 1;
+        if (k + 1 < n && string.compare(TAR[k].name, TAR[k + 1].name) < 0) { k += 1; }
+        if (string.compare(TAR[i].name, TAR[k].name) >= 0) { return; }
+        Entry e = TAR[i];
+        TAR[i] = TAR[k];
+        TAR[k] = e;
+        i = k;
+    }
+}
+process tar_sort() {
+    for (Int i = NTAR / 2 - 1; i >= 0; i--) { tar_sift(i, NTAR); }
+    for (Int n = NTAR - 1; n > 0; n--) {
+        Entry e = TAR[0];
+        TAR[0] = TAR[n];
+        TAR[n] = e;
+        tar_sift(0, n);
+    }
+}
+
+// Fill TAR from the archive `text`. Anything unusual ends the program: what is
+// not a plain file or folder, a path out of the package, two names for one file.
+process read_tar(String text) {
+    TAR_TEXT = text;
+    NTAR = 0;
+    Int size = __len(text);
+    Int at = 0;
+    Int total = 0;
+    String long_name = "";
+    collections.IntMap folded = collections.int_map_new();
+    while (true) {
+        if (at + 512 > size) { refuse("the archive is cut short", ""); }
+        if (__at(text, at) == 0) { break; }
+        Int sum = 256;
+        for (Int i = 0; i < 512; i++) {
+            if (i < 148 || i >= 156) { sum += __at(text, at + i); }
+        }
+        if (sum != tar_octal(at + 148, 8)) { refuse("the archive is damaged", ""); }
+        String name = tar_field(at, 100);
+        String prefix = tar_field(at + 345, 155);
+        if (tar_field(at + 257, 5) == "ustar" && prefix != "") { name = cat3(prefix, "/", name); }
+        Int n = tar_octal(at + 124, 12);
+        Int kind = __at(text, at + 156);
+        at += 512;
+        if (n < 0 || at + n > size) { refuse("the archive is cut short", ""); }
+        if (kind == 103) { at += (n + 511) / 512 * 512; continue; }         // Git's note of the commit
+        if (kind == 120) { long_name = pax_path(at, n); at += (n + 511) / 512 * 512; continue; }
+        if (long_name != "") { name = long_name; long_name = ""; }
+        if (kind == 53) {
+            if (string.ends_with(name, "/")) { name = __sub(name, 0, __len(name) - 1); }
+            check_path(name);
+            continue;
+        }
+        if (kind == 50 || kind == 49) { refuse("it has a link:", name); }
+        if (kind != 48 && kind != 0) { refuse("it has something that is no file:", name); }
+        check_path(name);
+        if (n > MAX_FILE) { refuse("a file is larger than 16 MiB:", name); }
+        total += n;
+        if (total > MAX_TOTAL) { refuse("it is larger than 32 MiB unpacked", ""); }
+        if (NTAR >= MAX_FILES) { refuse("it has more than 4096 files", ""); }
+        // a file that is also the folder of another one cannot be written either
+        String low = string.to_lower(name);
+        if (collections.int_map_has(&folded, low)) { refuse("two files have the same name on Windows:", name); }
+        collections.int_map_set(&folded, low, 1);
+        for (Int i = 0; i < __len(low); i++) {
+            if (__at(low, i) == 47) {
+                if (collections.int_map_get(&folded, __sub(low, 0, i), 2) == 1) { refuse("a file is also a folder:", name); }
+                collections.int_map_set(&folded, __sub(low, 0, i), 2);
+            }
+        }
+        TAR[NTAR].name = name;
+        TAR[NTAR].at = at;
+        TAR[NTAR].size = n;
+        NTAR += 1;
+        at += (n + 511) / 512 * 512;
+    }
+    collections.int_map_free(&folded);
+    tar_sort();
+}
+
+process tar_file(String name) -> String {
+    for (Int i = 0; i < NTAR; i++) {
+        if (TAR[i].name == name) { return __sub(TAR_TEXT, TAR[i].at, TAR[i].size); }
+    }
+    return "";
+}
+
+// The hash of a package's content: SHA-256 of one line for each file, sorted by
+// path: SHA-256 of the file, its size, its path. Dates and modes do not count.
+process content_line(String hash, Int size, String name) {
+    __sb_puts(9, hash);
+    __sb_putc(9, 32);
+    __sb_puti(9, size);
+    __sb_putc(9, 32);
+    __sb_puts(9, name);
+    __sb_putc(9, 10);
+}
+process tar_hash() -> String {
+    __sb_reset(9);
+    for (Int i = 0; i < NTAR; i++) {
+        sha_start();
+        sha_bytes(TAR_TEXT, TAR[i].at, TAR[i].size);
+        content_line(sha_end(), TAR[i].size, TAR[i].name);
+    }
+    return sha256(__sb_str(9));
+}
+
+// the same of a folder; "" when it has a link or cannot be read
+global Bool TREE_BAD = false;
+process tree_files(String dir, String prefix) {
+    collections.StringList names = each_file(cat3(dir, prefix, "/"));
+    for (Int i = 0; i < names.count; i++) {
+        String n = collections.string_list_get(&names, i);
+        String path = cat2(prefix, n);
+        if (prefix != "") { path = cat3(prefix, "/", n); }
+        if (__at(n, __len(n) - 1) == 92) {
+            path = __sub(path, 0, __len(path) - 1);
+            if ((__attributes(cat2(dir, path)) & 1024) != 0) { TREE_BAD = true; }
+            else { tree_files(dir, path); }
+            continue;
+        }
+        if (NTAR >= MAX_FILES || (__attributes(cat2(dir, path)) & 1024) != 0) { TREE_BAD = true; return; }
+        TAR[NTAR].name = path;
+        NTAR += 1;
+    }
+    collections.string_list_free(&names);
+}
+process tree_hash(String dir) -> String {
+    NTAR = 0;
+    TREE_BAD = !__is_dir(dir) || (__attributes(dir) & 1024) != 0;
+    if (!TREE_BAD) { tree_files(with_slash(dir), ""); }
+    if (TREE_BAD) { return ""; }
+    tar_sort();
+    __sb_reset(9);
+    for (Int i = 0; i < NTAR; i++) {
+        String s = __read(cat2(with_slash(dir), TAR[i].name));
+        if (!__ok()) { return ""; }
+        content_line(sha256(s), __len(s), TAR[i].name);
+    }
+    return sha256(__sb_str(9));
+}
+
+// --------------------------------------------------------------- download ---
+process index_file(String repo, String commit) -> String {
+    return cat3(cat2(HOME, "cache\\index\\"), hash_of(cat3(string.to_lower(repo), " ", commit)), ".txt");
+}
+process archive_file(String sum) -> String { return cat3(cat2(HOME, "cache\\archives\\"), sum, ".tar"); }
+
+global Int DOWNLOADS = 0;
+
+// leaves the archive of the commit in tmp and returns its path
+process download(String repo, String commit) -> String {
+    need_network("the files", repo);
+    say(string.concat(cat3("Downloading ", repo, " "), __sub(commit, 0, 12)));
+    String dir = tmp_file("repo.git");
+    String tar = tmp_file("package.tar");
+    delete_tree(dir);
+    Int code = git("", cat3("init -q --bare --template= --object-format=sha1 \"", dir, "\""));
+    if (code != 0) { git_failed(code, "a place for the files", repo); }
+    // This file counts more than the .gitattributes of the package, which could
+    // otherwise start a filter that the user has (git-lfs, for one), leave files out
+    // or change them.
+    __mkdir(cat2(dir, "\\info"));
+    if (!__write(cat2(dir, "\\info\\attributes"), "* -filter -text -eol -ident -working-tree-encoding -export-ignore -export-subst\n")) {
+        stop("error: cannot write to ", dir);
+    }
+    // Git writes the download to a pipe and to a file, so this allows for both
+    __write_limit(4 * MAX_PACK);
+    code = git(dir, string.concat(cat2("fetch -q --depth 1 --no-tags --no-recurse-submodules ", repo_url(repo)), cat2(" ", commit)));
+    if (code != 0) { git_failed(code, cat2("commit ", commit), repo); }
+    code = git(dir, cat2("cat-file -t ", commit));
+    if (code != 0 || string.trim(__read(tmp_file("out.txt"))) != "commit") { stop("error: this is not a commit: ", commit); }
+    // sizes and kinds of all files, before anything is unpacked
+    code = git(dir, cat2("ls-tree -r -l -z --full-tree ", commit));
+    if (code != 0) { git_failed(code, "the list of files", repo); }
+    TAR_WHAT = repo;
+    collections.StringList files = collections.split(__read(tmp_file("out.txt")), "\0");
+    if (files.count > MAX_FILES + 1) { refuse("it has more than 4096 files", ""); }
+    Int total = 0;
+    for (Int i = 0; i < files.count; i++) {
+        String s = collections.string_list_get(&files, i);
+        if (s == "") { continue; }
+        String path = __sub(s, string.find(s, "\t") + 1, __len(s));
+        String mode = __sub(s, 0, 6);
+        if (mode == "120000") { refuse("it has a link:", path); }
+        if (mode == "160000") { refuse("it has a submodule:", path); }
+        check_path(path);
+        Int k = 53;                             // mode, "blob", commit id, size
+        while (__at(s, k) == 32) { k += 1; }
+        Int n = number_at(s, k);
+        if (n > MAX_FILE) { refuse("a file is larger than 16 MiB:", path); }
+        total += n;
+        if (total > MAX_TOTAL) { refuse("it is larger than 32 MiB unpacked", ""); }
+    }
+    collections.string_list_free(&files);
+    __write_limit(4 * MAX_PACK);
+    code = git(dir, string.concat(cat3("archive --format=tar -o \"", tar, "\" "), commit));
+    if (code != 0) { git_failed(code, "the archive", repo); }
+    delete_tree(dir);
+    DOWNLOADS += 1;
+    return tar;
+}
+
+process same_as_locked(String want, String sum, String repo) {
+    if (want == "" || want == sum) { return; }
+    io.eprintln(cat2("error: the files are not those in astra.lock: ", repo));
+    io.eprintln(cat2("       locked: ", want));
+    io.eprintln(cat2("       got:    ", sum));
+    __exit(1);
+}
+
+// Make TAR the files of a commit and return their hash. `want` is the hash in the
+// lock file or "". A file of the cache is read and hashed like a new download, so
+// a damaged one is noticed and fetched again.
+process fetch_package(String repo, String commit, String want) -> String {
+    TAR_WHAT = repo;
+    String index = index_file(repo, commit);
+    String known = want;
+    if (known == "") {
+        String note = __read(index);
+        if (__ok() && __len(note) == 129 && __sub(note, 65, 64) == sha256(cat3(__sub(note, 0, 64), " ", index))) { known = __sub(note, 0, 64); }
+    }
+    if (known != "" && __exists(archive_file(known))) {
+        String text = __read(archive_file(known));
+        if (__ok() && tar_intact(text)) {
+            read_tar(text);
+            if (tar_hash() == known) { detail(cat2("from the cache: ", repo)); return known; }
+        }
+        detail(cat2("damaged in the cache, getting it again: ", repo));
+        __remove(archive_file(known));
+    }
+    String tar = download(repo, commit);
+    read_tar(__read(tar));
+    if (tar_file("astra.toml") == "") { refuse("it has no astra.toml, so it is no Astra package", ""); }
+    String sum = tar_hash();
+    same_as_locked(want, sum, repo);
+    if (!replace_file(tar, archive_file(sum))) { stop("error: cannot write to ", HOME); }
+    String note = cat3(sum, " ", sha256(cat3(sum, " ", index)));
+    __write(tmp_file("index.txt"), note);
+    replace_file(tmp_file("index.txt"), index);
+    return sum;
+}
+
+// Can read_tar go over it without finding damage? It ends the program for a
+// download, but a cached file is only replaced.
+process tar_intact(String text) -> Bool {
+    TAR_TEXT = text;
+    Int size = __len(text);
+    Int at = 0;
+    while (at + 512 <= size) {
+        if (__at(text, at) == 0) { return true; }
+        Int sum = 256;
+        for (Int i = 0; i < 512; i++) {
+            if (i < 148 || i >= 156) { sum += __at(text, at + i); }
+        }
+        Int n = tar_octal(at + 124, 12);
+        if (sum != tar_octal(at + 148, 8) || n < 0) { return false; }
+        at += 512 + (n + 511) / 512 * 512;
+    }
+    return false;
+}
+
+// Write the files of TAR to the folder `dir`, which has the hash `sum` afterwards
+// or is as it was before.
+process install_files(String dir, String sum) {
+    String fresh = cat2(dir, ".new");
+    String old = cat2(dir, ".old");
+    delete_tree(fresh);
+    delete_tree(old);
+    if (!__mkdir(fresh)) { stop("error: cannot create ", fresh); }
+    for (Int i = 0; i < NTAR; i++) {
+        String path = cat3(fresh, "\\", string.replace(TAR[i].name, "/", "\\"));
+        for (Int k = __len(fresh) + 1; k < __len(path); k++) {
+            if (__at(path, k) == 92) { __mkdir(__sub(path, 0, k)); }
+        }
+        if (!__write(path, __sub(TAR_TEXT, TAR[i].at, TAR[i].size))) { stop("error: cannot write ", path); }
+    }
+    if (tree_hash(fresh) != sum) { stop("error: the files were not written as they should be: ", fresh); }
+    if (__attributes(dir) != -1 && !replace_file(dir, old)) { stop("error: cannot replace ", dir); }
+    if (!replace_file(fresh, dir)) { stop("error: cannot replace ", dir); }
+    delete_tree(old);
+}

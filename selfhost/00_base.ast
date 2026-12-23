@@ -37,6 +37,11 @@ process __list(String directory) -> String;
 process __run_to(String cmd, String out_file, String err_file, Int milliseconds) -> Int;
 process __ticks() -> Int;
 process __args_after(Int i) -> String;
+process __getenv(String name) -> String;
+process __setenv(String name, String value);
+process __attributes(String path) -> Int;
+process __unprotect(String path);
+process __write_limit(Int bytes);
 
 // ------------------------------------------------------------ diagnostics ---
 global String FILE;

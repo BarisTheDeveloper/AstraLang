@@ -1,0 +1,96 @@
+// ---------------------------------------------------------------- SHA-256 ---
+// FIPS 180-4. What identifies the content of a package (91_archive.ast). A word is
+// kept as an Int from 0 to 2^32-1.
+const Int M32 = 4294967295;
+global Int[64] SHA_K;
+global Int[64] SHA_W;
+global Int[8] SHA_H;
+global Int[64] SHA_BUF;             // an unfinished block
+global Int SHA_N = 0;               // bytes so far
+global Bool SHA_READY = false;
+
+process sha_constants() {
+    String k = "428a2f9871374491b5c0fbcfe9b5dba53956c25b59f111f1923f82a4ab1c5ed5d807aa9812835b01243185be550c7dc372be5d7480deb1fe9bdc06a7c19bf174e49b69c1efbe47860fc19dc6240ca1cc2de92c6f4a7484aa5cb0a9dc76f988da983e5152a831c66db00327c8bf597fc7c6e00bf3d5a7914706ca63511429296727b70a852e1b21384d2c6dfc53380d13650a7354766a0abb81c2c92e92722c85a2bfe8a1a81a664bc24b8b70c76c51a3d192e819d6990624f40e3585106aa07019a4c1161e376c082748774c34b0bcb5391c0cb34ed8aa4a5b9cca4f682e6ff3748f82ee78a5636f84c878148cc7020890befffaa4506cebbef9a3f7c67178f2";
+    for (Int i = 0; i < 64; i++) {
+        Int v = 0;
+        for (Int d = 0; d < 8; d++) { v = v * 16 + hex_value(__at(k, 8 * i + d)); }
+        SHA_K[i] = v;
+    }
+    SHA_READY = true;
+}
+
+process sha_start() {
+    if (!SHA_READY) { sha_constants(); }
+    SHA_H[0] = 1779033703; SHA_H[1] = 3144134277; SHA_H[2] = 1013904242; SHA_H[3] = 2773480762;
+    SHA_H[4] = 1359893119; SHA_H[5] = 2600822924; SHA_H[6] = 528734635; SHA_H[7] = 1541459225;
+    SHA_N = 0;
+}
+
+process ror(Int x, Int n) -> Int { return (x >> n | x << (32 - n)) & M32; }
+
+process sha_block() {               // the 16 words at the start of SHA_W
+    for (Int i = 16; i < 64; i++) {
+        Int x = SHA_W[i - 15];
+        Int y = SHA_W[i - 2];
+        SHA_W[i] = (SHA_W[i - 16] + (ror(x, 7) ^ ror(x, 18) ^ x >> 3) + SHA_W[i - 7] + (ror(y, 17) ^ ror(y, 19) ^ y >> 10)) & M32;
+    }
+    Int a = SHA_H[0]; Int b = SHA_H[1]; Int c = SHA_H[2]; Int d = SHA_H[3];
+    Int e = SHA_H[4]; Int f = SHA_H[5]; Int g = SHA_H[6]; Int h = SHA_H[7];
+    for (Int i = 0; i < 64; i++) {
+        Int t = h + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + (e & f ^ (e ^ M32) & g) + SHA_K[i] + SHA_W[i];
+        Int u = (ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + (a & b ^ a & c ^ b & c);
+        h = g; g = f; f = e;
+        e = (d + t) & M32;
+        d = c; c = b; b = a;
+        a = (t + u) & M32;
+    }
+    SHA_H[0] = (SHA_H[0] + a) & M32; SHA_H[1] = (SHA_H[1] + b) & M32;
+    SHA_H[2] = (SHA_H[2] + c) & M32; SHA_H[3] = (SHA_H[3] + d) & M32;
+    SHA_H[4] = (SHA_H[4] + e) & M32; SHA_H[5] = (SHA_H[5] + f) & M32;
+    SHA_H[6] = (SHA_H[6] + g) & M32; SHA_H[7] = (SHA_H[7] + h) & M32;
+}
+
+process sha_byte(Int c) {
+    SHA_BUF[SHA_N & 63] = c;
+    SHA_N += 1;
+    if ((SHA_N & 63) != 0) { return; }
+    for (Int i = 0; i < 16; i++) {
+        SHA_W[i] = SHA_BUF[4 * i] << 24 | SHA_BUF[4 * i + 1] << 16 | SHA_BUF[4 * i + 2] << 8 | SHA_BUF[4 * i + 3];
+    }
+    sha_block();
+}
+
+process sha_bytes(String s, Int from, Int n) {
+    Int end = from + n;
+    while (from < end) {
+        if ((SHA_N & 63) != 0 || end - from < 64) { sha_byte(__at(s, from)); from += 1; continue; }
+        for (Int i = 0; i < 16; i++) {
+            SHA_W[i] = __at(s, from) << 24 | __at(s, from + 1) << 16 | __at(s, from + 2) << 8 | __at(s, from + 3);
+            from += 4;
+        }
+        SHA_N += 64;
+        sha_block();
+    }
+}
+
+process sha_end() -> String {       // 64 hex digits
+    Int bits = SHA_N * 8;
+    sha_byte(128);
+    while ((SHA_N & 63) != 56) { sha_byte(0); }
+    for (Int k = 56; k >= 0; k -= 8) { sha_byte(bits >> k & 255); }
+    __sb_reset(5);
+    for (Int i = 0; i < 8; i++) {
+        for (Int k = 28; k >= 0; k -= 4) {
+            Int d = SHA_H[i] >> k & 15;
+            if (d < 10) { __sb_putc(5, 48 + d); }
+            else { __sb_putc(5, 87 + d); }
+        }
+    }
+    return __sb_str(5);
+}
+
+process sha256(String s) -> String {
+    sha_start();
+    sha_bytes(s, 0, __len(s));
+    return sha_end();
+}

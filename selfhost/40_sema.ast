@@ -895,7 +895,7 @@ process analyze() {
     }
     Int m = intern("main");
     MAIN_FN = NAME_FN[m] - 1;
-    if (MAIN_FN < 0) { err_span(106, loc(1, 1, 1), "every program needs 'process main()'"); }
+    if (MAIN_FN < 0 && !LIBRARY) { err_span(106, loc(1, 1, 1), "every program needs 'process main()'"); }
     for (Int f = 0; f < NFNS; f++) { check_fn(f); }
     escape_all();
 }

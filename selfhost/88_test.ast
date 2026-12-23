@@ -126,6 +126,7 @@ process do_test() -> Int {
     collections.StringList tests = collections.string_list_new();
     find_tests(dir, &tests);
     if (tests.count == 0) { io.println(cat2("no tests in ", dir)); return 0; }
+    load_packages();                // says once what is wrong with them, not for every test
     TEST_DIR = cat2(BUILD, "test\\");
     need_dir(BUILD);
     // the tests build one after the other, each with the lock; this one keeps a
@@ -173,6 +174,8 @@ process build_test() -> Int {
     ROOT_FULL = dir_of(__canon(__argv(i)));
     BUILD_HOME = ROOT_FULL;
     BUILD = cat2(PROOT, "build\\");
+    PROJECT = true;
+    read_project();
     FILE = __argv(i + 1);
     OUTPUT = __argv(i + 2);
     TITLE = FILE;

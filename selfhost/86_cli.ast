@@ -10,6 +10,7 @@ struct Options {
     Bool debug;
     Bool release;
     Bool cache;                     // clean --cache
+    Bool archives;                  // clean --package-cache
     Bool help;
     Int rest;                       // the argument `--`, 0: none
 }
@@ -26,7 +27,7 @@ process bad_usage(String a, String b) {
 process is_ast(String s) -> Bool { return string.ends_with(string.to_lower(s), ".ast"); }
 
 process is_project_command(String cmd) -> Bool {
-    if (cmd == "test" || cmd == "new") { return true; }
+    if (cmd == "test" || cmd == "new" || is_package_command(cmd)) { return true; }
     if (cmd == "--help" || cmd == "-h" || cmd == "help") { return true; }
     if (cmd != "build" && cmd != "run" && cmd != "check" && cmd != "clean") { return false; }
     Bool option = false;
@@ -36,7 +37,7 @@ process is_project_command(String cmd) -> Bool {
         String a = __argv(i);
         if (a == "--") { break; }
         else if (a == "-f" || a == "--file" || a == "-o" || a == "--output") { option = true; i += 1; }
-        else if (a == "--help" || a == "-h" || (a == "--cache" && cmd == "clean")) { option = true; }
+        else if (a == "--help" || a == "-h" || ((a == "--cache" || a == "--package-cache") && cmd == "clean")) { option = true; }
         else if (!given && (__at(a, 0) != 45 || is_ast(a))) { first = a; given = true; }
     }
     if (given && is_ast(first) && !__is_dir(first)) {
@@ -62,6 +63,7 @@ process help() {
     io.println("  astra run --file FILE.ast [options] [-- ARGUMENTS]");
     io.println("  astra check --file FILE.ast");
     io.println("");
+    package_help();
     io.println("options");
     io.println("  -f, --file FILE     build this source, not a project");
     io.println("  -o, --output FILE   name of the executable");
@@ -101,6 +103,7 @@ process read_options(String cmd) {
         else if ((a == "-r" || a == "--release") && (builds || cmd == "clean")) { OPT.release = true; }
         else if ((a == "-g" || a == "--debug") && (builds || cmd == "clean")) { OPT.debug = true; }
         else if (a == "--cache" && cmd == "clean") { OPT.cache = true; }
+        else if (a == "--package-cache" && cmd == "clean") { OPT.archives = true; }
         else if (a == "-v" || a == "--verbose") { VERBOSE = true; }
         else if (a == "--no-cache" && builds) { NO_CACHE = true; }
         else if (__at(a, 0) == 45) { bad_usage(cat3("`", cmd, "` has no option "), a); }
@@ -130,7 +133,9 @@ process open_project() {
     ROOT_FULL = dir_of(__canon(toml));
     BUILD_HOME = ROOT_FULL;
     BUILD = cat2(PROOT, "build\\");
+    PROJECT = true;
     read_project();
+    if (PRJ.entry == "") { return; }
     String entry = __canon(cat2(PROOT, PRJ.entry));
     if (!string.starts_with(entry, ROOT_FULL)) { bad_usage("the entry is a link that leads out of the project: ", PRJ.entry); }
 }
@@ -183,7 +188,11 @@ process plan_file() {
 }
 
 process plan() {
-    if (OPT.file == "") { plan_project(); return; }
+    if (OPT.file == "") {
+        plan_project();
+        if (PRJ.entry == "") { stop("error: this package is a library, there is no src/main.ast to build: ", PRJ.name); }
+        return;
+    }
     plan_file();
 }
 
@@ -228,7 +237,11 @@ process do_run() -> Int {
 }
 
 process do_check() {
-    plan();
+    if (OPT.file == "") {
+        plan_project();
+        if (PRJ.entry == "") { FILE = cat2(PROOT, library_of(PROOT)); LIBRARY = true; }
+        load_packages();
+    } else { plan(); }
     front_end();
     io.println(cat2("ok: ", FILE));
 }
@@ -268,6 +281,11 @@ process erase_program(String exe) {
 // Deletes what state files name as outputs below BUILD, the cache, and the
 // folders that are empty then. Anything else in build\ stays.
 process do_clean() {
+    if (OPT.archives) {
+        if (OPT.named || OPT.debug || OPT.release || OPT.cache) { bad_usage("--package-cache stands alone", ""); }
+        clean_package_cache();
+        return;
+    }
     if (OPT.named || __exists("astra.toml")) { open_project(); }
     else { BUILD = "build\\"; BUILD_HOME = ""; }
     Bool all = !OPT.debug && !OPT.release && !OPT.cache;
@@ -338,13 +356,14 @@ process do_new() {
     make_file(cat2(dir, "\\src\\greeting.ast"), "#use std.string\n\npub process text(String name) -> String {\n    return string.concat(\"Hello, \", string.concat(name, \"!\"));\n}\n");
     make_file(cat2(dir, "\\tests\\greeting.ast"), "#use \"../src/greeting.ast\"\n\nprocess main() {\n    io.println(greeting.text(\"tests\"));\n}\n");
     make_file(cat2(dir, "\\tests\\greeting.expected"), "Hello, tests!\n");
-    make_file(cat2(dir, "\\.gitignore"), "build/\n");
+    make_file(cat2(dir, "\\.gitignore"), "build/\npackages/\n");
     io.println(cat2("created ", dir));
     io.println(cat2("try: astra run ", dir));
 }
 
 process project_command(String cmd) -> Int {
     if (cmd == "help" || cmd == "-h" || cmd == "--help") { help(); return 0; }
+    if (is_package_command(cmd)) { return package_command(cmd); }
     read_options(cmd);
     if (OPT.help) { help(); return 0; }
     if (cmd == "build") { do_build(); }

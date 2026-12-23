@@ -8,7 +8,7 @@ global String CF_DIR;               // where toolchain.conf was found
 process usage() {
     io.println("astrac: the Astra compiler written in Astra");
     io.println("usage: astrac <build|run|check|tokens|version> <file.ast> [--no-opt]");
-    io.println("       astrac <build|run|check|test|clean|new> ...    see: astrac build --help");
+    io.println("       astrac <build|run|check|test|clean|new|add|install|...> ...    see: astrac build --help");
 }
 
 process die(String a, String b) {

@@ -13,6 +13,7 @@ struct Mod {
     String file;                    // what diagnostics call the file
     String src;
     Int ns;                         // the name in front of the dot
+    Int pkg;                        // the package it belongs to, 0: the program (92_resolve.ast)
     Int first;                      // tokens; last is the end of file
     Int last;
     Bool open;                      // its imports are being loaded
@@ -25,7 +26,7 @@ global Mod[250] MODS;
 global Int NMODS = 0;
 global Int CUR_MOD = 0;             // the module being parsed or checked
 
-struct Imp { Int mod; Int next; Bool std; }
+struct Imp { Int mod; Int next; Bool std; Int ns; }     // a package can have another name for each importer
 global Imp[4096] IMPS;
 global Int NIMPS = 1;               // 0 ends a list
 
@@ -81,10 +82,11 @@ process valid_path(String path) -> Bool {
     return true;
 }
 
-process add_import(Int from, Int m, Bool std) {
+process add_import(Int from, Int m, Bool std, Int ns) {
     if (NIMPS >= 4096) { fatal_at(loc(tk_line(MODS[from].first), 1, 1), "more than 4095 imports in one program"); }
     IMPS[NIMPS].mod = m;
     IMPS[NIMPS].std = std;
+    IMPS[NIMPS].ns = ns;
     if (MODS[from].imports == 0) { MODS[from].imports = NIMPS; }
     else { IMPS[MODS[from].tail].next = NIMPS; }
     MODS[from].tail = NIMPS;
@@ -120,10 +122,18 @@ process report_cycle(Int from, Int m, Loc at) {
 // make it an import of `from`
 process enter_module(Int from, Int use, Loc at, Mod mod) {
     Bool std = __at(mod.path, 0) == 115 && __at(mod.path, 3) == 46;
+    mod.pkg = package_of(mod.path);
+    if (mod.pkg != MODS[from].pkg && MODS[from].pkg != 0 && !IMPORT_PKG && !std) {
+        err_span(127, at, "a package can only import its own files and its dependencies");
+        return;
+    }
     for (Int k = 0; k < NMODS; k++) {
         if (MODS[k].path == mod.path) {
             if (MODS[k].open) { report_cycle(from, k, at); return; }
-            add_import(from, k, std);
+            // one file under two spellings has the name it was loaded by; a
+            // package can really be called something else here
+            if (string.to_lower(NAMES[MODS[k].ns]) == string.to_lower(NAMES[mod.ns])) { mod.ns = MODS[k].ns; }
+            add_import(from, k, std, mod.ns);
             return;
         }
     }
@@ -139,7 +149,7 @@ process enter_module(Int from, Int use, Loc at, Mod mod) {
     mod.parent = from;
     mod.use = use;
     MODS[m] = mod;
-    add_import(from, m, std);
+    add_import(from, m, std, mod.ns);
     Int before = NERR;
     lex_module(m);
     if (NERR != before) { summary(); __exit(1); }
@@ -166,6 +176,7 @@ process import_file(Int from, Int t) {
 // `#use std.name`; t is the token `std`
 process import_std(Int from, Int t) {
     Loc at = loc(tk_line(t), tk_col(t), tk_len(t));
+    if (PACKAGES && NAMES[tk_val(t)] != "std") { import_package(from, t, at); return; }
     if (NAMES[tk_val(t)] != "std" || tk_kind(t + 1) != T_DOT || tk_kind(t + 2) != T_IDENT) {
         err_span(127, at, "a module is std.name or a file path in quotes");
         return;
@@ -187,10 +198,49 @@ process import_std(Int from, Int t) {
     enter_module(from, t, at, mod);
 }
 
+global Bool LIBRARY = false;        // checking a library, which needs no main
+global Bool PACKAGES = false;       // building a project: `#use name` is a package
+global Bool IMPORT_PKG = false;     // the import being entered names a package
+
+// `#use json` or `#use json.parser`; t is the token `json`
+process import_package(Int from, Int t, Loc at) {
+    String name = NAMES[tk_val(t)];
+    Int p = find_package(MODS[from].pkg, name);
+    if (p == 0) {
+        label_name(name);
+        err_span(127, at, cat3("no package ", __sb_str(4), " in [dependencies] of astra.toml"));
+        return;
+    }
+    Mod mod;
+    mod.ns = tk_val(t);
+    String file = PKGS[p].library;
+    if (file == "") {
+        label_name(PKGS[p].name);
+        err_span(127, at, cat3("the package ", __sb_str(4), " has no library: no src/lib.ast"));
+        return;
+    }
+    if (tk_kind(t + 1) == T_DOT && tk_kind(t + 2) == T_IDENT && tk_line(t + 1) == at.line) {
+        at.span = tk_col(t + 2) + tk_len(t + 2) - at.col;
+        mod.ns = tk_val(t + 2);
+        file = cat3(dir_of(file), NAMES[mod.ns], ".ast");
+    }
+    mod.real = cat2(PKGS[p].dir, file);
+    mod.file = mod.real;
+    mod.path = __canon(mod.real);
+    if (!__ok()) {
+        label_name(mod.file);
+        err_span(127, at, cat2("cannot read ", __sb_str(4)));
+        return;
+    }
+    IMPORT_PKG = true;
+    enter_module(from, t, at, mod);
+}
+
 process load_imports(Int m) {
     MODS[m].open = true;
     for (Int i = MODS[m].first; i < MODS[m].last; i++) {
         if (tk_kind(i) != T_HASH || tk_kind(i + 1) != T_IDENT || NAMES[tk_val(i + 1)] != "use") { continue; }
+        IMPORT_PKG = false;
         if (tk_kind(i + 2) == T_STR) { import_file(m, i + 2); }
         else if (tk_kind(i + 2) == T_IDENT) { import_std(m, i + 2); }
     }
@@ -204,6 +254,7 @@ process load_program() {
     MODS[0].src = SRC;
     MODS[0].path = __canon(FILE);
     if (!__ok()) { MODS[0].path = FILE; }
+    MODS[0].pkg = package_of(MODS[0].path);
     NMODS = 1;
     lex_module(0);
     if (NERR != 0) { return; }
@@ -285,8 +336,8 @@ process declared_line(Int kind, Int name) -> Int {
 
 process import_matches(Int i, Int qual) -> Bool {
     if (qual < 0) { return true; }
-    if (qual >= Q_STD) { return IMPS[i].std && MODS[IMPS[i].mod].ns == qual - Q_STD; }
-    return MODS[IMPS[i].mod].ns == qual;
+    if (qual >= Q_STD) { return IMPS[i].std && IMPS[i].ns == qual - Q_STD; }
+    return IMPS[i].ns == qual;
 }
 
 // does the current module import something called so?

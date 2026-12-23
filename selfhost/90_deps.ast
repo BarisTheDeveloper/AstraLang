@@ -1,0 +1,239 @@
+// ------------------------------------------------- declared dependencies ---
+//     json  = { git = "https://github.com/owner/json.git", tag = "v1.2.0" }
+//     json  = { git = "owner/json", version = "1.2.0" }      1.2.0 or a later 1.x
+//     json  = { git = "owner/json", rev = "<40 hex digits>" }
+//     json  = { git = "owner/json", branch = "main" }
+//     tools = { path = "../tools" }
+//     json  = { global = "1.2.0" }                           as installed globally
+// `package = "name"` when the key is another name than the package's own.
+// docs/PACKAGES.md has the rules.
+const Int DK_GITHUB = 1;
+const Int DK_PATH = 2;
+const Int DK_GLOBAL = 3;
+const Int BY_VERSION = 1;           // how a commit was chosen
+const Int BY_TAG = 2;
+const Int BY_REV = 3;
+const Int BY_BRANCH = 4;
+struct Need {
+    String key;                     // the name in front of { }, used by #use
+    String package;                 // the package's own name
+    Int kind;
+    String repo;                    // owner/repository, as written
+    String path;
+    Int by;
+    String ref;                     // version, tag, commit or branch
+    Loc at;
+    Int node;                       // the package it became (92_resolve.ast)
+}
+const Int MAX_NEEDS = 4000;
+global Need[4000] NEEDS;
+global Int NNEEDS = 0;
+
+process is_hex40(String s) -> Bool {
+    if (__len(s) != 40) { return false; }
+    for (Int i = 0; i < 40; i++) {
+        Int c = __at(s, i);
+        if ((c < 48 || c > 57) && (c < 97 || c > 102)) { return false; }
+    }
+    return true;
+}
+
+// owner/repository out of the three accepted forms, "" for anything else
+process parse_repo(String s) -> String {
+    if (string.starts_with(string.to_lower(s), "https://github.com/")) { s = __sub(s, 19, __len(s)); }
+    if (string.ends_with(s, "/")) { s = __sub(s, 0, __len(s) - 1); }
+    if (string.ends_with(s, ".git")) { s = __sub(s, 0, __len(s) - 4); }
+    Int slash = string.find(s, "/");
+    if (slash < 1 || slash > 39 || __len(s) - slash > 101 || __len(s) - slash < 2) { return ""; }
+    for (Int i = 0; i < __len(s); i++) {
+        Int c = __at(s, i);
+        if (i == slash) { continue; }
+        if (!is_bare(c) && (c != 46 || i < slash)) { return ""; }
+        if (c == 95 && i < slash) { return ""; }
+    }
+    String repo = __sub(s, slash + 1, __len(s));
+    if (__at(s, 0) == 45 || repo == "." || repo == "..") { return ""; }
+    return s;
+}
+
+// what Git allows in a tag or branch and this program passes on
+process valid_ref(String s) -> Bool {
+    Int n = __len(s);
+    if (n == 0 || n > 200 || __at(s, 0) == 45 || __at(s, 0) == 47 || __at(s, n - 1) == 47 || __at(s, n - 1) == 46) { return false; }
+    for (Int i = 0; i < n; i++) {
+        Int c = __at(s, i);
+        if (!is_bare(c) && c != 46 && c != 47 && c != 43) { return false; }
+    }
+    return !string.contains(s, "..") && !string.contains(s, "//") && !string.ends_with(s, ".lock");
+}
+
+// one field of a dependency; name is `json.tag`
+process set_dependency(String name, Loc at, Toml v) {
+    Int dot = string.find_last(name, ".");
+    if (dot < 0) {
+        toml_error(at, "a dependency is { git = ... } or { path = ... } or { global = ... }");
+        return;
+    }
+    String field = __sub(name, dot + 1, __len(name));
+    String key = __sub(name, 0, dot);
+    Int d = NNEEDS - 1;
+    while (d >= 0 && NEEDS[d].key != key) { d -= 1; }
+    if (d < DEP_START) {
+        if (NNEEDS >= MAX_NEEDS) { stop("error: more than 4000 dependencies", ""); }
+        Need fresh;
+        d = NNEEDS;
+        NNEEDS += 1;
+        NEEDS[d] = fresh;
+        NEEDS[d].key = key;
+        NEEDS[d].at = at;
+        if (!valid_name(key)) { toml_error(at, "the name of a dependency has letters, digits, - and _ and starts with a letter"); }
+        String low = string.to_lower(key);
+        if (low == "std" || low == "io") { toml_error(at, quoted_name("", key, " is a name of the language")); }
+    }
+    if (!want_text(name, v)) { return; }
+    if (field == "package") {
+        NEEDS[d].package = v.text;
+        if (!valid_name(v.text)) { toml_error(v.at, "this is not a package name"); }
+        return;
+    }
+    if (field == "git" || field == "path" || field == "global") {
+        if (NEEDS[d].kind != 0) { toml_error(at, "a dependency has one source: git, path or global"); return; }
+        if (field == "git") {
+            NEEDS[d].kind = DK_GITHUB;
+            NEEDS[d].repo = parse_repo(v.text);
+            // the text itself is not repeated: it may hold a password
+            if (NEEDS[d].repo == "") { toml_error(v.at, "a source is https://github.com/OWNER/REPOSITORY(.git) or OWNER/REPOSITORY"); }
+        } else if (field == "path") {
+            NEEDS[d].kind = DK_PATH;
+            NEEDS[d].path = v.text;
+        } else {
+            NEEDS[d].kind = DK_GLOBAL;
+            NEEDS[d].ref = v.text;
+            if (!valid_version(v.text)) { toml_error(v.at, "this is the version that is installed globally, like 1.0.0"); }
+        }
+        return;
+    }
+    Int by = 0;
+    if (field == "version") { by = BY_VERSION; }
+    if (field == "tag") { by = BY_TAG; }
+    if (field == "rev") { by = BY_REV; }
+    if (field == "branch") { by = BY_BRANCH; }
+    if (by == 0) { toml_error(at, quoted_name("a dependency has no setting ", field, "")); return; }
+    if (NEEDS[d].by != 0) { toml_error(at, "only one of version, tag, rev and branch"); return; }
+    NEEDS[d].by = by;
+    NEEDS[d].ref = v.text;
+    if (by == BY_VERSION && !valid_version(v.text)) { toml_error(v.at, "a version is like 1.0.0"); }
+    if (by == BY_REV && !is_hex40(v.text)) { toml_error(v.at, "a commit is all 40 hex digits of it, in lower case"); }
+    if ((by == BY_TAG || by == BY_BRANCH) && !valid_ref(v.text)) { toml_error(v.at, "this is not a tag or branch name"); }
+}
+
+global Int DEP_START = 0;           // first dependency of the manifest being read
+
+// the names that #use can say: `-` is written `_`
+process use_name(String key) -> String { return string.replace(string.to_lower(key), "-", "_"); }
+
+process check_dependencies(Int first) {
+    for (Int d = first; d < NNEEDS; d++) {
+        Loc at = NEEDS[d].at;
+        if (NEEDS[d].package == "") { NEEDS[d].package = NEEDS[d].key; }
+        if (NERR != 0) { continue; }
+        if (NEEDS[d].kind == 0) { toml_error(at, "this dependency has no source: git, path or global"); }
+        else if (NEEDS[d].kind == DK_GITHUB && NEEDS[d].by == 0) { toml_error(at, "say which one: version, tag, rev or branch"); }
+        else if (NEEDS[d].kind != DK_GITHUB && NEEDS[d].by != 0) { toml_error(at, "version, tag, rev and branch belong to git"); }
+        for (Int k = first; k < d; k++) {
+            if (use_name(NEEDS[k].key) == use_name(NEEDS[d].key)) { toml_error(at, "#use cannot tell this name from that of another dependency"); }
+        }
+    }
+}
+
+// ------------------------------------------------------------- versions ---
+// Semantic Versioning 2.0.0. A tag counts as a version when it is one, with or
+// without a `v` in front; no other tag does.
+process tag_version(String tag) -> String {
+    if (__at(tag, 0) == 118) { tag = __sub(tag, 1, __len(tag)); }
+    if (valid_version(tag)) { return tag; }
+    return "";
+}
+
+process number_at(String s, Int i) -> Int {     // capped, so that it cannot wrap
+    Int v = 0;
+    while (__at(s, i) >= 48 && __at(s, i) <= 57) {
+        if (v < 1000000000000000) { v = v * 10 + __at(s, i) - 48; }
+        i += 1;
+    }
+    return v;
+}
+process version_part(String s, Int k) -> Int {
+    Int i = 0;
+    while (k > 0) {
+        while (__at(s, i) != 46) { i += 1; }
+        i += 1;
+        k -= 1;
+    }
+    return number_at(s, i);
+}
+process prerelease(String s) -> String {
+    Int plus = string.find(s, "+");
+    if (plus >= 0) { s = __sub(s, 0, plus); }
+    Int dash = string.find(s, "-");
+    if (dash < 0) { return ""; }
+    return __sub(s, dash + 1, __len(s));
+}
+process all_digits(String s) -> Bool {
+    for (Int i = 0; i < __len(s); i++) {
+        if (__at(s, i) < 48 || __at(s, i) > 57) { return false; }
+    }
+    return __len(s) > 0;
+}
+
+// < 0, 0, > 0; what follows a + does not count
+process compare_versions(String a, String b) -> Int {
+    for (Int k = 0; k < 3; k++) {
+        Int d = version_part(a, k) - version_part(b, k);
+        if (d != 0) { return d; }
+    }
+    String p = prerelease(a);
+    String q = prerelease(b);
+    if (p == q) { return 0; }
+    if (p == "") { return 1; }
+    if (q == "") { return -1; }
+    collections.StringList x = collections.split(p, ".");
+    collections.StringList y = collections.split(q, ".");
+    for (Int i = 0; i < x.count && i < y.count; i++) {
+        String s = collections.string_list_get(&x, i);
+        String t = collections.string_list_get(&y, i);
+        if (s == t) { continue; }
+        Bool n = all_digits(s);
+        Bool m = all_digits(t);
+        if (n && m) { return number_at(s, 0) - number_at(t, 0); }
+        if (n) { return -1; }
+        if (m) { return 1; }
+        return string.compare(s, t);
+    }
+    return x.count - y.count;
+}
+
+// Is v at least `want` and compatible with it: the same first number that is not 0?
+process version_fits(String v, String want) -> Bool {
+    if (compare_versions(v, want) < 0) { return false; }
+    for (Int k = 0; k < 3; k++) {
+        if (version_part(v, k) != version_part(want, k)) { return false; }
+        if (version_part(want, k) != 0) { k = 3; }
+    }
+    if (prerelease(v) == "") { return true; }
+    // a prerelease only for who asked for one of the same version
+    return prerelease(want) != "" && version_part(v, 1) == version_part(want, 1) && version_part(v, 2) == version_part(want, 2);
+}
+
+process by_name(Int by) -> String {
+    if (by == BY_VERSION) { return "version"; }
+    if (by == BY_TAG) { return "tag"; }
+    if (by == BY_REV) { return "commit"; }
+    return "branch";
+}
+// for messages: `owner/json tag v1.0.0`
+process dep_text(Int d) -> String {
+    if (NEEDS[d].kind == DK_PATH) { return cat2("path ", NEEDS[d].path); }
+    if (NEEDS[d].kind == DK_GLOBAL) { return cat2("the global version ", NEEDS[d].ref); }
+    return string.concat(cat3(NEEDS[d].repo, " ", by_name(NEEDS[d].by)), cat2(" ", NEEDS[d].ref));
+}

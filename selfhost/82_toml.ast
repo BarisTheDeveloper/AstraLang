@@ -11,6 +11,7 @@ struct Project {
     String profile;
     Bool debug_optimize;
     Bool release_optimize;
+    String library;                 // what `#use name` imports; "" if not said
 }
 global Project PRJ;
 
@@ -24,6 +25,9 @@ const Int TV_STRING = 1;
 const Int TV_INT = 2;
 const Int TV_BOOL = 3;
 struct Toml { Int kind; String text; Bool on; Loc at; }
+
+global Bool TOML_DEP = false;       // reading the manifest of a dependency
+global collections.StringList TSEEN;
 
 process tc() -> Int { return __at(TM, TP); }
 process tloc(Int from) -> Loc { return loc(TL, from - TB + 1, TP - from); }
@@ -266,7 +270,14 @@ process set_key(String key, Loc at, Toml v) {
         if (!want_text(key, v)) { return; }
         PRJ.entry = v.text;
         if (!valid_entry(v.text)) { toml_error(v.at, "the entry is an .ast file inside the project, like src/main.ast"); }
+        else if (TOML_DEP) { }
         else if (!__exists(cat2(PROOT, v.text)) || __is_dir(cat2(PROOT, v.text))) { toml_error(v.at, "there is no such file in the project"); }
+    } else if (key == "library.entry") {
+        if (!want_text(key, v)) { return; }
+        PRJ.library = v.text;
+        if (!valid_entry(v.text)) { toml_error(v.at, "the entry is an .ast file inside the project, like src/lib.ast"); }
+    } else if (string.starts_with(key, "dependencies.")) {
+        set_dependency(__sub(key, 13, __len(key)), at, v);
     } else if (key == "build.output") {
         if (!want_text(key, v)) { return; }
         PRJ.output = v.text;
@@ -288,23 +299,72 @@ process set_key(String key, Loc at, Toml v) {
 }
 
 process known_table(String t) -> Bool {
-    return t == "package" || t == "build" || t == "build.debug" || t == "build.release";
+    return t == "package" || t == "build" || t == "build.debug" || t == "build.release" || t == "library"
+        || t == "dependencies" || string.starts_with(t, "dependencies.");
+}
+
+// one `key = value` of table `table`; used for lines and inside { }
+process toml_pair(String table, Int from) {
+    String key = toml_key();
+    if (TBAD) { return; }
+    Loc at = tloc(from);
+    while (__at(TM, from + at.span - 1) == 32 || __at(TM, from + at.span - 1) == 9) { at.span -= 1; }
+    key = string.concat(table, key);
+    if (tc() != 61) { toml_bad(TP, "expected '='"); return; }
+    TP += 1;
+    toml_space();
+    if (tc() == 123 && string.starts_with(key, "dependencies.")) {
+        if (collections.string_list_find(&TSEEN, key) >= 0) { toml_error(at, quoted_name("", key, " is set twice")); }
+        collections.string_list_push(&TSEEN, key);
+        TP += 1;
+        while (true) {
+            toml_space();
+            toml_pair(cat2(key, "."), TP);
+            if (TBAD) { return; }
+            toml_space();
+            if (tc() == 44) { TP += 1; continue; }
+            if (tc() == 125) { TP += 1; return; }
+            toml_bad(TP, "expected ',' or '}'");
+            return;
+        }
+    }
+    Toml v = toml_value();
+    if (TBAD || table == "?") { return; }
+    if (collections.string_list_find(&TSEEN, key) >= 0) { toml_error(at, quoted_name("", key, " is set twice")); }
+    else { set_key(key, at, v); }
+    collections.string_list_push(&TSEEN, key);
 }
 
 // Read PROOT\astra.toml into PRJ. Reports everything that is wrong, then stops.
 process read_project() {
     FILE = cat2(PROOT, "astra.toml");
-    TM = __read(FILE);
+    String text = __read(FILE);
     if (!__ok()) { die("error: cannot read ", FILE); }
+    read_manifest(text);
+}
+
+// The manifest `text`, which messages call FILE. Its dependencies are added to
+// NEEDS (90_deps.ast).
+process read_manifest(String text) {
+    TM = text;
     SRC = TM;
     SRC_MOD = 0;
     NLINES = 0;
+    TP = 0;
+    TL = 1;
+    TB = 0;
+    Int deps = NNEEDS;
+    DEP_START = NNEEDS;
+    PRJ.name = "";
+    PRJ.output = "";
+    PRJ.library = "";
+    PRJ.debug_optimize = false;
     PRJ.version = "0.1.0";
     PRJ.entry = "";
     PRJ.profile = "debug";
     PRJ.release_optimize = true;
     if (__at(TM, 0) == 239 && __at(TM, 1) == 187 && __at(TM, 2) == 191) { TP = 3; TB = 3; }
-    collections.StringList seen = collections.string_list_new();
+    TSEEN = collections.string_list_new();
     String table = "";
     while (tc() >= 0) {
         TBAD = false;
@@ -320,41 +380,37 @@ process read_project() {
                     TP += 1;
                     table = string.concat(t, ".");
                     if (!known_table(t)) { toml_error(tloc(from), quoted_name("unknown table ", t, "")); table = "?"; }
-                    else if (collections.string_list_find(&seen, table) >= 0) { toml_error(tloc(from), "this table is there twice"); }
-                    collections.string_list_push(&seen, table);
+                    // the second: `x = { ... }` in [dependencies] and then [dependencies.x]
+                    else if (collections.string_list_find(&TSEEN, table) >= 0 || collections.string_list_find(&TSEEN, t) >= 0) { toml_error(tloc(from), "this table is there twice"); }
+                    collections.string_list_push(&TSEEN, table);
                 }
             }
         } else if (tc() != 35 && tc() != 10 && tc() != 13) {
-            String key = toml_key();
-            if (!TBAD) {
-                Loc at = tloc(from);
-                while (__at(TM, from + at.span - 1) == 32 || __at(TM, from + at.span - 1) == 9) { at.span -= 1; }
-                key = string.concat(table, key);
-                if (tc() != 61) { toml_bad(TP, "expected '='"); }
-                else {
-                    TP += 1;
-                    toml_space();
-                    Toml v = toml_value();
-                    if (!TBAD && table != "?") {
-                        if (collections.string_list_find(&seen, key) >= 0) { toml_error(at, quoted_name("", key, " is set twice")); }
-                        else { set_key(key, at, v); }
-                        collections.string_list_push(&seen, key);
-                    }
-                }
-            }
+            toml_pair(table, from);
         }
         toml_line_end();
     }
-    if (collections.string_list_find(&seen, "package.name") < 0 && NERR == 0) {
+    if (collections.string_list_find(&TSEEN, "package.name") < 0 && NERR == 0) {
         toml_error(loc(0, 0, 0), cat2(FILE, " lacks the name of the project: [package] name = \"...\""));
     }
-    if (NERR == 0 && PRJ.entry == "") {
+    check_dependencies(deps);
+    if (NERR == 0 && PRJ.entry == "" && !TOML_DEP) {
         PRJ.entry = "src/main.ast";
-        if (!__exists(cat2(PROOT, PRJ.entry))) {
+        if (!__exists(cat2(PROOT, PRJ.entry)) && library_of(PROOT) != "") { PRJ.entry = ""; }
+        else if (!__exists(cat2(PROOT, PRJ.entry))) {
             toml_error(loc(0, 0, 0), cat2(FILE, " sets no build.entry, and there is no src/main.ast"));
         }
     }
     if (NERR != 0) { __exit(1); }
     if (PRJ.output == "") { PRJ.output = PRJ.name; }
-    collections.string_list_free(&seen);
+    collections.string_list_free(&TSEEN);
+}
+
+// the file that `#use name` imports from the package in PRJ, which is in dir
+process library_of(String dir) -> String {
+    if (PRJ.library != "") { return string.replace(PRJ.library, "/", "\\"); }
+    if (__exists(cat2(dir, "src\\lib.ast"))) { return "src\\lib.ast"; }
+    String own = cat3("src\\", PRJ.name, ".ast");
+    if (__exists(cat2(dir, own))) { return own; }
+    return "";
 }

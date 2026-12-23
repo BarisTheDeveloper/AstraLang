@@ -19,6 +19,7 @@ global String BUILD_HOME;           // full path of the folder it must be in, ""
 global String TITLE;                // what is being built, for messages
 global String PROFILE;
 global String OUTPUT;               // the executable
+global Bool PROJECT = false;        // PROOT has an astra.toml, which was read into PRJ and NEEDS
 global Bool NO_CACHE = false;
 global Bool VERBOSE = false;
 global Bool TO_STDERR = false;      // progress must not mix with a program's output
@@ -160,7 +161,7 @@ process save_state() {
     String[250] hashes;
     for (Int m = 0; m < NMODS; m++) { hashes[m] = hash_of(MODS[m].src); }
     __sb_reset(7);
-    put_field("setup", SETUP);
+    put_field("setup", cat2(SETUP, PKG_STATE));
     put_field("output", output_name());
     put_field("made", made);
     put_field("warnings", text_of(NWARN));
@@ -194,7 +195,7 @@ process debug_file() -> String { return cat3(dir_of(OUTPUT), base_of(OUTPUT), ".
 // Is the output what this build would make? Looks at the contents of all files.
 process is_fresh() -> Bool {
     collections.StringList lines = load_state(state_file());
-    Bool same = lines.count > 4 && field(lines, 0, "setup") == SETUP && field(lines, 3, "warnings") == "0";
+    Bool same = lines.count > 4 && field(lines, 0, "setup") == cat2(SETUP, PKG_STATE) && field(lines, 3, "warnings") == "0";
     for (Int i = 4; same && i < lines.count; i++) {
         String f = field(lines, i, "file");
         if (f == "") { continue; }
@@ -212,6 +213,8 @@ process is_fresh() -> Bool {
 process unit_name(Int m) -> String {
     if (std_name(m)) { return MODS[m].path; }
     String path = MODS[m].path;
+    Int p = MODS[m].pkg;            // the same wherever the package is installed
+    if (p != 0) { return cat3(PKGS[p].name, ":", string.replace(__sub(path, __len(PKGS[p].full), __len(path)), "\\", "/")); }
     Int same = 0;                   // up to the last common separator
     for (Int i = 0; i < __len(ROOT_FULL) && __at(path, i) == __at(ROOT_FULL, i); i++) {
         if (__at(path, i) == 92) { same = i + 1; }
@@ -350,6 +353,7 @@ process build_program() {
     if (__is_dir(OUTPUT)) { stop("error: the output is a folder: ", OUTPUT); }
     load_config();
     open_build();
+    if (PROJECT) { load_packages(); }
     hash_setup();
     say(cat3(TITLE, ", ", PROFILE));
     if (!NO_CACHE && is_fresh()) {

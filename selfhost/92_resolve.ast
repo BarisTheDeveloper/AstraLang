@@ -1,0 +1,747 @@
+// ---------------------------------------- the packages of a build, astra.lock ---
+// walk() goes from the project over everything it depends on and fills PKGS. It
+// has two ways to find a package:
+//   LOCKED    what a build does: each package is the one in astra.lock and is read
+//             where it is installed. No network; whatever does not fit is a reason
+//             (WHY) to run `astra install`.
+//   otherwise what add, remove, install and update do: choose() picks a commit,
+//             fetch_package() gets it. A choice in astra.lock is kept while it
+//             fits, except for what `update` names.
+// A package that several others need is there once, so one choice has to suit all of
+// them. walk() is repeated with what was asked for in the round before until a round
+// asks for the same; then every wish is held against what was chosen.
+struct Pkg {
+    String name;
+    String version;
+    Int kind;                       // DK_*, 0: the project itself
+    String id;                      // owner/repository in lower case
+    String repo;
+    String tag;
+    String branch;
+    String commit;
+    String sum;                     // of the content; of the manifest for a path
+    String path;                    // for a path: from the project, with \
+    String dir;                     // where its files are, ends in a separator
+    String full;                    // the one full name of that
+    String entry;                   // [library] entry as written
+    String library;                 // the file that `#use name` means
+    Int first;                      // its dependencies: NEEDS[first .. last - 1]
+    Int last;
+    Bool local;                     // from GitHub: installed in the project
+    Int closure;                    // installed globally: 1 + the entry in LK
+}
+const Int MAX_PKGS = 200;
+global Pkg[200] PKGS;
+global Int NPKGS = 0;
+global Bool LOCKED = true;
+global String WHY = "";             // why the locked packages cannot be used
+global String PKG_STATE = "";       // hash of which packages a build uses
+
+process package_of(String path) -> Int {
+    Int best = 0;
+    Int size = 0;                   // the innermost folder counts
+    for (Int p = 0; p < NPKGS; p++) {
+        if (__len(PKGS[p].full) > size && string.starts_with(path, PKGS[p].full)) { best = p; size = __len(PKGS[p].full); }
+    }
+    return best;
+}
+
+process find_package(Int from, String name) -> Int {
+    for (Int d = PKGS[from].first; d < PKGS[from].last; d++) {
+        if (string.replace(NEEDS[d].key, "-", "_") == name) { return NEEDS[d].node; }
+    }
+    return 0;
+}
+
+// ------------------------------------------------------------- lock files ---
+// astra.lock and, in HOME, global.lock: blocks of `key = "value"` in a fixed order,
+// sorted by name. The first lines are the format and a hash of all that follows.
+struct Lock {
+    Bool root;                      // [[install]] of global.lock
+    String name;
+    String version;
+    String source;                  // github, global or path
+    String id;
+    String repo;
+    String tag;
+    String branch;
+    String commit;
+    String sum;
+    String path;
+    String deps;                    // names, `a, b`; of an [[install]]: commits
+    String by;                      // of an [[install]]: what was asked for
+    String ref;
+    Bool dead;
+}
+const Int MAX_LOCK = 2000;
+global Lock[2000] LK;               // astra.lock, then global.lock
+global Int LKP = 0;                 // so many are from astra.lock
+global Int NLK = 0;
+global Bool GLOBAL_READ = false;
+
+process is_sum(String s) -> Bool { return __len(s) == 64 && is_hex40(__sub(s, 0, 40)) && is_hex40(__sub(s, 24, 40)); }
+
+process bad_lock(String file) {
+    io.eprintln(cat2("error: damaged or edited by hand: ", file));
+    io.eprintln("       bring back the last good one, or delete it and run: astra install");
+    __exit(1);
+}
+
+// nothing in a lock file is trusted: a name becomes a folder, a commit an argument
+process good_lock(Lock e) -> Bool {
+    if (!valid_name(e.name) || !valid_version(e.version)) { return false; }
+    if (!e.root && !is_sum(e.sum)) { return false; }
+    if (e.source == "path") { return e.path != "" && !e.root; }
+    if (e.source != "github" && e.source != "global") { return false; }
+    return is_hex40(e.commit) && e.repo != "" && parse_repo(e.repo) == e.repo && (e.tag == "" || valid_ref(e.tag))
+        && (e.branch == "" || valid_ref(e.branch));
+}
+
+process read_lock(String file) {
+    String text = string.replace(__read(file), "\r", "");
+    if (!__ok()) { return; }
+    collections.StringList lines = collections.split(text, "\n");
+    Int f = 0;
+    while (f < lines.count && !string.starts_with(collections.string_list_get(&lines, f), "format = ")) { f += 1; }
+    if (f + 1 >= lines.count) { bad_lock(file); }
+    if (collections.string_list_get(&lines, f) != "format = 1") { stop("error: written by a newer Astra: ", file); }
+    String check = collections.string_list_get(&lines, f + 1);
+    Int at = string.find(text, check);
+    if (!string.starts_with(check, "integrity = \"") || sha256(__sub(text, at + __len(check) + 1, __len(text))) != __sub(check, 13, 64)) { bad_lock(file); }
+    Int first = NLK;
+    for (Int i = f + 2; i < lines.count; i++) {
+        String s = collections.string_list_get(&lines, i);
+        if (s == "") { continue; }
+        if (s == "[[package]]" || s == "[[install]]") {
+            if (NLK >= MAX_LOCK) { bad_lock(file); }
+            Lock fresh;
+            fresh.root = s == "[[install]]";
+            fresh.source = "github";
+            LK[NLK] = fresh;
+            NLK += 1;
+            continue;
+        }
+        Int eq = string.find(s, " = \"");
+        if (eq < 1 || NLK == first || !string.ends_with(s, "\"")) { bad_lock(file); }
+        String key = __sub(s, 0, eq);
+        String v = __sub(s, eq + 4, __len(s) - eq - 5);
+        Int k = NLK - 1;
+        if (key == "name") { LK[k].name = v; }
+        else if (key == "version") { LK[k].version = v; }
+        else if (key == "source") { LK[k].source = v; }
+        else if (key == "repository") { LK[k].repo = v; LK[k].id = string.to_lower(v); }
+        else if (key == "tag") { LK[k].tag = v; }
+        else if (key == "branch") { LK[k].branch = v; }
+        else if (key == "commit") { LK[k].commit = v; }
+        else if (key == "checksum" || key == "fingerprint") { LK[k].sum = v; }
+        else if (key == "path") { LK[k].path = string.replace(v, "/", "\\"); }
+        else if (key == "dependencies" || key == "commits") { LK[k].deps = v; }
+        else if (key == "wanted_by") { LK[k].by = v; }
+        else if (key == "wanted") { LK[k].ref = v; }
+        else { bad_lock(file); }
+    }
+    for (Int k = first; k < NLK; k++) {
+        if (!good_lock(LK[k])) { bad_lock(file); }
+    }
+    collections.string_list_free(&lines);
+}
+
+process put_lock(String key, String value) {
+    if (value == "") { return; }
+    __sb_puts(8, key);
+    __sb_puts(8, " = \"");
+    __sb_puts(8, value);
+    __sb_puts(8, "\"\n");
+}
+process put_entry(Lock e) {
+    if (e.root) { __sb_puts(8, "\n[[install]]\n"); }
+    else { __sb_puts(8, "\n[[package]]\n"); }
+    put_lock("name", e.name);
+    put_lock("version", e.version);
+    put_lock("source", e.source);
+    put_lock("repository", e.repo);
+    put_lock("tag", e.tag);
+    put_lock("branch", e.branch);
+    put_lock("commit", e.commit);
+    if (e.source == "path") { put_lock("path", string.replace(e.path, "\\", "/")); put_lock("fingerprint", e.sum); }
+    else { put_lock("checksum", e.sum); }
+    if (e.root) { put_lock("wanted_by", e.by); put_lock("wanted", e.ref); put_lock("commits", e.deps); }
+    else { put_lock("dependencies", e.deps); }
+}
+// the text in builder 8 as a lock file
+process lock_text() -> String {
+    String body = __sb_str(8);
+    String head = "# Written by astra. Do not edit: change astra.toml, or run `astra update`.\nformat = 1\nintegrity = \"";
+    return string.concat(cat3(head, sha256(body), "\"\n"), body);
+}
+
+process lock_file() -> String { return cat2(PROOT, "astra.lock"); }
+
+process read_locks() {
+    NLK = 0;
+    LKP = 0;
+    GLOBAL_READ = false;
+    read_lock(lock_file());
+    LKP = NLK;
+}
+process read_global() {
+    if (GLOBAL_READ) { return; }
+    find_home();
+    read_lock(cat2(HOME, "global.lock"));
+    GLOBAL_READ = true;
+}
+
+process global_dir(String name, String version, String commit) -> String {
+    return string.concat(cat3(cat2(HOME, "packages\\"), name, "\\"), cat3(version, "-", cat2(__sub(commit, 0, 12), "\\")));
+}
+process local_dir(String name) -> String { return cat3(cat2(PROOT, "packages\\"), name, "\\"); }
+
+// the hash of what is in an installed package's folder
+process dir_hash(String dir) -> String { return tree_hash(__sub(dir, 0, __len(dir) - 1)); }
+
+// -------------------------------------------------------------- manifests ---
+// `text`, the astra.toml of package p; messages call it `file`
+process take_manifest(Int p, String text, String file) {
+    if (__len(text) > 65536) { stop("error: larger than 64 KiB: ", file); }
+    for (Int i = 0; i < __len(text); i++) {
+        Int c = __at(text, i);
+        if (c == 127 || (c < 32 && c != 9 && c != 10 && c != 13)) { stop("error: this file has control characters: ", file); }
+    }
+    Project project = PRJ;
+    String name = FILE;
+    FILE = file;
+    TOML_DEP = true;
+    PKGS[p].first = NNEEDS;
+    read_manifest(text);
+    PKGS[p].last = NNEEDS;
+    PKGS[p].name = PRJ.name;
+    PKGS[p].version = PRJ.version;
+    PKGS[p].entry = PRJ.library;
+    PKGS[p].library = library_of(PKGS[p].dir);
+    TOML_DEP = false;
+    FILE = name;
+    PRJ = project;
+}
+
+// what others can notice of a manifest: changes with a setting, not with a comment
+process fingerprint(Int p) -> String {
+    __sb_reset(9);
+    __sb_puts(9, cat3(PKGS[p].name, "\n", cat3(PKGS[p].version, "\n", PKGS[p].entry)));
+    for (Int d = PKGS[p].first; d < PKGS[p].last; d++) {
+        __sb_puts(9, "\n");
+        __sb_puts(9, cat3(NEEDS[d].key, " ", NEEDS[d].package));
+        __sb_puts(9, " ");
+        __sb_puts(9, dep_text(d));
+    }
+    return sha256(__sb_str(9));
+}
+
+// `path` from the folder `dir`, without what `..` takes back
+process join_path(String dir, String path) -> String {
+    collections.StringList parts = collections.split(string.replace(cat2(dir, path), "/", "\\"), "\\");
+    collections.StringList kept = collections.string_list_new();
+    for (Int i = 0; i < parts.count; i++) {
+        String s = collections.string_list_get(&parts, i);
+        if (s == "" || s == ".") { continue; }
+        if (s == ".." && kept.count > 0 && collections.string_list_last(&kept) != "..") { collections.string_list_pop(&kept); continue; }
+        collections.string_list_push(&kept, s);
+    }
+    String all = collections.join(&kept, "\\");
+    collections.string_list_free(&parts);
+    collections.string_list_free(&kept);
+    if (all == "") { return "."; }
+    return all;
+}
+
+// ----------------------------------------------------------------- wishes ---
+const Int BY_COMMIT = 5;            // what goes with a globally installed package
+struct Wish { String id; String repo; Int by; String ref; String who; }
+global Wish[4000] WISH;             // of this round
+global Int NWISH = 0;
+global Wish[4000] LAST;             // of the round before
+global Int NLAST = 0;
+global Wish[400] ASK;               // for the package being chosen
+global Int NASK = 0;
+
+global Bool UPDATE_ALL = false;
+global String UPDATE = "";          // or only this package
+
+struct Choice { String commit; String tag; String branch; String sum; }
+
+process fits(Wish w, Choice c, String version) -> Bool {
+    if (w.by == BY_COMMIT || w.by == BY_REV) { return w.ref == c.commit; }
+    if (w.by == BY_TAG) { return w.ref == c.tag; }
+    if (w.by == BY_BRANCH) { return w.ref == c.branch; }
+    String v = tag_version(c.tag);
+    if (v == "") { v = version; }
+    return version_fits(v, w.ref);
+}
+
+process list_wishes(String id) {
+    for (Int i = 0; i < NWISH; i++) {
+        if (WISH[i].id != id) { continue; }
+        String what = by_name(WISH[i].by);
+        if (WISH[i].by == BY_COMMIT) { what = "the globally installed commit"; }
+        io.eprintln(string.concat(cat3("       ", WISH[i].who, " wants "), cat3(what, " ", WISH[i].ref)));
+    }
+}
+
+process newest(Int asks) -> String {        // the tag that suits the first `asks` of ASK
+    collections.StringList tags = tags_of(ASK[0].repo);
+    String best = "";
+    for (Int i = 0; i < tags.count; i++) {
+        String t = collections.string_list_get(&tags, i);
+        String v = tag_version(t);
+        Bool good = v != "";
+        for (Int k = 0; k < asks && good; k++) {
+            if (ASK[k].by == BY_VERSION) { good = version_fits(v, ASK[k].ref); }
+        }
+        if (good && (best == "" || compare_versions(v, tag_version(best)) > 0)) { best = t; }
+    }
+    collections.string_list_free(&tags);
+    return best;
+}
+
+process no_such(String what, String ref, String repo) {
+    io.eprintln(string.concat(cat3("error: ", repo, " has no "), cat3(what, " ", ref)));
+    __exit(1);
+}
+
+// the commit that a wish names, "" for a version
+process exact(Wish w, Int locked) -> String {
+    if (w.by == BY_REV || w.by == BY_COMMIT) { return w.ref; }
+    if (w.by == BY_TAG) {
+        String c = ref_commit(w.repo, cat2("refs/tags/", w.ref));
+        if (c == "") { no_such("tag", w.ref, w.repo); }
+        if (locked >= 0 && LK[locked].tag == w.ref && LK[locked].commit != c) {
+            io.eprintln(string.concat(cat3("warning: ", w.repo, " moved its tag "), cat2(w.ref, "; the commit in astra.lock stays")));
+            return LK[locked].commit;
+        }
+        return c;
+    }
+    if (w.by == BY_BRANCH) {
+        String c = ref_commit(w.repo, cat2("refs/heads/", w.ref));
+        if (c == "") { no_such("branch", w.ref, w.repo); }
+        return c;
+    }
+    return "";
+}
+
+// pick a commit for the wishes in ASK
+process choose() -> Choice {
+    Choice c;
+    Int locked = -1;
+    for (Int k = 0; k < NLK; k++) {
+        if (LK[k].root || LK[k].id != ASK[0].id) { continue; }
+        if (k < LKP) { locked = k; }
+        for (Int i = 0; i < NASK; i++) {
+            if (ASK[i].by == BY_COMMIT && ASK[i].ref == LK[k].commit) {
+                c.commit = LK[k].commit; c.tag = LK[k].tag; c.branch = LK[k].branch; c.sum = LK[k].sum;
+                return c;
+            }
+        }
+    }
+    if (locked >= 0) {
+        c.commit = LK[locked].commit; c.tag = LK[locked].tag; c.branch = LK[locked].branch; c.sum = LK[locked].sum;
+        Bool keep = !UPDATE_ALL && UPDATE != LK[locked].name;
+        for (Int i = 0; i < NASK; i++) { keep = keep && fits(ASK[i], c, LK[locked].version); }
+        if (keep) { return c; }
+    }
+    Choice fresh;
+    c = fresh;
+    for (Int i = 0; i < NASK; i++) {
+        String commit = exact(ASK[i], locked);
+        if (commit == "" || (c.commit != "" && c.commit != commit)) { continue; }   // the second case is reported at the end
+        c.commit = commit;
+        if (ASK[i].by == BY_TAG && c.tag == "") { c.tag = ASK[i].ref; }
+        if (ASK[i].by == BY_BRANCH && c.branch == "") { c.branch = ASK[i].ref; }
+    }
+    if (c.commit == "") {
+        String tag = newest(NASK);
+        if (tag == "") { tag = newest(1); }
+        if (tag == "") {
+            io.eprintln(string.concat(cat3("error: ", ASK[0].repo, " has no version tag that fits "), ASK[0].ref));
+            io.eprintln("       a version tag is like v1.2.0; any other tag, a branch or a commit has to be named");
+            __exit(1);
+        }
+        c.tag = tag;
+        c.commit = ref_commit(ASK[0].repo, cat2("refs/tags/", tag));
+    }
+    if (locked >= 0 && LK[locked].commit == c.commit) { c.sum = LK[locked].sum; }
+    return c;
+}
+
+// ---------------------------------------------------------------- fetched ---
+struct Got { String id; String commit; String sum; String toml; }
+global Got[400] GOT;                // what this command has looked at already
+global Int NGOT = 0;
+
+process get(String repo, Choice c) -> Int {
+    String id = string.to_lower(repo);
+    for (Int i = 0; i < NGOT; i++) {
+        if (GOT[i].id == id && GOT[i].commit == c.commit) { return i; }
+    }
+    if (NGOT >= 400) { stop("error: too many packages", ""); }
+    String sum = "";
+    String toml = "";
+    // as it is installed, if that is still what the lock says
+    for (Int k = 0; k < NLK && sum == ""; k++) {
+        if (LK[k].root || LK[k].id != id || LK[k].commit != c.commit) { continue; }
+        String dir = local_dir(LK[k].name);
+        if (k >= LKP || LK[k].source == "global") { find_home(); dir = global_dir(LK[k].name, LK[k].version, LK[k].commit); }
+        if (__is_dir(dir) && dir_hash(dir) == LK[k].sum) {
+            sum = LK[k].sum;
+            toml = __read(cat2(dir, "astra.toml"));
+        }
+    }
+    if (sum == "") {
+        sum = fetch_package(repo, c.commit, c.sum);
+        toml = tar_file("astra.toml");
+    }
+    GOT[NGOT].id = id;
+    GOT[NGOT].commit = c.commit;
+    GOT[NGOT].sum = sum;
+    GOT[NGOT].toml = toml;
+    NGOT += 1;
+    return NGOT - 1;
+}
+
+// ------------------------------------------------------------------- walk ---
+process who(Int i) -> String {
+    if (i == 0) { return "this project"; }
+    return PKGS[i].name;
+}
+
+process fail_dep(Int i, Int d, String why) {
+    io.eprintln(string.concat(cat3("error: the dependency '", NEEDS[d].key, "' of "), cat3(who(i), ": ", why)));
+    __exit(1);
+}
+
+process new_pkg(Int kind) -> Int {
+    if (NPKGS >= MAX_PKGS) { stop("error: more than 199 packages in one build", ""); }
+    Pkg fresh;
+    PKGS[NPKGS] = fresh;
+    PKGS[NPKGS].kind = kind;
+    NPKGS += 1;
+    return NPKGS - 1;
+}
+
+process outdated(String why) {
+    if (WHY == "") { WHY = cat2("astra.lock does not match the dependencies: ", why); }
+}
+
+process take_path(Int i, Int d) -> Int {
+    if (PKGS[i].kind == DK_GITHUB || PKGS[i].kind == DK_GLOBAL) { fail_dep(i, d, "a package from GitHub cannot depend on a path"); }
+    String path = NEEDS[d].path;
+    if (path == "" || is_absolute(path) || string.contains(path, ":")) { fail_dep(i, d, "a path starts at the project that has it, like ../library"); }
+    path = join_path(cat2(PKGS[i].path, "\\"), path);
+    String dir = cat3(PROOT, path, "\\");
+    if (!__is_dir(__sub(dir, 0, __len(dir) - 1))) { fail_dep(i, d, cat2("there is no folder ", dir)); }
+    String toml = cat2(dir, "astra.toml");
+    String full = __canon(toml);
+    if (!__ok()) { fail_dep(i, d, cat2("no astra.toml in ", dir)); }
+    full = dir_of(full);
+    for (Int p = 0; p < NPKGS; p++) {
+        if (PKGS[p].full == full) { return p; }
+    }
+    Int p = new_pkg(DK_PATH);
+    PKGS[p].path = path;
+    PKGS[p].dir = dir;
+    PKGS[p].full = full;
+    take_manifest(p, __read(toml), toml);
+    PKGS[p].sum = fingerprint(p);
+    if (!LOCKED) { return p; }
+    for (Int k = 0; k < LKP; k++) {
+        if (LK[k].source != "path" || string.to_lower(LK[k].path) != string.to_lower(path)) { continue; }
+        if (LK[k].sum != PKGS[p].sum || LK[k].name != PKGS[p].name) { outdated(cat3("the astra.toml of ", PKGS[p].name, " changed")); }
+        return p;
+    }
+    outdated(cat2(PKGS[p].name, " is new"));
+    return p;
+}
+
+process full_dir(Int p) {
+    PKGS[p].full = dir_of(__canon(cat2(PKGS[p].dir, "astra.toml")));
+}
+
+process take_locked(Int i, Int d) -> Int {
+    Int k = 0;
+    while (k < LKP) {
+        if (NEEDS[d].kind == DK_GITHUB && LK[k].id == string.to_lower(NEEDS[d].repo)) { break; }
+        if (NEEDS[d].kind == DK_GLOBAL && LK[k].source == "global" && LK[k].name == NEEDS[d].package && LK[k].version == NEEDS[d].ref) { break; }
+        k += 1;
+    }
+    if (k == LKP) { outdated(string.concat(cat3(who(i), " needs ", NEEDS[d].key), cat2(", ", dep_text(d)))); return 0; }
+    if (NEEDS[d].kind == DK_GITHUB) {
+        Wish w;
+        w.by = NEEDS[d].by;
+        w.ref = NEEDS[d].ref;
+        Choice c;
+        c.commit = LK[k].commit;
+        c.tag = LK[k].tag;
+        c.branch = LK[k].branch;
+        if (!fits(w, c, LK[k].version)) { outdated(string.concat(cat3(who(i), " needs ", NEEDS[d].key), cat2(", ", dep_text(d)))); return 0; }
+        if (LK[k].source == "global" && PKGS[i].kind != DK_GLOBAL) { outdated(cat2(LK[k].name, " is to be installed in the project")); return 0; }
+    }
+    for (Int p = 1; p < NPKGS; p++) {
+        if (PKGS[p].id == LK[k].id) { return p; }
+    }
+    Int kind = DK_GITHUB;
+    String dir = local_dir(LK[k].name);
+    if (LK[k].source == "global") { kind = DK_GLOBAL; find_home(); dir = global_dir(LK[k].name, LK[k].version, LK[k].commit); }
+    Int p = new_pkg(kind);
+    PKGS[p].id = LK[k].id;
+    PKGS[p].repo = LK[k].repo;
+    PKGS[p].tag = LK[k].tag;
+    PKGS[p].branch = LK[k].branch;
+    PKGS[p].commit = LK[k].commit;
+    PKGS[p].sum = LK[k].sum;
+    PKGS[p].dir = dir;
+    String sum = "";
+    if (__is_dir(dir)) { sum = dir_hash(dir); }
+    if (sum != LK[k].sum) {
+        if (sum == "" && kind == DK_GITHUB) { WHY = cat2("not installed: ", LK[k].name); }
+        else if (kind == DK_GITHUB) { WHY = cat2("the files differ from what astra.lock says: ", dir); }
+        else {
+            WHY = "-";
+            io.eprintln(cat3("error: the global package ", LK[k].name, cat3(" ", LK[k].version, " is not installed or was changed")));
+            String ref = LK[k].tag;
+            if (ref == "") { ref = LK[k].commit; }
+            io.eprintln(string.concat("       run: astra add ", cat3(LK[k].repo, "@", cat2(ref, " --global"))));
+            io.eprintln("       or, if it is in `astra list --global`: astra install --global");
+        }
+        return p;
+    }
+    full_dir(p);
+    take_manifest(p, __read(cat2(dir, "astra.toml")), cat2(dir, "astra.toml"));
+    return p;
+}
+
+// the entry of global.lock for a dependency { global = "1.0.0" }
+process global_root(Int i, Int d) -> Int {
+    read_global();
+    Int found = -1;
+    Int count = 0;
+    for (Int k = LKP; k < NLK; k++) {
+        if (!LK[k].root || LK[k].name != NEEDS[d].package || LK[k].version != NEEDS[d].ref) { continue; }
+        for (Int j = 0; j < LKP; j++) {
+            if (LK[j].commit == LK[k].commit && LK[j].source == "global") { return k; }
+        }
+        found = k;
+        count += 1;
+    }
+    if (count == 0) {
+        fail_dep(i, d, cat3("version ", NEEDS[d].ref, " is not installed globally; see: astra list --global"));
+    }
+    if (count > 1) { fail_dep(i, d, "this version is installed globally from several commits; use git = ... instead"); }
+    return found;
+}
+
+process take_remote(Int i, Int d) -> Int {
+    Wish w;
+    w.by = NEEDS[d].by;
+    w.ref = NEEDS[d].ref;
+    w.repo = NEEDS[d].repo;
+    w.who = who(i);
+    Int closure = PKGS[i].closure;
+    if (NEEDS[d].kind == DK_GLOBAL) {
+        if (PKGS[i].kind == DK_GITHUB || PKGS[i].kind == DK_GLOBAL) { fail_dep(i, d, "a package from GitHub cannot depend on a global one"); }
+        closure = global_root(i, d) + 1;
+        w.by = BY_COMMIT;
+        w.ref = LK[closure - 1].commit;
+        w.repo = LK[closure - 1].repo;
+    }
+    w.id = string.to_lower(w.repo);
+    if (NEEDS[d].kind == DK_GITHUB && closure != 0) {
+        for (Int k = LKP; k < NLK; k++) {
+            if (!LK[k].root && LK[k].id == w.id && string.contains(LK[closure - 1].deps, LK[k].commit)) { w.by = BY_COMMIT; w.ref = LK[k].commit; }
+        }
+    }
+    if (NWISH >= 4000) { stop("error: more than 4000 dependencies", ""); }
+    WISH[NWISH] = w;
+    NWISH += 1;
+    for (Int p = 1; p < NPKGS; p++) {
+        if (PKGS[p].id == w.id) {
+            if (closure == 0) { PKGS[p].local = true; }
+            return p;
+        }
+    }
+    NASK = 0;
+    for (Int k = 0; k < NLAST; k++) {
+        if (LAST[k].id == w.id && NASK < 400) { ASK[NASK] = LAST[k]; NASK += 1; }
+    }
+    if (NASK == 0) { ASK[0] = w; NASK = 1; }
+    Choice c = choose();
+    Int g = get(w.repo, c);
+    Int p = new_pkg(DK_GITHUB);
+    PKGS[p].id = w.id;
+    PKGS[p].repo = w.repo;
+    PKGS[p].tag = c.tag;
+    PKGS[p].branch = c.branch;
+    PKGS[p].commit = c.commit;
+    PKGS[p].sum = GOT[g].sum;
+    PKGS[p].local = closure == 0;
+    PKGS[p].closure = closure;
+    take_manifest(p, GOT[g].toml, cat3("https://github.com/", w.repo, "/astra.toml"));
+    return p;
+}
+
+// one round: PKGS and NEEDS from the project's own dependencies on
+process walk() {
+    NPKGS = 1;
+    NNEEDS = PKGS[0].last;
+    NWISH = 0;
+    for (Int i = 0; i < NPKGS && WHY == ""; i++) {
+        for (Int d = PKGS[i].first; d < PKGS[i].last && WHY == ""; d++) {
+            Int p = 0;
+            if (NEEDS[d].kind == DK_PATH) { p = take_path(i, d); }
+            else if (LOCKED) { p = take_locked(i, d); }
+            else { p = take_remote(i, d); }
+            if (WHY != "") { return; }
+            NEEDS[d].node = p;
+            if (PKGS[p].name != NEEDS[d].package) {
+                fail_dep(i, d, string.concat(cat3("the package there is called '", PKGS[p].name, "'; add package = \""), cat2(PKGS[p].name, "\"")));
+            }
+        }
+    }
+}
+
+global Int[200] MARK;               // 1: on the way from the project to here, 2: done
+global Int[200] TRAIL;
+process find_cycle(Int i, Int depth) {
+    MARK[i] = 1;
+    TRAIL[depth] = i;
+    for (Int d = PKGS[i].first; d < PKGS[i].last; d++) {
+        Int p = NEEDS[d].node;
+        if (MARK[p] == 2) { continue; }
+        if (MARK[p] == 0) { find_cycle(p, depth + 1); continue; }
+        Int k = 0;
+        while (TRAIL[k] != p) { k += 1; }
+        __sb_reset(10);
+        while (k <= depth) { __sb_puts(10, PKGS[TRAIL[k]].name); __sb_puts(10, " -> "); k += 1; }
+        __sb_puts(10, PKGS[p].name);
+        io.eprintln(cat2("error: these packages depend on each other: ", __sb_str(10)));
+        __exit(1);
+    }
+    MARK[i] = 2;
+}
+
+process where_from(Int p) -> String {
+    if (PKGS[p].kind == DK_PATH) { return string.replace(PKGS[p].path, "\\", "/"); }
+    if (PKGS[p].kind == 0) { return "this project"; }
+    return PKGS[p].repo;
+}
+
+process check_packages() {
+    for (Int p = 0; p < NPKGS; p++) {
+        MARK[p] = 0;
+        for (Int k = 0; k < p; k++) {
+            if (string.to_lower(PKGS[k].name) == string.to_lower(PKGS[p].name)) {
+                io.eprintln(cat2("error: two different packages are called ", PKGS[p].name));
+                io.eprintln(cat2("       ", where_from(k)));
+                io.eprintln(cat2("       ", where_from(p)));
+                __exit(1);
+            }
+        }
+    }
+    find_cycle(0, 0);
+}
+
+process root_package() {
+    PKGS[0].name = PRJ.name;
+    PKGS[0].version = PRJ.version;
+    PKGS[0].kind = 0;
+    PKGS[0].path = "";
+    PKGS[0].dir = PROOT;
+    PKGS[0].full = ROOT_FULL;
+    PKGS[0].first = 0;
+    PKGS[0].last = NNEEDS;
+    NPKGS = 1;
+}
+
+// Fill PKGS by choosing. The project's dependencies are in NEEDS.
+process choose_all() {
+    LOCKED = false;
+    WHY = "";
+    root_package();
+    NLAST = 0;
+    for (Int round = 0; true; round++) {
+        if (round == 40) { stop("error: the versions of the dependencies do not settle; name one of them exactly", ""); }
+        walk();
+        Bool same = NWISH == NLAST;
+        for (Int k = 0; k < NWISH; k++) {
+            same = same && LAST[k].id == WISH[k].id && LAST[k].by == WISH[k].by && LAST[k].ref == WISH[k].ref && LAST[k].who == WISH[k].who;
+            LAST[k] = WISH[k];
+        }
+        NLAST = NWISH;
+        if (same) { break; }
+    }
+    for (Int k = 0; k < NWISH; k++) {
+        Int p = 1;
+        while (PKGS[p].id != WISH[k].id) { p += 1; }
+        Choice c;
+        c.commit = PKGS[p].commit;
+        c.tag = PKGS[p].tag;
+        c.branch = PKGS[p].branch;
+        if (!fits(WISH[k], c, PKGS[p].version)) {
+            io.eprintln(cat2("error: no single version suits everybody who needs ", PKGS[p].repo));
+            list_wishes(WISH[k].id);
+            __exit(1);
+        }
+    }
+    check_packages();
+    // what a package of the project needs is installed in the project too
+    Bool more = true;
+    while (more) {
+        more = false;
+        for (Int p = 1; p < NPKGS; p++) {
+            if (PKGS[p].kind != DK_GITHUB || !PKGS[p].local) { continue; }
+            for (Int d = PKGS[p].first; d < PKGS[p].last; d++) {
+                Int q = NEEDS[d].node;
+                if (!PKGS[q].local) { PKGS[q].local = true; more = true; }
+            }
+        }
+    }
+    for (Int p = 1; p < NPKGS; p++) {
+        String v = tag_version(PKGS[p].tag);
+        if (v != "" && v != PKGS[p].version) {
+            io.eprintln(string.concat(cat3("warning: ", PKGS[p].repo, " tag "), cat3(PKGS[p].tag, " has the version ", cat2(PKGS[p].version, " in its astra.toml"))));
+        }
+        if (PKGS[p].kind != DK_GITHUB) { continue; }
+        if (PKGS[p].local) { PKGS[p].dir = local_dir(PKGS[p].name); }
+        else { PKGS[p].kind = DK_GLOBAL; PKGS[p].dir = global_dir(PKGS[p].name, PKGS[p].version, PKGS[p].commit); }
+    }
+}
+
+// For a build: the locked packages, checked where they are. Ends the program with
+// the reason if they cannot be used.
+process load_packages() {
+    LOCKED = true;
+    WHY = "";
+    PACKAGES = true;
+    root_package();
+    read_locks();
+    walk();
+    if (WHY == "" && NPKGS - 1 != LKP) { outdated("it has packages that nothing needs"); }
+    if (WHY != "") {
+        if (WHY != "-") {
+            if (LKP == 0) { WHY = "the dependencies are not installed"; }
+            io.eprintln(cat2("error: ", WHY));
+            io.eprintln("       run: astra install");
+        }
+        __exit(1);
+    }
+    check_packages();
+    hash_start();
+    for (Int p = 1; p < NPKGS; p++) {
+        hash_text(PKGS[p].name);
+        hash_text(PKGS[p].full);
+        hash_text(PKGS[p].sum);
+        hash_text(PKGS[p].library);
+    }
+    for (Int d = 0; d < NNEEDS; d++) {
+        hash_text(NEEDS[d].key);
+        hash_text(text_of(NEEDS[d].node));
+    }
+    PKG_STATE = hash_end();
+}

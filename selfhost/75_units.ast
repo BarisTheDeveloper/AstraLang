@@ -182,11 +182,20 @@ process inline_candidate(Int f) -> Bool {
     return ins_scan(f) <= INL_COST && INS_BYTES <= INL_BYTES && !INS_SELF && !INS_ADDR && !INS_LOOP;
 }
 
+// Which modules the names in `#use` stand for: with packages, the text does not say
+process hash_imports(Int m) {
+    for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
+        hash_text(NAMES[IMPS[i].ns]);
+        hash_text(UNIT_ID[IMPS[i].mod]);
+    }
+}
+
 // What a module that imports m can depend on: its tokens (so not comments or
 // layout), without the bodies of functions that are always called.
 process interface_hash(Int m) -> String {
     hash_start();
     CUR_MOD = m;
+    hash_imports(m);
     Int skip = 0;                   // 1: up to the next brace, 2: inside the braces
     Int depth = 0;
     for (Int t = MODS[m].first; t < MODS[m].last; t++) {
@@ -246,6 +255,7 @@ process unit_key(Int m, String setup) -> String {
     if (m == 0) { hash_text("main"); }
     if (LINE_INFO) { hash_text(source_path(m)); }     // it is written into the object
     hash_text(MODS[m].src);
+    hash_imports(m);
     for (Int k = 0; k < n; k++) {
         hash_text(UNIT_ID[order[k]]);
         hash_text(UNIT_IFACE[order[k]]);
