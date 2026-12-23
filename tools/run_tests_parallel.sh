@@ -20,7 +20,7 @@ rm -rf "$P"; mkdir -p "$P"
 SH=4            # shards of the fixture section
 first=(self-boot irbackend cli ir limits)
 for ((k = 0; k < SH; k++)); do first+=("fixtures-$k"); done
-second=(self-exec self-noopt self-stage1 self-diag self-stage1-diag self-stress self-build)
+second=(self-exec self-noopt self-stage1 self-diag self-stage1-diag self-stress self-build self-packages)
 
 sandbox() { # a copy of the tracked files, with the compiler under test
   mkdir -p "$P/$1/build"
