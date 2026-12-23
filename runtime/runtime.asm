@@ -901,6 +901,14 @@ extern DeleteFileA
 extern Sleep
 extern GetFileAttributesA
 extern MoveFileExA
+extern GetEnvironmentVariableA
+extern SetEnvironmentVariableA
+extern SetFileAttributesA
+extern CreateJobObjectA
+extern AssignProcessToJobObject
+extern TerminateJobObject
+extern QueryInformationJobObject
+extern ResumeThread
 extern GetFinalPathNameByHandleA
 extern SetFilePointer
 extern RemoveDirectoryA
@@ -955,6 +963,11 @@ global astra_fn___unlock
 global astra_fn___list
 global astra_fn___run_to
 global astra_fn___ticks
+global astra_fn___getenv
+global astra_fn___setenv
+global astra_fn___attributes
+global astra_fn___unprotect
+global astra_fn___write_limit
 global astra_fn___args_after
 
 section .bss
@@ -962,7 +975,8 @@ hs_ok:          resq 1
 hs_argc:        resq 1
 hs_argv:        resq HS_MAXARG          ; Strings
 hs_argend:      resq HS_MAXARG          ; where each ended on the command line
-hs_lock:        resq 1                  ; handle of the lock file, 0 = none
+hs_lock:        resq 4                  ; handles of the lock files, the last one first
+hs_wlimit:      resq 1                  ; __write_limit for the next __run_to, 0 = none
 hs_parsed:      resq 1
 hs_sb_ptr:      resq HS_NSB
 hs_sb_len:      resq HS_NSB
@@ -1613,7 +1627,9 @@ astra_fn___remove:                      ; (path) -> Bool: no such file remains
         ret
 
 ; (command line, stdout file, stderr file, milliseconds) -> exit code (0 to
-; 2^32-1), -1: not started, -2: stopped after that time. Standard input is empty.
+; 2^32-1), -1: not started, -2: stopped after that time, -3: stopped because it and
+; the programs it started wrote more than __write_limit allowed. Standard input is
+; empty. "Stopped" includes the programs it started.
 astra_fn___run_to:
         push    rbp
         mov     rbp, rsp
@@ -1648,6 +1664,10 @@ astra_fn___run_to:
         call    hs_nul_open
         mov     [rbp-80], rax
         mov     qword [rbp-224], -1
+        mov     qword [rbp-232], 0      ; the job
+        mov     rax, [hs_wlimit]
+        mov     [rbp-240], rax
+        mov     qword [hs_wlimit], 0
         cmp     qword [rbp-72], -1
         je      .close
         cmp     qword [rbp-64], -1
@@ -1659,7 +1679,7 @@ astra_fn___run_to:
         xor     r8d, r8d
         xor     r9d, r9d
         mov     qword [rsp+32], 1
-        mov     qword [rsp+40], 0
+        mov     qword [rsp+40], 4       ; CREATE_SUSPENDED
         mov     qword [rsp+48], 0
         mov     qword [rsp+56], 0
         lea     rax, [rbp-160]
@@ -1669,18 +1689,68 @@ astra_fn___run_to:
         call    CreateProcessA
         test    eax, eax
         jz      .close
+        xor     ecx, ecx
+        xor     edx, edx
+        call    CreateJobObjectA
+        mov     [rbp-232], rax
+        test    rax, rax
+        jz      .resume
+        mov     rcx, rax
+        mov     rdx, [rbp-192]
+        call    AssignProcessToJobObject
+        test    eax, eax
+        jnz     .resume
+        mov     rcx, [rbp-232]          ; then only the program itself can be stopped
+        call    CloseHandle
+        mov     qword [rbp-232], 0
+.resume:
+        mov     rcx, [rbp-184]
+        call    ResumeThread
+.wait:
         mov     rcx, [rbp-192]
         mov     edx, [rbp-56]
+        cmp     qword [rbp-240], 0
+        je      .waited
+        cmp     edx, 100                ; look at what was written now and then
+        jbe     .waited
+        mov     edx, 100
+.waited:
+        mov     [rbp-248], rdx
         call    WaitForSingleObject
         test    eax, eax
         jz      .ended
-        mov     rcx, [rbp-192]
+        mov     qword [rbp-224], -2
+        mov     eax, [rbp-248]
+        sub     [rbp-56], eax
+        jz      .stop
+        cmp     qword [rbp-232], 0
+        je      .wait
+        mov     rcx, [rbp-232]
+        mov     edx, 8                  ; JobObjectBasicAndIoAccountingInformation
+        lea     r8, [rbp-352]
+        mov     r9d, 96
+        mov     qword [rsp+32], 0
+        call    QueryInformationJobObject
+        test    eax, eax
+        jz      .wait
+        mov     rax, [rbp-352+80]       ; WriteTransferCount
+        cmp     rax, [rbp-240]
+        jbe     .wait
+        mov     qword [rbp-224], -3
+.stop:
+        mov     rcx, [rbp-232]
         mov     edx, 1
+        test    rcx, rcx
+        jz      .stop_one
+        call    TerminateJobObject
+        jmp     .stopped
+.stop_one:
+        mov     rcx, [rbp-192]
         call    TerminateProcess
+.stopped:
         mov     rcx, [rbp-192]
         mov     edx, 5000
         call    WaitForSingleObject
-        mov     qword [rbp-224], -2
         jmp     .process
 .ended:
         mov     rcx, [rbp-192]
@@ -1691,6 +1761,10 @@ astra_fn___run_to:
         mov     rcx, [rbp-192]
         call    CloseHandle
         mov     rcx, [rbp-184]
+        call    CloseHandle
+        mov     rcx, [rbp-232]
+        test    rcx, rcx
+        jz      .close
         call    CloseHandle
 .close:
         mov     rbx, 3
@@ -1756,7 +1830,7 @@ astra_fn___rename:                      ; (from, to) -> Bool: replaces `to` in o
         ret
 
 ; (path, milliseconds) -> Bool: this process alone holds the lock file, which
-; goes away with it. One lock at a time.
+; goes away with it. Up to four at a time; __unlock gives back the last one.
 astra_fn___lock:
         push    rbp
         mov     rbp, rsp
@@ -1782,7 +1856,14 @@ astra_fn___lock:
         call    Sleep
         jmp     .try
 .held:
-        mov     [hs_lock], rax
+        lea     rdx, [hs_lock]
+        mov     rcx, [rdx+16]
+        mov     [rdx+24], rcx
+        mov     rcx, [rdx+8]
+        mov     [rdx+16], rcx
+        mov     rcx, [rdx]
+        mov     [rdx+8], rcx
+        mov     [rdx], rax
         mov     eax, 1
         leave
         ret
@@ -1796,7 +1877,14 @@ astra_fn___unlock:
         mov     rcx, [hs_lock]
         test    rcx, rcx
         jz      .done
-        mov     qword [hs_lock], 0
+        lea     rdx, [hs_lock]
+        mov     rax, [rdx+8]
+        mov     [rdx], rax
+        mov     rax, [rdx+16]
+        mov     [rdx+8], rax
+        mov     rax, [rdx+24]
+        mov     [rdx+16], rax
+        mov     qword [rdx+24], 0
         call    CloseHandle
 .done:
         xor     eax, eax
@@ -1877,6 +1965,84 @@ astra_fn___list:
         mov     rbx, [rbp-8]
         mov     rsi, [rbp-16]
         leave
+        ret
+
+astra_fn___getenv:                      ; (name) -> its value; __ok is false without one
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rbx
+        mov     qword [hs_ok], 0
+        call    hs_cstr
+        mov     [rbp-16], rax
+        mov     rcx, rax
+        xor     edx, edx
+        xor     r8d, r8d
+        call    GetEnvironmentVariableA
+        test    eax, eax
+        jz      .none
+        mov     ebx, eax                ; with the NUL
+        mov     ecx, eax
+        call    hs_new
+        mov     [rbp-24], rax
+        mov     rcx, [rbp-16]
+        lea     rdx, [rax+8]
+        mov     r8d, ebx
+        call    GetEnvironmentVariableA
+        cmp     eax, ebx                ; it can have grown in between
+        jae     .none
+        mov     ecx, eax
+        mov     rax, [rbp-24]
+        mov     [rax], rcx
+        mov     qword [hs_ok], 1
+        jmp     .out
+.none:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+astra_fn___setenv:                      ; (name, value) for the programs started from here;
+        push    rbp                     ; "" removes the variable
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rdx
+        call    hs_cstr
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        call    hs_cstr
+        mov     rcx, [rbp-16]
+        xor     edx, edx
+        cmp     byte [rax], 0
+        cmovne  rdx, rax
+        call    SetEnvironmentVariableA
+        xor     eax, eax
+        leave
+        ret
+
+astra_fn___attributes:                  ; (path) -> the Windows file attributes or -1
+        sub     rsp, 40
+        call    hs_cstr
+        mov     rcx, rax
+        call    GetFileAttributesA
+        movsxd  rax, eax
+        add     rsp, 40
+        ret
+
+astra_fn___unprotect:                   ; (path) a read-only file can be deleted after this
+        sub     rsp, 40
+        call    hs_cstr
+        mov     rcx, rax
+        mov     edx, 0x80
+        call    SetFileAttributesA
+        xor     eax, eax
+        add     rsp, 40
+        ret
+
+astra_fn___write_limit:                 ; (bytes) that the next __run_to may write
+        mov     [hs_wlimit], rcx
+        xor     eax, eax
         ret
 
 astra_fn___ticks:                       ; () -> milliseconds since Windows started
