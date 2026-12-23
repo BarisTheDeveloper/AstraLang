@@ -37,7 +37,8 @@ ifs() { echo 'process main() {'; echo '    Bool b = false;'; rep $1 '    if (b) 
 ifs 30000 > $W/lim_blocks_ok.ast;                  inside lim_blocks_ok build
 ifs 33000 > $W/lim_blocks.ast;                     past lim_blocks "capacity 65536"
 # call arguments of one function: 65536
-calls() { echo 'process f(Int a, Int b, Int c, Int d) { }'; echo 'process main() {'; echo '    Int x = 1;'; rep $1 '    f(x, x, x, x);'; echo '}'; }
+# (the loop keeps f from being inlined: then there would be no calls)
+calls() { echo 'process f(Int a, Int b, Int c, Int d) { while (a > d) { a -= 1; } }'; echo 'process main() {'; echo '    Int x = 1;'; rep $1 '    f(x, x, x, x);'; echo '}'; }
 calls 16000 > $W/lim_args_ok.ast;                  inside lim_args_ok build
 calls 16500 > $W/lim_args.ast;                     past lim_args "capacity 65536 call arguments"
 # constants: per function, so two functions with 40000 each compile
