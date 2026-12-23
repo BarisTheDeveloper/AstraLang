@@ -73,6 +73,12 @@ t_unimpl_operator: db "operator overloading is not implemented yet (planned: sta
 t_unimpl_module_use: db "this module is not available in this build", 0
 
 global ps_names
+global ps_nest
+extern mod_qual_at
+extern mod_type_name
+extern mod_select
+extern mod_scan_structs
+extern mod_mangle_decl
 global ps_nnames
 
 section .bss
@@ -163,7 +169,7 @@ ps_type_n:
         ret
 
 ; ---------------------------------------------------------------------------
-; ps_is_array_decl() -> eax = 1 when the current `Name[` starts a declaration:
+; ps_is_array_decl(ecx = offset of the `[`) -> eax = 1 when `Name[` starts a declaration:
 ;   after all the balanced [..] groups comes another identifier. An expression
 ;   such as `a[i] = 1` or `a[i].x++` never has that shape.
 ; ---------------------------------------------------------------------------
@@ -171,7 +177,7 @@ ps_is_array_decl:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
-        mov     dword [rbp-8], 1              ; lookahead offset
+        mov     [rbp-8], ecx                  ; lookahead offset
         mov     dword [rbp-12], 0             ; bracket depth
 .scan:
         mov     ecx, [rbp-8]
@@ -229,12 +235,21 @@ ps_starts_decl:
         je      .yes
         cmp     eax, TT_IDENT
         jne     .no
-        mov     ecx, 1
+        xor     ecx, ecx
+        call    mod_qual_at               ; `math.Point p`
+        inc     eax
+        mov     [rbp-8], eax              ; what follows the name
+        lea     ecx, [rax-1]
+        call    ps_type_n
+        cmp     eax, TT_IDENT
+        jne     .no
+        mov     ecx, [rbp-8]
         call    ps_type_n
         cmp     eax, TT_IDENT
         je      .yes
         cmp     eax, TT_LBRACKET
         jne     .no
+        mov     ecx, [rbp-8]
         call    ps_is_array_decl
         leave
         ret
@@ -566,11 +581,14 @@ parse_base_type:
         mov     [rbp-16], eax
         jmp     .done
 .named:
-        mov     rcx, [rbp-8]
-        mov     r8d, [rcx+TK_LEN]            ; name length
-        mov     rdx, [rcx+TK_PTR]            ; name text
-        mov     rcx, rdx
-        mov     edx, r8d
+        call    mod_type_name
+        cmp     rax, -1
+        jne     .resolved
+        mov     dword [rbp-16], TY_ERROR     ; reported
+        call    ps_adv
+        jmp     .done
+.resolved:
+        mov     rcx, rax
         call    ps_name_id                   ; eax = name id, -1 when full
         cmp     eax, -1
         jne     .name_ok
@@ -787,16 +805,24 @@ parse_program:
         mov     [rbp-32], rax
         xor     r12, r12                  ; head
         xor     r13, r13                  ; tail
+        cmp     dword [mod_n], 0
+        je      .loop                     ; a test set up ps_tok itself
+        call    mod_scan_structs
+        xor     ecx, ecx
+        call    mod_select
 .loop:
         call    ps_type
         cmp     eax, TT_EOF
-        je      .done
+        je      .module_done
         mov     rax, [ps_i]
         mov     [rbp-40], rax             ; token index guard
         call    parse_decl
         test    rax, rax
         jz      .no_node
-        lea     rcx, [rbp-32+0]           ; placeholder
+        mov     [rbp-64], rax
+        mov     rcx, rax
+        call    mod_mangle_decl
+        mov     rax, [rbp-64]
         lea     rcx, [rbp-48]             ; head slot
         mov     [rbp-48], r12
         lea     rdx, [rbp-56]             ; tail slot
@@ -813,6 +839,15 @@ parse_program:
         jne     .loop
         ; no progress: force one token to avoid an infinite loop
         call    ps_adv
+        jmp     .loop
+.module_done:
+        cmp     dword [ps_fatal], 0
+        jne     .done
+        mov     ecx, [mod_cur]
+        inc     ecx
+        cmp     ecx, [mod_n]
+        jae     .done
+        call    mod_select
         jmp     .loop
 .done:
         mov     rax, [rbp-32]
@@ -1563,14 +1598,7 @@ parse_stmt_inner:
         je      .var
         cmp     eax, TT_IDENT
         jne     .not_ident_decl
-        mov     ecx, 1
-        call    ps_type_n
-        cmp     eax, TT_IDENT
-        je      .var
-        cmp     eax, TT_LBRACKET
-        ; eax is the lookahead here: never dispatch on it
-        jne     .not_ident_decl_expr
-        call    ps_is_array_decl
+        call    ps_starts_decl
         test    eax, eax
         jnz     .var
         mov     eax, TT_IDENT

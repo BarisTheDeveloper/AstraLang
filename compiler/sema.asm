@@ -258,6 +258,18 @@ t_shift_range:  db "shift counts must be between 0 and 63", 0
 t_agg_print:    db "this value cannot be printed", 0
 
 extern ps_names
+extern mod_bind
+extern mod_bad_name
+extern mod_plain
+extern mod_put_type
+extern mod_exposed
+%if FN_SIZE != MOD_FN_SIZE || GLOB_SIZE != MOD_GLOB_SIZE || F_NODE != MOD_FN_NODE || G_NODE != MOD_GLOB_NODE
+%error "module.asm reads these tables"
+%endif
+global sm_globals
+global sm_nglobal
+global sm_struct_at
+global err_node
 extern ps_nnames
 
 section .text
@@ -426,7 +438,8 @@ tn_render:
         call    sm_struct_at
         mov     rcx, [rax]
         mov     rdx, [rax+8]
-        call    tn_put
+        lea     r8, [rel tn_put]
+        call    mod_put_type
         jmp     .out
 .named:
         mov     ecx, [rbp-8]
@@ -436,6 +449,7 @@ tn_render:
         add     rax, rcx
         mov     rcx, [rax]
         mov     rdx, [rax+8]
+        call    mod_plain
         call    tn_put
 .out:
         leave
@@ -920,6 +934,25 @@ sema_run:
         mov     rcx, [r12+NA_B]
         xor     r13d, r13d
         mov     dword [sm_paramcount], 0
+        mov     [rbp-72], rdx
+        mov     [rbp-80], rcx
+        mov     rcx, r12
+        mov     edx, [r12+NA_D]
+        mov     r8d, [r12+NA_FLAGS]
+        call    mod_exposed
+        mov     rbx, [r12+NA_B]
+.p1_seen:
+        test    rbx, rbx
+        jz      .p1_exposed
+        mov     rcx, rbx
+        mov     edx, [rbx+NA_TTYPE]
+        mov     r8d, [r12+NA_FLAGS]
+        call    mod_exposed
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .p1_seen
+.p1_exposed:
+        mov     rdx, [rbp-72]
+        mov     rcx, [rbp-80]
 .p1_param:
         test    rcx, rcx
         jz      .p1_param_done
@@ -996,6 +1029,10 @@ sema_run:
 .p1_glob_new:
         cmp     qword [sm_nglobal], 1024
         jae     .too_many_globals
+        mov     rcx, r12
+        mov     edx, [r12+NA_TTYPE]
+        mov     r8d, [r12+NA_FLAGS]
+        call    mod_exposed
         mov     rcx, r12
         call    sm_check_global
         mov     rax, [sm_nglobal]
@@ -1625,6 +1662,10 @@ sm_check_structs:
         mov     rcx, rbx
         mov     edx, [rbx+NA_TTYPE]
         call    sm_check_pointee
+        mov     rcx, rbx
+        mov     edx, [rbx+NA_TTYPE]
+        mov     r8d, [r12+NA_FLAGS]
+        call    mod_exposed
         mov     rbx, [rbx+NA_NEXT]
         jmp     .uf
 .uf_done:
@@ -1860,6 +1901,7 @@ tail_unknown_type:
         mov     [rbp-16], rdx
         mov     rcx, [rdx]
         mov     rdx, [rdx+8]
+        call    mod_plain
         call    b2_puts
         lea     rcx, [rel tx_quote]
         call    b2_cstr
@@ -2330,6 +2372,9 @@ check_fn:
         mov     [rbp-24], r13
         mov     [rbp-32], rcx
         mov     [sm_curfn], rcx
+        mov     eax, [rcx+NA_LINE]
+        shr     eax, MOD_SHIFT
+        mov     [mod_cur], eax
         mov     qword [sm_nlocal], 0
         mov     qword [sm_nslot], 8           ; [rbp-8] is the saved r10
         mov     qword [sm_maxslot], 8
@@ -2611,6 +2656,9 @@ check_stmt:
 .expr:
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_A]
+        mov     [rbp-32], rcx
+        call    mod_bind
+        mov     rcx, [rbp-32]
         call    check_expr
         jmp     .done
 .ret:
@@ -2621,6 +2669,8 @@ check_stmt:
         mov     [rbp-32], eax
         test    r12, r12
         jz      .ret_void
+        mov     rcx, r12
+        call    mod_bind
         mov     rcx, r12
         call    check_expr
         mov     [rbp-40], eax
@@ -2726,6 +2776,9 @@ check_stmt:
         call    check_vardecl
         jmp     .for_cond
 .for_init_expr:
+        mov     [rbp-32], rcx
+        call    mod_bind
+        mov     rcx, [rbp-32]
         call    check_expr
 .for_cond:
         mov     rcx, [rbp-24]
@@ -2738,6 +2791,9 @@ check_stmt:
         mov     rcx, [rcx+NA_C]
         test    rcx, rcx
         jz      .for_body
+        mov     [rbp-32], rcx
+        call    mod_bind
+        mov     rcx, [rbp-32]
         call    check_expr
 .for_body:
         mov     rcx, [rbp-24]
@@ -2823,6 +2879,8 @@ check_bool_expr:
         mov     rbp, rsp
         sub     rsp, 64
         mov     [rbp-8], rcx
+        call    mod_bind
+        mov     rcx, [rbp-8]
         call    check_expr
         mov     [rbp-16], eax
         cmp     eax, TY_ERROR
@@ -2913,6 +2971,8 @@ check_vardecl:
         call    err_node
         jmp     .register
 .has_init:
+        mov     rcx, [r12+NA_C]
+        call    mod_bind
         mov     rcx, [r12+NA_C]
         call    check_expr
         mov     [rbp-32], eax
@@ -3242,6 +3302,12 @@ check_expr:
         mov     eax, [r12+NA_TTYPE]
         jmp     .fin
 .id_unknown:
+        mov     rcx, [rbp-40]
+        mov     rdx, [rbp-48]
+        call    mod_bad_name              ; already reported
+        test    eax, eax
+        mov     eax, TY_ERROR
+        jnz     .fin
         lea     rcx, [rel t_undef]
         call    tail_str
         mov     rcx, r12
@@ -3733,6 +3799,8 @@ check_expr:
         mov     edx, [rcx+TK_LEN]
         mov     r8, [rcx+TK_PTR]
         mov     rcx, r8
+        mov     [rbp-40], rcx
+        mov     [rbp-48], rdx
         call    sm_lookup_fn
         test    rax, rax
         jz      .call_undef
@@ -3750,6 +3818,12 @@ check_expr:
 .depth_ok:
         mov     ecx, [rax+F_RET]
         mov     [r12+NA_TTYPE], ecx
+        xor     r8d, r8d
+        call    ty_has_unknown            ; reported at the function
+        test    eax, eax
+        jz      .ret_known
+        mov     dword [r12+NA_TTYPE], TY_ERROR
+.ret_known:
         mov     rbx, [r12+NA_B]
         xor     r13d, r13d
 .argc:
@@ -3822,6 +3896,12 @@ check_expr:
         mov     eax, [r12+NA_TTYPE]
         jmp     .fin
 .call_undef:
+        mov     rcx, [rbp-40]
+        mov     rdx, [rbp-48]
+        call    mod_bad_name              ; already reported
+        test    eax, eax
+        mov     eax, TY_ERROR
+        jnz     .fin
         lea     rcx, [rel t_undef]
         call    tail_str
         mov     rcx, r12
@@ -4342,6 +4422,9 @@ sm_delete:
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        call    mod_bind
+        mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_A]
         call    check_expr
         cmp     eax, TY_ERROR
@@ -6174,7 +6257,7 @@ check_lvalue:
         mov     rdx, [rbp-40]
         call    sm_lookup_global
         test    rax, rax
-        jz      .bad
+        jz      .maybe_bad
         mov     ecx, [rax+G_TYPE]
         mov     [r12+NA_TTYPE], ecx
         mov     ecx, [rax+G_FLAGS]
@@ -6183,6 +6266,14 @@ check_lvalue:
         or      dword [r12+NA_FLAGS], FL_GLOBAL
         mov     dword [rax+G_USED], 1
         mov     eax, [r12+NA_TTYPE]
+        jmp     .out
+.maybe_bad:
+        mov     rcx, [rbp-32]
+        mov     rdx, [rbp-40]
+        call    mod_bad_name              ; already reported
+        test    eax, eax
+        jz      .bad
+        mov     eax, TY_ERROR
         jmp     .out
 .member:
         mov     rcx, [rbp-24]

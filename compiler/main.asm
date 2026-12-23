@@ -8,6 +8,7 @@
 default rel
 bits 64
 %include "astra.inc"
+extern mod_load_program
 
 %define IR_DEBUG_TEXT_MAX 524288 ; IR text above this is assembled without -g
 extern ExitProcess
@@ -172,7 +173,7 @@ c_libpath:   db " /LIBPATH:", 0
 q:           db 34, 0
 NL:          db 10, 0
 
-codes:  dd 1,2,3,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,200,201,202,203,300,901,0
+codes:  dd 1,2,3,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,200,201,202,203,300,901,0
 
 section .text
 
@@ -559,15 +560,12 @@ analyze:
         mov     [src_ptr], rax
         mov     [src_len], rdx
         call    diag_reset
-        mov     rcx, [src_ptr]
-        mov     rdx, [src_len]
-        call    lex_all
-        cmp     qword [lx_errs], 0
+        mov     rcx, [dg_filename]
+        mov     rdx, [src_ptr]
+        mov     r8, [src_len]
+        call    mod_load_program
+        cmp     qword [dg_count], 0
         jne     .fail
-        mov     rcx, [lx_toks]
-        mov     [ps_tok], rcx
-        mov     rax, [lx_ntok]
-        mov     [ps_ntok], rax
         call    parse_program
         cmp     qword [dg_count], 0
         jne     .fail

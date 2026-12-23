@@ -18,6 +18,7 @@
 default rel
 bits 64
 %include "astra.inc"
+extern mod_plain
 
 global cg_errs
 global codegen_run
@@ -1735,8 +1736,13 @@ cg_expr:
         mov     rax, [r12+NA_A]
         mov     rax, [rax+NA_A]           ; callee token
         mov     edx, [rax+TK_LEN]
-        mov     rsi, [rax+TK_PTR]
-        mov     rcx, rsi
+        mov     rcx, [rax+TK_PTR]
+        mov     rax, [r12+NA_E]
+        mov     rax, [rax+MOD_FN_NODE]
+        test    dword [rax+NA_FLAGS], FL_EXTERN
+        jz      .callee
+        call    mod_plain                 ; the runtime has one, for every module
+.callee:
         call    b2_puts
         call    EN
         cmp     dword [rbp-100], 0
@@ -2644,6 +2650,7 @@ emit_fn:
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_A]
         mov     edx, [rax+NA_LEN]
+        call    mod_plain
         call    b2_puts
         call    EN
         mov     rbx, [rbp-8]

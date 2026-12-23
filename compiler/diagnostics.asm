@@ -17,6 +17,7 @@ bits 64
 %include "astra.inc"
 
 extern ExitProcess
+extern mod_show
 
 extern GetStdHandle
 extern WriteFile
@@ -143,6 +144,14 @@ codetab:
         dq cs_shift,    ct_shift
         dd E_ESCAPE,    1
         dq cs_escape,   ct_escape
+        dd E_MODULE,    1
+        dq cs_module,   ct_module
+        dd E_PRIVATE,   1
+        dq cs_private,  ct_private
+        dd E_CYCLE,     1
+        dq cs_cycle,    ct_cycle
+        dd E_AMBIG,     1
+        dq cs_ambig,    ct_ambig
         dd E_AGGVAL,    1
         dq cs_aggval,   ct_aggval
         dd E_FRAME,     1
@@ -151,7 +160,7 @@ codetab:
         dq cs_limit,    ct_limit
         dd E_UNUSED,    2
         dq cs_unused,   ct_unused
-%define CODE_COUNT 36
+%define CODE_COUNT 40
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -186,11 +195,19 @@ cs_shift:     db "E0125", 0
 cs_escape:    db "E0126", 0
 cs_ptrop:     db "E0123", 0
 cs_delete:    db "E0124", 0
+cs_module:    db "E0127", 0
+cs_private:   db "E0128", 0
+cs_cycle:     db "E0129", 0
+cs_ambig:     db "E0130", 0
 cs_aggval:    db "E0202", 0
 cs_limit:     db "E0203", 0
 cs_unused:    db "W0001", 0
 
 ct_char:      db "unexpected character", 0
+ct_module:    db "cannot load module", 0
+ct_private:   db "private declaration", 0
+ct_cycle:     db "circular import", 0
+ct_ambig:     db "ambiguous name", 0
 ct_str:       db "unterminated literal", 0
 ct_comment:   db "unterminated block comment", 0
 ct_syntax:    db "syntax error", 0
@@ -546,9 +563,20 @@ diag_emit_block:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 128
-        mov     [rbp-8], rcx
         mov     [rbp-16], rdx
         mov     [rbp-24], r8
+        ; the line says which module it is in: show that one's source
+        mov     eax, ecx
+        and     eax, (1 << MOD_SHIFT) - 1
+        mov     [rbp-8], rax
+        mov     rax, [lx_src]
+        mov     [rbp-72], rax
+        mov     rax, [lx_len]
+        mov     [rbp-80], rax
+        mov     rax, [dg_filename]
+        mov     [rbp-88], rax
+        shr     ecx, MOD_SHIFT
+        call    mod_show
 
         mov     ecx, [rbp-8]
         call    find_line
@@ -685,6 +713,12 @@ diag_emit_block:
         mov     rdx, [sb_len]
         call    out
         mov     qword [dg_tail_len], 0
+        mov     rax, [rbp-72]
+        mov     [lx_src], rax
+        mov     rax, [rbp-80]
+        mov     [lx_len], rax
+        mov     rax, [rbp-88]
+        mov     [dg_filename], rax
         leave
         ret
 

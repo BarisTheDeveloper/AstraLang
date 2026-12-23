@@ -20,6 +20,7 @@
 default rel
 bits 64
 %include "astra.inc"
+extern mod_plain
 %include "ir.inc"
 
 extern ir_funcs, ir_globals, ir_consts, ir_locals, ir_blocks, ir_insts
@@ -1927,6 +1928,10 @@ gen_call:
         mov     rax, [rbp-32]
         mov     rcx, [rax+IRF_NAME]
         mov     edx, [rax+IRF_NLEN]
+        cmp     dword [rax+IRF_EXTERN], 0
+        je      .callee
+        call    mod_plain                 ; the runtime has one, for every module
+.callee:
         call    sb_puts
         OUT     t_nl
         cmp     dword [rbp-40], 0
@@ -2306,6 +2311,7 @@ irgen_run:
         mov     rax, [g_fn]
         mov     rcx, [rax+IRF_NAME]
         mov     edx, [rax+IRF_NLEN]
+        call    mod_plain
         call    sb_puts
         OUT     t_nl
         inc     qword [rbp-8]

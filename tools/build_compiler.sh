@@ -19,7 +19,7 @@ rm -f "$OBJ"/*.obj "$ROOT/build/astra.exe"
 # Refuse to build a compiler that would abort on an unregistered diagnostic.
 bash tools/check_diag_registration.sh
 
-MODULES="mem lexer diagnostics type parser sema codegen ir irverify irlower irlexpr iropt irframe irgen main"
+MODULES="mem lexer diagnostics type module parser sema codegen ir irverify irlower irlexpr iropt irframe irgen main"
 
 for m in $MODULES; do
   "$NASM" -f win64 -I compiler/ -g -w-label-redef-late -o "$OBJ/$m.obj" "compiler/$m.asm"

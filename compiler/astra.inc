@@ -261,6 +261,10 @@
 %define E_DELETE        124  ; E0124 (delete of a non-pointer)
 %define E_SHIFT         125  ; E0125 (shift count out of range)
 %define E_ESCAPE        126  ; E0126 (invalid escape sequence)
+%define E_MODULE        127  ; E0127 (a module cannot be loaded)
+%define E_PRIVATE       128  ; E0128 (a private declaration of another module)
+%define E_CYCLE         129  ; E0129 (circular import)
+%define E_AMBIG         130  ; E0130 (two imports have the name)
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
 %define E_UNUSED        901  ; W0001
@@ -321,6 +325,18 @@ extern b2_puts
 extern b2_cstr
 extern b2_i64
 extern b2_space
+
+; ------------------------------------------------------------ modules ----
+; module.asm: a line number carries its module above bit MOD_SHIFT
+%define MOD_SHIFT       24
+%define MOD_MAX         250
+%define MOD_FN_SIZE     64   ; records of the tables in sema.asm, and where
+%define MOD_GLOB_SIZE   48   ; their node is
+%define MOD_FN_NODE     16
+%define MOD_GLOB_NODE   24
+extern lx_base
+extern mod_n
+extern mod_cur
 
 extern sys_read_file
 extern sys_write_file

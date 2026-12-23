@@ -18,6 +18,7 @@ global lx_src
 global lx_len
 global lx_pos
 global lx_line
+global lx_base
 global lx_col
 global lx_toks
 global lx_ntok
@@ -34,6 +35,7 @@ lx_src:     dq 0
 lx_len:     dq 0
 lx_pos:     dq 0
 lx_line:    dd 1
+lx_base:    dd 0                    ; the module, above bit MOD_SHIFT of a line
 lx_col:     dd 1
 lx_toks:    dq 0
 lx_ntok:    dq 0
@@ -369,7 +371,9 @@ lex_all:
         mov     [lx_src], rcx
         mov     [lx_len], rdx
         mov     qword [lx_pos], 0
-        mov     dword [lx_line], 1
+        mov     eax, [lx_base]
+        inc     eax
+        mov     [lx_line], eax
         mov     dword [lx_col], 1
         mov     qword [lx_ntok], 0
         mov     qword [lx_errs], 0
