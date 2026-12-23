@@ -1,0 +1,5 @@
+struct Inside { Int x; }
+pub process take(Int a, Ptr[Inside] p) { }
+pub process take(Int a, Ptr[Inside] p) { }
+pub global Inside shown;
+pub global Inside shown;

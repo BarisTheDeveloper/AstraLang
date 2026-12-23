@@ -543,6 +543,10 @@ ty_recount_arrays:
         jne     .next
         mov     ecx, [r12+4]
         call    ty_size
+        test    eax, eax                ; -1: a struct with an error of its own
+        jns     .sized
+        mov     eax, 8                  ; already reported there
+.sized:
         mov     ecx, [r12+8]
         imul    rax, rcx
         cmp     rax, TY_MAX_BYTES

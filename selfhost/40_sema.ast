@@ -721,8 +721,10 @@ process declare_fn(Int n) {
         i += 1;
         p = nx(p);
     }
-    check_exposed(nty(n), nd(n), loc(nline(n), ncol(n), nsp(n)));
-    for (p = nb(n); p != 0; p = nx(p)) { check_exposed(nty(p), nd(n), loc(nline(p), ncol(p), nsp(p))); }
+    if (!again) {
+        check_exposed(nty(n), nd(n), loc(nline(n), ncol(n), nsp(n)));
+        for (p = nb(n); p != 0; p = nx(p)) { check_exposed(nty(p), nd(n), loc(nline(p), ncol(p), nsp(p))); }
+    }
     if (i > 4) { err_node(200, n, "the backend supports at most 4 parameters"); i = 5; }
     FNS[f].np = i;
     if (!again && name == intern("main")) {

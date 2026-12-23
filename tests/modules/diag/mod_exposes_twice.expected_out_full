@@ -1,0 +1,21 @@
+error[E0128]: private declaration
+  --> tests/modules/diag/../lib/exposes_twice.ast:2:37
+   |
+ 2 | pub process take(Int a, Ptr[Inside] p) { }
+   |                                     ^ a public declaration uses the private struct 'Inside'
+error[E0105]: duplicate declaration
+  --> tests/modules/diag/../lib/exposes_twice.ast:3:13
+   |
+ 3 | pub process take(Int a, Ptr[Inside] p) { }
+   |             ^^^^ a variable with this name already exists in this scope
+error[E0128]: private declaration
+  --> tests/modules/diag/../lib/exposes_twice.ast:4:19
+   |
+ 4 | pub global Inside shown;
+   |                   ^^^^^ a public declaration uses the private struct 'Inside'
+error[E0105]: duplicate declaration
+  --> tests/modules/diag/../lib/exposes_twice.ast:5:19
+   |
+ 5 | pub global Inside shown;
+   |                   ^^^^^ a variable with this name already exists in this scope
+error: could not compile 'tests/modules/diag/mod_exposes_twice.ast' due to 4 previous errors

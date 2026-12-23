@@ -1,0 +1,7 @@
+struct L { Int[30] v; nt k; }
+struct M { L[2] a; L b; }
+struct R { Int a; R r; }
+global L[3] g;
+global R[3] h;
+process f(L[2] x) -> Int { return x[1].v[0]; }
+process main() { L[2] two; two[1].k = 0; }

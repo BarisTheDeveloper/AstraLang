@@ -1,0 +1,11 @@
+error[E0111]: unknown type name
+  --> tests/diagnostics/array_of_broken_struct.ast:1:26
+   |
+ 1 | struct L { Int[30] v; nt k; }
+   |                          ^ unknown type name 'nt'
+error[E0118]: recursive struct type
+  --> tests/diagnostics/array_of_broken_struct.ast:3:8
+   |
+ 3 | struct R { Int a; R r; }
+   |        ^ this struct would contain itself
+error: could not compile 'tests/diagnostics/array_of_broken_struct.ast' due to 2 previous errors
