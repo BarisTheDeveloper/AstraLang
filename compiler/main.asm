@@ -86,8 +86,9 @@ msg_usage:
         db "  astra tokens [file.ast]     (developer: dump the token stream)", 10
         db "  astra version", 10
         db 10
-        db "not implemented in this build: fmt, debug, lsp, install,", 10
-        db "remove, update, lock, list, search, info", 10, 0
+        db "packages from GitHub and from folders (see: astra build --help)", 10
+        db "  add, remove, install, update, list, tree", 10, 10
+        db "not implemented in this build: fmt, debug, lsp, lock, search, info", 10, 0
 msg_version: db "astra 0.1.0 (stage 2, x86-64 Windows, compiler written in NASM)", 10, 0
 msg_nofile:  db "error: no input file (expected main.ast)", 10
         db "       and no astra.toml here: name a project or a source file", 10, 0
@@ -150,6 +151,8 @@ a_tokens:  db "tokens"
 a_fmt:     db "fmt"
 a_test:    db "test"
 a_install: db "install"
+a_add:     db "add"
+a_tree:    db "tree"
 a_remove:  db "remove"
 a_update:  db "update"
 a_lock:    db "lock"
@@ -163,6 +166,7 @@ msg_noself: db "error: this command is part of the compiler written in Astra, an
         db "       build\self\astrac.exe; make it with: bash tools/bootstrap.sh", 10, 0
 f_rest:    db "--"
 f_cache:   db "--cache"
+f_pkgcache: db "--package-cache"
 f_help:    db "--help"
 f_h:       db "-h"
 a_new:     db "new"
@@ -2169,6 +2173,12 @@ try_project:
         call    arg_is
         test    eax, eax
         jnz     .option
+        mov     ecx, [rbp-16]
+        lea     rdx, [rel f_pkgcache]
+        mov     r8d, 15
+        call    arg_is
+        test    eax, eax
+        jnz     .option
 .name:
         cmp     qword [rbp-32], 0
         jne     .next
@@ -2427,23 +2437,35 @@ comp_main:
         test    eax, eax
         jnz     .project
         mov     ecx, 1
+        lea     rdx, [rel a_add]
+        mov     r8d, 3
+        call    arg_is
+        test    eax, eax
+        jnz     .project
+        mov     ecx, 1
+        lea     rdx, [rel a_tree]
+        mov     r8d, 4
+        call    arg_is
+        test    eax, eax
+        jnz     .project
+        mov     ecx, 1
         lea     rdx, [rel a_install]
         mov     r8d, 7
         call    arg_is
         test    eax, eax
-        jnz     .unimpl
+        jnz     .project
         mov     ecx, 1
         lea     rdx, [rel a_remove]
         mov     r8d, 6
         call    arg_is
         test    eax, eax
-        jnz     .unimpl
+        jnz     .project
         mov     ecx, 1
         lea     rdx, [rel a_update]
         mov     r8d, 6
         call    arg_is
         test    eax, eax
-        jnz     .unimpl
+        jnz     .project
         mov     ecx, 1
         lea     rdx, [rel a_lock]
         mov     r8d, 4
@@ -2455,7 +2477,7 @@ comp_main:
         mov     r8d, 4
         call    arg_is
         test    eax, eax
-        jnz     .unimpl
+        jnz     .project
         lea     rcx, [rel msg_badcmd]
         call    out_c
         mov     ecx, 1
