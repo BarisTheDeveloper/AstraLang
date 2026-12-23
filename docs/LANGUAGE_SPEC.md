@@ -74,7 +74,7 @@ String name = "Astra";
 Char letter = 'A';
 
 const Int MAX_PLAYERS = 100;      // may not be reassigned
-global Int counter = 0;           // module-level storage
+global Int counter = 0;           // static storage
 ```
 
 * Explicitly typed declarations are the only form. `let` is **not** a keyword.
@@ -84,8 +84,9 @@ global Int counter = 0;           // module-level storage
   initialiser must be a literal, optionally negated. Struct and array globals
   take no initialiser.
 * At most one visibility modifier (`pub`, `priv`, `prot`) may precede a global,
-  constant, function or struct. It is recorded and, without modules, has no
-  effect yet. Rules and module design: `GLOBALS_AND_VISIBILITY.md`.
+  constant, function or struct. `pub` lets modules that import this one use the
+  declaration; without it, or with `priv` or `prot`, only this file can
+  (section 8, `GLOBALS_AND_VISIBILITY.md`).
 
 ---
 
@@ -219,14 +220,16 @@ a name it does not provide fails at link time.
 | `__len(String s) -> Int` | length in bytes |
 | `__at(String s, Int i) -> Int` | byte value, or -1 outside the string |
 | `__sub(String s, Int start, Int n) -> String` | substring, clamped to the string |
-| `__sb_reset(Int h)`, `__sb_putc(Int h, Int byte)`, `__sb_puts(Int h, String s)`, `__sb_puti(Int h, Int v)`, `__sb_len(Int h) -> Int`, `__sb_str(Int h) -> String` | string builders 0..15; another handle stops the program |
+| `__sb_reset(Int h)`, `__sb_putc(Int h, Int byte)`, `__sb_puts(Int h, String s)`, `__sb_puti(Int h, Int v)`, `__sb_len(Int h) -> Int`, `__sb_str(Int h) -> String` | string builders 0..15 (16..23 belong to the library and the runtime); another handle stops the program |
 | `__read(String path) -> String`, `__write(String path, String data) -> Bool`, `__ok() -> Bool` | whole files (read: at most 64 MiB); `__ok` tells whether the last file call worked |
 | `__exists(String path) -> Bool`, `__remove(String path) -> Bool`, `__mkdir(String path) -> Bool` | files and directories |
 | `__run(String commandLine) -> Int` | run a program and wait; its exit code, or -1 if it did not start |
 | `__exit(Int code)` | end the program |
 | `__self() -> String` | path of the running executable |
 
-Strings made by these functions are never freed.
+Strings made by these functions are never freed. The standard library uses more
+of them, listed in `STDLIB.md`; they are internal and may change. Modules may
+declare the same one, each for itself.
 
 ## 5. Statements
 
@@ -353,12 +356,41 @@ sign.
 ```astra
 #use std.io
 #use std.math
-#use "customlib.ast"
+#use "project/local/locallib.ast"
+
+process main() -> Int {
+    std.io.println(math.max(1, 2));
+    return locallib.answer();
+}
 ```
 
-The directive is parsed and recorded. Only `std.io` has an effect in this
-build; other module names are accepted but contribute no declarations yet, and
-importing a user file is not implemented.
+A module is one source file. `#use` stands at top level, before or after the
+declarations that need it; the order of imports has no effect.
+
+* **Which file.** `std.name` is `std/name/mod.ast`, looked for beside the
+  compiler and up to two folders above it. A path in quotes ends in `.ast` and is
+  relative to the folder of the file that contains the `#use`; absolute paths
+  work. In quotes `\\` is a backslash; `/` needs no escape. Two spellings of one
+  file are one module, which is compiled once and has one set of globals.
+* **Names.** `locallib.f`, `math.max` or `std.math.max` reaches a public
+  function, global, constant or struct: the last part of the standard name, or the
+  file name without `.ast`. (A file whose name is no identifier, or is a keyword,
+  can be imported, but its names can only be written alone.)
+* **A name written alone** is a local variable, else a declaration of the same
+  file, else a public one of a directly imported module. If two imports have it,
+  using it is `E0130`; importing both is not an error.
+* In `x.y` a variable `x` comes before a module `x`. In a call `x.f(...)` it is
+  always the module: there are no methods.
+* **Visibility.** Only `pub` declarations can be used from another file; any
+  other use is `E0128`, which says where the declaration is. A `pub` declaration of
+  an imported file may not use a struct that is not `pub` (`E0128`).
+* Imports are not passed on: each file imports what it uses.
+* **Circular imports** are `E0129`, which shows the whole circle. A file that
+  cannot be loaded is `E0127`.
+* `main` is the function of that name in the file given to the compiler. In an
+  imported file it is an ordinary function.
+* Modules do nothing by themselves: globals have literal initial values, so there
+  is no code to run at start and no order of initialisation.
 
 ---
 
@@ -409,6 +441,10 @@ Codes implemented:
 | `E0124` | invalid `delete` operand |
 | `E0125` | literal shift count outside 0..63 |
 | `E0126` | invalid escape sequence |
+| `E0127` | a module cannot be loaded |
+| `E0128` | a declaration that is not `pub`, used from another module or by a `pub` one |
+| `E0129` | circular import |
+| `E0130` | two imported modules have the name |
 | `E0200` | unsupported: more than 4 parameters |
 | `E0201` | too many local bytes (over 32 MiB) or variables (over 8192) in one function |
 | `E0202` | unsupported: `main` returning a struct or array |
@@ -439,7 +475,7 @@ Nesting of statements, parentheses and prefix operators: 200 units (about 100
 nested blocks). Expression tree depth: 1000 (a flat chain of about 997 terms).
 Calls nested in one expression: 64. Pending temporary values: 444. A very large
 program exhausts the compiler's 128 MiB of memory (between 60,000 and 65,000
-simple statements). All are `E0203`, exit 1; `check` runs code generation, so
+simple statements). A program has at most 250 modules and 4095 imports. All are `E0203`, exit 1; `check` runs code generation, so
 it reports what `build` would. The full table is in `ABI_HARDENING.md`.
 
 ### Command line
@@ -463,4 +499,4 @@ blocks, macros, `switch`, `each` loops, `async`/`await`, `unsafe`, `asm`
 blocks, function type declarations, operator overloading.
 
 Also absent, and documented separately in `ROADMAP.md`: heap arrays, pointer arithmetic, references,
-closures/lambdas, exceptions, threads and the standard library beyond `std.io`.
+closures/lambdas, exceptions and threads. The standard library is described in `STDLIB.md`.

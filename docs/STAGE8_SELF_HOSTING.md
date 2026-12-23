@@ -65,7 +65,9 @@ execution. See `docs/LANGUAGE_SPEC.md` §4a. The seed's function limit rose from
 
 The compiler needed nothing else from the language: structs, fixed arrays,
 pointers, `global` tables, `String`, recursion and the functions above.
-Missing features it works around: no modules (one concatenated file), no heap
+(Astra has modules since Stage 11; the sources are still one concatenated file,
+and `tools/test_selfhost_modules.sh` also builds them as 20 modules.)
+Missing features it works around: no modules at the time, no heap
 arrays (fixed global tables), at most 4 parameters (structs), no methods.
 
 ## Bootstrap procedure

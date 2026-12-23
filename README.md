@@ -39,10 +39,14 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `build`, `run`, `check`, `clean`, `explain`, `tokens`, `version`
-* about 3400 automated tests (`bash tests/run_tests.sh`)
+* **modules**: `#use "file.ast"`, `#use std.name`, `pub` and private declarations,
+  `module.name` (`docs/LANGUAGE_SPEC.md`, section 8)
+* a **standard library** in Astra: `std.io`, `std.string`, `std.math`,
+  `std.convert`, `std.memory`, `std.collections`, `std.fs` (`docs/STDLIB.md`)
+* about 4000 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
-generics, `AnyType`, namespaces, modules, macros, `switch`, async, threads,
+generics, `AnyType`, namespaces, macros, `switch`, async, threads,
 exceptions, inlining and loop optimisation.
 
 Known limitations are listed in `CLAUDE.md`.
@@ -52,7 +56,7 @@ Known limitations are listed in `CLAUDE.md`.
 ```
 compiler/     the compiler (NASM): lexer, parser, sema, codegen, diagnostics, CLI
 runtime/      freestanding runtime (NASM, kernel32 only)
-std/          standard library modules (std.io implemented via the runtime)
+std/          the standard library, written in Astra
 examples/     sample programs
 tests/        run + diagnostics test suites
 docs/         specification, architecture, memory model, roadmap
@@ -108,7 +112,9 @@ Details and troubleshooting: `docs/BUILDING.md`.
 | `docs/STAGE8_1_HARDENING.md` | its verification, stress and differential tests, performance |
 | `docs/MEMORY_MODEL.md` | stack/global layout, what allocation exists |
 | `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what is unsafe |
-| `docs/STANDARD_LIBRARY.md` | implemented runtime surface and gaps |
+| `docs/STDLIB.md` | the standard library: every module and function |
+| `docs/STAGE11.md` | the module system: design, rules, limits, tests |
+| `docs/STANDARD_LIBRARY.md` | what generated code calls in the runtime |
 | `docs/PLATFORM_SUPPORT.md` | supported targets, explicitly unsupported ones |
 | `docs/ROADMAP.md` | stage-by-stage plan and known gaps |
 | `docs/ARCHITECTURE_REVIEW_STAGE3_9.md` | what was verified before Stage 4, and what remains |

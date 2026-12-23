@@ -28,15 +28,16 @@ explicit.
 **Stage 4 — classes and methods.** Class declarations, `init`, visibility
 (`priv`/`pub`/`prot` become meaningful), method dispatch, `override`.
 
-**Stage 5 — modules.** `#use` resolving real files, namespaces, module-private
-symbols, `switch`, `macro`. Visibility rules: `docs/GLOBALS_AND_VISIBILITY.md`.
+**Stage 5 — modules.** Done, as "Stage 11" of the stage logs: `docs/STAGE11.md`.
+Namespace blocks, `switch` and `macro` are not.
 
 **Stage 6 — concurrency.** `async`/`await`, tasks, threads, IPC primitives.
 Requires designing the scheduler before writing code; the runtime currently has
 no thread support at all.
 
-**Stage 7 — standard library.** `std.string`, `std.math`, `std.collections`,
-`std.filesystem`, `std.time`, `std.process`, `std.memory`.
+**Stage 7 — standard library.** The first part is done (`docs/STDLIB.md`: io,
+string, math, convert, memory, collections, fs); `std.time`,
+`std.process` and the others are not.
 
 **Stage 8 — tooling.** `astra fmt`, `astra test`, `astra debug`, LSP server,
 VS Code extension. The directory skeleton exists; none of it is implemented.

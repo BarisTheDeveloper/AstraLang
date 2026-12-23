@@ -5,12 +5,12 @@ Three words, two questions:
 | Word | Question it answers | Status |
 |---|---|---|
 | `global` | *Where and how does the variable exist?* Once, in static storage, at top level | implemented |
-| `pub` | *Who may use the declaration?* Also modules that import this one | recorded, **not enforced: there are no modules** |
-| `priv` | *Who may use the declaration?* Only the module that declares it | recorded, **not enforced: there are no modules** |
+| `pub` | *Who may use the declaration?* Also modules that import this one | implemented |
+| `priv` | *Who may use the declaration?* Only the module that declares it | implemented |
 
 They are independent: `global` says nothing about access, `pub`/`priv` say
-nothing about storage. A program is one source file today, so all of it can use
-every declaration, whatever its modifier.
+nothing about storage. Inside one file every declaration can be used, whatever
+its modifier; between files only `pub` ones.
 
 ## Syntax
 
@@ -80,35 +80,30 @@ and recorded like the others and means nothing.
 
 ### Default visibility
 
-There was no default rule to preserve: the modifiers had no effect, so nothing
-depended on one. **Decision for the module system:** a declaration without a
-modifier is private to its module. Nothing is exposed by accident, and making a
-name public later breaks no one, while the reverse would.
+A declaration without a modifier is private to its file. Nothing is exposed by
+accident, and making a name public later breaks no one, while the reverse would.
 
-## Modules (design, not implemented)
+## Between modules (implemented in Stage 11)
 
-`#use` accepts `std.io` and ignores other names; no user file is loaded. When
-modules exist:
+1. Lookup inside a file finds all of its declarations; lookup through an import
+   finds only `pub` ones. A private name gives `E0128`, "'counter' is declared
+   without 'pub' at lib/a.ast:3", also when it is written without the module.
+2. The check is in semantic analysis, never left to the linker.
+3. Two modules may use the same name for anything: inside the compiler and in
+   the assembly a declaration of an imported module is `name@number`.
+4. The same public name from two imports is an error where it is used without
+   the module (`E0130`), not at the import.
+5. A `pub` function, global or struct of an imported module may not mention a
+   struct of that module that is not `pub` (`E0128` at the declaration).
+6. Literal initialisers mean no initialisation order between modules.
+7. `prot` means private, until there are classes.
 
-1. Each module has its own symbol table. Lookup inside a module finds all of its
-   declarations; lookup through an import finds only `pub` ones.
-2. The check is in semantic analysis, never left to the linker. The error names
-   the attempted use and the declaration, for example "`counter` is private to
-   module `a`", with both locations. It needs a new diagnostic code in both
-   compilers.
-3. Two modules may use the same name. The generated symbols are already
-   collision-free for globals (`astra_g<number>`), but functions are
-   `astra_fn_<name>` and will need the module in the symbol.
-4. The same name from two imports is an error at an unqualified use, not at the
-   import.
-5. A `pub` function or global whose type is a `priv` struct exposes the struct:
-   to be rejected at the declaration.
-6. With literal initialisers there is no initialisation order between modules.
-   Allowing more than literals would create one.
+The whole module system: `STAGE11.md`; the rules for programs: `LANGUAGE_SPEC.md`,
+section 8.
 
 ## Not supported
 
-Anything between modules; visibility of struct fields (planned with classes);
+Re-export (`pub #use`); visibility of struct fields (planned with classes);
 constant expressions and other constants as initialisers; initialisers for
 struct and array globals.
 
@@ -142,6 +137,7 @@ same = same() + same;               // 105
 | `tests/run/globals_access` | every type, initial and zero values, reads and writes from several functions, late declaration, shared and hidden names |
 | `tests/run/visibility_modifiers` | modifiers on every kind of declaration |
 | `tests/irlower/visibility` | the recorded visibility, in both compilers |
+| `tests/modules/run`, `tests/modules/diag` | everything between modules |
 | `tests/diagnostics/vis_*` | twice, conflicting, on `#use`, at end of file, after `global`, on a local, field, parameter |
 | `tests/diagnostics/global_dup_*` | duplicates, also with different visibility or `const` |
 | `tests/diagnostics/global_init_*` | initialised from a global, a constant, a call; an array |

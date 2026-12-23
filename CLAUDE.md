@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **3665/3665** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
+| Tests | **3998/3998** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -56,12 +56,12 @@ through it (also `--no-opt`, `--ast`); `tools/diff_test.sh` compares the
 backends on random programs; `tools/bench.sh` benchmarks.
 
 Not implemented: heap arrays, classes, methods, generics, `AnyType`
-runtime info, modules, async, exceptions, cross-block optimisation, inlining.
+runtime info, async, exceptions, cross-block optimisation, inlining.
 
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 3665/3665
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 3998/3998
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -72,7 +72,7 @@ The build script used to skip the link step under Git Bash and report a stale
 Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
 known defects below, a missing-return diagnostic.
 
-**Out of scope until explicitly asked:** classes, generics, modules, async,
+**Out of scope until explicitly asked:** classes, generics, package manager, async,
 exceptions, `AnyType` runtime type info.
 
 **Stage 8 (done)**: `selfhost/` is a second compiler written in Astra, built by
@@ -86,6 +86,16 @@ change to the language or to a diagnostic goes into both. See
 for byte. `tools/diff_diag.sh` mutates fixtures and compares both;
 `tools/test_stress.sh` covers large, deep and malformed input. See
 `docs/STAGE8_1_HARDENING.md`.
+
+**Stage 11 (done)**: modules and the standard library (`docs/STAGE11.md`,
+`docs/STDLIB.md`). A module is one file; a declaration `f` of module N is `f@N`
+inside both compilers, and a line number carries its module (seed: above bit 24,
+self-hosted: above bit 32), so mask it before printing. Names are bound just
+before an expression is checked (`compiler/module.asm`, `selfhost/25_modules.ast`);
+later passes know nothing of modules. After a change there also run
+`MODULES=1 bash tools/diff_diag.sh`, `MODULES=1 ... tools/diff_test.sh` and
+`bash tools/test_selfhost_modules.sh`. `std/` is found relative to the compiler's
+own path: a copied `astra.exe` needs a copy of `std/`.
 
 **Stage 10 (done)**: the optimizer and code generator of the self-hosted
 compiler (`docs/STAGE10.md`: passes, invariants, limits, measurements). The
@@ -126,6 +136,7 @@ compiler/mem.asm        bump arena, growable string builders (sb_*), b2_* text
                         buffers, Win32 file/process layer, mem_eq
 compiler/lexer.asm      source -> tokens
 compiler/type.asm       type table: one 32-byte descriptor per type
+compiler/module.asm     modules: loading, names, visibility (between lexer and parser)
 compiler/parser.asm     recursive descent + precedence climbing -> AST
 compiler/sema.asm       symbol tables, scopes, struct table, type checking
 compiler/codegen.asm    AST -> NASM text
@@ -137,6 +148,7 @@ compiler/irlower.asm    AST-to-IR lowering: program, functions, statements (not 
 compiler/irlexpr.asm    AST-to-IR lowering: expressions and addresses
 compiler/diagnostics.asm table of diagnostic codes + Rust-style rendering
 compiler/main.asm       CLI, toolchain config, build/run/check/clean
+std/<name>/mod.ast      the standard library, in Astra; every function is in docs/STDLIB.md
 runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic
 tests/run_tests.sh      runner (see below)
 docs/                   spec, architecture, memory model, roadmap, stage logs
@@ -221,6 +233,10 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   `tests/run`. `tests/lifetime/neg/*.ast` — diagnostics: needs `.expected_err`
   (and optionally `.expected_err_full`, the exact first error block); must exit
   1 and `astra build` must leave no `.exe`.
+* `tests/modules/run/*.ast` and `diag/*.ast` — as `tests/run` and
+  `tests/diagnostics`, but of several files; those in `tests/modules/lib/` are
+  only imported. `tests/std/*.ast` run tests and `tests/std/runtime/*.ast`
+  runtime tests of the standard library.
 * `tests/diagnostics` may also carry `.expected_err_full`: when present the
   first four lines of output must match it exactly.
 * `tests/diagnostics/*.ast` — needs `.expected_err`; must exit 1, emit that

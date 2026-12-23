@@ -1,22 +1,12 @@
-# Standard Library
+# Runtime interface of generated code
 
-The runtime is freestanding: it talks to `kernel32` directly and has no CRT.
-The library surface is deliberately tiny, and every symbol listed here is
-actually implemented and exercised by the test suite.
+The standard library is described in [STDLIB.md](STDLIB.md). This file keeps what
+the compilers' output calls directly. The runtime is freestanding: it talks to
+`kernel32` and has no CRT.
 
-## std.io  (implemented)
-
-| Call | Behaviour |
-|------|-----------|
-| `io.print(x)` | write `x` to stdout, no newline |
-| `io.println(x)` | write `x` followed by `\n` to stdout |
-| `io.eprint(x)` | write `x` to stderr, no newline |
-| `io.eprintln(x)` | write `x` followed by `\n` to stderr |
-
-Accepted argument types: `Int`, `Float`, `Bool`, `Char`, `String`. The printer
-is chosen from the static type, so no boxing or runtime type inspection is
-involved. `eprint*` switches the runtime output target for the duration of the
-call and restores it, so stdout ordering is unaffected.
+`io.print`, `io.println`, `io.eprint` and `io.eprintln` are part of the language.
+The printer is chosen from the static type, so nothing is boxed or inspected at
+run time. `eprint*` switches the output target for the duration of the call.
 
 Runtime entry points generated code may call (stable ABI, C-free):
 
@@ -43,19 +33,3 @@ produces `inf`/`nan` and prints as such.
 Float output uses six fractional digits with trailing zeros trimmed and
 switches to scientific notation outside `[1e-4, 1e15)`. It is not a shortest
 round-trip formatter, and it does not localise decimal separators.
-
-## Planned modules (not present in any usable form)
-
-`std.string`, `std.memory`, `std.math`, `std.collections`, `std.filesystem`,
-`std.process`, `std.time`, `std.thread`, `std.net`, `std.http`, `std.db`,
-`std.security`, `std.system`, `std.ipc`, `std.ezhttp`.
-
-The source tree contains empty directories with these names so that the layout
-is visible, but **no code exists behind them**. `#use std.math` is accepted by
-the parser and adds nothing.
-
-## Gaps
-
-* No formatting API (width, padding, hex, precision).
-* No string building, splitting or conversion functions.
-* No `Result`/error type; `astra_panic` is the only failure path.
