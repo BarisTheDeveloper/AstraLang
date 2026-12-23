@@ -1,0 +1,5 @@
+[package]
+name = "app"
+version = "x"
+[build]
+profile = "y"

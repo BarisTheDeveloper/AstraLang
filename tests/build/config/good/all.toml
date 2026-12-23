@@ -1,0 +1,13 @@
+# everything
+[package]
+name = "app"   # comment
+version = "1.2.3-beta.1+5"
+
+[build]
+entry = "src/other.ast"
+output = "tool.v2.exe"
+profile = "release"
+[build.debug]
+optimize = true
+[build.release]
+optimize = false

@@ -1,0 +1,4 @@
+[package]
+name = "app"
+[build.release]
+optimization = 2
