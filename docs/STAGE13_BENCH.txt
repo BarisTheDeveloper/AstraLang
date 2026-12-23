@@ -1,0 +1,41 @@
+Stage 13 package manager times. Written by tools/bench_packages.sh; see docs/STAGE13.md.
+Command: bash tools/bench_packages.sh 11
+Machine: Intel Core i5-13400F, 16 GB, NVMe SSD, Windows 11 Pro 26300, Git 2.56.1, Defender
+on. Whole commands, started from Git Bash; "process_start" is what an empty command costs.
+Files in the disk cache. The packages come from local repositories, so "downloading" is
+the cost of Git and of Astra without a network. The two github_ cases ask github.com about
+octocat/Hello-World (one small file), which is then refused because it is no package.
+
+Which case answers which question:
+  first GitHub download    github_download_one_commit, install_first_all_downloaded
+  cached install           install_from_lock_and_cache
+  lock resolution          install_nothing_to_do (resolves, and verifies 100 files)
+  graph and integrity      check_with_packages minus check_without_packages: reads the
+                           lock, hashes 110 files, builds the graph, checks 9300 lines
+  build with dependencies  build_first_debug, build_first_release
+  change of one package    build_after_one_package_changed
+  global lookup            global_lookup_add, global_build_unchanged
+
+packages: 10 in a chain, 10 files and 930 lines each; runs: 11
+case (ms)                               median       min       max
+process_start                             66.5      53.5      77.6
+github_ask_for_tags                      799.4     535.5     843.4
+github_download_one_commit               990.0     800.5    1209.7
+install_first_all_downloaded            4043.7    3964.1    4144.5
+install_from_lock_downloading           3238.3    3085.0    3308.2
+install_from_lock_and_cache              240.1     204.3     247.8
+install_nothing_to_do                    125.9     103.8     141.1
+update_all_asks_for_all_tags             918.7     892.9    1034.6
+tree_reads_only_the_lock                  71.4      56.2      78.1
+check_with_packages                      100.5      86.3     154.5
+check_without_packages                    69.2      58.0      72.4
+build_first_debug                       3144.4    3061.3   10841.8
+build_first_release                     2769.1    2699.2    2892.4
+build_unchanged_verifies_all             121.0      79.7    3226.3
+build_unchanged_no_packages               81.3      61.5     188.1
+build_after_one_package_changed          574.3     475.7     631.0
+global_install_from_cache               1028.9     986.5    1100.4
+global_lookup_add                        140.4      83.4     152.7
+global_build_unchanged                   110.4      88.4     131.9
+
+cache: 848 KB in 21 archives; packages: 425 KB
