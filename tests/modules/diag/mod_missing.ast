@@ -1,0 +1,4 @@
+#use "../lib/not_there.ast"
+#use "../lib/geo.ast"
+#use "also_missing.ast"
+process main() -> Int { return undefined_but_not_reached; }

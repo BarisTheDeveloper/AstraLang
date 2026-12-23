@@ -1,0 +1,2 @@
+pub process f() -> Int { return 1 +; }
+process g( { }

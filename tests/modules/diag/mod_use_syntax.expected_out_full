@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/modules/diag/mod_use_syntax.ast:1:12
+   |
+ 1 | #use std.io.print
+   |            ^ expected a function name
+error[E0100]: syntax error
+  --> tests/modules/diag/mod_use_syntax.ast:3:5
+   |
+ 3 | pub #use std.io
+   |     ^ only a function, struct or global can have a visibility modifier
+error: could not compile 'tests/modules/diag/mod_use_syntax.ast' due to 2 previous errors

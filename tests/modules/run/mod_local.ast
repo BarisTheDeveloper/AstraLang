@@ -1,0 +1,18 @@
+#use "../lib/geo.ast"
+process main() -> Int {
+    geo.Point a = geo.point(1, 2);
+    geo.Point b = geo.point(4, 6);
+    geo.Box r = geo.box(a, b);
+    io.println(geo.area(r));
+    geo.grow(&r, 1);
+    io.println(geo.area(r));
+    io.println(r.tag[1]);
+    io.println(geo.made);
+    geo.made = 40;
+    geo.made += geo.SIDES;
+    io.println(geo.made);
+    Ptr[Int] p = &geo.made;
+    *p = *p + 1;
+    io.println(geo.made);
+    return 0;
+}

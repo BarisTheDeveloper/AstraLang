@@ -1,0 +1,11 @@
+#use std.io
+#use "../lib/geo.ast"
+process main() -> Int {
+    Int a = geo.nothing();
+    a = geo.nothing;
+    a = std.io.read_lines();
+    a = std.io.ended_;
+    a = geo.point;
+    a = geo.made();
+    return a;
+}

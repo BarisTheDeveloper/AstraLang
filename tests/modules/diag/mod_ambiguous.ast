@@ -1,0 +1,6 @@
+#use "../lib/value1.ast"
+#use "../lib/value2.ast"
+process main() -> Int {
+    shared = 1;
+    return value() + value1.value();
+}

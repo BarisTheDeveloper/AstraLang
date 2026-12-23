@@ -1,0 +1,11 @@
+#use "../lib/closed.ast"
+process main() -> Int {
+    Int a = closed.hidden_default();
+    a = closed.hidden_priv() + closed.hidden_prot();
+    a = closed.hidden_global;
+    closed.hidden_global = 3;
+    a = HIDDEN_CONST;
+    a = hidden_default();
+    a = hidden_default(a);
+    return a;
+}

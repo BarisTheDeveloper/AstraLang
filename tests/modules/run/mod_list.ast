@@ -1,0 +1,9 @@
+#use "../lib/list.ast"
+process main() -> Int {
+    Ptr[list.Node] head = null;
+    for (Int i = 1; i <= 10; i++) { head = list.push(head, i); }
+    io.println(list.sum(head));
+    io.println((*(*head).next).value);
+    list.release(head);
+    return 0;
+}

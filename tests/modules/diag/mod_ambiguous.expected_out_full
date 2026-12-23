@@ -1,0 +1,11 @@
+error[E0130]: ambiguous name
+  --> tests/modules/diag/mod_ambiguous.ast:4:5
+   |
+ 4 |     shared = 1;
+   |     ^^^^^^ 'shared' is public in both 'tests/modules/diag/../lib/value1.ast' and 'tests/modules/diag/../lib/value2.ast'
+error[E0130]: ambiguous name
+  --> tests/modules/diag/mod_ambiguous.ast:5:12
+   |
+ 5 |     return value() + value1.value();
+   |            ^^^^^ 'value' is public in both 'tests/modules/diag/../lib/value1.ast' and 'tests/modules/diag/../lib/value2.ast'
+error: could not compile 'tests/modules/diag/mod_ambiguous.ast' due to 2 previous errors

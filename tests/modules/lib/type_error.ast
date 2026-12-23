@@ -1,0 +1,12 @@
+pub process first() -> Int { return 1; }
+
+pub process wrong() -> Int {
+	String s = 5;
+    return missing + geo.x;
+}
+struct Twice { Int a; }
+struct Twice { Int b; }
+process first() -> Int { return 2; }
+global Int g = 1;
+global Int g = 2;
+struct Loop { Loop inner; Nowhere n; }

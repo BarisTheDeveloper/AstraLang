@@ -1,0 +1,1 @@
+pub process value() -> Int { return 5; }

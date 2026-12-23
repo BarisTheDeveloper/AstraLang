@@ -1,0 +1,36 @@
+error[E0101]: type mismatch
+  --> tests/modules/diag/mod_types_differ.ast:9:22
+   |
+ 9 |     value1.Thing a = b;
+   |                      ^  expected value1.Thing, found value2.Thing
+error[E0101]: type mismatch
+  --> tests/modules/diag/mod_types_differ.ast:10:7
+   |
+ 10 |     f(own);
+   |       ^^^  expected value1.Thing, found Thing
+error[E0101]: type mismatch
+  --> tests/modules/diag/mod_types_differ.ast:11:9
+   |
+ 11 |     a = own;
+   |         ^^^  expected value1.Thing, found Thing
+error[E0115]: pointer type mismatch
+  --> tests/modules/diag/mod_types_differ.ast:12:27
+   |
+ 12 |     Ptr[value2.Thing] p = &a;
+   |                           ^^  expected Ptr[value2.Thing], found Ptr[value1.Thing]
+error[E0112]: this struct has no such field
+  --> tests/modules/diag/mod_types_differ.ast:13:9
+   |
+ 13 |     own.a = 1;
+   |         ^ this struct has no such field
+error[E0108]: return type mismatch
+  --> tests/modules/diag/mod_types_differ.ast:14:12
+   |
+ 14 |     return a;
+   |            ^ returned value does not match the declared return type
+warning[W0001]: unused variable
+  --> tests/modules/diag/mod_types_differ.ast:12:23
+   |
+ 12 |     Ptr[value2.Thing] p = &a;
+   |                       ^ prefix the name with '_' if it is intentional
+error: could not compile 'tests/modules/diag/mod_types_differ.ast' due to 6 previous errors

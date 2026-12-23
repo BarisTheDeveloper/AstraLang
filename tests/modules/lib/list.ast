@@ -1,0 +1,19 @@
+// a recursive type; its definition follows its first use
+pub process push(Ptr[Node] head, Int v) -> Ptr[Node] {
+    Ptr[Node] n = new Node;
+    (*n).value = v;
+    (*n).next = head;
+    return n;
+}
+pub process sum(Ptr[Node] head) -> Int {
+    if (head == null) { return 0; }
+    return (*head).value + sum((*head).next);
+}
+pub process release(Ptr[Node] head) {
+    while (head != null) {
+        Ptr[Node] next = (*head).next;
+        delete head;
+        head = next;
+    }
+}
+pub struct Node { Int value; Ptr[Node] next; }

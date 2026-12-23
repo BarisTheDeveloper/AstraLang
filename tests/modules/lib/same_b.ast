@@ -1,0 +1,7 @@
+struct Cell { Float a; Float b; }
+global Float state = 0.5;
+const String NAME = "b";
+process work(Cell c) -> Float { state += c.a + c.b; return state; }
+pub process run_b() -> Float { Cell c; c.a = 1.0; c.b = 2.0; return work(c); }
+pub process name_b() -> String { return NAME; }
+process main() -> Int { return 98; }

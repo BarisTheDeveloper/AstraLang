@@ -1,0 +1,4 @@
+#use std.io.print
+#use std.io;
+pub #use std.io
+process main() -> Int { return 0; }

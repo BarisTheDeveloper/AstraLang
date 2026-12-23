@@ -1,0 +1,36 @@
+error[E0100]: syntax error
+  --> tests/modules/diag/mod_syntax_inside.ast:2:34
+   |
+ 2 | process main() -> Int { return 0 }
+   |                                  ^ expected ';'
+error[E0100]: syntax error
+  --> tests/modules/diag/../lib/syntax_error.ast:1:36
+   |
+ 1 | pub process f() -> Int { return 1 +; }
+   |                                    ^ expected an expression
+error[E0100]: syntax error
+  --> tests/modules/diag/../lib/syntax_error.ast:2:12
+   |
+ 2 | process g( { }
+   |            ^ expected a type name
+error[E0100]: syntax error
+  --> tests/modules/diag/../lib/syntax_error.ast:2:12
+   |
+ 2 | process g( { }
+   |            ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/modules/diag/../lib/syntax_error.ast:2:14
+   |
+ 2 | process g( { }
+   |              ^ expected ')'
+error[E0100]: syntax error
+  --> tests/modules/diag/../lib/syntax_error.ast:2:14
+   |
+ 2 | process g( { }
+   |              ^ expected '{'
+error[E0100]: syntax error
+  --> tests/modules/diag/../lib/syntax_error.ast:2:14
+   |
+ 2 | process g( { }
+   |              ^ expected a function name
+error: could not compile 'tests/modules/diag/mod_syntax_inside.ast' due to 7 previous errors

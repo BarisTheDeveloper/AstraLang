@@ -1,0 +1,8 @@
+// the names below exist in same_b.ast and in the main file too
+struct Cell { Int a; }
+global Int state = 1;
+const String NAME = "a";
+process work(Cell c) -> Int { state += c.a; return state; }
+pub process run_a() -> Int { Cell c; c.a = 10; return work(c); }
+pub process name_a() -> String { return NAME; }
+process main() -> Int { return 99; }

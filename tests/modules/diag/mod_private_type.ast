@@ -1,0 +1,4 @@
+#use "../lib/closed.ast"
+global closed.Hidden g;
+process f(Hidden h) -> Int { return 0; }
+process main() -> Int { Ptr[closed.Hidden] p = null; return 0; }

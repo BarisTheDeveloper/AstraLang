@@ -1,0 +1,10 @@
+// a declaration of this file comes before a public one of an import
+#use "../lib/value1.ast"
+struct Thing { Int own; }
+process value() -> Int { return 7; }
+process main() -> Int {
+    Thing t;
+    t.own = value() * 10 + value1.value();
+    io.println(t.own);
+    return 0;
+}

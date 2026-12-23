@@ -1,0 +1,6 @@
+error[E0001]: unexpected character
+  --> tests/modules/diag/../lib/lexical_error.ast:1:35
+   |
+ 1 | pub process f() -> Int { return 1 $ 2; }
+   |                                   ^
+error: could not compile 'tests/modules/diag/mod_lexical_inside.ast' due to 1 previous error

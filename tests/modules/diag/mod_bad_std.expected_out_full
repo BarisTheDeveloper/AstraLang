@@ -1,0 +1,16 @@
+error[E0127]: cannot load module
+  --> tests/modules/diag/mod_bad_std.ast:1:6
+   |
+ 1 | #use std.nothing
+   |      ^^^^^^^^^^^ there is no standard module 'std.nothing'
+error[E0127]: cannot load module
+  --> tests/modules/diag/mod_bad_std.ast:2:6
+   |
+ 2 | #use std
+   |      ^^^ a module is std.name or a file path in quotes
+error[E0127]: cannot load module
+  --> tests/modules/diag/mod_bad_std.ast:3:6
+   |
+ 3 | #use io
+   |      ^^ a module is std.name or a file path in quotes
+error: could not compile 'tests/modules/diag/mod_bad_std.ast' due to 3 previous errors

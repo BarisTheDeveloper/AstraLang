@@ -1,0 +1,5 @@
+// no import at all: names with a dot are not modules
+process main() -> Int {
+    std.io.println("x");
+    return geo.x + geo.f();
+}

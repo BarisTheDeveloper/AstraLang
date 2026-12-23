@@ -1,0 +1,3 @@
+#use "../lib/self.ast"
+#use "mod_ring_self.ast"
+process main() -> Int { return 0; }

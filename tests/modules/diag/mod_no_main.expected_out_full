@@ -1,0 +1,6 @@
+error[E0106]: missing entry point
+  --> tests/modules/diag/mod_no_main.ast:1:1
+   |
+ 1 | // the main of an imported file is not the program's
+   | ^ every program needs 'process main()'
+error: could not compile 'tests/modules/diag/mod_no_main.ast' due to 1 previous error

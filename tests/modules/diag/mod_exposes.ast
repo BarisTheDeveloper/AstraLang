@@ -1,0 +1,2 @@
+#use "../lib/exposes.ast"
+process main() -> Int { return 0; }

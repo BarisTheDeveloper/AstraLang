@@ -1,0 +1,3 @@
+// one state, however often and under whatever spelling the module is imported
+global Int n = 0;
+pub process next() -> Int { n += 1; return n; }

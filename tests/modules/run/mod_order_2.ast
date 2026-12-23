@@ -1,0 +1,5 @@
+// the imports of mod_order_1 the other way round, one of them after its use
+#use "../lib/same_a.ast"
+process main() -> Int { io.println(run_a()); io.println(run_b()); io.println(point(5, 6).y); return 0; }
+#use "../lib/geo.ast"
+#use "../lib/same_b.ast"

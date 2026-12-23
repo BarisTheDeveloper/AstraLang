@@ -1,0 +1,9 @@
+#use std.io
+#use "../lib/geo.ast"
+process f(geo.Nothing a, Ptr[geo.Point] b) { }
+process main() -> Int {
+    geo.Nothing[2] n;
+    geo.point p;
+    std.io.Line l;
+    return 0;
+}

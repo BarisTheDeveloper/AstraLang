@@ -1,0 +1,31 @@
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_no_member.ast:4:13
+   |
+ 4 |     Int a = geo.nothing();
+   |             ^^^^^^^^^^^ module 'geo' has no function 'nothing'
+error[E0102]: undefined variable
+  --> tests/modules/diag/mod_no_member.ast:5:9
+   |
+ 5 |     a = geo.nothing;
+   |         ^^^^^^^^^^^ module 'geo' has no variable 'nothing'
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_no_member.ast:6:9
+   |
+ 6 |     a = std.io.read_lines();
+   |         ^^^^^^^^^^^^^^^^^ module 'std.io' has no function 'read_lines'
+error[E0102]: undefined variable
+  --> tests/modules/diag/mod_no_member.ast:7:9
+   |
+ 7 |     a = std.io.ended_;
+   |         ^^^^^^^^^^^^^ module 'std.io' has no variable 'ended_'
+error[E0102]: undefined variable
+  --> tests/modules/diag/mod_no_member.ast:8:9
+   |
+ 8 |     a = geo.point;
+   |         ^^^^^^^^^ module 'geo' has no variable 'point'
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_no_member.ast:9:9
+   |
+ 9 |     a = geo.made();
+   |         ^^^^^^^^ module 'geo' has no function 'made'
+error: could not compile 'tests/modules/diag/mod_no_member.ast' due to 6 previous errors

@@ -1,0 +1,2 @@
+#use "../lib/sub/inner.ast"
+process main() -> Int { io.println(inner.inner()); io.println(inner.inner()); return 0; }

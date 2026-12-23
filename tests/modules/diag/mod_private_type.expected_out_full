@@ -1,0 +1,16 @@
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private_type.ast:2:8
+   |
+ 2 | global closed.Hidden g;
+   |        ^^^^^^^^^^^^^ 'Hidden' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:6
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private_type.ast:3:11
+   |
+ 3 | process f(Hidden h) -> Int { return 0; }
+   |           ^^^^^^ 'Hidden' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:6
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private_type.ast:4:29
+   |
+ 4 | process main() -> Int { Ptr[closed.Hidden] p = null; return 0; }
+   |                             ^^^^^^^^^^^^^ 'Hidden' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:6
+error: could not compile 'tests/modules/diag/mod_private_type.ast' due to 3 previous errors

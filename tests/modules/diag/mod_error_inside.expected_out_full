@@ -1,0 +1,61 @@
+error[E0117]: duplicate struct or field name
+  --> tests/modules/diag/../lib/type_error.ast:8:8
+   |
+ 8 | struct Twice { Int b; }
+   |        ^^^^^ a struct with this name already exists
+error[E0111]: unknown type name
+  --> tests/modules/diag/../lib/type_error.ast:12:35
+   |
+ 12 | struct Loop { Loop inner; Nowhere n; }
+   |                                   ^ unknown type name 'Nowhere'
+error[E0118]: recursive struct type
+  --> tests/modules/diag/../lib/type_error.ast:12:8
+   |
+ 12 | struct Loop { Loop inner; Nowhere n; }
+   |        ^^^^ this struct would contain itself
+error[E0105]: duplicate declaration
+  --> tests/modules/diag/../lib/type_error.ast:9:9
+   |
+ 9 | process first() -> Int { return 2; }
+   |         ^^^^^ a variable with this name already exists in this scope
+error[E0105]: duplicate declaration
+  --> tests/modules/diag/../lib/type_error.ast:11:12
+   |
+ 11 | global Int g = 2;
+   |            ^ a variable with this name already exists in this scope
+error[E0101]: type mismatch
+  --> tests/modules/diag/mod_error_inside.ast:4:14
+   |
+ 4 |     Bool b = first();
+   |              ^^^^^  expected Bool, found Int
+error[E0109]: wrong number of arguments
+  --> tests/modules/diag/mod_error_inside.ast:5:12
+   |
+ 5 |     return wrong(1);
+   |            ^^^^^ argument count does not match the declaration
+warning[W0001]: unused variable
+  --> tests/modules/diag/mod_error_inside.ast:4:10
+   |
+ 4 |     Bool b = first();
+   |          ^ prefix the name with '_' if it is intentional
+error[E0101]: type mismatch
+  --> tests/modules/diag/../lib/type_error.ast:4:13
+   |
+ 4 | 	String s = 5;
+   | 	           ^  expected String, found Int
+error[E0102]: undefined variable
+  --> tests/modules/diag/../lib/type_error.ast:5:12
+   |
+ 5 |     return missing + geo.x;
+   |            ^^^^^^^ not found in this scope
+error[E0102]: undefined variable
+  --> tests/modules/diag/../lib/type_error.ast:5:22
+   |
+ 5 |     return missing + geo.x;
+   |                      ^^^ not found in this scope
+warning[W0001]: unused variable
+  --> tests/modules/diag/../lib/type_error.ast:4:9
+   |
+ 4 | 	String s = 5;
+   | 	       ^ prefix the name with '_' if it is intentional
+error: could not compile 'tests/modules/diag/mod_error_inside.ast' due to 10 previous errors

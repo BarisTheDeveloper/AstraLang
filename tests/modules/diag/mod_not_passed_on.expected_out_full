@@ -1,0 +1,11 @@
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_not_passed_on.ast:3:32
+   |
+ 3 | process main() -> Int { return count.next() + next(); }
+   |                                ^^^^^ not found in this scope
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_not_passed_on.ast:3:47
+   |
+ 3 | process main() -> Int { return count.next() + next(); }
+   |                                               ^^^^ not found in this scope
+error: could not compile 'tests/modules/diag/mod_not_passed_on.ast' due to 2 previous errors

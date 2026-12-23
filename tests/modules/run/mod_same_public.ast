@@ -1,0 +1,13 @@
+// two modules with the same public names: fine with a module in front
+#use "../lib/value1.ast"
+#use "../lib/value2.ast"
+process main() -> Int {
+    value1.Thing a;
+    value2.Thing b;
+    a.a = value1.value();
+    b.b = value2.value();
+    value2.shared += 10;
+    io.println(a.a * 10 + b.b);
+    io.println(value1.shared * 100 + value2.shared);
+    return 0;
+}

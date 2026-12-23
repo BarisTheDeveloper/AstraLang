@@ -1,0 +1,10 @@
+#use std.io
+process main() -> Int {
+    std.io.println("Hello Astra!");
+    std.io.print(1);
+    std.io.print(' ');
+    std.io.println(2.5);
+    io.println(true);
+    std.io.eprint("");
+    return 0;
+}

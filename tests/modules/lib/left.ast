@@ -1,0 +1,3 @@
+#use "count.ast"
+process helper() -> Int { return 10; }
+pub process left() -> Int { return helper() + count.next(); }

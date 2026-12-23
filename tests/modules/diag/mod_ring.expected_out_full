@@ -1,0 +1,6 @@
+error[E0129]: circular import
+  --> tests/modules/diag/../lib/ring_c.ast:2:6
+   |
+ 2 | #use "ring_a.ast"
+   |      ^^^^^^^^^^^^ circular import: tests/modules/diag/../lib/ring_a.ast:1 -> tests/modules/diag/../lib/ring_b.ast:3 -> tests/modules/diag/../lib/ring_c.ast:2 -> tests/modules/diag/../lib/ring_a.ast
+error: could not compile 'tests/modules/diag/mod_ring.ast' due to 1 previous error

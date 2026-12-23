@@ -1,0 +1,3 @@
+pub process value() -> Int { return 1; }
+pub global Int shared = 1;
+pub struct Thing { Int a; }

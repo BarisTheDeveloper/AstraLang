@@ -1,0 +1,7 @@
+struct Inside { Int x; }
+pub struct Outside { Int ok; Ptr[Inside] p; Inside[2] q; }
+pub process make() -> Inside { Inside i; return i; }
+pub process take(Int a, Ptr[Inside] p) { }
+pub global Inside shown;
+process fine(Inside i) { }
+global Inside also_fine;

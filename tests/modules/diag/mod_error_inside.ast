@@ -1,0 +1,6 @@
+// errors of an imported file show that file; those of this one follow
+#use "../lib/type_error.ast"
+process main() -> Int {
+    Bool b = first();
+    return wrong(1);
+}

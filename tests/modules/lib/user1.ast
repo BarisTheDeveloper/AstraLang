@@ -1,0 +1,4 @@
+// `hidden` below is private here: a public `value` of another module must win
+#use "value1.ast"
+pub process get() -> Int { return value1.value(); }
+process value2_only() -> Int { return 0; }

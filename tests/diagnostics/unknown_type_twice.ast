@@ -1,0 +1,7 @@
+// one mistake, one message: calls of a function whose result type is unknown
+// are not reported again, and each struct is named at its own declaration
+struct Loop { Loop inner; Nowhere n; }
+struct Loop { Loop inner; Nowhere n; }
+process a() -> Int { return 1; }
+process b() -> It { return 2; }
+process main() -> Int { if (b()) { } return a() + b() + a(); }

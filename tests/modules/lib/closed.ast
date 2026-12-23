@@ -1,0 +1,7 @@
+process hidden_default() -> Int { return 1; }
+priv process hidden_priv() -> Int { return 2; }
+prot process hidden_prot() -> Int { return 3; }
+global Int hidden_global = 4;
+priv const Int HIDDEN_CONST = 5;
+struct Hidden { Int x; }
+pub process open_door() -> Int { return hidden_default() + hidden_priv() + hidden_prot() + hidden_global + HIDDEN_CONST; }

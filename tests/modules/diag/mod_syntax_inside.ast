@@ -1,0 +1,2 @@
+#use "../lib/syntax_error.ast"
+process main() -> Int { return 0 }

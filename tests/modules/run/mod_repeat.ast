@@ -1,0 +1,14 @@
+// one module under five spellings, and through two others: one state
+#use "../lib/left.ast"
+#use "../lib/right.ast"
+#use "../lib/count.ast"
+#use "../lib/count.ast"
+#use "../lib/../lib/./COUNT.ast"
+#use "..\\lib\\Count.ast"
+process main() -> Int {
+    io.println(left.left());
+    io.println(right.right());
+    io.println(count.next());
+    io.println(next());
+    return 0;
+}

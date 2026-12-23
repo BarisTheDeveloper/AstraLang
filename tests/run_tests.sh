@@ -7,6 +7,9 @@
 #                            stdout with *.expected, stderr with *.expected_stderr
 #   tests/warnings/*.ast     `check` must exit 0 and emit *.expected_warn
 #   tests/lifetime/pos|neg   pointer lifetime: run tests / diagnostics
+#   tests/modules/run|diag   programs of several files (the others are in lib/):
+#                            run tests / diagnostics
+#   tests/std/, std/runtime  the standard library: run / runtime tests
 #   tests/diagnostics/*.ast  `check` must exit 1 and emit the code in *.expected_err
 #
 # A .ast file without its marker file is a FAILURE, not a silent skip: a
@@ -188,7 +191,7 @@ warn_one() {
 
 if want fixtures; then
 echo "== run tests =="
-for src in tests/run/*.ast; do
+for src in tests/run/*.ast tests/modules/run/*.ast tests/std/*.ast; do
   mine || continue
   [ -e "$src" ] || continue
   exp="${src%.ast}.expected"
@@ -200,7 +203,7 @@ for src in tests/run/*.ast; do
 done
 
 echo "== runtime tests =="
-for src in tests/runtime/*.ast; do
+for src in tests/runtime/*.ast tests/std/runtime/*.ast; do
   mine || continue
   [ -e "$src" ] || continue
   if [ ! -f "${src%.ast}.exit" ]; then
@@ -223,7 +226,7 @@ for src in tests/warnings/*.ast; do
 done
 
 echo "== diagnostics =="
-for src in tests/diagnostics/*.ast; do
+for src in tests/diagnostics/*.ast tests/modules/diag/*.ast; do
   mine || continue
   [ -e "$src" ] || continue
   exp="${src%.ast}.expected_err"
@@ -338,6 +341,27 @@ gen_run nest_over "0" < <(gen_nest 64 40)
 # arena: ~50k statements fit and run; ~1.1 MB of source exhausts the 128 MB arena
 gen_run stmts_50000 "50001" < <(gen_stmts 50000)
 gen_reject stmts_100000 "128 MB working memory" 0 < <(gen_stmts 100000)
+
+# modules: a chain of files, each importing the next, and many imports in one
+gen_chain() {  # gen_chain N -- N modules besides the main file (which goes to stdout)
+  local n=$1 i d=build/gen_chain
+  rm -rf "$d"; mkdir -p "$d"
+  for ((i = 1; i < n; i++)); do
+    printf '#use "m%d.ast"\npub process f%d() -> Int { return 1 + m%d.f%d(); }\n' $((i+1)) $i $((i+1)) $((i+1)) > "$d/m$i.ast"
+  done
+  printf 'pub process f%d() -> Int { return 1; }\n' "$n" > "$d/m$n.ast"
+  printf '#use "gen_chain/m1.ast"\nprocess main() -> Int { io.println(m1.f1()); return 0; }\n'
+}
+gen_imports() { # gen_imports N -- one module, imported N times
+  mkdir -p build/gen_chain; printf 'pub process f() -> Int { return 7; }\n' > build/gen_chain/leaf.ast
+  yes '#use "gen_chain/leaf.ast"' | head -n "$1"
+  printf 'process main() -> Int { io.println(leaf.f()); return 0; }\n'
+}
+gen_run modules_249 "249" < <(gen_chain 249)
+gen_reject modules_250 "more than 250 modules in one program" 1 < <(gen_chain 250)
+gen_run imports_4095 "7" < <(gen_imports 4095)
+gen_reject imports_4096 "more than 4095 imports in one program" 1 < <(gen_imports 4096)
+rm -rf build/gen_chain
 
 fi  # limits
 
@@ -996,6 +1020,56 @@ errs 100 || ok=1
 [ ! -e "$FD/build/e.exe" ] || ok=1
 verdict lexer_errors_in_one_literal $ok
 
+echo "== standard input =="
+FOUT="$(bash tools/test_std_io.sh "$ASTRA")"; FRC=$?
+verdict std_io_input $FRC
+FOUT="$(bash tools/check_stdlib_docs.sh 2>&1)"; FRC=$?
+verdict stdlib_docs_match $FRC
+
+# modules: where the standard library and imported files are looked for
+echo "== cli modules =="
+use_io='#use std.io\nprocess main() -> Void { std.io.println("found"); }\n'
+fresh std_missing
+printf "$use_io" > "$FD/s.ast"
+ok=0
+fcli run s.ast; fwant 1 "s.ast:1:6" || ok=1
+fwant 1 "the standard library (folder std) is not beside the compiler" || ok=1
+fcli run p.ast; fwant 0 fresh || ok=1          # not needed when not imported
+verdict std_missing $ok
+cp -r std "$FD/std"
+ok=0
+fcli run s.ast; fwant 0 found || ok=1
+sed -i 's/std\.io$/std.nope/' "$FD/s.ast"
+fcli check s.ast; fwant 1 "there is no standard module 'std.nope'" || ok=1
+verdict std_beside_compiler $ok
+# as in the repository: the compiler is below the folder that holds std
+for deep in one one/two; do
+  fresh "std_up_${deep//\//_}"
+  cp -r std "$FD/std"; mkdir -p "$FD/$deep"; mv "$FD/astra.exe" "$FD/toolchain.conf" "$FD/runtime" "$FD/$deep/"
+  printf "$use_io" > "$FD/$deep/s.ast"
+  ok=0
+  FOUT="$(cd "$FD/$deep" && timeout 120 ./astra.exe run s.ast 2>&1)"; FRC=$?
+  fwant 0 found || ok=1
+  verdict "std_up_${deep//\//_}" $ok
+done
+fresh import_paths
+mkdir -p "$FD/my app/lib" "$FD/lib"
+printf '#use "lib/part.ast"\n#use "%s"\nprocess main() -> Void { io.println(part.f() + 100 * full.f()); }\n' "$(cygpath -m "$FD/lib/full.ast")" > "$FD/my app/main.ast"
+printf 'pub process f() -> Int { return 1; }\n' > "$FD/my app/lib/part.ast"
+printf 'pub process f() -> Int { return 2; }\n' > "$FD/lib/part.ast"    # not this one
+printf 'pub process f() -> Int { return 3; }\n' > "$FD/lib/full.ast"
+ok=0
+fcli run "my app/main.ast"; fwant 0 301 || ok=1
+verdict import_relative_absolute_spaces $ok
+ok=0
+printf 'pub process f() -> Int { return 5; }\n' > "$FD/my app/lib/part.ast"
+fcli run "my app/main.ast"; fwant 0 305 || ok=1
+rm "$FD/my app/lib/part.ast"
+fcli build "my app/main.ast"; fwant 1 "cannot read 'my app/lib/part.ast'" || ok=1
+mkdir "$FD/my app/lib/part.ast"                 # a folder is not a module
+fcli build "my app/main.ast"; fwant 1 "cannot read 'my app/lib/part.ast'" || ok=1
+verdict import_changed_then_missing $ok
+
 # unknown --flags are ignored with a warning on stderr
 fresh enc_flags
 printf 'process main() -> Void { io.println("f"); }\n' > "$FD/e.ast"
@@ -1152,6 +1226,11 @@ else
       pass=$((pass + 1)); note "self/optimizations_apply"
     else
       fail=$((fail + 1)); echo "FAIL self/optimizations_apply"; cat build/opt_shape.log
+    fi
+    if bash tools/test_selfhost_modules.sh build/self/stage3.exe > build/selfmod.log 2>&1; then
+      pass=$((pass + 1)); note "self/built_as_many_modules"
+    else
+      fail=$((fail + 1)); echo "FAIL self/built_as_many_modules"; tail -20 build/selfmod.log
     fi
     if bash tools/test_held_files.sh build/self/stage3.exe > build/held.log 2>&1; then
       pass=$((pass + 1)); note "self/waits_for_held_files"

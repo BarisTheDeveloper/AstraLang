@@ -1,0 +1,11 @@
+// a public name of a directly imported module can be written alone
+#use "../lib/geo.ast"
+process origin() -> Point { return point(0, 0); }
+process main() -> Int {
+    Point[2] line;
+    line[1] = point(3, 4);
+    made = made * 10;
+    io.println(line[1].x + line[1].y + SIDES);
+    io.println(made + origin().x);
+    return 0;
+}

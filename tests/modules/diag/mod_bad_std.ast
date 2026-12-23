@@ -1,0 +1,5 @@
+#use std.nothing
+#use std
+#use io
+#use std.io.print
+process main() -> Int { return 0; }

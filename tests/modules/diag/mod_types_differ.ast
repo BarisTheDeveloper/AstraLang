@@ -1,0 +1,15 @@
+// types of one name in two modules are two types; messages name the module
+#use "../lib/value1.ast"
+#use "../lib/value2.ast"
+struct Thing { Int c; }
+process f(value1.Thing t) { }
+process main() -> Int {
+    value2.Thing b;
+    Thing own;
+    value1.Thing a = b;
+    f(own);
+    a = own;
+    Ptr[value2.Thing] p = &a;
+    own.a = 1;
+    return a;
+}

@@ -1,0 +1,3 @@
+// two modules may declare the same function of the runtime
+process __concat(String a, String b) -> String;
+pub process twice(String s) -> String { return __concat(s, s); }

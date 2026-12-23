@@ -1,0 +1,31 @@
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/unknown_type_twice.ast:4:8
+   |
+ 4 | struct Loop { Loop inner; Nowhere n; }
+   |        ^^^^ a struct with this name already exists
+error[E0111]: unknown type name
+  --> tests/diagnostics/unknown_type_twice.ast:3:35
+   |
+ 3 | struct Loop { Loop inner; Nowhere n; }
+   |                                   ^ unknown type name 'Nowhere'
+error[E0118]: recursive struct type
+  --> tests/diagnostics/unknown_type_twice.ast:3:8
+   |
+ 3 | struct Loop { Loop inner; Nowhere n; }
+   |        ^^^^ this struct would contain itself
+error[E0111]: unknown type name
+  --> tests/diagnostics/unknown_type_twice.ast:4:35
+   |
+ 4 | struct Loop { Loop inner; Nowhere n; }
+   |                                   ^ unknown type name 'Nowhere'
+error[E0118]: recursive struct type
+  --> tests/diagnostics/unknown_type_twice.ast:4:8
+   |
+ 4 | struct Loop { Loop inner; Nowhere n; }
+   |        ^^^^ this struct would contain itself
+error[E0111]: unknown type name
+  --> tests/diagnostics/unknown_type_twice.ast:6:9
+   |
+ 6 | process b() -> It { return 2; }
+   |         ^ unknown type name
+error: could not compile 'tests/diagnostics/unknown_type_twice.ast' due to 6 previous errors

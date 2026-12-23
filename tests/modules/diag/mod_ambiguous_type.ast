@@ -1,0 +1,4 @@
+#use "../lib/value1.ast"
+#use "../lib/value2.ast"
+struct Uses { value1.Thing fine; Thing not_fine; }
+process main() -> Int { Ptr[Thing] p = null; return 0; }

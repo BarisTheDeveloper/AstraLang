@@ -1,0 +1,21 @@
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_no_type.ast:3:11
+   |
+ 3 | process f(geo.Nothing a, Ptr[geo.Point] b) { }
+   |           ^^^^^^^^^^^ module 'geo' has no type 'Nothing'
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_no_type.ast:5:5
+   |
+ 5 |     geo.Nothing[2] n;
+   |     ^^^^^^^^^^^ module 'geo' has no type 'Nothing'
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_no_type.ast:6:5
+   |
+ 6 |     geo.point p;
+   |     ^^^^^^^^^ module 'geo' has no type 'point'
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_no_type.ast:7:5
+   |
+ 7 |     std.io.Line l;
+   |     ^^^^^^^^^^^ module 'std.io' has no type 'Line'
+error: could not compile 'tests/modules/diag/mod_no_type.ast' due to 4 previous errors

@@ -1,0 +1,25 @@
+// variables before modules, also a global of the main file and a parameter;
+// in front of a call the name is always the module
+#use "../lib/geo.ast"
+#use "../lib/count.ast"
+struct Fake { Int made; Int next; }
+global Fake count;
+process show(Fake geo) -> Int { return geo.made + geo.next; }
+process main() -> Int {
+    Fake f;
+    f.made = 100;
+    f.next = 1;
+    io.println(show(f));
+    count.next = 5;
+    io.println(count.next + count.next());
+    {
+        Fake geo = f;
+        geo.made += 1;
+        io.println(geo.made);
+        io.println(geo.point(8, 9).x);
+    }
+    io.println(geo.made);
+    Int made = 3;
+    io.println(made);
+    return 0;
+}

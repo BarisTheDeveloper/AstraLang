@@ -1,0 +1,26 @@
+error[E0128]: private declaration
+  --> tests/modules/diag/../lib/exposes.ast:2:42
+   |
+ 2 | pub struct Outside { Int ok; Ptr[Inside] p; Inside[2] q; }
+   |                                          ^ a public declaration uses the private struct 'Inside'
+error[E0128]: private declaration
+  --> tests/modules/diag/../lib/exposes.ast:2:55
+   |
+ 2 | pub struct Outside { Int ok; Ptr[Inside] p; Inside[2] q; }
+   |                                                       ^ a public declaration uses the private struct 'Inside'
+error[E0128]: private declaration
+  --> tests/modules/diag/../lib/exposes.ast:3:13
+   |
+ 3 | pub process make() -> Inside { Inside i; return i; }
+   |             ^^^^ a public declaration uses the private struct 'Inside'
+error[E0128]: private declaration
+  --> tests/modules/diag/../lib/exposes.ast:4:37
+   |
+ 4 | pub process take(Int a, Ptr[Inside] p) { }
+   |                                     ^ a public declaration uses the private struct 'Inside'
+error[E0128]: private declaration
+  --> tests/modules/diag/../lib/exposes.ast:5:19
+   |
+ 5 | pub global Inside shown;
+   |                   ^^^^^ a public declaration uses the private struct 'Inside'
+error: could not compile 'tests/modules/diag/mod_exposes.ast' due to 5 previous errors

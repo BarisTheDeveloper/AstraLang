@@ -1,0 +1,20 @@
+// functions, globals, constants and structs of one name in three modules
+#use "../lib/same_a.ast"
+#use "../lib/same_b.ast"
+struct Cell { Bool a; }
+global Bool state = false;
+const String NAME = "main";
+process work(Cell c) -> Bool { state = !state || c.a; return state; }
+process main() -> Int {
+    Cell c;
+    io.println(same_a.run_a());
+    io.println(same_b.run_b());
+    io.println(work(c));
+    io.println(same_a.run_a());
+    io.println(same_b.run_b());
+    io.println(work(c));
+    io.println(same_a.name_a());
+    io.println(same_b.name_b());
+    io.println(NAME);
+    return 0;
+}

@@ -1,0 +1,4 @@
+// a path is relative to the file that says it, not to the main file
+#use "../count.ast"
+#use "deep.ast"
+pub process inner() -> Int { return deep.value() * 100 + count.next(); }

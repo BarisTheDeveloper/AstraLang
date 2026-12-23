@@ -1,0 +1,3 @@
+// the main of an imported file is not the program's
+#use "../lib/same_a.ast"
+process helper() -> Int { return run_a(); }

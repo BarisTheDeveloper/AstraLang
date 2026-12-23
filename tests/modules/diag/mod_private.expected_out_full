@@ -1,0 +1,41 @@
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:3:13
+   |
+ 3 |     Int a = closed.hidden_default();
+   |             ^^^^^^^^^^^^^^^^^^^^^ 'hidden_default' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:1
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:4:9
+   |
+ 4 |     a = closed.hidden_priv() + closed.hidden_prot();
+   |         ^^^^^^^^^^^^^^^^^^ 'hidden_priv' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:2
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:4:32
+   |
+ 4 |     a = closed.hidden_priv() + closed.hidden_prot();
+   |                                ^^^^^^^^^^^^^^^^^^ 'hidden_prot' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:3
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:5:9
+   |
+ 5 |     a = closed.hidden_global;
+   |         ^^^^^^^^^^^^^^^^^^^^ 'hidden_global' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:4
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:6:5
+   |
+ 6 |     closed.hidden_global = 3;
+   |     ^^^^^^^^^^^^^^^^^^^^ 'hidden_global' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:4
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:7:9
+   |
+ 7 |     a = HIDDEN_CONST;
+   |         ^^^^^^^^^^^^ 'HIDDEN_CONST' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:5
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:8:9
+   |
+ 8 |     a = hidden_default();
+   |         ^^^^^^^^^^^^^^ 'hidden_default' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:1
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_private.ast:9:9
+   |
+ 9 |     a = hidden_default(a);
+   |         ^^^^^^^^^^^^^^ 'hidden_default' is declared without 'pub' at tests/modules/diag/../lib/closed.ast:1
+error: could not compile 'tests/modules/diag/mod_private.ast' due to 8 previous errors

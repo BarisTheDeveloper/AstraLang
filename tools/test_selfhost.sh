@@ -17,7 +17,7 @@ PARTS=${PARTS:-exec diag limits}
 part() { case " $PARTS " in *" $1 "*) return 0 ;; esac; return 1; }
 pass=0; fail=0; differ=0
 if part exec; then
-for f in tests/run/*.ast tests/lifetime/pos/*.ast tests/runtime/*.ast tests/irrun/*.ast tests/warnings/*.ast; do
+for f in tests/run/*.ast tests/modules/run/*.ast tests/std/*.ast tests/std/runtime/*.ast tests/lifetime/pos/*.ast tests/runtime/*.ast tests/irrun/*.ast tests/warnings/*.ast; do
     [ -f $f ] || continue
     b=${f%.ast}; name=$(basename $b)
     rm -f build/$name.exe
@@ -40,12 +40,13 @@ for i in 1 2 3 4 5; do
     $C build $f "$@" >/dev/null 2>&1 || ok=0
 done
 if [ $ok = 1 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "RUN relink after run: a rebuild failed"; fi
+if bash tools/test_std_io.sh $C "$@"; then pass=$((pass+1)); else fail=$((fail+1)); echo "RUN standard input"; fi
 echo "executable fixtures: passed $pass, failed $fail"
 fi
 
 if part diag; then
 same=0
-for f in tests/diagnostics/*.ast tests/lifetime/neg/*.ast tests/warnings/*.ast; do
+for f in tests/diagnostics/*.ast tests/modules/diag/*.ast tests/lifetime/neg/*.ast tests/warnings/*.ast; do
     [ -f $f ] || continue
     a=$(build/astra.exe check $f 2>&1; echo "rc=$?")
     b=$(timeout 60 $C check $f 2>&1; echo "rc=$?")

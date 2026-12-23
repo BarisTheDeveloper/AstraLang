@@ -13,7 +13,7 @@ MODE_FLAG=""; MODE_NAME=debug
 for a in "$@"; do [ "$a" = "--release" ] && { MODE_FLAG="--release"; MODE_NAME=release; }; [ "$a" = "--no-opt" ] && { MODE_FLAG="--no-opt"; MODE_NAME=noopt; }; [ "$a" = "--ast" ] && { MODE_FLAG=""; MODE_NAME=ast; }; done
 W="$ROOT/build/irshard-$MODE_NAME"
 rm -rf "$W"; mkdir -p "$W"
-ls "$ROOT"/tests/run/*.ast "$ROOT"/tests/runtime/*.ast "$ROOT"/tests/lifetime/pos/*.ast \
+ls "$ROOT"/tests/run/*.ast "$ROOT"/tests/modules/run/*.ast "$ROOT"/tests/std/*.ast "$ROOT"/tests/std/runtime/*.ast "$ROOT"/tests/runtime/*.ast "$ROOT"/tests/lifetime/pos/*.ast \
    "$ROOT"/tests/warnings/*.ast "$ROOT"/tests/irrun/*.ast > "$W/list.txt"
 WORKERS=8
 
@@ -37,7 +37,7 @@ worker() {
       if [ -f "${f%.ast}.expected_stderr" ]; then
         [ "$(tr -d '\r' < err.txt)" = "$(tr -d '\r' < "${f%.ast}.expected_stderr")" ] || ok=0
       else
-        case $f in */tests/run/*|*/tests/irrun/*) [ -s err.txt ] && ok=0;; esac
+        case $f in */tests/run/*|*/tests/modules/run/*|*/tests/std/[!r]*|*/tests/irrun/*) [ -s err.txt ] && ok=0;; esac
       fi
       if [ $ok = 1 ]; then echo "PASS"; else echo "FAIL ir/$MODE_NAME/$be/$b (rc=$rc want=$want)"; fi
     done

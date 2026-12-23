@@ -1,0 +1,24 @@
+// a public type, and functions that take and return it
+pub struct Point { Int x; Int y; }
+pub struct Box { Point min; Point max; Int[3] tag; }
+pub const Int SIDES = 4;
+pub global Int made = 0;
+global Int secret = 7;
+
+process check(Int v) -> Int { made += 1; return v; }
+
+pub process point(Int x, Int y) -> Point {
+    Point p;
+    p.x = check(x);
+    p.y = y;
+    return p;
+}
+pub process box(Point a, Point b) -> Box {
+    Box r;
+    r.min = a;
+    r.max = b;
+    r.tag[1] = secret;
+    return r;
+}
+pub process area(Box b) -> Int { return (b.max.x - b.min.x) * (b.max.y - b.min.y); }
+pub process grow(Ptr[Box] b, Int by) { (*b).max.x += by; (*b).max.y += by; }
