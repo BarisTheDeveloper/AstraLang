@@ -229,7 +229,8 @@ a name it does not provide fails at link time.
 
 Strings made by these functions are never freed. The standard library uses more
 of them, listed in `STDLIB.md`, and so does the build system (`__rename`, `__lock`,
-`__unlock`, `__list`, `__run_to`, `__ticks`, `__args_after`, described in
+`__unlock`, `__list`, `__run_to`, `__ticks`, `__args_after`, `__getenv`, `__setenv`,
+`__attributes`, `__unprotect`, `__write_limit`, described in
 `runtime/runtime.asm`); they are internal and may change. Modules may
 declare the same one, each for itself.
 
@@ -374,6 +375,8 @@ declarations that need it; the order of imports has no effect.
   relative to the folder of the file that contains the `#use`; absolute paths
   work. In quotes `\\` is a backslash; `/` needs no escape. Two spellings of one
   file are one module, which is compiled once and has one set of globals.
+* **Packages.** In a project, `#use json` and `#use json.parser` import from a
+  dependency of `astra.toml` (`PACKAGES.md`). Elsewhere they are `E0127`.
 * **Names.** `locallib.f`, `math.max` or `std.math.max` reaches a public
   function, global, constant or struct: the last part of the standard name, or the
   file name without `.ast`. (A file whose name is no identifier, or is a keyword,
@@ -482,7 +485,8 @@ it reports what `build` would. The full table is in `ABI_HARDENING.md`.
 
 ### Command line
 
-Projects (`astra.toml`) and `--file` are described in `STAGE12.md`. For
+Projects (`astra.toml`) and `--file` are described in `STAGE12.md`, packages in
+`PACKAGES.md`. For
 `astra build file.ast`:
 
 `build` and `run` need a file named `<name>.ast` and write `build\<name>.exe`

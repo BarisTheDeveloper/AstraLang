@@ -38,15 +38,18 @@ Working today:
 * integer `/` and `%` by zero, and out-of-bounds indexes, exit 101 with a
   message on stderr
 * diagnostics with source excerpts and carets
-* CLI: `new`, `build`, `run`, `check`, `test`, `clean`, `explain`, `tokens`, `version`
+* CLI: `new`, `build`, `run`, `check`, `test`, `clean`, `add`, `remove`, `install`,
+  `update`, `list`, `tree`, `explain`, `tokens`, `version`
 * **projects** with `astra.toml`, debug and release profiles, and incremental
   builds: only modules that a change can affect are compiled again
   (`docs/STAGE12.md`)
+* **packages** from GitHub and from folders: `astra add owner/repo`, `astra.lock`,
+  exact and repeatable versions, offline builds, no registry (`docs/PACKAGES.md`)
 * **modules**: `#use "file.ast"`, `#use std.name`, `pub` and private declarations,
   `module.name` (`docs/LANGUAGE_SPEC.md`, section 8)
 * a **standard library** in Astra: `std.io`, `std.string`, `std.math`,
   `std.convert`, `std.memory`, `std.collections`, `std.fs` (`docs/STDLIB.md`)
-* about 4800 automated tests (`bash tests/run_tests.sh`)
+* about 5100 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, macros, `switch`, async, threads,
@@ -84,6 +87,9 @@ build/astra.exe new hello
 build/astra.exe run hello
 build/astra.exe build --file examples/hello.ast --output hello.exe --release
 ```
+
+A project uses a package after `astra add owner/repo` in its folder
+(`docs/PACKAGES.md`); this needs Git.
 
 Details and troubleshooting: `docs/BUILDING.md`.
 

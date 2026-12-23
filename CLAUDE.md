@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **4790/4790** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
+| Tests | **5118/5118** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -61,7 +61,7 @@ runtime info, async, exceptions, cross-block optimisation, inlining.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 4790/4790
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 5118/5118
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -105,6 +105,13 @@ reused when its key (`unit_key`) matches, so anything new that the code of a mod
 depends on must go into that key. After a change there: `bash
 tests/run_build_tests.sh` and `JOBS=8 bash tools/diff_build.sh 1 80 6` (random edits:
 incremental and fresh builds must be byte-identical).
+
+**Stage 13 (done)**: packages from GitHub and folders (`docs/PACKAGES.md` for users,
+`docs/STAGE13.md` for how). In `selfhost/89`-`93`; the seed forwards. Only the commands
+choose and download; a build follows `astra.lock` and never uses the network. What comes
+from a package, a lock file or the cache is untrusted: check it before it becomes a path
+or an argument. After a change there: `bash tests/run_package_tests.sh` (local
+repositories stand in for GitHub).
 
 **Stage 10 (done)**: the optimizer and code generator of the self-hosted
 compiler (`docs/STAGE10.md`: passes, invariants, limits, measurements). The
@@ -255,6 +262,8 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   arena exhaustion) under `build/gen_*`.
 * `== cli ==` checks argument, name and path limits and the parser error cap,
   using `build/cli_tmp/` and `build/cli_*`.
+* `tests/run_package_tests.sh` (section `self-packages`): the package manager, in
+  `build/pk_tmp/`, without a network.
 * `tests/run_build_tests.sh` (section `self-build`): the build system, in
   `build/bs_tmp/`; `tests/build/config/{good,bad}/*.toml` with the lines the output
   must have.

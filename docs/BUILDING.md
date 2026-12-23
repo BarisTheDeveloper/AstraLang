@@ -70,7 +70,14 @@ compile successfully while emitting the warning in `*.expected_warn`.
 `astra new`, `build`, `run`, `check`, `test` and `clean` for a folder with
 `astra.toml`, and `--file` for one source, are described in `docs/STAGE12.md`
 (options, configuration, cache). They need `build/self/astrac.exe`
-(`bash tools/bootstrap.sh`). What follows is about the form `astra build file.ast`.
+(`bash tools/bootstrap.sh`).
+
+A project with `[dependencies]` is built from what `astra install` put into `packages\`
+and never uses the network. `error: not installed: ...` or `astra.lock does not match`
+means: run `astra install`. Git has to be in `PATH` for `add`, `install` and `update` of
+packages from GitHub (`docs/PACKAGES.md`).
+
+What follows is about the form `astra build file.ast`.
 
 ## Command line behaviour
 
