@@ -13,7 +13,6 @@
 //     cache\obj\KEY.obj    and KEY.ok, its hash
 //     cache\state\ID.txt   what one output was made from
 //     cache\tmp\           unfinished files; emptied by the next build
-global String PROOT;                 // the project's folder: "" or ends in a separator
 global String BUILD;                // where generated files go, ends in a separator
 global String BUILD_HOME;           // full path of the folder it must be in, "" for any
 global String TITLE;                // what is being built, for messages
@@ -21,35 +20,12 @@ global String PROFILE;
 global String OUTPUT;               // the executable
 global Bool PROJECT = false;        // PROOT has an astra.toml, which was read into PRJ and NEEDS
 global Bool NO_CACHE = false;
-global Bool VERBOSE = false;
-global Bool TO_STDERR = false;      // progress must not mix with a program's output
-global Bool SILENT = false;
 
 global String OBJ_DIR;
 global String STATE_DIR;
 global String TMP_DIR;
-global String ROOT_FULL;            // the one full path of the project's folder
 global String SETUP;                // compiler, tools, runtime and options, hashed
 global Int STARTED = 0;
-
-process say(String s) {
-    if (SILENT) { return; }
-    if (TO_STDERR) { io.eprintln(s); }
-    else { io.println(s); }
-}
-process detail(String s) { if (VERBOSE) { say(string.concat("      ", s)); } }
-process text_of(Int n) -> String {
-    __sb_reset(5);
-    __sb_puti(5, n);
-    return __sb_str(5);
-}
-
-// an error of the tools or the file system, not of the program
-process stop(String a, String b) {
-    io.eprint(a);
-    io.eprintln(b);
-    __exit(3);
-}
 
 process file_hash(String path) -> String {
     String s = __read(path);
@@ -57,30 +33,10 @@ process file_hash(String path) -> String {
     return hash_of(s);
 }
 
-process replace_file(String from, String to) -> Bool {
-    // a program that just ended may be held for a moment, by a virus scanner for one
-    for (Int tries = 0; tries < 100; tries++) {
-        if (__rename(from, to)) { return true; }
-        if (!__exists(from)) { return false; }
-        __sleep(50);
-    }
-    return false;
-}
-
 // write a file so that it is either there and whole or not there
 process write_whole(String path, String text) -> Bool {
     String tmp = cat2(TMP_DIR, "write.tmp");
     return __write(tmp, text) && replace_file(tmp, path);
-}
-
-process need_dir(String path) {
-    if (!__mkdir(__sub(path, 0, __len(path) - 1))) { stop("error: cannot create the folder ", path); }
-}
-
-process each_file(String dir) -> collections.StringList {
-    collections.StringList names = collections.split(__list(__sub(dir, 0, __len(dir) - 1)), "\n");
-    collections.string_list_pop(&names);        // after the last line end
-    return names;
 }
 
 // Take the lock and make the folders. BUILD must be inside PROOT also when it is a

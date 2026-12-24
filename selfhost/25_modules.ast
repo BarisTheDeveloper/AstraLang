@@ -134,11 +134,12 @@ process enter_module(Int from, Int use, Loc at, Mod mod) {
             // package can really be called something else here
             if (string.to_lower(NAMES[MODS[k].ns]) == string.to_lower(NAMES[mod.ns])) { mod.ns = MODS[k].ns; }
             add_import(from, k, std, mod.ns);
+            note_module(use, k);
             return;
         }
     }
     if (NMODS >= MAX_MODS) { fatal_at(at, "more than 250 modules in one program"); }
-    mod.src = __read(mod.real);
+    mod.src = read_text(mod.real);
     if (!__ok()) {
         label_name(mod.file);
         err_span(127, at, cat2("cannot read ", __sb_str(4)));
@@ -150,6 +151,7 @@ process enter_module(Int from, Int use, Loc at, Mod mod) {
     mod.use = use;
     MODS[m] = mod;
     add_import(from, m, std, mod.ns);
+    note_module(use, m);
     Int before = NERR;
     lex_module(m);
     if (NERR != before) { summary(); __exit(1); }

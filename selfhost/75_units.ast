@@ -125,56 +125,6 @@ process generate_unit(Int m) {
 }
 
 // ----------------------------------------------------------------- hashes ---
-// Two independent 64-bit hashes side by side. They tell versions of a file apart;
-// they are no protection against somebody who wants two files to collide.
-global Int HASH_A = 0;
-global Int HASH_B = 0;
-process hash_start() {
-    HASH_A = -3750763034362895579;
-    HASH_B = 7046029254386353131;
-}
-process hash_byte(Int c) {
-    HASH_A = (HASH_A ^ c) * 1099511628211;
-    HASH_B = (HASH_B + c + 1) * 6364136223846793005;
-    HASH_B = HASH_B ^ (HASH_B >> 29);
-}
-process hash_bytes(String s, Int from, Int n) {
-    Int a = HASH_A;
-    Int b = HASH_B;
-    for (Int i = from; i < from + n; i++) {
-        Int c = __at(s, i);
-        a = (a ^ c) * 1099511628211;
-        b = (b + c + 1) * 6364136223846793005;
-        b = b ^ (b >> 29);
-    }
-    HASH_A = a;
-    HASH_B = b;
-}
-// with its length, so that no two lists of texts hash alike by joining up
-process hash_text(String s) {
-    Int n = __len(s);
-    hash_bytes(s, 0, n);
-    for (Int k = 0; k < 8; k++) { hash_byte(n >> (8 * k) & 255); }
-}
-process hash_hex(Int h, Int v) {
-    for (Int k = 60; k >= 0; k -= 4) {
-        Int d = v >> k & 15;
-        if (d < 10) { __sb_putc(h, 48 + d); }
-        else { __sb_putc(h, 87 + d); }
-    }
-}
-process hash_end() -> String {
-    __sb_reset(5);
-    hash_hex(5, HASH_A);
-    hash_hex(5, HASH_B);
-    return __sb_str(5);
-}
-process hash_of(String s) -> String {
-    hash_start();
-    hash_text(s);
-    return hash_end();
-}
-
 // ------------------------------------------------------------------- keys ---
 // May calls of f be replaced by its body, whatever the number of calls?
 process inline_candidate(Int f) -> Bool {

@@ -401,6 +401,7 @@ process check_expr(Int n) -> Int {
 
 process check_expr_in(Int n) -> Int {
     Int k = nk(n);
+    if (n == 0) { return TY_ERR; }          // unfinished code
     if (k == N_INT) { return TY_INT; }
     if (k == N_FLOAT) { return TY_FLOAT; }
     if (k == N_STR) { return TY_STRING; }
@@ -538,6 +539,7 @@ process check_list(Int s) {
 }
 
 process check_scoped(Int s) {
+    if (s == 0) { return; }                 // unfinished code
     if (nk(s) == N_VARDECL) { err_node(100, s, "a declaration needs a { } block here"); }
     Int mark = NSCOPE;
     Int seen = NKEPT;

@@ -1,0 +1,154 @@
+// ------------------------------------------------- messages, paths and files ---
+// Shared by the commands, the package manager and the language server (lsp/).
+global String PROOT;                 // the project's folder: "" or ends in a separator
+global String ROOT_FULL;            // the one full path of the project's folder
+global Bool VERBOSE = false;
+global Bool TO_STDERR = false;      // progress must not mix with a program's output
+global Bool SILENT = false;
+
+process die(String a, String b) {
+    io.eprint(a);
+    io.eprintln(b);
+    __exit(2);
+}
+
+process cat2(String a, String b) -> String {
+    __sb_reset(5);
+    __sb_puts(5, a);
+    __sb_puts(5, b);
+    return __sb_str(5);
+}
+
+process cat3(String a, String b, String c) -> String {
+    __sb_reset(5);
+    __sb_puts(5, a);
+    __sb_puts(5, b);
+    __sb_puts(5, c);
+    return __sb_str(5);
+}
+
+process is_sep(Int c) -> Bool { return c == 92 || c == 47 || c == 58; }
+
+process dir_of(String path) -> String {
+    Int n = __len(path);
+    while (n > 0 && !is_sep(__at(path, n - 1))) { n -= 1; }
+    return __sub(path, 0, n);
+}
+
+// the file name without directory and extension
+process base_of(String path) -> String {
+    Int start = __len(path);
+    while (start > 0 && !is_sep(__at(path, start - 1))) { start -= 1; }
+    Int end = __len(path);
+    for (Int i = end - 1; i > start; i--) {
+        if (__at(path, i) == 46) {
+            end = i;
+            break;
+        }
+    }
+    return __sub(path, start, end - start);
+}
+
+process quoted(Int h, String s) {
+    __sb_putc(h, 34);
+    __sb_puts(h, s);
+    __sb_putc(h, 34);
+}
+
+process with_slash(String dir) -> String {
+    if (dir == "" || is_sep(__at(dir, __len(dir) - 1))) { return dir; }
+    return cat2(dir, "\\");
+}
+
+process is_ast(String s) -> Bool { return string.ends_with(string.to_lower(s), ".ast"); }
+
+process say(String s) {
+    if (SILENT) { return; }
+    if (TO_STDERR) { io.eprintln(s); }
+    else { io.println(s); }
+}
+
+process detail(String s) { if (VERBOSE) { say(string.concat("      ", s)); } }
+
+process text_of(Int n) -> String {
+    __sb_reset(5);
+    __sb_puti(5, n);
+    return __sb_str(5);
+}
+
+// an error of the tools or the file system, not of the program
+process stop(String a, String b) {
+    io.eprint(a);
+    io.eprintln(b);
+    __exit(3);
+}
+
+process replace_file(String from, String to) -> Bool {
+    // a program that just ended may be held for a moment, by a virus scanner for one
+    for (Int tries = 0; tries < 100; tries++) {
+        if (__rename(from, to)) { return true; }
+        if (!__exists(from)) { return false; }
+        __sleep(50);
+    }
+    return false;
+}
+
+process need_dir(String path) {
+    if (!__mkdir(__sub(path, 0, __len(path) - 1))) { stop("error: cannot create the folder ", path); }
+}
+
+process each_file(String dir) -> collections.StringList {
+    collections.StringList names = collections.split(__list(__sub(dir, 0, __len(dir) - 1)), "\n");
+    collections.string_list_pop(&names);        // after the last line end
+    return names;
+}
+
+// Two independent 64-bit hashes side by side. They tell versions of a file apart;
+// they are no protection against somebody who wants two files to collide.
+global Int HASH_A = 0;
+global Int HASH_B = 0;
+process hash_start() {
+    HASH_A = -3750763034362895579;
+    HASH_B = 7046029254386353131;
+}
+process hash_byte(Int c) {
+    HASH_A = (HASH_A ^ c) * 1099511628211;
+    HASH_B = (HASH_B + c + 1) * 6364136223846793005;
+    HASH_B = HASH_B ^ (HASH_B >> 29);
+}
+process hash_bytes(String s, Int from, Int n) {
+    Int a = HASH_A;
+    Int b = HASH_B;
+    for (Int i = from; i < from + n; i++) {
+        Int c = __at(s, i);
+        a = (a ^ c) * 1099511628211;
+        b = (b + c + 1) * 6364136223846793005;
+        b = b ^ (b >> 29);
+    }
+    HASH_A = a;
+    HASH_B = b;
+}
+// with its length, so that no two lists of texts hash alike by joining up
+process hash_text(String s) {
+    Int n = __len(s);
+    hash_bytes(s, 0, n);
+    for (Int k = 0; k < 8; k++) { hash_byte(n >> (8 * k) & 255); }
+}
+process hash_hex(Int h, Int v) {
+    for (Int k = 60; k >= 0; k -= 4) {
+        Int d = v >> k & 15;
+        if (d < 10) { __sb_putc(h, 48 + d); }
+        else { __sb_putc(h, 87 + d); }
+    }
+}
+process hash_end() -> String {
+    __sb_reset(5);
+    hash_hex(5, HASH_A);
+    hash_hex(5, HASH_B);
+    return __sb_str(5);
+}
+process hash_of(String s) -> String {
+    hash_start();
+    hash_text(s);
+    return hash_end();
+}

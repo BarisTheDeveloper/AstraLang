@@ -134,6 +134,7 @@ process loc(Int line, Int col, Int span) -> Loc {
 
 // write one diagnostic; a negative code is a warning, 0 an error in astra.toml
 process emit(Int code, Loc at, String label) {
+    if (captured(code, at, label)) { return; }
     Bool warn = code < 0;
     if (warn) { code = -code; }
     Int line = at.line & 4294967295;
@@ -212,6 +213,7 @@ process emit(Int code, Loc at, String label) {
 }
 
 process err_span(Int code, Loc at, String label) {
+    if (RECOVER) { return; }
     emit(code, at, label);
     NERR += 1;
     if (NERR >= 100) {

@@ -220,6 +220,7 @@ process lex_quoted(Int quote) {
         Int c = peekc(0);
         if (c < 0 || c == 10 || c == 13) {
             err_span(2, loc(line, col, 1), "");
+            if (RECOVER) { break; }
             LSTOP = true;
             return;
         }
@@ -245,8 +246,8 @@ process lex_quoted(Int quote) {
     } else {
         if (__sb_len(3) != 1) {
             err_span(2, loc(line, col, 1), "");
-            LSTOP = true;
-            return;
+            LSTOP = !RECOVER;
+            if (LSTOP) { return; }
         }
         tk_add(T_CHAR, __at(__sb_str(3), 0), start);
     }

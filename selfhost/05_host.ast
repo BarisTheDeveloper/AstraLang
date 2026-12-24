@@ -1,0 +1,15 @@
+// --------------------------------------------- what the front end reports to ---
+// The language server (lsp/, docs/LSP.md) is made of this front end with another
+// version of this file: there these functions keep what the editor asks for. In the
+// compiler they do nothing.
+const Bool RECOVER = false;         // go on after errors, to understand unfinished code
+
+// a source or astra.toml; an editor may have a newer version than the file
+process read_text(String path) -> String { return __read(path); }
+
+// a diagnostic, before it is written; true: do not write it
+process captured(Int _code, Loc _at, String _label) -> Bool { return false; }
+
+process note_type(Int _tok, Int _struct) { }            // the type name at _tok means that struct
+process note_module(Int _tok, Int _module) { }          // so does the import at _tok that module
+process note_end(Int _node, Int _tok) { }               // the statement or function ends before _tok

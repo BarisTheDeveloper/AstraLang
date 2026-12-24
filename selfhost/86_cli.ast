@@ -24,8 +24,6 @@ process bad_usage(String a, String b) {
     __exit(2);
 }
 
-process is_ast(String s) -> Bool { return string.ends_with(string.to_lower(s), ".ast"); }
-
 process is_project_command(String cmd) -> Bool {
     if (cmd == "test" || cmd == "new" || is_package_command(cmd)) { return true; }
     if (cmd == "--help" || cmd == "-h" || cmd == "help") { return true; }
@@ -113,11 +111,6 @@ process read_options(String cmd) {
     if (OPT.help) { return; }
     if (OPT.named && OPT.file != "") { bad_usage("a project and --file exclude each other: ", OPT.project); }
     if (OPT.debug && OPT.release && cmd != "clean") { bad_usage("--debug and --release exclude each other", ""); }
-}
-
-process with_slash(String dir) -> String {
-    if (dir == "" || is_sep(__at(dir, __len(dir) - 1))) { return dir; }
-    return cat2(dir, "\\");
 }
 
 // find the project and read its settings

@@ -115,15 +115,21 @@ process perr(Int code, String msg) {
     if (PFATAL) { return; }
     err_tok(code, PPOS, msg);
     NSYNTAX += 1;
-    if (NSYNTAX >= 20) {
+    if (NSYNTAX >= 20 && !RECOVER) {
         io.println("note: parsing stopped after 20 syntax errors; fix these and compile again");
         summary();
         __exit(1);
     }
 }
+// In unfinished code: does a declaration of the module start here, although the one
+// before has not ended? No statement starts with these.
+process starts_top() -> Bool {
+    Int k = cur();
+    return RECOVER && (k == K_process || k == K_struct || k == K_global || k == K_pub || k == K_priv || k == T_HASH);
+}
 // skip to just past the next ';', or up to a '}'
 process sync() {
-    while (cur() != T_EOF && cur() != T_RBRACE) {
+    while (cur() != T_EOF && cur() != T_RBRACE && !starts_top()) {
         if (accept(T_SEMI)) { return; }
         adv();
     }
@@ -266,7 +272,7 @@ process parse_type_in() -> Int {
             note_type_name(name);
             Int s = struct_of_name(name);
             if (s < 0) { UNKNOWN_NAME = name; t = TY_UNK; }
-            else { t = STRUCTS[s].ty; }
+            else { t = STRUCTS[s].ty; note_type(PPOS, s); }
         }
         adv();
     } else {
@@ -458,7 +464,12 @@ process parse_postfix() -> Int {
             e = node2(N_CALL, t, callee, 0);
             copy_pos(e, base);
         } else if (accept(T_DOT)) {
-            if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); break; }
+            if (cur() != T_IDENT) {
+                perr(100, "expected an identifier");
+                if (RECOVER) { e = node2(N_FIELD, PPOS - 1, e, NO_NAME); break; }     // `x.`: what can follow?
+                sync();
+                break;
+            }
             Int name = tk_val(PPOS);
             e = node2(N_FIELD, PPOS, e, name);
             adv();
@@ -629,6 +640,7 @@ process parse_stmt() -> Int {
     enter();
     Int s = parse_stmt_in();
     PNEST -= 1;
+    note_end(s, PPOS);
     return s;
 }
 
@@ -637,7 +649,7 @@ process parse_block() -> Int {
     expect(T_LBRACE, "expected '{'");
     Int head = 0;
     Int tail = 0;
-    while (cur() != T_RBRACE && cur() != T_EOF) {
+    while (cur() != T_RBRACE && cur() != T_EOF && !starts_top()) {
         Int before = PPOS;
         Int errors = NSYNTAX;
         Int s = parse_stmt();
@@ -647,6 +659,8 @@ process parse_block() -> Int {
         } else if (PPOS == before && NSYNTAX == errors) {
             adv();              // never loop without a diagnostic
         }
+        // the compiler gives up after 20 diagnostics; this goes on
+        if (RECOVER && PPOS == before) { adv(); }
     }
     expect(T_RBRACE, "expected '}'");
     return node2(N_BLOCK, t, head, 0);
@@ -901,8 +915,15 @@ process parse_fn() -> Int {
         adv();
         return n;
     }
-    if (cur() != T_LBRACE) { perr(100, "expected '{'"); sync(); return 0; }
+    if (cur() != T_LBRACE) {
+        perr(100, "expected '{'");
+        sync();
+        if (!RECOVER) { return 0; }
+        set_c(n, node2(N_BLOCK, PPOS, 0, 0));       // what is there of it can be called
+        return n;
+    }
     set_c(n, parse_block());
+    note_end(n, PPOS);
     return n;
 }
 

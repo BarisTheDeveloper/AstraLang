@@ -9,48 +9,18 @@ process usage() {
     io.println("astrac: the Astra compiler written in Astra");
     io.println("usage: astrac <build|run|check|tokens|version> <file.ast> [--no-opt]");
     io.println("       astrac <build|run|check|test|clean|new|add|install|...> ...    see: astrac build --help");
+    io.println("       astrac <fmt|lsp> ...    the formatter and the language server: docs/LSP.md");
 }
 
-process die(String a, String b) {
-    io.eprint(a);
-    io.eprintln(b);
-    __exit(2);
-}
-
-process cat2(String a, String b) -> String {
-    __sb_reset(5);
-    __sb_puts(5, a);
-    __sb_puts(5, b);
-    return __sb_str(5);
-}
-process cat3(String a, String b, String c) -> String {
-    __sb_reset(5);
-    __sb_puts(5, a);
-    __sb_puts(5, b);
-    __sb_puts(5, c);
-    return __sb_str(5);
-}
-
-process is_sep(Int c) -> Bool { return c == 92 || c == 47 || c == 58; }
-
-process dir_of(String path) -> String {
-    Int n = __len(path);
-    while (n > 0 && !is_sep(__at(path, n - 1))) { n -= 1; }
-    return __sub(path, 0, n);
-}
-
-// the file name without directory and extension
-process base_of(String path) -> String {
-    Int start = __len(path);
-    while (start > 0 && !is_sep(__at(path, start - 1))) { start -= 1; }
-    Int end = __len(path);
-    for (Int i = end - 1; i > start; i--) {
-        if (__at(path, i) == 46) {
-            end = i;
-            break;
-        }
-    }
-    return __sub(path, start, end - start);
+// both are in a program of their own, beside this one
+process editor_command() -> Int {
+    String server = cat2(dir_of(__self()), "astra-lsp.exe");
+    if (!__exists(server)) { die("error: there is no ", cat2(server, "; make it with: bash tools/build_lsp.sh")); }
+    __sb_reset(6);
+    quoted(6, server);
+    __sb_putc(6, 32);
+    __sb_puts(6, __args_after(0));
+    return __run(__sb_str(6));
 }
 
 process config_value(String text, String key) -> String {
@@ -82,12 +52,6 @@ process load_config() {
     CF_LINK = config_value(text, "link");
     CF_LIBS = config_value(text, "libs");
     CF_RUNTIME = config_value(text, "runtime");
-}
-
-process quoted(Int h, String s) {
-    __sb_putc(h, 34);
-    __sb_puts(h, s);
-    __sb_putc(h, 34);
 }
 
 // A file of an earlier build may still be held for a moment (a virus scanner, for
@@ -142,7 +106,7 @@ process link_exe(String obj, String exe) {
 }
 
 process read_source() {
-    SRC = __read(FILE);
+    SRC = read_text(FILE);
     if (!__ok()) {
         io.eprint("error: cannot read source file: ");
         io.eprintln(FILE);
@@ -201,6 +165,7 @@ process main() -> Int {
     String cmd = __argv(1);
     if (cmd == "version") { io.println("astrac 0.8 (written in Astra)"); return 0; }
     if (cmd == "build-test") { return build_test(); }
+    if (cmd == "fmt" || cmd == "lsp") { return editor_command(); }
     if (is_project_command(cmd)) { return project_command(cmd); }
     for (Int i = 2; i < __argc(); i++) {
         String a = __argv(i);
