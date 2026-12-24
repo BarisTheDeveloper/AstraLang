@@ -132,6 +132,9 @@ Medians of 15 runs, conditions and all cases in `docs/STAGE14_BENCH.txt`:
 The server starts in 5 ms, a program file Windows has never seen in 120 ms. Memory does
 not grow over 1,000 more edits.
 
+Fresh build, then `bash tests/run_tests.sh` (serial, whole suite, commit `2afe513`): 5850
+passed, 0 failed, exit 0 (53 minutes).
+
 Checks before the commits: the whole suite in parallel copies 5850 passed, 0 failed;
 bootstrap stage2 == stage3; 80 projects with 6 random edits each, incremental against
 fresh (`tools/diff_build.sh 1 80 6`): 0 different; 160 random programs through both
