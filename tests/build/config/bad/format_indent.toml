@@ -1,0 +1,5 @@
+[package]
+name = "fmt"
+
+[format]
+indent = 0

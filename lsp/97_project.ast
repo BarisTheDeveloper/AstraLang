@@ -1,0 +1,338 @@
+// ---------------------------------------------------------------- projects ---
+// The project of a file is the nearest folder above it with an astra.toml. Its
+// settings, lock and packages are read by the compiler's own code for builds
+// (load_packages): it only looks at what is installed, uses no network and writes
+// nothing. They are read again when one of the files they came from changed.
+global String P_DIR = "";           // the project in PRJ and PKGS, "": none
+global String P_MAIN = "";          // the file its program or library starts with
+global Bool P_LIBRARY = false;
+global String P_PROBLEM = "";       // why its packages cannot be used
+global Int P_INDENT = 0;            // its [format]
+global Int P_BLANK = -1;
+global String P_TEXT = "";          // its astra.toml
+global String[420] P_FILE;          // what all this depends on
+global Int[420] P_STAMP;
+global Int NPFILE = 0;
+
+process now_stamp(String path) -> Int {
+    Int i = find_src(path);
+    if (i >= 0 && SRCS[i].open) { return -1 - SRCS[i].version - path_hash(SRCS[i].text) % 1000000007 * 1000; }
+    return __stamp(path);
+}
+process depends_on(String path) {
+    if (NPFILE == 420) { return; }
+    P_FILE[NPFILE] = path;
+    P_STAMP[NPFILE] = now_stamp(path);
+    NPFILE += 1;
+}
+process project_changed() -> Bool {
+    for (Int i = 0; i < NPFILE; i++) { if (now_stamp(P_FILE[i]) != P_STAMP[i]) { return true; } }
+    return false;
+}
+
+process is_project(String dir) -> Bool {
+    String toml = cat2(dir, "astra.toml");
+    return __exists(toml) && !__is_dir(toml);
+}
+
+// ends in a separator; "" when the file is in no project
+process project_dir(String path) -> String {
+    String dir = dir_of(path);
+    while (__len(dir) > 2) {
+        if (is_project(dir)) {
+            // an installed package belongs to the project that has it
+            String above = dir_of(__sub(dir, 0, __len(dir) - 1));
+            if (string.ends_with(above, "\\packages\\")) {
+                String owner = __sub(above, 0, __len(above) - 9);
+                if (is_project(owner)) { return owner; }
+            }
+            return dir;
+        }
+        dir = dir_of(__sub(dir, 0, __len(dir) - 1));
+    }
+    return "";
+}
+
+process no_project() {
+    if (P_DIR != "" || PACKAGES) { DONE_GEN = 0; }
+    P_DIR = "";
+    P_MAIN = "";
+    NPKGS = 0;
+    PACKAGES = false;
+    NPFILE = 0;
+}
+
+process load_project(String dir) {
+    if (P_DIR == dir && !project_changed()) { return; }
+    DONE_GEN = 0;
+    Int back = ARENA;
+    wipe(A_PROJECT);
+    use_arena(A_PROJECT);
+    P_DIR = __sub(dir, 0, __len(dir));
+    P_MAIN = "";
+    P_LIBRARY = false;
+    P_PROBLEM = "";
+    P_TEXT = "";
+    NPFILE = 0;
+    NPDIAGS = 0;
+    NERR = 0;
+    PROOT = P_DIR;
+    ROOT_FULL = dir_of(__canon(cat2(P_DIR, "astra.toml")));
+    NNEEDS = 0;
+    NPKGS = 0;
+    Pkg none;
+    PKGS[0] = none;
+    NLK = 0;
+    LKP = 0;
+    PACKAGES = true;
+    OFFLINE = true;
+    __sb_reset(B_NOISE);
+    if (__catch() == 0) {
+        P_TEXT = cat2(read_text(cat2(P_DIR, "astra.toml")), "");
+        read_project();
+        __uncatch();
+    }
+    P_INDENT = PRJ.indent;
+    P_BLANK = PRJ.blank_lines;
+    if (NPDIAGS == 0) {
+        if (PRJ.entry != "") { P_MAIN = full_path(cat2(P_DIR, string.replace(PRJ.entry, "/", "\\"))); }
+        else {
+            P_LIBRARY = true;
+            P_MAIN = library_of(P_DIR);
+            if (P_MAIN != "") { P_MAIN = full_path(cat2(P_DIR, P_MAIN)); }
+        }
+        Bool good = false;
+        if (__catch() == 0) {
+            load_packages();
+            good = true;
+            __uncatch();
+        }
+        if (!good) {
+            P_PROBLEM = string.trim(string.replace(__sb_str(B_NOISE), "\r", ""));
+            if (string.starts_with(P_PROBLEM, "error: ")) { P_PROBLEM = __sub(P_PROBLEM, 7, __len(P_PROBLEM)); }
+            if (P_PROBLEM == "") { P_PROBLEM = "the packages of this project cannot be used"; }
+        }
+    } else if (__exists(cat2(P_DIR, "src\\main.ast"))) { P_MAIN = full_path(cat2(P_DIR, "src\\main.ast")); }
+    if (NPDIAGS != 0 || P_PROBLEM != "") { PKGS[0].first = 0; PKGS[0].last = 0; NPKGS = 0; }
+    depends_on(cat2(P_DIR, "astra.toml"));
+    depends_on(cat2(P_DIR, "astra.lock"));
+    depends_on(cat2(P_DIR, "src"));
+    depends_on(cat2(P_DIR, "packages"));
+    for (Int p = 1; p < NPKGS; p++) {
+        depends_on(cat2(PKGS[p].full, "astra.toml"));
+        depends_on(cat2(PKGS[p].full, "src"));
+    }
+    SRC_MOD = -1;                       // the lines of astra.toml are in LINES
+    use_arena(back);
+}
+
+// The program that file i is part of goes into the tables: that of its project if
+// it is reached from there, else the one that starts with it, as for a test.
+// Returns its module, -1: there is none, or the analysis was stopped (ABORT).
+process open_program(Int i) -> Int {
+    String path = SRCS[i].path;
+    if (DONE_GEN == GEN) {
+        Int m = module_at(path);
+        if (m >= 0) { return m; }
+    }
+    String dir = project_dir(path);
+    if (dir != "") {
+        load_project(dir);
+        if (P_MAIN != "") {
+            analyze_program(P_MAIN, P_LIBRARY);
+            if (ABORT) { return -1; }
+            Int m = module_at(path);
+            if (m >= 0) { return m; }
+        }
+    } else { no_project(); }
+    analyze_program(path, true);
+    if (ABORT) { return -1; }
+    return module_at(path);
+}
+
+// ------------------------------------------------------------- diagnostics ---
+struct Pub {                        // what the editor shows for a file
+    String uri;
+    Int hash;
+    Int version;
+    Int round;                      // the last refresh() that had it
+}
+const Int MAX_PUB = 1000;
+global Pub[1000] PUBS;
+global Int NPUB = 0;
+global Int ROUND = 0;
+
+process put_code(Int h, Int code) {
+    if (code < 0) { __sb_putc(h, 87); code = -code; } else { __sb_putc(h, 69); }
+    for (Int d = 1000; d > 0; d = d / 10) { __sb_putc(h, 48 + code / d % 10); }
+}
+
+// the lines of the text it is in are in LINES
+process put_diagnostic(Int h, Diag d) {
+    Int line = (d.at.line & 4294967295) - 1;
+    if (line < 0) { line = 0; }
+    Int begin = line_begin(line);
+    Int end = line_end(SRC, begin);
+    Int a = begin + d.at.col - 1;
+    if (a < begin) { a = begin; }
+    if (a > end) { a = end; }
+    Int b = a + d.at.span;
+    if (b <= a) { b = a + 1; }
+    if (b > end) { b = end; }
+    __sb_puts(h, "{\"range\":{\"start\":");
+    put_position(h, line, units(SRC, begin, a));
+    __sb_puts(h, ",\"end\":");
+    put_position(h, line, units(SRC, begin, b));
+    __sb_puts(h, "},\"severity\":");
+    if (d.code < 0) { __sb_puts(h, "2,\"tags\":[1]"); } else { __sb_putc(h, 49); }
+    if (d.code != 0) {
+        __sb_puts(h, ",\"code\":\"");
+        put_code(h, d.code);
+        __sb_putc(h, 34);
+    }
+    __sb_puts(h, ",\"source\":\"Astra\",\"message\":");
+    String text = d.label;
+    if (d.code == 127 && (P_PROBLEM != "" || NPDIAGS != 0) && string.starts_with(text, "no package")) {
+        text = "the packages of this project cannot be used, see its astra.toml";
+    }
+    // files are named from the program's folder or the project's
+    text = string.replace(text, dir_of(DONE_ROOT), "");
+    if (P_DIR != "") { text = string.replace(text, P_DIR, ""); }
+    if (d.code < 0) { text = string.concat("unused variable: ", text); }
+    else if (d.code > 0) {
+        String title = code_title(d.code);
+        if (text != "") { title = string.concat(title, ": "); }
+        text = string.concat(title, text);
+    }
+    put_json(h, text);
+    __sb_puts(h, "}");
+}
+
+// the names live with the texts (tidy_texts)
+process keep_published() {
+    for (Int k = 0; k < NPUB; k++) { PUBS[k].uri = keep(PUBS[k].uri); }
+}
+
+// show what is in B_LIST for this file, unless that is what the editor has
+process publish(String uri, Int src, Bool any) {
+    String list = __sb_str(B_LIST);
+    Int hash = path_hash(list);
+    Int version = 0;
+    if (src >= 0) { version = SRCS[src].version; }
+    Int k = 0;
+    while (k < NPUB && PUBS[k].uri != uri) { k += 1; }
+    if (k == NPUB) {
+        if (src < 0 && !any) { return; }
+        if (NPUB == MAX_PUB) { return; }
+        NPUB += 1;
+        PUBS[k].uri = keep(uri);
+        PUBS[k].hash = 0;
+        PUBS[k].round = 0;
+    }
+    if (PUBS[k].round == ROUND) { return; }         // another program had it already
+    PUBS[k].round = ROUND;
+    if (PUBS[k].hash == hash && PUBS[k].version == version) { return; }
+    PUBS[k].hash = hash;
+    PUBS[k].version = version;
+    notify("textDocument/publishDiagnostics");
+    out("{");
+    out_key("uri", uri);
+    if (src >= 0) { out(",\"version\":"); out_int(version); }
+    out(",\"diagnostics\":[");
+    out(list);
+    out("]}");
+    notify_end();
+}
+
+process publish_module(Int m) {
+    look_at(m);
+    __sb_reset(B_LIST);
+    Bool any = false;
+    for (Int i = 0; i < NDIAGS; i++) {
+        if (DIAGS[i].at.line >> 32 != m) { continue; }
+        if (any) { __sb_putc(B_LIST, 44); }
+        put_diagnostic(B_LIST, DIAGS[i]);
+        any = true;
+    }
+    Int src = find_src(MOD_PATH[m]);
+    if (src >= 0 && !SRCS[src].open) { src = -1; }
+    if (src >= 0) { SRCS[src].dirty = false; }
+    publish(uri_of_path(MOD_PATH[m]), src, any);
+}
+
+// astra.toml: its own errors, and that the packages are not installed
+process publish_project() {
+    if (P_DIR == "") { return; }
+    String toml = cat2(P_DIR, "astra.toml");
+    SRC = P_TEXT;
+    SRC_MOD = -1;
+    NLINES = 0;
+    index_lines();
+    __sb_reset(B_LIST);
+    for (Int i = 0; i < NPDIAGS; i++) {
+        if (i > 0) { __sb_putc(B_LIST, 44); }
+        put_diagnostic(B_LIST, PDIAGS[i]);
+    }
+    if (P_PROBLEM != "") {
+        Diag d;
+        Int at = string.find(SRC, "[dependencies");
+        if (at < 0) { at = 0; }
+        Int line = line_index(at);
+        d.at = loc(line + 1, 1, line_end(SRC, at) - line_begin(line));
+        d.label = P_PROBLEM;
+        put_diagnostic(B_LIST, d);
+    }
+    Int src = find_src(toml);
+    if (src >= 0 && !SRCS[src].open) { src = -1; }
+    if (src >= 0) { SRCS[src].dirty = false; }
+    publish(uri_of_path(toml), src, NPDIAGS != 0 || P_PROBLEM != "");
+}
+
+process publish_program() {
+    for (Int m = 0; m < NMODS; m++) { publish_module(m); }
+    if (P_DIR != "") { publish_project(); }
+}
+
+// Analyze what the open files belong to and publish what changed. Stops, and is to
+// be called again, when an edit comes in meanwhile.
+process refresh() -> Bool {
+    tidy_texts();
+    ROUND += 1;
+    for (Int i = 0; i < NSRC; i++) { SRCS[i].dirty = SRCS[i].open; }
+    // projects first: a file of one is judged as part of it
+    for (Int i = 0; i < NSRC; i++) {
+        if (!SRCS[i].dirty) { continue; }
+        String dir = project_dir(SRCS[i].path);
+        if (dir == "" || string.contains(dir, "\\packages\\")) { continue; }
+        load_project(dir);
+        if (P_MAIN != "") { analyze_program(P_MAIN, P_LIBRARY); }
+        if (ABORT) { return false; }
+        if (P_MAIN != "") { publish_program(); } else { publish_project(); }
+    }
+    for (Int i = 0; i < NSRC; i++) {
+        if (!SRCS[i].dirty) { continue; }
+        if (!is_ast(SRCS[i].path)) {
+            SRCS[i].dirty = false;
+            if (!string.starts_with(SRCS[i].uri, "untitled:")) { continue; }
+        }
+        open_program(i);
+        if (ABORT) { return false; }
+        publish_program();
+        SRCS[i].dirty = false;
+    }
+    // what no program has any more
+    for (Int k = 0; k < NPUB; k++) {
+        if (PUBS[k].round == ROUND) { continue; }
+        if (PUBS[k].hash != path_hash("")) {
+            notify("textDocument/publishDiagnostics");
+            out("{");
+            out_key("uri", PUBS[k].uri);
+            out(",\"diagnostics\":[]}");
+            notify_end();
+        }
+        NPUB -= 1;
+        PUBS[k] = PUBS[NPUB];
+        k -= 1;
+    }
+    return true;
+}

@@ -1,0 +1,366 @@
+// -------------------------------------------------------------- completion ---
+// Everything offered here is a name the checker would accept at that place: what is
+// in scope, what the module declares, what its imports make public.
+global Bool C_MORE = false;         // the list has an item
+global Int C_MOD = 0;               // for this module
+global String[4096] C_SEEN;         // names in the list
+global Int NC_SEEN = 0;
+
+const Int CK_FUNCTION = 3;          // CompletionItemKind
+const Int CK_FIELD = 5;
+const Int CK_VARIABLE = 6;
+const Int CK_MODULE = 9;
+const Int CK_KEYWORD = 14;
+const Int CK_FILE = 17;
+const Int CK_FOLDER = 19;
+const Int CK_CONSTANT = 21;
+const Int CK_STRUCT = 22;
+const Int CK_TYPE = 25;
+
+process seen_before(String name) -> Bool {
+    for (Int i = 0; i < NC_SEEN; i++) { if (C_SEEN[i] == name) { return true; } }
+    if (NC_SEEN < 4096) { C_SEEN[NC_SEEN] = name; NC_SEEN += 1; }
+    return false;
+}
+
+// kind also has the group, above bit 8: items of a lower one come first
+process item(String name, Int kind, String detail, String doc) {
+    Int group = kind >> 8;
+    kind = kind & 255;
+    if (seen_before(name)) { return; }
+    if (C_MORE) { out(","); }
+    C_MORE = true;
+    out("{");
+    out_key("label", name);
+    out(",\"kind\":");
+    out_int(kind);
+    if (detail != "") { out(","); out_key("detail", detail); }
+    if (doc != "") {
+        out(",\"documentation\":{\"kind\":");
+        if (MARKDOWN) { out("\"markdown\","); } else { out("\"plaintext\","); }
+        out_key("value", doc);
+        out("}");
+    }
+    out(",\"sortText\":\"");
+    out_int(group);
+    out("_");
+    out(name);
+    out("\"}");
+}
+
+process item_of(Int s, Int group) {
+    String name = symbol_name(s);
+    if (name == "") { return; }
+    Int k = sy_kind(s);
+    Int kind = CK_VARIABLE;
+    __sb_reset(B_LIST);
+    if (k == SY_FN) { kind = CK_FUNCTION; put_signature(B_LIST, sy_index(s)); }
+    else if (k == SY_STRUCT) { kind = CK_STRUCT; __sb_puts(B_LIST, "struct in "); __sb_puts(B_LIST, module_name(tk_mod(decl_token(s)))); }
+    else if (k == SY_FIELD) { kind = CK_FIELD; put_type(B_LIST, FIELDS[sy_index(s)].ty); }
+    else if (k == SY_LOCAL) { put_type(B_LIST, LV[sy_index(s)].ty); }
+    else { put_type(B_LIST, GLOBALS[sy_index(s)].ty); }
+    if (is_const(s)) { kind = CK_CONSTANT; }
+    item(name, kind | group << 8, __sb_str(B_LIST), doc_of(s));
+}
+
+process is_public_symbol(Int s) -> Bool { return (visibility(s) & F_PUB) != 0; }
+
+// what module m declares; for another module only what is public
+process module_items(Int m, Bool own, Bool types_only, Int group) {
+    for (Int s = 0; s < NSTRUCTS; s++) {
+        if (STRUCTS[s].mod == m && (own || is_public_symbol(sy(SY_STRUCT, s)))) { item_of(sy(SY_STRUCT, s), group); }
+    }
+    if (types_only) { return; }
+    for (Int f = 0; f < NFNS; f++) {
+        if (tk_mod(ntk(FNS[f].node)) == m && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
+    }
+    for (Int g = 0; g < NGLOBALS; g++) {
+        if (tk_mod(ntk(GLOBALS[g].node)) == m && (own || is_public_symbol(sy(SY_VAR, g)))) { item_of(sy(SY_VAR, g), group); }
+    }
+}
+
+process print_items() {
+    for (Int i = 1; i < 5; i++) { item(print_name(i), CK_FUNCTION, print_text(i), print_doc(i)); }
+}
+
+process keyword(String name, String detail) { item(name, CK_KEYWORD | 1280, detail, ""); }
+
+process type_items() {
+    for (Int k = K_Int; k <= K_Char; k++) { item(kw_name(k - KW), CK_TYPE | 1024, "built-in type", ""); }
+    item("Ptr", CK_TYPE | 1024, "Ptr[T]: the address of a T", "");
+}
+
+process namespace_items(Int m) {
+    Bool std = false;
+    for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
+        std = std || IMPS[i].std;
+        item(NAMES[IMPS[i].ns], CK_MODULE | 768, cat2("module ", module_name(IMPS[i].mod)), doc_of(sy(SY_MODULE, IMPS[i].mod)));
+    }
+    if (std) { item("std", CK_MODULE | 768, "the standard library", ""); }
+}
+
+// -------------------------------------------------------- after `#use` ---
+process std_items() {
+    String dir = cat2(STD_ROOT, "std\\");
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count; i++) {
+        String n = collections.string_list_get(&names, i);
+        String file = cat3(dir, n, "mod.ast");
+        if (__at(n, __len(n) - 1) == 92 && __exists(file)) {
+            n = __sub(n, 0, __len(n) - 1);
+            item(n, CK_MODULE, cat2("std.", n), "");
+        }
+    }
+    collections.string_list_free(&names);
+}
+
+// the .ast files and folders of dir, as `#use` names them
+process file_items(String dir, Bool names_only) {
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count; i++) {
+        String n = collections.string_list_get(&names, i);
+        if (__at(n, __len(n) - 1) == 92) {
+            n = __sub(n, 0, __len(n) - 1);
+            if (!names_only && __at(n, 0) != 46) { item(n, CK_FOLDER | 256, "", ""); }
+        } else if (is_ast(n)) {
+            if (full_path(cat2(dir, n)) == MOD_PATH[C_MOD]) { continue; }
+            if (names_only) { n = base_of(n); }
+            item(n, CK_FILE, "", "");
+        }
+    }
+    collections.string_list_free(&names);
+}
+
+process import_items(Int m, Int before) {
+    // before: the last token in front of the cursor's word, `use` or a dot
+    if (tk_kind(before) == T_DOT) {
+        String name = token_text(before - 1);
+        if (name == "std") { std_items(); return; }
+        Int p = find_package(MODS[m].pkg, name);
+        if (p != 0 && PKGS[p].library != "") { file_items(cat2(PKGS[p].dir, dir_of(PKGS[p].library)), true); }
+        return;
+    }
+    item("std", CK_MODULE, "the standard library", "");
+    if (!PACKAGES || NPKGS == 0) { return; }
+    Int p = MODS[m].pkg;
+    for (Int d = PKGS[p].first; d < PKGS[p].last; d++) {
+        item(string.replace(NEEDS[d].key, "-", "_"), CK_MODULE, cat3("package ", PKGS[NEEDS[d].node].name, cat2(" ", PKGS[NEEDS[d].node].version)), "");
+    }
+}
+
+// ----------------------------------------------------------- after a dot ---
+// the type of what is in front of the dot at token t, 0: it has none
+process type_before(Int t) -> Int {
+    for (Int n = 1; n < NNODES; n++) {
+        if (nk(n) == N_FIELD && (ntk(n) == t || ntk(n) == t + 1) && nty(na(n)) != 0) { return nty(na(n)); }
+    }
+    return chain_type(t, 0);
+}
+
+// The same for what the parser could not make sense of as a whole: the type of
+// `a.b[i].c` in front of token t, from the declaration of a on
+process chain_type(Int t, Int depth) -> Int {
+    Int e = t - 1;
+    if (e < 0 || depth > 50) { return 0; }
+    Int indexed = 0;
+    while (tk_kind(e) == T_RBRACK) {
+        Int open = 0;
+        while (e >= 0) {
+            if (tk_kind(e) == T_RBRACK) { open += 1; }
+            if (tk_kind(e) == T_LBRACK) { open -= 1; }
+            e -= 1;
+            if (open == 0) { break; }
+        }
+        indexed += 1;
+        if (e < 0) { return 0; }
+    }
+    if (tk_kind(e) != T_IDENT) { return 0; }
+    Int ty = 0;
+    if (e > 0 && tk_kind(e - 1) == T_DOT) {
+        Int bt = chain_type(e - 1, depth + 1);
+        if (bt <= 0 || TYS[bt].kind != TK_STRUCT) { return 0; }
+        Int s = TYS[bt].sid;
+        for (Int i = 0; i < STRUCTS[s].count; i++) {
+            if (FIELDS[STRUCTS[s].first + i].name == tk_val(e)) { ty = FIELDS[STRUCTS[s].first + i].ty; }
+        }
+    } else {
+        for (Int g = 0; g < NGLOBALS; g++) {
+            if (tk_mod(ntk(GLOBALS[g].node)) == tk_mod(t) && plain_name(GLOBALS[g].name) == NAMES[tk_val(e)]) { ty = GLOBALS[g].ty; }
+        }
+        for (Int v = 0; v < NLV; v++) { if (LV[v].name == tk_val(e) && is_visible_local(v, e)) { ty = LV[v].ty; } }
+    }
+    while (indexed > 0 && ty > 0 && TYS[ty].kind == TK_ARRAY) { ty = TYS[ty].elem; indexed -= 1; }
+    if (indexed > 0) { return 0; }
+    return ty;
+}
+
+process is_visible_local(Int v, Int t) -> Bool { return LV[v].from <= t && t < LV[v].to; }
+
+process member_items(Int m, Int dot) {
+    Int t = dot - 1;
+    Int first = MODS[m].first;
+    if (t < first) { return; }              // nothing is in front of the dot
+    Bool dotted = t > first && tk_kind(t - 1) == T_DOT;
+    if (tk_kind(t) == T_IDENT && (!dotted || (t > first + 1 && token_text(t - 2) == "std"))) {
+        String name = token_text(t);
+        Bool whole = dotted;                // std.name
+        Bool variable = false;
+        if (!whole) {
+            for (Int v = 0; v < NLV; v++) { variable = variable || (is_visible_local(v, dot) && NAMES[LV[v].name] == name); }
+            for (Int g = 0; g < NGLOBALS; g++) {
+                variable = variable || (tk_mod(ntk(GLOBALS[g].node)) == m && plain_name(GLOBALS[g].name) == name);
+            }
+        }
+        if (!variable) {
+            if (name == "io") { print_items(); }
+            if (name == "std" && !whole) {
+                for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
+                    if (IMPS[i].std) { item(NAMES[IMPS[i].ns], CK_MODULE, cat2("module ", module_name(IMPS[i].mod)), ""); }
+                }
+            }
+            for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
+                if (NAMES[IMPS[i].ns] == name && (!whole || IMPS[i].std)) { module_items(IMPS[i].mod, false, false, 0); }
+            }
+            return;
+        }
+    }
+    Int ty = type_before(dot);
+    if (ty <= 0 || TYS[ty].kind != TK_STRUCT) { return; }
+    Int s = TYS[ty].sid;
+    for (Int i = 0; i < STRUCTS[s].count; i++) { item_of(sy(SY_FIELD, STRUCTS[s].first + i), 0); }
+}
+
+// is byte `at`, which is in no token but a text, inside a comment?
+process in_comment(Int m, Int from, Int at) -> Bool {
+    String s = MODS[m].src;
+    Int i = from;
+    while (i < at) {
+        if (__at(s, i) == 47 && __at(s, i + 1) == 47) {
+            i = line_end(s, i);
+            if (i >= at) { return true; }
+        } else if (__at(s, i) == 47 && __at(s, i + 1) == 42) {
+            i += 2;
+            while (i < at && !(__at(s, i) == 42 && __at(s, i + 1) == 47)) { i += 1; }
+            if (i >= at) { return true; }
+            i += 2;
+            if (i > at) { return true; }
+        } else { i += 1; }
+    }
+    return false;
+}
+
+process do_completion(Int m, Int at) {
+    C_MOD = m;
+    C_MORE = false;
+    NC_SEEN = 0;
+    answer();
+    out("{\"isIncomplete\":false,\"items\":[");
+    completion_items(m, at);
+    out("]}");
+    answer_end();
+}
+
+process completion_items(Int m, Int at) {
+    Int first = MODS[m].first;
+    Int t = token_before(m, at - 1);        // the token in front of the cursor
+    Int word = at;
+    if (t >= first && is_word(tk_kind(t)) && tk_end(t) >= at) { word = tk_start(t); t -= 1; }
+    else if (t >= first && tk_end(t) > at - 1 && tk_end(t) >= at) {
+        Int k = tk_kind(t);
+        if (k == T_STR && (tk_end(t) > at || !string.ends_with(token_text(t), "\"") || tk_len(t) == 1)) {
+            // a path after `#use`
+            if (t < first + 2 || !in_import(t - 1)) { return; }
+            String path = __sub(MODS[m].src, tk_start(t) + 1, at - tk_start(t) - 1);
+            path = string.replace(path, "/", "\\");
+            file_items(beside(MOD_PATH[m], dir_of(path)), false);
+            return;
+        }
+        if (k == T_STR || k == T_CHAR || k == T_INT || k == T_FLOAT) { return; }
+    }
+    Int behind = 0;
+    if (t >= first) { behind = tk_end(t); }
+    if (in_comment(m, behind, word)) { return; }
+    Int k = T_SEMI;
+    if (t >= first) { k = tk_kind(t); }
+    if (t >= first && in_import(t)) {
+        String s = MODS[m].src;
+        if (line_end(s, tk_start(t)) >= at) {
+            if (k == T_HASH) { item("use", CK_KEYWORD, "import a module", ""); }
+            else if (k == T_DOT || token_text(t) == "use") { import_items(m, t); }
+            return;
+        }
+    }
+    if (k == T_DOT) { member_items(m, t); return; }
+    // the name of something new
+    if (k == K_process || k == K_struct || (k >= K_Int && k <= K_AnyType)) { return; }
+    if (k == T_IDENT && (sy_kind(sym_of(t)) == SY_STRUCT || line_end(MODS[m].src, tk_start(t)) >= at)) { return; }
+    if (k == T_RBRACK && ends_type(t)) { return; }
+    // `t + 1` is the token the word is or would be
+    Int inside = -1;
+    for (Int f = 0; f < NFNS && inside < 0; f++) {
+        Int n = FNS[f].node;
+        Int body = ntk(n);
+        if (tk_mod(body) != m || body > t) { continue; }
+        while (body < end_of(n) && tk_kind(body) != T_LBRACE) { body += 1; }
+        if (body <= t && t + 1 < end_of(n)) { inside = f; }
+    }
+    if (inside < 0) {
+        if (k == T_SEMI || k == T_RBRACE || k == K_pub || k == K_priv || k == K_prot || in_import(t) || (k == T_STR && in_import(t - 1))) { top_items(k); }
+        type_items();
+        namespace_items(m);
+        module_items(m, true, true, 1);
+        for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) { module_items(IMPS[i].mod, false, true, 2); }
+        return;
+    }
+    for (Int v = NLV - 1; v >= 0; v--) {
+        if (is_visible_local(v, t + 1)) { item_of(sy(SY_LOCAL, v), 0); }
+    }
+    module_items(m, true, false, 1);
+    for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) { module_items(IMPS[i].mod, false, false, 2); }
+    namespace_items(m);
+    item("io", CK_MODULE | 768, "io.print, io.println, io.eprint, io.eprintln", "");
+    type_items();
+    if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_RPAREN || k == K_else) { statement_items(); }
+    keyword("new", "new T: a zeroed T in the heap");
+    keyword("null", "the pointer to nothing");
+    keyword("true", "Bool");
+    keyword("false", "Bool");
+}
+
+// does the bracket at token t end a type, as in `Int[3]` and `Ptr[Int]`?
+process ends_type(Int t) -> Bool {
+    Int depth = 0;
+    while (true) {
+        Int k = tk_kind(t);
+        if (k == T_RBRACK) { depth += 1; }
+        else if (k == T_LBRACK) { depth -= 1; }
+        else if (depth == 0) { return (k >= K_Int && k <= K_AnyType) || sy_kind(sym_of(t)) == SY_STRUCT || (k == T_IDENT && tk_val(t) == K_Ptr_name); }
+        else if (k != T_INT && k != T_IDENT && k != T_DOT && !(k >= K_Int && k <= K_AnyType)) { return false; }
+        t -= 1;
+        if (t < 0) { return false; }
+    }
+    return false;
+}
+
+process top_items(Int k) {
+    keyword("process", "a function");
+    keyword("struct", "a structure");
+    keyword("const", "a constant");
+    keyword("global", "a global variable");
+    if (k == K_pub || k == K_priv || k == K_prot) { return; }
+    keyword("pub", "other modules can use it");
+    keyword("priv", "only this file can use it");
+    item("#use", CK_KEYWORD | 1280, "import a module", "");
+}
+
+process statement_items() {
+    keyword("if", "");
+    keyword("else", "");
+    keyword("while", "");
+    keyword("for", "");
+    keyword("return", "");
+    keyword("break", "leave the loop");
+    keyword("continue", "the next round of the loop");
+    keyword("const", "a constant");
+    keyword("delete", "give back what `new` made");
+}

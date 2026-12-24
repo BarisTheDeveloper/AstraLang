@@ -12,6 +12,8 @@ struct Project {
     Bool debug_optimize;
     Bool release_optimize;
     String library;                 // what `#use name` imports; "" if not said
+    Int indent;                     // [format], for `astra fmt`; 0 and -1: not said
+    Int blank_lines;
 }
 global Project PRJ;
 
@@ -192,6 +194,25 @@ process want_bool(String key, Toml v) -> Bool {
     return false;
 }
 
+process want_number(String key, Toml v, Int low, Int high) -> Int {
+    if (v.kind == TV_INT && __len(v.text) < 3) {
+        Int n = 0;
+        for (Int i = 0; i < __len(v.text); i++) {
+            Int c = __at(v.text, i);
+            if (c < 48 || c > 57) { n = -100; }
+            n = n * 10 + c - 48;
+        }
+        if (n >= low && n <= high) { return n; }
+    }
+    __sb_reset(5);
+    __sb_puts(5, " is a whole number from ");
+    __sb_puti(5, low);
+    __sb_puts(5, " to ");
+    __sb_puti(5, high);
+    toml_error(v.at, quoted_name("", key, __sb_str(5)));
+    return -1;
+}
+
 // a name for folders, files and later packages
 process valid_name(String s) -> Bool {
     Int n = __len(s);
@@ -293,13 +314,17 @@ process set_key(String key, Loc at, Toml v) {
         if (want_bool(key, v)) { PRJ.debug_optimize = v.on; }
     } else if (key == "build.release.optimize") {
         if (want_bool(key, v)) { PRJ.release_optimize = v.on; }
+    } else if (key == "format.indent") {
+        PRJ.indent = want_number(key, v, 1, 16);
+    } else if (key == "format.max_blank_lines") {
+        PRJ.blank_lines = want_number(key, v, 0, 10);
     } else if (string.ends_with(key, ".optimization")) {
         toml_error(at, "there are no optimization levels; use optimize = true or false");
     } else { toml_error(at, quoted_name("unknown setting ", key, "")); }
 }
 
 process known_table(String t) -> Bool {
-    return t == "package" || t == "build" || t == "build.debug" || t == "build.release" || t == "library"
+    return t == "package" || t == "build" || t == "build.debug" || t == "build.release" || t == "library" || t == "format"
         || t == "dependencies" || string.starts_with(t, "dependencies.");
 }
 
@@ -338,7 +363,7 @@ process toml_pair(String table, Int from) {
 // Read PROOT\astra.toml into PRJ. Reports everything that is wrong, then stops.
 process read_project() {
     FILE = cat2(PROOT, "astra.toml");
-    String text = __read(FILE);
+    String text = read_text(FILE);
     if (!__ok()) { die("error: cannot read ", FILE); }
     read_manifest(text);
 }
@@ -358,6 +383,8 @@ process read_manifest(String text) {
     PRJ.name = "";
     PRJ.output = "";
     PRJ.library = "";
+    PRJ.indent = 0;
+    PRJ.blank_lines = -1;
     PRJ.debug_optimize = false;
     PRJ.version = "0.1.0";
     PRJ.entry = "";

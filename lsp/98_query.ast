@@ -1,0 +1,528 @@
+// -------------------------------------------------------------- what it is ---
+// Answers about one place in the program that is in the tables.
+
+// is token t part of `#use ...`?
+process in_import(Int t) -> Bool {
+    for (Int i = t; i > t - 5 && i >= MODS[tk_mod(t)].first; i--) {
+        if (tk_line(i) != tk_line(t)) { return false; }
+        if (tk_kind(i) == T_HASH) { return true; }
+    }
+    return false;
+}
+
+// the first token of the declaration whose name is token t
+process first_token(Int t) -> Int {
+    Int low = MODS[tk_mod(t)].first;
+    while (t > low) {
+        Int k = tk_kind(t - 1);
+        if (k == T_SEMI || k == T_RBRACE || k == T_LBRACE || k == T_LPAREN || k == T_RPAREN || k == T_COMMA || k == T_STR || in_import(t - 1)) { return t; }
+        t -= 1;
+    }
+    return t;
+}
+
+// the last token of the declaration s
+process last_token(Int s) -> Int {
+    Int t = decl_token(s);
+    Int end = MODS[tk_mod(t)].last;
+    if (sy_kind(s) == SY_FN && end_of(FNS[sy_index(s)].node) != 0) { return end_of(FNS[sy_index(s)].node) - 1; }
+    Int close = T_SEMI;
+    if (sy_kind(s) == SY_STRUCT) { close = T_RBRACE; }
+    while (t < end - 1 && tk_kind(t) != close) { t += 1; }
+    return t;
+}
+
+process put_type(Int h, Int t) { ty_puts(h, t); }
+
+process is_word(Int k) -> Bool { return k == T_IDENT || k >= KW; }
+
+// tokens a to b - 1 as one line
+process put_tokens(Int h, Int a, Int b) {
+    for (Int t = a; t < b; t++) {
+        Int k = tk_kind(t);
+        if (t > a) {
+            Int p = tk_kind(t - 1);
+            if (p == T_COMMA || k == T_ARROW || p == T_ARROW || (is_word(k) && (is_word(p) || p == T_RBRACK))) { __sb_putc(h, 32); }
+        }
+        __sb_puts(h, token_text(t));
+    }
+}
+
+// the parameters of function f as they are written
+global String[64] PARAMS;
+global Int NPARAMS = 0;
+process put_signature(Int h, Int f) {
+    Int n = FNS[f].node;
+    Int t = ntk(n);
+    Int end = MODS[tk_mod(t)].last;
+    NPARAMS = 0;
+    if ((nd(n) & F_PUB) != 0) { __sb_puts(h, "pub "); }
+    __sb_puts(h, "process ");
+    __sb_puts(h, token_text(t));
+    __sb_putc(h, 40);
+    Int a = t + 2;
+    Int i = a;
+    while (i < end && tk_kind(i) != T_LBRACE && tk_kind(i) != T_SEMI) {
+        if (tk_kind(i) == T_COMMA || tk_kind(i) == T_RPAREN) {
+            if (i > a && NPARAMS < 64) {
+                __sb_reset(B_TEXT);
+                put_tokens(B_TEXT, a, i);
+                PARAMS[NPARAMS] = __sb_str(B_TEXT);
+                if (NPARAMS > 0) { __sb_puts(h, ", "); }
+                __sb_puts(h, PARAMS[NPARAMS]);
+                NPARAMS += 1;
+            }
+            a = i + 1;
+            if (tk_kind(i) == T_RPAREN) { break; }
+        }
+        i += 1;
+    }
+    __sb_putc(h, 41);
+    if (tk_kind(i) == T_RPAREN && tk_kind(i + 1) == T_ARROW) {
+        a = i + 2;
+        i = a;
+        while (i < end && (is_word(tk_kind(i)) || tk_kind(i) == T_DOT || tk_kind(i) == T_LBRACK || tk_kind(i) == T_RBRACK || tk_kind(i) == T_INT)
+               && (i == a || !is_word(tk_kind(i)) || tk_kind(i - 1) == T_DOT || tk_kind(i - 1) == T_LBRACK)) { i += 1; }
+        __sb_puts(h, " -> ");
+        put_tokens(h, a, i);
+    }
+}
+
+process print_name(Int i) -> String {
+    if (i == 1) { return "print"; }
+    if (i == 2) { return "println"; }
+    if (i == 3) { return "eprint"; }
+    return "eprintln";
+}
+process print_text(Int i) -> String { return cat3("io.", print_name(i), "(value)"); }
+process print_doc(Int i) -> String {
+    String to = "standard output";
+    if (i > 2) { to = "standard error"; }
+    String more = ".";
+    if (i == 2 || i == 4) { more = ", and a line end."; }
+    return string.concat("Writes an Int, Float, Bool, Char or String to ", cat2(to, more));
+}
+
+// the declaration, as Astra
+process put_declaration(Int h, Int s) {
+    Int k = sy_kind(s);
+    Int i = sy_index(s);
+    if (k == SY_FN) { put_signature(h, i); return; }
+    if (k == SY_PRINT) { __sb_puts(h, print_text(i)); return; }
+    if (k == SY_MODULE) { __sb_puts(h, "module "); __sb_puts(h, module_name(i)); return; }
+    if (k == SY_LOCAL || k == SY_FIELD) {
+        if (is_const(s)) { __sb_puts(h, "const "); }
+        if (k == SY_LOCAL) { put_type(h, LV[i].ty); } else { put_type(h, FIELDS[i].ty); }
+        __sb_putc(h, 32);
+        __sb_puts(h, symbol_name(s));
+        return;
+    }
+    Int a = first_token(decl_token(s));
+    Int b = last_token(s);
+    if (k == SY_VAR) { b -= 1; }
+    String src = MODS[tk_mod(a)].src;
+    String text = __sub(src, tk_start(a), tk_end(b) - tk_start(a));
+    if (__len(text) > 2000) { text = cat2(__sub(text, 0, 2000), "\n..."); }
+    __sb_puts(h, text);
+}
+
+// the path it is imported by, for people
+process module_name(Int m) -> String {
+    if (std_name(m)) { return MODS[m].path; }
+    Int p = MODS[m].pkg;
+    if (p != 0) {
+        String ns = NAMES[MODS[m].ns];
+        if (ns == PKGS[p].name) { return ns; }
+        return cat3(PKGS[p].name, ".", ns);
+    }
+    String path = MOD_PATH[m];
+    if (P_DIR != "" && string.starts_with(path, P_DIR)) { return string.replace(__sub(path, __len(P_DIR), __len(path)), "\\", "/"); }
+    return __sub(path, __len(dir_of(path)), __len(path));
+}
+
+// ----------------------------------------------------------- documentation ---
+process blank(Int c) -> Bool { return c == 32 || c == 9; }
+
+process is_ruler(String s) -> Bool {
+    s = string.trim(s);
+    return string.contains(s, "-----") || string.contains(s, "=====") || string.contains(s, "*****");
+}
+
+// Comments directly above the line that has byte `at` of s
+process comment_above(String s, Int at) -> String {
+    while (at > 0 && __at(s, at - 1) != 10 && __at(s, at - 1) != 13) { at -= 1; }
+    String text = "";
+    while (at > 0) {
+        Int end = at - 1;                   // the line before
+        if (__at(s, end) == 10 && __at(s, end - 1) == 13) { end -= 1; }
+        Int a = end;
+        while (a > 0 && __at(s, a - 1) != 10 && __at(s, a - 1) != 13) { a -= 1; }
+        String line = string.trim(__sub(s, a, end - a));
+        if (string.starts_with(line, "//")) {
+            if (is_ruler(line)) { return text; }
+            line = __sub(line, 2, __len(line));
+            if (__at(line, 0) == 47) { line = __sub(line, 1, __len(line)); }
+            if (__at(line, 0) == 32) { line = __sub(line, 1, __len(line)); }
+            if (text != "") { line = string.concat(line, "\n"); }
+            text = string.concat(line, text);
+            at = a;
+            continue;
+        }
+        if (text == "" && string.ends_with(line, "*/")) {
+            Int open = string.find_last(__sub(s, 0, end), "/*");
+            if (open >= 0) { return string.trim(__sub(s, open + 2, string.find_last(__sub(s, 0, end), "*/") - open - 2)); }
+        }
+        return text;
+    }
+    return text;
+}
+
+// a comment behind byte `at` on its line
+process comment_behind(String s, Int at) -> String {
+    while (blank(__at(s, at))) { at += 1; }
+    if (__at(s, at) != 47 || __at(s, at + 1) != 47) { return ""; }
+    return string.trim(__sub(s, at + 2, line_end(s, at) - at - 2));
+}
+
+process doc_of(Int s) -> String {
+    Int k = sy_kind(s);
+    if (k == SY_PRINT) { return print_doc(sy_index(s)); }
+    if (k == SY_MODULE) {
+        // what the file starts with
+        String src = MODS[sy_index(s)].src;
+        Int at = 0;
+        if (__at(src, 0) == 239) { at = 3; }
+        Int first = at;
+        while (__at(src, at) == 47 && __at(src, at + 1) == 47) {
+            at = line_end(src, at);
+            while (__at(src, at) == 13 || __at(src, at) == 10) {
+                at += 1;
+                if (__at(src, at - 1) == 10 && __at(src, at) != 47) { break; }
+            }
+        }
+        if (at == first) { return ""; }
+        while (at > first && (__at(src, at - 1) == 10 || __at(src, at - 1) == 13)) { at -= 1; }
+        return comment_above(cat2(__sub(src, first, at - first), "\n"), at - first + 1);
+    }
+    if (k == SY_LOCAL) { return ""; }
+    Int t = decl_token(s);
+    String src = MODS[tk_mod(t)].src;
+    Int a = first_token(t);
+    // of several on one line only the first has the comment above
+    String text = "";
+    if (a == MODS[tk_mod(t)].first || tk_line(a - 1) != tk_line(a)) { text = comment_above(src, tk_start(a)); }
+    if (text == "" && k != SY_FN && k != SY_STRUCT) { text = comment_behind(src, tk_end(last_token(s))); }
+    return text;
+}
+
+process put_origin(Int h, Int s) {
+    Int k = sy_kind(s);
+    if (k == SY_PRINT) { __sb_puts(h, "part of the language"); return; }
+    if (k == SY_LOCAL) {
+        if ((LV[sy_index(s)].flags & F_PARAM) != 0) { __sb_puts(h, "parameter"); }
+        else if (is_const(s)) { __sb_puts(h, "local constant"); }
+        else { __sb_puts(h, "local variable"); }
+        return;
+    }
+    Int m = sy_index(s);
+    if (k == SY_MODULE) { __sb_puts(h, "module"); }
+    else {
+        m = tk_mod(decl_token(s));
+        if (k == SY_FIELD) {
+            Int f = sy_index(s);
+            Int i = 0;
+            while (i < NSTRUCTS && (f < STRUCTS[i].first || f >= STRUCTS[i].first + STRUCTS[i].count)) { i += 1; }
+            __sb_puts(h, "field of ");
+            if (i < NSTRUCTS) { __sb_puts(h, token_text(STRUCTS[i].tok)); }
+            __sb_puts(h, ", in ");
+        } else {
+            if ((visibility(s) & F_PUB) != 0) { __sb_puts(h, "public "); } else { __sb_puts(h, "private "); }
+            if (k == SY_FN) { __sb_puts(h, "function in "); }
+            else if (k == SY_STRUCT) { __sb_puts(h, "struct in "); }
+            else if (is_const(s)) { __sb_puts(h, "constant in "); }
+            else { __sb_puts(h, "global variable in "); }
+        }
+        __sb_puts(h, module_name(m));
+    }
+    if (MODS[m].pkg != 0 && !std_name(m)) {
+        Int p = MODS[m].pkg;
+        __sb_puts(h, ", package ");
+        __sb_puts(h, PKGS[p].name);
+        __sb_putc(h, 32);
+        __sb_puts(h, PKGS[p].version);
+    }
+}
+
+// ------------------------------------------------------ hover and places ---
+global Int AT_TOKEN = -1;
+// what the cursor at byte `at` of module m is on, 0: nothing known
+process symbol_at(Int m, Int at) -> Int {
+    AT_TOKEN = token_at(m, at);
+    if (AT_TOKEN < 0) { return 0; }
+    return sym_of(AT_TOKEN);
+}
+
+process do_hover(Int m, Int at) {
+    Int s = symbol_at(m, at);
+    if (s == 0) { answer_null(); return; }
+    __sb_reset(B_LIST);
+    __sb_puts(B_LIST, "```astra\n");
+    put_declaration(B_LIST, s);
+    __sb_puts(B_LIST, "\n```\n");
+    String doc = doc_of(s);
+    if (doc != "") { __sb_puts(B_LIST, doc); __sb_puts(B_LIST, "\n\n"); }
+    __sb_puts(B_LIST, "*");
+    put_origin(B_LIST, s);
+    __sb_puts(B_LIST, "*");
+    String text = __sb_str(B_LIST);
+    if (!MARKDOWN) {
+        __sb_reset(B_LIST);
+        put_declaration(B_LIST, s);
+        if (doc != "") { __sb_puts(B_LIST, "\n\n"); __sb_puts(B_LIST, doc); }
+        __sb_puts(B_LIST, "\n\n");
+        put_origin(B_LIST, s);
+        text = __sb_str(B_LIST);
+    }
+    answer();
+    out("{\"contents\":{\"kind\":");
+    if (MARKDOWN) { out("\"markdown\","); } else { out("\"plaintext\","); }
+    out_key("value", text);
+    out("},\"range\":");
+    put_token(B_OUT, AT_TOKEN);
+    out("}");
+    answer_end();
+}
+
+process put_location(Int h, Int t) {
+    __sb_puts(h, "{\"uri\":");
+    put_json(h, uri_of_path(MOD_PATH[tk_mod(t)]));
+    __sb_puts(h, ",\"range\":");
+    put_token(h, t);
+    __sb_puts(h, "}");
+}
+
+process do_definition(Int m, Int at) {
+    Int s = symbol_at(m, at);
+    if (s == 0 || sy_kind(s) == SY_PRINT) { answer_null(); return; }
+    answer();
+    if (is_module(s)) {
+        out("{");
+        out_key("uri", uri_of_path(MOD_PATH[sy_index(s)]));
+        out(",\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}}}");
+    } else { put_location(B_OUT, decl_token(s)); }
+    answer_end();
+}
+
+process do_highlight(Int m, Int at) {
+    Int s = symbol_at(m, at);
+    if (s == 0) { answer_null(); return; }
+    answer();
+    out("[");
+    Bool more = false;
+    for (Int t = MODS[m].first; t < MODS[m].last; t++) {
+        if (sym_of(t) != s) { continue; }
+        if (more) { out(","); }
+        more = true;
+        out("{\"range\":");
+        put_token(B_OUT, t);
+        out("}");
+    }
+    out("]");
+    answer_end();
+}
+
+// ---------------------------------------------------------- signature help ---
+// The function that the name at token t means where the parser gave up on the call:
+// one of the module's own, or a public one of what the qualifier or no qualifier means
+process function_named(Int t) -> Int {
+    Int m = tk_mod(t);
+    String name = token_text(t);
+    Bool qualified = t > MODS[m].first + 1 && tk_kind(t - 1) == T_DOT;
+    for (Int f = 0; f < NFNS && !qualified; f++) {
+        if (tk_mod(ntk(FNS[f].node)) == m && plain_name(FNS[f].name) == name) { return sy(SY_FN, f); }
+    }
+    for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
+        if (qualified && NAMES[IMPS[i].ns] != token_text(t - 2)) { continue; }
+        for (Int f = 0; f < NFNS; f++) {
+            if (tk_mod(ntk(FNS[f].node)) == IMPS[i].mod && plain_name(FNS[f].name) == name && is_public_symbol(sy(SY_FN, f))) { return sy(SY_FN, f); }
+        }
+    }
+    return 0;
+}
+
+process do_signature(Int m, Int at) {
+    Int t = token_before(m, at - 1);
+    Int depth = 0;
+    Int active = 0;
+    while (t >= MODS[m].first) {
+        Int k = tk_kind(t);
+        if (tk_end(t) > at && k != T_LPAREN && k != T_COMMA && k != T_RPAREN) { t -= 1; continue; }     // inside a word or text
+        if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE) { break; }
+        if (k == T_RPAREN || k == T_RBRACK) { depth += 1; }
+        if (k == T_LBRACK) { depth -= 1; }
+        if (k == T_COMMA && depth == 0) { active += 1; }
+        if (depth < 0) { active = 0; depth = 0; }       // an index inside an argument
+        if (k == T_LPAREN) {
+            if (depth == 0) {
+                Int s = 0;
+                if (t > MODS[m].first && tk_kind(t - 1) == T_IDENT) { s = sym_of(t - 1); if (s == 0) { s = function_named(t - 1); } }
+                if (sy_kind(s) == SY_FN || sy_kind(s) == SY_PRINT) { put_help(s, active); return; }
+                active = 0;                         // parentheses around an expression
+            } else { depth -= 1; }
+        }
+        t -= 1;
+    }
+    answer_null();
+}
+
+process put_help(Int s, Int active) {
+    __sb_reset(B_LIST);
+    put_declaration(B_LIST, s);
+    if (sy_kind(s) == SY_PRINT) { PARAMS[0] = "value"; NPARAMS = 1; }
+    String label = __sb_str(B_LIST);
+    answer();
+    out("{\"signatures\":[{");
+    out_key("label", label);
+    String doc = doc_of(s);
+    if (doc != "") { out(","); out_key("documentation", doc); }
+    out(",\"parameters\":[");
+    Int from = string.find(label, "(") + 1;
+    for (Int i = 0; i < NPARAMS; i++) {
+        if (i > 0) { out(","); }
+        // where it is in the label
+        out("{\"label\":[");
+        out_int(units(label, 0, from));
+        out(",");
+        from += __len(PARAMS[i]);
+        out_int(units(label, 0, from));
+        out("]}");
+        from += 2;
+    }
+    out("]}],\"activeSignature\":0,\"activeParameter\":");
+    out_int(active);
+    out("}");
+    answer_end();
+}
+
+// ---------------------------------------------------------------- outlines ---
+process symbol_kind(Int s) -> Int {
+    Int k = sy_kind(s);
+    if (k == SY_FN) { return 12; }
+    if (k == SY_STRUCT) { return 23; }
+    if (k == SY_FIELD) { return 8; }
+    if (k == SY_MODULE) { return 2; }
+    if (is_const(s)) { return 14; }
+    return 13;
+}
+
+process put_outline(Int s) {
+    Int t = decl_token(s);
+    out("{");
+    out_key("name", token_text(t));
+    __sb_reset(B_LIST);
+    if (sy_kind(s) == SY_FN) { put_signature(B_LIST, sy_index(s)); }
+    else if (sy_kind(s) == SY_VAR) { put_type(B_LIST, GLOBALS[sy_index(s)].ty); }
+    else if (sy_kind(s) == SY_FIELD) { put_type(B_LIST, FIELDS[sy_index(s)].ty); }
+    out(",");
+    out_key("detail", __sb_str(B_LIST));
+    out(",\"kind\":");
+    out_int(symbol_kind(s));
+    out(",\"range\":");
+    put_span(B_OUT, tk_mod(t), tk_start(first_token(t)), tk_end(last_token(s)));
+    out(",\"selectionRange\":");
+    put_token(B_OUT, t);
+    if (sy_kind(s) == SY_STRUCT) {
+        Int d = sy_index(s);
+        out(",\"children\":[");
+        for (Int i = 0; i < STRUCTS[d].count; i++) {
+            if (i > 0) { out(","); }
+            put_outline(sy(SY_FIELD, STRUCTS[d].first + i));
+        }
+        out("]");
+    }
+    out("}");
+}
+
+process is_top(Int s, Int t) -> Bool {
+    Int k = sy_kind(s);
+    return (k == SY_FN || k == SY_VAR || k == SY_STRUCT) && decl_token(s) == t;
+}
+
+process do_outline(Int m) {
+    answer();
+    out("[");
+    Bool more = false;
+    for (Int t = MODS[m].first; t < MODS[m].last; t++) {
+        Int s = sym_of(t);
+        if (is_module(s) && in_import(t) && !(tk_kind(t + 1) == T_DOT && sym_of(t + 2) == s)) {
+            if (more) { out(","); }
+            more = true;
+            out("{");
+            out_key("name", module_name(sy_index(s)));
+            out(",\"detail\":\"import\",\"kind\":2,\"range\":");
+            put_token(B_OUT, t);
+            out(",\"selectionRange\":");
+            put_token(B_OUT, t);
+            out("}");
+        } else if (is_top(s, t)) {
+            if (more) { out(","); }
+            more = true;
+            put_outline(s);
+        }
+    }
+    out("]");
+    answer_end();
+}
+
+// ---------------------------------------------------------- semantic tokens ---
+const String TOKEN_TYPES = "[\"namespace\",\"type\",\"struct\",\"parameter\",\"variable\",\"property\",\"function\"]";
+const String TOKEN_MODIFIERS = "[\"declaration\",\"readonly\",\"defaultLibrary\"]";
+
+process do_tokens(Int m) {
+    look_at(m);
+    answer();
+    out("{\"data\":[");
+    Int line = 0;
+    Int column = 0;
+    Bool more = false;
+    for (Int t = MODS[m].first; t < MODS[m].last; t++) {
+        Int s = sym_of(t);
+        Int k = sy_kind(s);
+        Int role = -1;
+        Int mods = 0;
+        if (tk_kind(t) != T_IDENT) { continue; }
+        if (tk_val(t) == K_Ptr_name && tk_kind(t + 1) == T_LBRACK) { role = 1; mods = 4; }
+        else if (k == SY_MODULE) { role = 0; if (std_name(sy_index(s))) { mods = 4; } }
+        else if (k == SY_PRINT) { role = 6; mods = 4; }
+        else if (s != 0) {
+            Int d = decl_token(s);
+            if (d == t) { mods |= 1; }
+            if (is_const(s)) { mods |= 2; }
+            if (std_name(tk_mod(d))) { mods |= 4; }
+            if (k == SY_FN) { role = 6; }
+            else if (k == SY_STRUCT) { role = 2; }
+            else if (k == SY_FIELD) { role = 5; }
+            else if (k == SY_LOCAL && (LV[sy_index(s)].flags & F_PARAM) != 0) { role = 3; }
+            else { role = 4; }
+        }
+        if (role < 0) { continue; }
+        Int l = (tk_line(t) & 4294967295) - 1;
+        Int c = units(SRC, line_begin(l), tk_start(t));
+        if (more) { out(","); }
+        more = true;
+        if (l != line) { column = 0; }
+        out_int(l - line);
+        out(",");
+        out_int(c - column);
+        out(",");
+        out_int(tk_len(t));
+        out(",");
+        out_int(role);
+        out(",");
+        out_int(mods);
+        line = l;
+        column = c;
+    }
+    out("]}");
+    answer_end();
+}

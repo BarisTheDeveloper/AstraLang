@@ -1,0 +1,333 @@
+// ------------------------------------------------------------------- memory ---
+// The compiler ends after one program and never frees a String; the server runs all
+// day. So every String belongs to an arena that is emptied as a whole:
+const Int A_MESSAGE = 1;            // the message being handled and the answer to it
+const Int A_PROGRAM = 2;            // the program being analyzed
+const Int A_QUEUE = 3;              // messages that wait
+const Int A_PROJECT = 4;            // astra.toml, astra.lock and the packages
+const Int A_TEXT = 5;               // the texts of files; copied to the other one of the
+const Int A_TEXT2 = 6;              // two when too much of it is old (95_text.ast)
+const Int A_WORK = 7;               // results collected over several programs
+
+const Int B_OUT = 11;               // string builders: the message being written
+const Int B_TEXT = 12;              // any text, for a moment
+const Int B_LIST = 13;              // a part of the answer, over several programs
+const Int B_MORE = 14;
+const Int B_NOISE = 15;             // what the front end prints
+
+// -------------------------------------------------------------------- JSON ---
+// A parsed message is a tree in JS; strings are decoded when they are asked for.
+const Int J_OBJECT = 1;
+const Int J_ARRAY = 2;
+const Int J_STRING = 3;
+const Int J_NUMBER = 4;
+const Int J_TRUE = 5;
+const Int J_FALSE = 6;
+const Int J_NULL = 7;
+struct Js { Int kind; Int next; Int first; Int at; Int len; Int key; }
+global Js[65536] JS;                // 0: nothing
+global Int NJS = 1;
+global String JT;                   // the message
+global Int JP = 0;
+global Bool JBAD = false;
+
+global Bool TIDY_ALWAYS = false;    // ASTRA_LSP_TIDY=1, for tests
+
+// Give back what arena n has. In tests it is overwritten first: a String somebody
+// still holds is then found at once and not on some later day.
+process wipe(Int n) {
+    if (TIDY_ALWAYS) {
+        Int size = __arena_size(n);
+        __arena_reset(n);
+        __arena(n);
+        String junk = "????????????????????????????????????????????????????????????????";
+        while (__len(junk) < 65536) { junk = cat2(junk, junk); }
+        while (__arena_size(n) < size) { junk = cat2(__sub(junk, 0, 65535), "?"); }
+        __arena(ARENA);
+    }
+    __arena_reset(n);
+}
+
+process j_space() {
+    while (true) {
+        Int c = __at(JT, JP);
+        if (c != 32 && c != 9 && c != 10 && c != 13) { return; }
+        JP += 1;
+    }
+}
+
+process j_word(String w) -> Bool {
+    if (__sub(JT, JP, __len(w)) != w) { JBAD = true; return false; }
+    JP += __len(w);
+    return true;
+}
+
+// past the string that starts here
+process j_string() {
+    JP += 1;
+    while (true) {
+        Int c = __at(JT, JP);
+        if (c < 32) { JBAD = true; return; }
+        JP += 1;
+        if (c == 34) { return; }
+        if (c == 92) {
+            Int e = __at(JT, JP);
+            if (e == 117) {
+                for (Int i = 1; i < 5; i++) { if (hex_digit(__at(JT, JP + i)) < 0) { JBAD = true; return; } }
+            } else if (e != 34 && e != 92 && e != 47 && e != 98 && e != 102 && e != 110 && e != 114 && e != 116) { JBAD = true; return; }
+            JP += 1;
+        }
+    }
+}
+
+process hex_digit(Int c) -> Int {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    return -1;
+}
+
+process j_value(Int depth) -> Int {
+    j_space();
+    if (NJS >= 65536 || depth > 200) { JBAD = true; }
+    if (JBAD) { return 0; }
+    Int n = NJS;
+    NJS += 1;
+    Js fresh;
+    JS[n] = fresh;
+    JS[n].at = JP;
+    Int c = __at(JT, JP);
+    if (c == 123 || c == 91) {
+        JS[n].kind = J_ARRAY;
+        Int close = 93;
+        if (c == 123) { JS[n].kind = J_OBJECT; close = 125; }
+        JP += 1;
+        j_space();
+        Int tail = 0;
+        if (__at(JT, JP) == close) { JP += 1; JS[n].len = JP - JS[n].at; return n; }
+        while (!JBAD) {
+            Int key = 0;
+            if (c == 123) {
+                j_space();
+                key = JP;
+                if (__at(JT, JP) != 34) { JBAD = true; return 0; }
+                j_string();
+                j_space();
+                if (__at(JT, JP) != 58) { JBAD = true; return 0; }
+                JP += 1;
+            }
+            Int v = j_value(depth + 1);
+            if (JBAD) { return 0; }
+            JS[v].key = key;
+            if (tail == 0) { JS[n].first = v; } else { JS[tail].next = v; }
+            tail = v;
+            j_space();
+            Int d = __at(JT, JP);
+            JP += 1;
+            if (d == close) { break; }
+            if (d != 44) { JBAD = true; return 0; }
+        }
+    } else if (c == 34) { JS[n].kind = J_STRING; j_string(); }
+    else if (c == 116) { JS[n].kind = J_TRUE; j_word("true"); }
+    else if (c == 102) { JS[n].kind = J_FALSE; j_word("false"); }
+    else if (c == 110) { JS[n].kind = J_NULL; j_word("null"); }
+    else if (c == 45 || is_digit(c)) {
+        JS[n].kind = J_NUMBER;
+        JP += 1;
+        while (is_digit(__at(JT, JP)) || __at(JT, JP) == 46 || __at(JT, JP) == 101 || __at(JT, JP) == 69 || __at(JT, JP) == 43 || __at(JT, JP) == 45) { JP += 1; }
+        if (c == 45 && JP == JS[n].at + 1) { JBAD = true; }
+    } else { JBAD = true; }
+    JS[n].len = JP - JS[n].at;
+    return n;
+}
+
+// the tree of a message, 0 when it is not JSON
+process j_parse(String text) -> Int {
+    JT = text;
+    JP = 0;
+    NJS = 1;
+    JBAD = false;
+    Int n = j_value(0);
+    j_space();
+    if (JBAD || JP != __len(JT)) { return 0; }
+    return n;
+}
+
+process j_get(Int n, String name) -> Int {
+    if (JS[n].kind != J_OBJECT) { return 0; }
+    for (Int v = JS[n].first; v != 0; v = JS[v].next) {
+        Int k = JS[v].key + 1;
+        if (__at(JT, k + __len(name)) == 34 && __sub(JT, k, __len(name)) == name) { return v; }
+    }
+    return 0;
+}
+process j_get2(Int n, String a, String b) -> Int { return j_get(j_get(n, a), b); }
+
+process j_raw(Int n) -> String { return __sub(JT, JS[n].at, JS[n].len); }
+
+process j_int(Int n, Int fallback) -> Int {
+    if (JS[n].kind != J_NUMBER) { return fallback; }
+    Int v = 0;
+    Int i = JS[n].at;
+    Bool minus = __at(JT, i) == 45;
+    if (minus) { i += 1; }
+    while (is_digit(__at(JT, i)) && v < 1000000000000) { v = v * 10 + __at(JT, i) - 48; i += 1; }
+    if (minus) { return -v; }
+    return v;
+}
+process j_true(Int n) -> Bool { return JS[n].kind == J_TRUE; }
+
+process put_utf8(Int h, Int c) {
+    if (c < 128) { __sb_putc(h, c); return; }
+    if (c < 2048) { __sb_putc(h, 192 | c >> 6); __sb_putc(h, 128 | (c & 63)); return; }
+    if (c < 65536) { __sb_putc(h, 224 | c >> 12); __sb_putc(h, 128 | (c >> 6 & 63)); __sb_putc(h, 128 | (c & 63)); return; }
+    __sb_putc(h, 240 | c >> 18);
+    __sb_putc(h, 128 | (c >> 12 & 63));
+    __sb_putc(h, 128 | (c >> 6 & 63));
+    __sb_putc(h, 128 | (c & 63));
+}
+process j_unit(Int at) -> Int {
+    return hex_digit(__at(JT, at)) << 12 | hex_digit(__at(JT, at + 1)) << 8 | hex_digit(__at(JT, at + 2)) << 4 | hex_digit(__at(JT, at + 3));
+}
+
+process j_text(Int n) -> String {
+    if (JS[n].kind != J_STRING) { return ""; }
+    Int i = JS[n].at + 1;
+    Int end = JS[n].at + JS[n].len - 1;
+    Bool plain = true;
+    for (Int k = i; k < end && plain; k++) { plain = __at(JT, k) != 92; }
+    if (plain) { return __sub(JT, i, end - i); }
+    __sb_reset(B_TEXT);
+    while (i < end) {
+        Int c = __at(JT, i);
+        i += 1;
+        if (c != 92) { __sb_putc(B_TEXT, c); continue; }
+        c = __at(JT, i);
+        i += 1;
+        if (c == 110) { __sb_putc(B_TEXT, 10); }
+        else if (c == 114) { __sb_putc(B_TEXT, 13); }
+        else if (c == 116) { __sb_putc(B_TEXT, 9); }
+        else if (c == 98) { __sb_putc(B_TEXT, 8); }
+        else if (c == 102) { __sb_putc(B_TEXT, 12); }
+        else if (c == 117) {
+            Int u = j_unit(i);
+            i += 4;
+            if (u >= 55296 && u < 56320 && __at(JT, i) == 92 && __at(JT, i + 1) == 117) {
+                Int low = j_unit(i + 2);
+                if (low >= 56320 && low < 57344) { u = 65536 + ((u - 55296) << 10) + low - 56320; i += 6; }
+            }
+            if (u >= 55296 && u < 57344) { u = 65533; }     // half a pair
+            put_utf8(B_TEXT, u);
+        } else { __sb_putc(B_TEXT, c); }
+    }
+    return __sb_str(B_TEXT);
+}
+
+// ----------------------------------------------------------------- writing ---
+process out(String s) { __sb_puts(B_OUT, s); }
+process out_int(Int v) { __sb_puti(B_OUT, v); }
+
+// how many bytes the UTF-8 character at i has, 0: it is none
+process utf8_size(String s, Int i) -> Int {
+    Int c = __at(s, i);
+    if (c < 128) { return 1; }
+    Int n = 0;
+    if (c >= 194 && c < 224) { n = 2; }
+    else if (c >= 224 && c < 240) { n = 3; }
+    else if (c >= 240 && c < 245) { n = 4; }
+    for (Int k = 1; k < n; k++) { if ((__at(s, i + k) & 192) != 128) { return 0; } }
+    Int d = __at(s, i + 1);
+    if ((c == 224 && d < 160) || (c == 237 && d > 159) || (c == 240 && d < 144) || (c == 244 && d > 143)) { return 0; }
+    return n;
+}
+
+// s as a JSON string; what is not UTF-8 in it is replaced
+process put_json(Int h, String s) {
+    Int n = __len(s);
+    __sb_putc(h, 34);
+    Int i = 0;
+    while (i < n) {
+        Int c = __at(s, i);
+        if (c == 34 || c == 92) { __sb_putc(h, 92); __sb_putc(h, c); i += 1; }
+        else if (c == 10) { __sb_puts(h, "\\n"); i += 1; }
+        else if (c == 13) { __sb_puts(h, "\\r"); i += 1; }
+        else if (c == 9) { __sb_puts(h, "\\t"); i += 1; }
+        else if (c < 32) { __sb_puts(h, "\\u00"); __sb_putc(h, 48 + (c >> 4)); __sb_puts(h, __sub("0123456789abcdef", c & 15, 1)); i += 1; }
+        else if (c < 128) { __sb_putc(h, c); i += 1; }
+        else {
+            Int size = utf8_size(s, i);
+            if (size == 0) { put_utf8(h, 65533); i += 1; }
+            for (Int k = 0; k < size; k++) { __sb_putc(h, __at(s, i + k)); }
+            i += size;
+        }
+    }
+    __sb_putc(h, 34);
+}
+process out_str(String s) { put_json(B_OUT, s); }
+
+process out_key(String key, String value) {
+    __sb_putc(B_OUT, 34);
+    out(key);
+    out("\":");
+    out_str(value);
+}
+
+// send what is in B_OUT
+process send_message() {
+    String body = __sb_str(B_OUT);
+    __sb_reset(B_OUT);
+    out("Content-Length: ");
+    out_int(__len(body));
+    out("\r\n\r\n");
+    out(body);
+    if (!__send(__sb_str(B_OUT))) { __uncatch(); __exit(1); }       // nobody listens any more
+}
+
+global String REQUEST = "";         // the id of the request being answered, as it came
+global Bool ANSWERED = false;
+
+process answer() {
+    __sb_reset(B_OUT);
+    out("{\"jsonrpc\":\"2.0\",\"id\":");
+    out(REQUEST);
+    out(",\"result\":");
+}
+process answer_end() {
+    out("}");
+    ANSWERED = true;
+    send_message();
+}
+process answer_null() { answer(); out("null"); answer_end(); }
+
+process answer_error(Int code, String text) {
+    if (REQUEST == "" || ANSWERED) { return; }
+    __sb_reset(B_OUT);
+    out("{\"jsonrpc\":\"2.0\",\"id\":");
+    out(REQUEST);
+    out(",\"error\":{\"code\":");
+    out_int(code);
+    out(",");
+    out_key("message", text);
+    out("}}");
+    ANSWERED = true;
+    send_message();
+}
+
+process notify(String method) {
+    __sb_reset(B_OUT);
+    out("{\"jsonrpc\":\"2.0\",");
+    out_key("method", method);
+    out(",\"params\":");
+}
+process notify_end() { out("}"); send_message(); }
+
+// 1: error, 2: warning, 3: information
+process log_message(Int kind, String text) {
+    notify("window/logMessage");
+    out("{\"type\":");
+    out_int(kind);
+    out(",");
+    out_key("message", text);
+    out("}");
+    notify_end();
+}

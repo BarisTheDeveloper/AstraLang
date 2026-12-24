@@ -1,0 +1,461 @@
+// -------------------------------------------------------------- the server ---
+// JSON-RPC over standard input and output (Language Server Protocol 3.17). One
+// thread: a message is answered before the next one is looked at, except that
+//   - an analysis that nobody waits for stops when an edit comes in, and
+//   - a request that was cancelled is not worked on, or stops between two programs.
+global Bool MARKDOWN = false;       // what the editor understands
+global Bool DOC_CHANGES = false;
+global Bool LOG = false;
+global Int DEBOUNCE = 120;          // milliseconds without an edit before diagnostics
+global String[64] ROOTS;            // folders of the workspace, each ends in \
+global Int NROOTS = 0;
+
+global Bool STARTED = false;
+global Bool STOPPED = false;
+global Bool PENDING = false;        // diagnostics are not up to date
+
+global Bool ABORTABLE = false;      // the running analysis may be given up
+global Bool ABORT = false;
+global Bool CANCELLED = false;
+
+const Int MAX_QUEUE = 1024;
+global String[1024] QUEUE;          // messages that were read while something else ran
+global Int QHEAD = 0;
+global Int QCOUNT = 0;
+global Bool AT_END = false;         // of standard input
+
+// the next message; "" at the end of input or when there is no sense in it
+process read_message() -> String {
+    Int length = -1;
+    while (true) {
+        String line = __read_line();
+        if (!__ok()) { AT_END = true; return ""; }
+        if (line == "") {
+            if (length >= 0) { break; }
+            continue;               // between two messages
+        }
+        if (string.starts_with(string.to_lower(line), "content-length:")) {
+            String n = string.trim(__sub(line, 15, __len(line)));
+            length = 0;
+            for (Int i = 0; i < __len(n) && length < 1000000000; i++) {
+                if (!is_digit(__at(n, i))) { length = -1; break; }
+                length = length * 10 + __at(n, i) - 48;
+            }
+            if (n == "") { length = -1; }
+        }
+    }
+    if (length > 268435456) {
+        while (length > 0) {
+            Int part = length;
+            if (part > 1048576) { part = 1048576; }
+            wipe(A_WORK);
+            use_arena(A_WORK);
+            __stdin_read(part);
+            if (!__ok()) { AT_END = true; }
+            use_arena(A_QUEUE);
+            length -= part;
+        }
+        return "?";
+    }
+    String body = __stdin_read(length);
+    if (!__ok()) { AT_END = true; return ""; }
+    return body;
+}
+
+// take in what has arrived, without waiting
+process pump() {
+    Int back = ARENA;
+    while (!AT_END && QCOUNT < MAX_QUEUE && __stdin_wait(0)) {
+        if (QCOUNT == 0) { wipe(A_QUEUE); }
+        use_arena(A_QUEUE);
+        String text = read_message();
+        if (text != "") {
+            QUEUE[(QHEAD + QCOUNT) % MAX_QUEUE] = text;
+            QCOUNT += 1;
+        }
+    }
+    use_arena(back);
+}
+
+process changes_text(String text) -> Bool {
+    String start = __sub(text, 0, 200);
+    return string.contains(start, "textDocument/did") || string.contains(start, "workspace/did");
+}
+
+// called often while a program is analyzed
+process stop_if_outdated() {
+    if (!ABORTABLE) { return; }
+    Int before = QCOUNT;
+    pump();
+    for (Int i = before; i < QCOUNT; i++) {
+        if (changes_text(QUEUE[(QHEAD + i) % MAX_QUEUE])) { ABORT = true; }
+    }
+    if (AT_END) { ABORT = true; }
+    if (ABORT) { __exit(0); }
+}
+
+// Was the request being answered cancelled? A cancelled one in the queue is found
+// when it is its turn.
+process is_cancel(String text, String id) -> Bool {
+    if (!string.contains(__sub(text, 0, 200), "$/cancelRequest")) { return false; }
+    String flat = string.replace(text, " ", "");
+    return string.contains(flat, cat3("\"id\":", id, "}"));
+}
+process poll_cancel() {
+    if (REQUEST == "" || CANCELLED) { return; }
+    pump();
+    CANCELLED = queued_cancel();
+}
+process queued_cancel() -> Bool {
+    for (Int i = 0; i < QCOUNT; i++) {
+        if (is_cancel(QUEUE[(QHEAD + i) % MAX_QUEUE], REQUEST)) { return true; }
+    }
+    return false;
+}
+
+// --------------------------------------------------------------- lifecycle ---
+process add_root(String uri) {
+    if (uri == "" || NROOTS == 64) { return; }
+    String path = full_dir_path(path_of_uri(uri));
+    for (Int i = 0; i < NROOTS; i++) { if (ROOTS[i] == path) { return; } }
+    use_arena(0);
+    ROOTS[NROOTS] = cat2(path, "");
+    use_arena(A_MESSAGE);
+    NROOTS += 1;
+}
+process drop_root(String uri) {
+    String path = full_dir_path(path_of_uri(uri));
+    for (Int i = 0; i < NROOTS; i++) {
+        if (ROOTS[i] == path) { NROOTS -= 1; ROOTS[i] = ROOTS[NROOTS]; return; }
+    }
+}
+
+process settings(Int o) {
+    Int wait = j_int(j_get(o, "debounce"), DEBOUNCE);
+    if (wait >= 0 && wait <= 10000) { DEBOUNCE = wait; }
+    if (j_get(o, "log") != 0) { LOG = j_true(j_get(o, "log")); }
+}
+
+process do_initialize(Int params) {
+    Int folders = j_get(params, "workspaceFolders");
+    if (JS[folders].kind == J_ARRAY) {
+        for (Int f = JS[folders].first; f != 0; f = JS[f].next) { add_root(j_text(j_get(f, "uri"))); }
+    } else { add_root(j_text(j_get(params, "rootUri"))); }
+    settings(j_get(params, "initializationOptions"));
+    Int client = j_get(params, "capabilities");
+    Int hover = j_get2(j_get(client, "textDocument"), "hover", "contentFormat");
+    for (Int f = JS[hover].first; f != 0; f = JS[f].next) { MARKDOWN = MARKDOWN || j_text(f) == "markdown"; }
+    DOC_CHANGES = j_true(j_get2(j_get(client, "workspace"), "workspaceEdit", "documentChanges"));
+    answer();
+    out("{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true}");
+    out(",\"completionProvider\":{\"triggerCharacters\":[\".\",\"\\\"\",\"/\",\"#\"]}");
+    out(",\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"documentHighlightProvider\":true");
+    out(",\"renameProvider\":{\"prepareProvider\":true}");
+    out(",\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}");
+    out(",\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true");
+    out(",\"documentFormattingProvider\":true,\"documentRangeFormattingProvider\":true");
+    out(",\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":");
+    out(TOKEN_TYPES);
+    out(",\"tokenModifiers\":");
+    out(TOKEN_MODIFIERS);
+    out("},\"full\":true}");
+    out(",\"workspace\":{\"workspaceFolders\":{\"supported\":true,\"changeNotifications\":true}}");
+    out("},\"serverInfo\":{\"name\":\"astra-lsp\",\"version\":\"0.14.0\"}}");
+    answer_end();
+    STARTED = true;
+}
+
+// --------------------------------------------------------------- documents ---
+process changed() {
+    GEN += 1;
+    PENDING = true;
+}
+
+process document(Int params) -> Int {
+    String uri = j_text(j_get2(params, "textDocument", "uri"));
+    for (Int i = 0; i < NSRC; i++) { if (SRCS[i].open && SRCS[i].uri == uri) { return i; } }
+    return find_src(full_path(path_of_uri(uri)));
+}
+
+// a new file has its full name only when it is on the disk
+process saved(Int i) {
+    if (i < 0) { return; }
+    String path = full_path(SRCS[i].path);
+    if (path == SRCS[i].path) { return; }
+    SRCS[i].path = keep(path);
+    SRCS[i].hash = path_hash(path);
+}
+
+process do_open(Int params) {
+    Int doc = j_get(params, "textDocument");
+    String uri = j_text(j_get(doc, "uri"));
+    if (uri == "" || JS[j_get(doc, "text")].kind != J_STRING) { return; }
+    String path = full_path(path_of_uri(uri));
+    Int i = find_src(path);
+    if (i < 0) { i = add_src(path); }
+    if (i < 0) { log_message(1, "too many files are open"); return; }
+    SRCS[i].uri = keep(uri);
+    SRCS[i].text = keep(j_text(j_get(doc, "text")));
+    SRCS[i].version = j_int(j_get(doc, "version"), 0);
+    SRCS[i].open = true;
+    SRCS[i].stamp = 0;
+    changed();
+}
+
+process do_change(Int params) {
+    Int i = document(params);
+    if (i < 0 || !SRCS[i].open) { log_message(2, "a change of a document that is not open was ignored"); return; }
+    Int version = j_int(j_get2(params, "textDocument", "version"), SRCS[i].version + 1);
+    if (version <= SRCS[i].version) { log_message(2, "a change older than the document was ignored"); return; }
+    String text = SRCS[i].text;
+    for (Int c = JS[j_get(params, "contentChanges")].first; c != 0; c = JS[c].next) {
+        Int part = j_get(c, "text");
+        if (JS[part].kind != J_STRING) { continue; }
+        String fresh = j_text(part);
+        Int range = j_get(c, "range");
+        if (JS[range].kind != J_OBJECT) { text = fresh; continue; }
+        Int from = offset_of(text, j_get(range, "start"));
+        Int to = offset_of(text, j_get(range, "end"));
+        if (to < from) { to = from; }
+        __sb_reset(B_MORE);
+        __sb_puts(B_MORE, __sub(text, 0, from));
+        __sb_puts(B_MORE, fresh);
+        __sb_puts(B_MORE, __sub(text, to, __len(text)));
+        text = __sb_str(B_MORE);
+    }
+    SRCS[i].text = keep(text);
+    SRCS[i].version = version;
+    changed();
+}
+process offset_of(String text, Int position) -> Int {
+    return offset_at(text, j_int(j_get(position, "line"), 0), j_int(j_get(position, "character"), 0));
+}
+
+process do_close(Int params) {
+    Int i = document(params);
+    if (i < 0 || !SRCS[i].open) { return; }
+    // what is on the disk counts again
+    drop_src(i);
+    changed();
+}
+
+// ---------------------------------------------------------------- requests ---
+// the document of a request about one place, and the program it is in
+global Int R_MOD = -1;
+process with_place(Int params) -> Int {
+    Int i = document(params);
+    R_MOD = -1;
+    if (i < 0 || !SRCS[i].open) { return -1; }
+    R_MOD = open_program(i);
+    if (R_MOD < 0 || !USABLE) { R_MOD = -1; }
+    return i;
+}
+
+process do_request(String method, Int params) {
+    if (method == "shutdown") { STOPPED = true; answer_null(); return; }
+    if (method == "workspace/symbol") { do_workspace_symbols(j_text(j_get(params, "query"))); return; }
+    // for tests and measurements
+    if (method == "astra/status") {
+        answer();
+        out("{\"analyses\":");
+        out_int(ANALYSES);
+        out(",\"modules\":");
+        out_int(NMODS);
+        out(",\"textBytes\":");
+        out_int(__arena_size(TEXT_ARENA));
+        out("}");
+        answer_end();
+        return;
+    }
+    if (!string.starts_with(method, "textDocument/")) { answer_error(-32601, cat2("there is no method ", method)); return; }
+    Int i = document(params);
+    String name = __sub(method, 13, __len(method));
+    if (name == "formatting" || name == "rangeFormatting") {
+        if (i < 0 || !SRCS[i].open) { answer_null(); return; }
+        Int options = j_get(params, "options");
+        Int from = 0;
+        Int to = __len(SRCS[i].text);
+        if (name == "rangeFormatting") {
+            from = offset_of(SRCS[i].text, j_get2(params, "range", "start"));
+            to = offset_of(SRCS[i].text, j_get2(params, "range", "end"));
+        }
+        format_settings(project_dir(SRCS[i].path), j_int(j_get(options, "tabSize"), 4), JS[j_get(options, "insertSpaces")].kind == J_FALSE);
+        do_format(i, from, to);
+        return;
+    }
+    Bool known = name == "completion" || name == "hover" || name == "definition" || name == "references" || name == "rename"
+        || name == "prepareRename" || name == "signatureHelp" || name == "documentSymbol" || name == "documentHighlight" || name == "semanticTokens/full";
+    if (!known) { answer_error(-32601, cat2("there is no method ", method)); return; }
+    i = with_place(params);
+    if (R_MOD < 0) {
+        if (name == "rename" || name == "prepareRename") { answer_error(REQUEST_FAILED, "this file cannot be analyzed"); return; }
+        answer_null();
+        return;
+    }
+    Int m = R_MOD;
+    Int position = j_get(params, "position");
+    Int at = 0;
+    if (name != "documentSymbol" && name != "semanticTokens/full") {
+        if (JS[position].kind != J_OBJECT) { answer_error(-32602, "a position is missing"); return; }
+        at = offset_of(SRCS[i].text, position);
+    }
+    if (name == "completion") { do_completion(m, at); }
+    else if (name == "hover") { do_hover(m, at); }
+    else if (name == "definition") { do_definition(m, at); }
+    else if (name == "references") {
+        Int with = j_get2(params, "context", "includeDeclaration");
+        do_references(i, m, at, JS[with].kind != J_FALSE);
+    } else if (name == "rename") { do_rename(i, m, at, j_text(j_get(params, "newName"))); }
+    else if (name == "prepareRename") { do_prepare_rename(m, at); }
+    else if (name == "signatureHelp") { do_signature(m, at); }
+    else if (name == "documentSymbol") { do_outline(m); }
+    else if (name == "documentHighlight") { do_highlight(m, at); }
+    else { do_tokens(m); }
+}
+
+process do_notification(String method, Int params) {
+    if (method == "textDocument/didOpen") { do_open(params); }
+    else if (method == "textDocument/didChange") { do_change(params); }
+    else if (method == "textDocument/didClose") { do_close(params); }
+    else if (method == "textDocument/didSave") { saved(document(params)); P_DIR = ""; changed(); }
+    else if (method == "workspace/didChangeWatchedFiles") { P_DIR = ""; changed(); }
+    else if (method == "workspace/didChangeWorkspaceFolders") {
+        Int event = j_get(params, "event");
+        for (Int f = JS[j_get(event, "removed")].first; f != 0; f = JS[f].next) { drop_root(j_text(j_get(f, "uri"))); }
+        for (Int f = JS[j_get(event, "added")].first; f != 0; f = JS[f].next) { add_root(j_text(j_get(f, "uri"))); }
+        changed();
+    } else if (method == "workspace/didChangeConfiguration") { settings(j_get2(params, "settings", "astra")); }
+}
+
+process handle(String text) {
+    REQUEST = "";
+    ANSWERED = false;
+    CANCELLED = false;
+    Int n = j_parse(text);
+    if (n == 0) { REQUEST = "null"; answer_error(-32700, "this is not JSON"); return; }
+    if (JS[n].kind != J_OBJECT) { REQUEST = "null"; answer_error(-32600, "a message is an object"); return; }
+    Int id = j_get(n, "id");
+    Int method = j_get(n, "method");
+    if (method == 0 && id != 0) { return; }         // the answer to a request of ours: there are none
+    if (id != 0) {
+        REQUEST = "null";
+        if (JS[id].kind == J_NUMBER || JS[id].kind == J_STRING) { REQUEST = j_raw(id); }
+    }
+    if (JS[method].kind != J_STRING) {
+        REQUEST = "null";
+        answer_error(-32600, "a message has a method");
+        return;
+    }
+    String name = j_text(method);
+    Int params = j_get(n, "params");
+    if (name == "exit") {
+        if (STOPPED) { finish(0); }
+        finish(1);
+    }
+    if (REQUEST == "") {
+        if (STARTED && !STOPPED) { do_notification(name, params); }
+        return;
+    }
+    if (name == "initialize") {
+        if (STARTED) { answer_error(-32600, "the server is initialized already"); return; }
+        do_initialize(params);
+        return;
+    }
+    if (!STARTED) { answer_error(-32002, "the server is not initialized"); return; }
+    if (STOPPED) { answer_error(-32600, "the server was shut down"); return; }
+    if (queued_cancel()) { answer_error(-32800, "cancelled"); return; }
+    Int start = __ticks();
+    do_request(name, params);
+    if (LOG) { log_message(3, string.concat(cat3(name, ": ", text_of(__ticks() - start)), " ms")); }
+}
+
+// __exit inside __catch would only go back there
+process finish(Int code) {
+    __uncatch();
+    __uncatch();
+    __uncatch();
+    __uncatch();
+    __exit(code);
+}
+
+// Nothing that goes wrong with one message ends the server.
+process handle_safely(String text) {
+    wipe(A_MESSAGE);
+    use_arena(A_MESSAGE);
+    __sb_reset(B_NOISE);
+    if (__catch() != 0) {
+        use_arena(A_MESSAGE);
+        forget_trials();
+        SRC_MOD = -1;
+        USABLE = false;
+        if (REQUEST != "") { answer_error(-32603, "the server failed on this request"); }
+        String noise = __sub(__sb_str(B_NOISE), 0, 500);
+        log_message(1, cat2("a message could not be handled: ", noise));
+        return;
+    }
+    handle(text);
+    __uncatch();
+}
+
+process refresh_safely() {
+    wipe(A_MESSAGE);
+    use_arena(A_MESSAGE);
+    REQUEST = "";
+    PENDING = false;
+    ABORT = false;
+    ABORTABLE = true;
+    if (__catch() != 0) {
+        use_arena(A_MESSAGE);
+        ABORTABLE = false;
+        DONE_GEN = 0;
+        SRC_MOD = -1;
+        log_message(1, cat2("the analysis failed: ", __sub(__sb_str(B_NOISE), 0, 500)));
+        return;
+    }
+    Int start = __ticks();
+    if (!refresh()) { PENDING = true; }
+    __uncatch();
+    ABORTABLE = false;
+    ABORT = false;
+    if (LOG && !PENDING) { log_message(3, cat3("diagnostics: ", text_of(__ticks() - start), " ms")); }
+}
+
+process serve() {
+    __capture(B_NOISE);
+    while (true) {
+        if (QCOUNT == 0 && !AT_END) {
+            if (PENDING && !__stdin_wait(DEBOUNCE)) { refresh_safely(); continue; }
+            __stdin_wait(3600000);
+            pump();
+            if (QCOUNT == 0) { continue; }
+        }
+        if (QCOUNT == 0) { __exit(1); }             // the editor is gone
+        String text = QUEUE[QHEAD];
+        QHEAD = (QHEAD + 1) % MAX_QUEUE;
+        QCOUNT -= 1;
+        handle_safely(text);
+        use_arena(A_MESSAGE);
+        if (PENDING && QCOUNT == 0 && !AT_END && DEBOUNCE == 0 && !__stdin_wait(0)) { refresh_safely(); }
+    }
+}
+
+process main() {
+    if (__argc() > 1 && __argv(1) == "fmt") {
+        find_std();
+        find_home();
+        format_command(2);
+    }
+    if (__argc() > 1 && (__argv(1) == "--version" || __argv(1) == "version")) { io.println("astra-lsp 0.14.0"); return; }
+    if (__argc() > 1 && __argv(1) != "lsp" && __argv(1) != "--stdio") {
+        io.eprintln("usage: astra-lsp [--stdio]            the language server");
+        io.eprintln("       astra-lsp fmt [--check] ...    see `astra fmt`");
+        __exit(2);
+    }
+    find_std();
+    if (__catch() == 0) {
+        find_home();
+        __uncatch();
+    }
+    TIDY_ALWAYS = __getenv("ASTRA_LSP_TIDY") == "1";
+    serve();
+}

@@ -1,0 +1,5 @@
+[package]
+name = "fmt"
+
+[format]
+style = 1

@@ -1,0 +1,485 @@
+// ---------------------------------------------------- references and rename ---
+// A declaration is known by its file and where its name is in that file, which is
+// the same in every program that has the file. The programs looked at are the
+// one of the document and, for what other files can see, those of all files that
+// contain the name: in the project (or the folder, without a project), in the project
+// the declaration is in, and in those of the workspace that use that one as a package.
+struct Hit { Int file; Int start; Int len; Bool decl; }
+const Int MAX_HITS = 65536;
+global Hit[65536] HITS;
+global Int NHITS = 0;
+global String[4096] F_PATH;         // files whose tokens were looked at
+global Int NF = 0;
+
+struct Prog { String root; String dir; Bool library; Int sum; Int errors; }     // dir: its project
+global Prog[4096] PROGS;            // programs that were looked at
+global Int NPROGS = 0;
+
+global String S_PATH = "";          // the declaration
+global Int S_AT = 0;                // -1: the module itself
+global Int S_KIND = 0;
+global Int S_LEN = 0;
+global Bool TOO_MANY = false;
+
+process set_target(Int s) {
+    S_KIND = sy_kind(s);
+    use_arena(A_WORK);
+    if (is_module(s)) { S_PATH = cat2(MOD_PATH[sy_index(s)], ""); S_AT = -1; }
+    else {
+        Int t = decl_token(s);
+        S_PATH = cat2(MOD_PATH[tk_mod(t)], "");
+        S_AT = tk_start(t);
+        S_LEN = tk_len(t);
+    }
+    use_arena(A_MESSAGE);
+}
+
+// the same declaration in the program that is in the tables, 0: not there
+process target_here() -> Int {
+    Int m = module_at(S_PATH);
+    if (m < 0) { return 0; }
+    if (S_AT < 0) { return sy(SY_MODULE, m); }
+    Int t = token_at(m, S_AT);
+    if (t < 0 || tk_start(t) != S_AT) { return 0; }
+    Int s = sym_of(t);
+    if (s == 0 || is_module(s) || decl_token(s) != t) { return 0; }
+    return s;
+}
+
+process looked_at(String path) -> Bool {
+    for (Int i = 0; i < NF; i++) { if (F_PATH[i] == path) { return true; } }
+    return false;
+}
+
+// What every token of the program names, as one number: renaming must not change it.
+// Tokens keep their numbers when a name in them changes.
+process meaning() -> Int {
+    Int h = 1469598103;
+    for (Int t = 0; t < NTOK; t++) {
+        Int s = sym_of(t);
+        Int d = s;
+        if (s != 0 && !is_module(s) && sy_kind(s) != SY_PRINT) { d = sy_kind(s) << 40 | decl_token(s); }
+        h = (h ^ d) * 1099511 & 281474976710655;
+    }
+    return h ^ NTOK;
+}
+
+process collect() {
+    // a program without the file of the declaration has nothing to do with it
+    if (USABLE && module_at(S_PATH) < 0) { }
+    else if (NPROGS < 4096) {
+        use_arena(A_WORK);
+        PROGS[NPROGS].root = cat2(DONE_ROOT, "");
+        PROGS[NPROGS].dir = cat2(P_DIR, "");
+        use_arena(A_MESSAGE);
+        PROGS[NPROGS].library = LIBRARY;
+        PROGS[NPROGS].errors = NERR;
+        if (!CLEAN) { PROGS[NPROGS].errors = 1; }
+        PROGS[NPROGS].sum = meaning();
+        NPROGS += 1;
+    } else { TOO_MANY = true; }
+    Int s = target_here();
+    for (Int m = 0; m < NMODS; m++) {
+        if (looked_at(MOD_PATH[m])) { continue; }
+        if (NF == 4096) { TOO_MANY = true; return; }
+        use_arena(A_WORK);
+        F_PATH[NF] = cat2(MOD_PATH[m], "");
+        use_arena(A_MESSAGE);
+        NF += 1;
+        if (s == 0) { continue; }
+        for (Int t = MODS[m].first; t < MODS[m].last; t++) {
+            if (sym_of(t) != s) { continue; }
+            if (NHITS == MAX_HITS) { TOO_MANY = true; return; }
+            HITS[NHITS].file = NF - 1;
+            HITS[NHITS].start = tk_start(t);
+            HITS[NHITS].len = tk_len(t);
+            HITS[NHITS].decl = !is_module(s) && t == decl_token(s);
+            NHITS += 1;
+        }
+    }
+}
+
+// does text have `word` as a word?
+process has_word(String text, String word) -> Bool {
+    if (word == "") { return false; }
+    Int at = string.find(text, word);
+    while (at >= 0) {
+        Int c = __at(text, at - 1);
+        Int d = __at(text, at + __len(word));
+        if (at == 0) { c = 0; }
+        if (!is_alpha(c) && !is_digit(c) && !is_alpha(d) && !is_digit(d)) { return true; }
+        at = string.find_from(text, word, at + 1);
+    }
+    return false;
+}
+
+global Int VISITED = 0;
+// the programs that start with the files in dir and below
+process collect_folder(String dir, String name, String other, Int depth) {
+    if (depth > 30 || VISITED > 20000 || CANCELLED) { return; }
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count; i++) {
+        String n = collections.string_list_get(&names, i);
+        VISITED += 1;
+        if (__at(n, __len(n) - 1) == 92) {
+            if (__at(n, 0) == 46 || n == "node_modules\\") { continue; }
+            if (depth == 0 && (n == "packages\\" || n == "build\\") && P_DIR != "") { continue; }
+            String below = cat2(dir, n);
+            if (is_project(below)) { continue; }        // another project
+            collect_folder(below, name, other, depth + 1);
+            continue;
+        }
+        if (!is_ast(n)) { continue; }
+        String path = full_path(cat2(dir, n));
+        if (looked_at(path)) { continue; }
+        String text = source_text(path);
+        if (!__ok() || !(has_word(text, name) || has_word(text, other))) { continue; }
+        poll_cancel();
+        if (CANCELLED) { break; }
+        analyze_program(path, true);
+        collect();
+    }
+    collections.string_list_free(&names);
+}
+
+// the folder that has the files which may use a file without a project
+process home_of(String path) -> String {
+    for (Int i = 0; i < NROOTS; i++) { if (string.starts_with(string.to_lower(path), string.to_lower(ROOTS[i]))) { return ROOTS[i]; } }
+    return dir_of(path);
+}
+
+// Fill HITS for symbol s of the program in the tables, which document i is in.
+// `other`: files with this word count too.
+process find_hits(Int i, Int s, String other) {
+    wipe(A_WORK);
+    NHITS = 0;
+    NF = 0;
+    NPROGS = 0;
+    VISITED = 0;
+    TOO_MANY = false;
+    String name = cat2(symbol_name(s), "");
+    set_target(s);
+    collect();
+    if (S_KIND == SY_LOCAL) { return; }
+    if (is_module(sy(S_KIND, 0))) { name = "use"; }
+    String dir = cat2(P_DIR, "");
+    if (dir == "") { collect_folder(home_of(cat2(SRCS[i].path, "")), name, other, 0); }
+    else { collect_project(name, other); }
+    if (std_path(S_PATH)) { return; }
+    String home = project_dir(S_PATH);
+    if (home == "") { return; }
+    if (home != dir) { load_project(home); collect_project(name, other); }
+    find_projects();
+    for (Int q = 0; q < NWP && !CANCELLED; q++) {
+        if (WP[q] == home || WP[q] == dir) { continue; }
+        load_project(WP[q]);
+        if (uses_project(home)) { collect_project(name, other); }
+    }
+}
+
+process std_path(String path) -> Bool { return string.starts_with(string.to_lower(path), string.to_lower(cat2(full_dir_path(STD_ROOT), "std\\"))); }
+
+// of the project that is loaded
+process collect_project(String name, String other) {
+    if (P_MAIN != "" && !looked_at(P_MAIN)) {
+        analyze_program(P_MAIN, P_LIBRARY);
+        collect();
+    }
+    collect_folder(cat2(P_DIR, ""), name, other, 0);
+}
+process uses_project(String dir) -> Bool {
+    for (Int p = 1; p < NPKGS; p++) { if (with_slash(bare_path(PKGS[p].full)) == dir) { return true; } }
+    return false;
+}
+
+// the projects of the workspace: its folders, and what is directly in one
+global String[256] WP;
+global Int NWP = 0;
+process add_project(String dir) {
+    for (Int i = 0; i < NWP; i++) { if (WP[i] == dir) { return; } }
+    if (NWP < 256) { WP[NWP] = dir; NWP += 1; } else { TOO_MANY = true; }
+}
+process find_projects() {
+    NWP = 0;
+    use_arena(A_WORK);
+    for (Int r = 0; r < NROOTS; r++) {
+        if (is_project(ROOTS[r])) { add_project(ROOTS[r]); continue; }
+        collections.StringList names = each_file(ROOTS[r]);
+        for (Int i = 0; i < names.count; i++) {
+            String below = cat2(ROOTS[r], collections.string_list_get(&names, i));
+            if (__at(below, __len(below) - 1) == 92 && is_project(below)) { add_project(below); }
+        }
+        collections.string_list_free(&names);
+    }
+    use_arena(A_MESSAGE);
+}
+
+// HITS are found file by file; the positions need the text of the file
+process put_hits(Bool declaration) {
+    Bool more = false;
+    for (Int f = 0; f < NF; f++) {
+        Bool ready = false;
+        for (Int i = 0; i < NHITS; i++) {
+            if (HITS[i].file != f || (HITS[i].decl && !declaration)) { continue; }
+            if (!ready) { lines_of(source_text(F_PATH[f])); ready = true; }
+            if (more) { out(","); }
+            more = true;
+            out("{");
+            out_key("uri", uri_of_path(F_PATH[f]));
+            out(",\"range\":");
+            put_span(B_OUT, SRC_MOD, HITS[i].start, HITS[i].start + HITS[i].len);
+            out("}");
+        }
+    }
+    SRC_MOD = -1;
+}
+
+// a text that is no module of the program
+process lines_of(String text) {
+    SRC = text;
+    SRC_MOD = -2;
+    NLINES = 0;
+    index_lines();
+}
+
+process do_references(Int i, Int m, Int at, Bool declaration) {
+    Int s = symbol_at(m, at);
+    if (s == 0 || sy_kind(s) == SY_PRINT) { answer(); out("[]"); answer_end(); return; }
+    find_hits(i, s, "");
+    if (CANCELLED) { answer_error(-32800, "cancelled"); return; }
+    answer();
+    out("[");
+    put_hits(declaration);
+    out("]");
+    answer_end();
+}
+
+// ------------------------------------------------------------------ rename ---
+const Int REQUEST_FAILED = -32803;
+
+process is_name(String s) -> Bool {
+    Int n = __len(s);
+    if (n == 0 || n > 1000 || !is_alpha(__at(s, 0))) { return false; }
+    for (Int i = 0; i < n; i++) { if (!is_alpha(__at(s, i)) && !is_digit(__at(s, i))) { return false; } }
+    return true;
+}
+
+// why symbol s cannot be renamed, "": it can
+process fixed(Int s) -> String {
+    if (s == 0) { return "there is nothing to rename here"; }
+    if (sy_kind(s) == SY_PRINT) { return "this is part of the language"; }
+    if (is_module(s)) { return "a module has the name of its file; rename the file and its imports instead"; }
+    Int m = tk_mod(decl_token(s));
+    String name = symbol_name(s);
+    if (std_name(m)) { return cat2(name, " belongs to the standard library"); }
+    if (MODS[m].pkg != 0) { return cat3(name, " belongs to the package ", cat2(PKGS[MODS[m].pkg].name, "; rename it in the project of that package")); }
+    if (sy_kind(s) == SY_FN && name == "main") { return "a program starts with main"; }
+    if (string.starts_with(name, "__")) { return cat2(name, " is a function of the runtime"); }
+    return "";
+}
+
+process do_prepare_rename(Int m, Int at) {
+    Int s = symbol_at(m, at);
+    String why = fixed(s);
+    if (why != "") { answer_error(REQUEST_FAILED, why); return; }
+    answer();
+    out("{\"range\":");
+    put_token(B_OUT, AT_TOKEN);
+    out(",");
+    out_key("placeholder", token_text(AT_TOKEN));
+    out("}");
+    answer_end();
+}
+
+process forget_trials() {
+    for (Int i = 0; i < NSRC; i++) { SRCS[i].tried = false; SRCS[i].trial = ""; }
+    DONE_GEN = 0;
+}
+
+process do_rename(Int i, Int m, Int at, String name) {
+    Int s = symbol_at(m, at);
+    String why = fixed(s);
+    if (why == "" && (!is_name(name) || string.starts_with(name, "__"))) { why = cat3("'", name, "' cannot be a name"); }
+    if (why == "") {
+        for (Int k = 0; k < NKEYWORDS; k++) { if (kw_name(k) == name) { why = cat3("'", name, "' is a keyword"); } }
+        if (name == "Ptr" || name == "main") { why = cat3("'", name, "' has a meaning of its own"); }
+    }
+    if (why != "") { answer_error(REQUEST_FAILED, why); return; }
+    String old = cat2(symbol_name(s), "");
+    if (old == name) { answer(); out("{\"changes\":{}}"); answer_end(); return; }
+    find_hits(i, s, name);
+    if (CANCELLED) { answer_error(-32800, "cancelled"); return; }
+    if (TOO_MANY || VISITED > 20000) { answer_error(REQUEST_FAILED, "there are too many files to be sure that nothing else changes"); return; }
+    for (Int p = 0; p < NPROGS; p++) {
+        if (PROGS[p].errors != 0) {
+            answer_error(REQUEST_FAILED, cat2("cannot rename safely while there are errors in the program of ", PROGS[p].root));
+            return;
+        }
+    }
+    // try it: every token must keep its meaning
+    for (Int f = 0; f < NF; f++) {
+        String text = source_text(F_PATH[f]);
+        Int from = 0;
+        __sb_reset(B_MORE);
+        for (Int k = 0; k < NHITS; k++) {
+            if (HITS[k].file != f) { continue; }
+            __sb_puts(B_MORE, __sub(text, from, HITS[k].start - from));
+            __sb_puts(B_MORE, name);
+            from = HITS[k].start + HITS[k].len;
+        }
+        if (from == 0) { continue; }
+        __sb_puts(B_MORE, __sub(text, from, __len(text)));
+        Int k = find_src(F_PATH[f]);
+        if (k < 0) { k = add_src(F_PATH[f]); }
+        SRCS[k].trial = __sb_str(B_MORE);
+        SRCS[k].tried = true;
+    }
+    Bool same = true;
+    for (Int p = 0; p < NPROGS && same; p++) {
+        if (PROGS[p].dir == "") { no_project(); } else { load_project(PROGS[p].dir); }
+        DONE_GEN = 0;
+        analyze_program(PROGS[p].root, PROGS[p].library);
+        same = CLEAN && meaning() == PROGS[p].sum;
+        if (!same) {
+            why = cat3("'", name, "' would mean something else there");
+            if (!CLEAN && NDIAGS > 0) {
+                for (Int d = 0; d < NDIAGS; d++) {
+                    if (DIAGS[d].code > 0) {
+                        why = cat3("renaming to '", name, cat2("' would be an error: ", code_title(DIAGS[d].code)));
+                        if (DIAGS[d].label != "") { why = cat3(why, ": ", DIAGS[d].label); }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    forget_trials();
+    if (!same) { answer_error(REQUEST_FAILED, why); return; }
+    answer();
+    if (DOC_CHANGES) { out("{\"documentChanges\":["); } else { out("{\"changes\":{"); }
+    Bool more = false;
+    for (Int f = 0; f < NF; f++) {
+        Bool ready = false;
+        for (Int k = 0; k < NHITS; k++) {
+            if (HITS[k].file != f) { continue; }
+            if (!ready) {
+                lines_of(source_text(F_PATH[f]));
+                if (more) { out(","); }
+                more = true;
+                if (DOC_CHANGES) {
+                    out("{\"textDocument\":{");
+                    out_key("uri", uri_of_path(F_PATH[f]));
+                    out(",\"version\":");
+                    Int d = find_src(F_PATH[f]);
+                    if (d >= 0 && SRCS[d].open) { out_int(SRCS[d].version); } else { out("null"); }
+                    out("},\"edits\":[");
+                } else { out_str(uri_of_path(F_PATH[f])); out(":["); }
+            } else { out(","); }
+            ready = true;
+            out("{\"range\":");
+            put_span(B_OUT, SRC_MOD, HITS[k].start, HITS[k].start + HITS[k].len);
+            out(",");
+            out_key("newText", name);
+            out("}");
+        }
+        if (ready) { out("]"); if (DOC_CHANGES) { out("}"); } }
+    }
+    SRC_MOD = -1;
+    if (DOC_CHANGES) { out("]}"); } else { out("}}"); }
+    answer_end();
+}
+
+// -------------------------------------------------------- workspace symbols ---
+// do the letters of q occur in s in that order?
+process matches(String s, String q) -> Bool {
+    Int k = 0;
+    for (Int i = 0; i < __len(s) && k < __len(q); i++) { if (__at(s, i) == __at(q, k)) { k += 1; } }
+    return k == __len(q);
+}
+
+process symbols_here(String q) {
+    for (Int m = 0; m < NMODS; m++) {
+        if (looked_at(MOD_PATH[m]) || NF == 4096) { continue; }
+        use_arena(A_WORK);
+        F_PATH[NF] = cat2(MOD_PATH[m], "");
+        use_arena(A_MESSAGE);
+        NF += 1;
+        Bool own = MODS[m].pkg == 0 && !std_name(m);
+        for (Int t = MODS[m].first; t < MODS[m].last; t++) {
+            Int s = sym_of(t);
+            if (!is_top(s, t) || (!own && !is_public_symbol(s)) || NHITS >= 2000) { continue; }
+            if (!matches(string.to_lower(token_text(t)), q)) { continue; }
+            if (NHITS > 0) { __sb_puts(B_LIST, ","); }
+            NHITS += 1;
+            __sb_puts(B_LIST, "{\"name\":");
+            put_json(B_LIST, token_text(t));
+            __sb_puts(B_LIST, ",\"kind\":");
+            __sb_puti(B_LIST, symbol_kind(s));
+            __sb_puts(B_LIST, ",\"containerName\":");
+            put_json(B_LIST, module_name(m));
+            __sb_puts(B_LIST, ",\"location\":");
+            put_location(B_LIST, t);
+            __sb_puts(B_LIST, "}");
+        }
+    }
+}
+
+process symbols_folder(String dir, String q, Int depth) {
+    if (depth > 30 || VISITED > 20000 || CANCELLED) { return; }
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count && !CANCELLED; i++) {
+        String n = collections.string_list_get(&names, i);
+        VISITED += 1;
+        if (__at(n, __len(n) - 1) == 92) {
+            String below = cat2(dir, n);
+            if (__at(n, 0) == 46 || n == "node_modules\\" || is_project(below)) { continue; }
+            if (depth == 0 && (n == "packages\\" || n == "build\\")) { continue; }
+            symbols_folder(below, q, depth + 1);
+        } else if (is_ast(n)) {
+            String path = full_path(cat2(dir, n));
+            if (looked_at(path)) { continue; }
+            poll_cancel();
+            analyze_program(path, true);
+            symbols_here(q);
+        }
+    }
+    collections.string_list_free(&names);
+}
+
+process symbols_project(String dir, String q) {
+    load_project(dir);
+    if (P_MAIN != "") { analyze_program(P_MAIN, P_LIBRARY); symbols_here(q); }
+    symbols_folder(cat2(dir, "src\\"), q, 1);
+}
+
+process do_workspace_symbols(String q) {
+    q = string.to_lower(q);
+    wipe(A_WORK);
+    __sb_reset(B_LIST);
+    NHITS = 0;
+    NF = 0;
+    VISITED = 0;
+    for (Int r = 0; r < NROOTS && !CANCELLED; r++) {
+        if (is_project(ROOTS[r])) { symbols_project(ROOTS[r], q); continue; }
+        // projects directly in the folder, as in a workspace of several
+        collections.StringList names = each_file(ROOTS[r]);
+        Bool any = false;
+        for (Int i = 0; i < names.count && !CANCELLED; i++) {
+            String below = cat2(ROOTS[r], collections.string_list_get(&names, i));
+            if (__at(below, __len(below) - 1) == 92 && is_project(below)) { symbols_project(below, q); any = true; }
+        }
+        collections.string_list_free(&names);
+        if (!any) { no_project(); symbols_folder(ROOTS[r], q, 0); }
+    }
+    // open files that are in none of them
+    for (Int i = 0; i < NSRC && !CANCELLED; i++) {
+        if (!SRCS[i].open || !is_ast(SRCS[i].path) || looked_at(SRCS[i].path)) { continue; }
+        if (open_program(i) >= 0) { symbols_here(q); }
+    }
+    if (CANCELLED) { answer_error(-32800, "cancelled"); return; }
+    answer();
+    out("[");
+    out(__sb_str(B_LIST));
+    out("]");
+    answer_end();
+}

@@ -1,0 +1,71 @@
+// ------------------------------------------------- the front end in the server ---
+// The language server is the compiler's own front end (selfhost/00 to 45, and what
+// reads projects and packages) with this file in place of selfhost/05_host.ast, and
+// the files of this folder after it. tools/build_lsp.sh puts them together;
+// docs/LSP.md describes the whole.
+process __catch() -> Int;
+process __uncatch();
+process __capture(Int builder);
+process __arena(Int n);
+process __arena_size(Int n) -> Int;
+process __arena_reset(Int n);
+process __stdin_wait(Int milliseconds) -> Bool;
+process __stdin_read(Int n) -> String;
+process __send(String s) -> Bool;
+process __stamp(String path) -> Int;
+process __recode(String s, Int from, Int to) -> String;
+process __read_line() -> String;
+
+global Bool RECOVER = false;        // go on after errors, to understand unfinished code
+global Int[32768] STRID;            // of the code generator, for find_needed()
+
+struct Diag { Int code; Loc at; String label; }
+global Diag[600] DIAGS;             // of the program that was analyzed last
+global Int NDIAGS = 0;
+global Diag[100] PDIAGS;            // of astra.toml
+global Int NPDIAGS = 0;
+
+process read_text(String path) -> String { return source_text(path); }
+
+process captured(Int code, Loc at, String label) -> Bool {
+    if (code == 0) {
+        if (NPDIAGS < 100) {
+            PDIAGS[NPDIAGS].code = code;
+            PDIAGS[NPDIAGS].at = at;
+            PDIAGS[NPDIAGS].label = label;
+            NPDIAGS += 1;
+        }
+        return true;
+    }
+    if (NDIAGS < 600) {
+        DIAGS[NDIAGS].code = code;
+        DIAGS[NDIAGS].at = at;
+        DIAGS[NDIAGS].label = label;
+        NDIAGS += 1;
+    }
+    return true;
+}
+
+global Int[4][65536] SYM;           // token -> what it names (96_analyze.ast)
+global Int[4][65536] ENDS;          // syntax tree node -> the token after it
+
+process set_sym(Int tok, Int sym) { SYM[tok >> 16][tok & 65535] = sym; }
+process sym_of(Int tok) -> Int { return SYM[tok >> 16][tok & 65535]; }
+process end_of(Int n) -> Int { return ENDS[n >> 16][n & 65535]; }
+
+process note_type(Int tok, Int s) { set_sym(tok, sy(SY_STRUCT, s)); }
+
+process note_module(Int tok, Int m) {
+    set_sym(tok, sy(SY_MODULE, m));
+    // std.math, json.parser: the second name
+    if (tk_kind(tok) == T_IDENT && tk_kind(tok + 1) == T_DOT && tk_kind(tok + 2) == T_IDENT && tk_line(tok + 2) == tk_line(tok)) {
+        set_sym(tok + 2, sy(SY_MODULE, m));
+    }
+}
+
+global Int POLLED = 0;
+process note_end(Int n, Int tok) {
+    if (n != 0) { ENDS[n >> 16][n & 65535] = tok; }
+    POLLED += 1;
+    if ((POLLED & 255) == 0) { stop_if_outdated(); }
+}

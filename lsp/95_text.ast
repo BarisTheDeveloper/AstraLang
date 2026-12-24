@@ -1,0 +1,262 @@
+// ------------------------------------------------------------ texts of files ---
+// SRCS has what the server knows of a file: the text in the editor while it is open
+// there, otherwise what was last read, which is read again only when the file changed.
+struct Src {
+    String path;                    // the one full name of the file
+    Int hash;                       // of that, to find it fast
+    String text;
+    Int stamp;                      // of the file when it was read
+    Bool open;
+    String uri;                     // as the editor calls it
+    Int version;
+    String trial;                   // a text to analyze instead (rename)
+    Bool tried;
+    Bool dirty;                     // its diagnostics are not published yet
+}
+const Int MAX_SRC = 4096;
+global Src[4096] SRCS;
+global Int NSRC = 0;
+global Int TEXT_ARENA = 5;          // A_TEXT or A_TEXT2
+
+process path_hash(String s) -> Int {
+    Int h = 1469598103;
+    Int n = __len(s);
+    for (Int i = 0; i < n; i++) { h = (h ^ __at(s, i)) * 1099511 & 281474976710655; }
+    return h;
+}
+
+process find_src(String path) -> Int {
+    Int h = path_hash(path);
+    for (Int i = 0; i < NSRC; i++) { if (SRCS[i].hash == h && SRCS[i].path == path) { return i; } }
+    return -1;
+}
+
+// the one name of a folder, ends in a backslash
+process full_dir_path(String path) -> String {
+    path = with_slash(string.replace(path, "/", "\\"));
+    String full = __canon(path);
+    if (__ok()) { return with_slash(bare_path(full)); }
+    return path;
+}
+
+// Windows gives full names with a prefix that nobody else uses
+process bare_path(String path) -> String {
+    if (string.starts_with(path, "\\\\?\\UNC\\")) { return cat2("\\\\", __sub(path, 8, __len(path))); }
+    if (string.starts_with(path, "\\\\?\\")) { return __sub(path, 4, __len(path)); }
+    return path;
+}
+
+// the name a file is known by; one that does not exist keeps the name it has
+process full_path(String path) -> String {
+    String full = __canon(path);
+    if (__ok()) { return bare_path(full); }
+    return string.replace(path, "/", "\\");
+}
+
+global Int ARENA = 0;               // where new Strings go
+process use_arena(Int n) {
+    ARENA = n;
+    __arena(n);
+}
+
+// a copy of s that lives as long as the texts do
+process keep(String s) -> String {
+    __arena(TEXT_ARENA);
+    s = __sub(s, 0, __len(s));
+    __arena(ARENA);
+    return s;
+}
+
+process add_src(String path) -> Int {
+    Int i = 0;
+    while (i < NSRC && SRCS[i].path != "") { i += 1; }
+    if (i == MAX_SRC) {
+        // forget what is only a copy of a file
+        for (Int k = 0; k < NSRC; k++) { if (!SRCS[k].open) { drop_src(k); i = k; } }
+    }
+    if (i == MAX_SRC) { return -1; }
+    if (i == NSRC) { NSRC += 1; }
+    Src fresh;
+    SRCS[i] = fresh;
+    SRCS[i].path = keep(path);
+    SRCS[i].hash = path_hash(path);
+    return i;
+}
+process drop_src(Int i) {
+    Src fresh;
+    SRCS[i] = fresh;
+}
+
+process all_fine() { __recode("", 0, 0); }      // makes __ok() true
+
+// the text of a file for the front end; __ok() says whether there is one
+process source_text(String path) -> String {
+    String full = full_path(path);
+    Int i = find_src(full);
+    if (i >= 0 && SRCS[i].tried) { all_fine(); return SRCS[i].trial; }
+    if (i >= 0 && SRCS[i].open) { all_fine(); return SRCS[i].text; }
+    Int stamp = __stamp(full);
+    if (stamp == 0 || __is_dir(full)) { return __read(path); }
+    if (i >= 0 && SRCS[i].stamp == stamp) { all_fine(); return SRCS[i].text; }
+    if (i < 0) { i = add_src(full); }
+    if (i < 0) { return __read(path); }
+    __arena(TEXT_ARENA);
+    SRCS[i].text = __read(full);
+    SRCS[i].stamp = stamp;
+    Bool good = __ok();
+    __arena(ARENA);
+    if (!good) { SRCS[i].stamp = 0; return __read(path); }
+    return SRCS[i].text;
+}
+
+// Every edit makes a new text. When the old ones take more room than the current
+// ones, the current ones move to the other arena.
+process tidy_texts() {
+    Int size = 0;
+    for (Int i = 0; i < NSRC; i++) { size += __len(SRCS[i].text) + 1000; }
+    // (ASTRA_LSP_TIDY=1, for tests: every time)
+    if (!TIDY_ALWAYS && __arena_size(TEXT_ARENA) < 2 * size + 8388608) { return; }
+    Int old = TEXT_ARENA;
+    TEXT_ARENA = A_TEXT + A_TEXT2 - old;
+    wipe(TEXT_ARENA);
+    for (Int i = 0; i < NSRC; i++) {
+        SRCS[i].path = keep(SRCS[i].path);
+        SRCS[i].text = keep(SRCS[i].text);
+        SRCS[i].uri = keep(SRCS[i].uri);
+        SRCS[i].trial = "";
+    }
+    keep_published();
+    DONE_ROOT = keep(DONE_ROOT);
+    DONE_GEN = 0;                   // its modules had the old texts
+    wipe(old);
+}
+
+// -------------------------------------------------------------------- URIs ---
+const Int UTF8 = 65001;             // code pages of __recode; 0 is that of file names
+
+process path_of_uri(String uri) -> String {
+    if (!string.starts_with(uri, "file://")) { return string.replace(uri, ":", "_"); }      // untitled:Untitled-1
+    __sb_reset(B_TEXT);
+    Int n = __len(uri);
+    Int i = 7;
+    if (__at(uri, 7) != 47) { __sb_puts(B_TEXT, "\\\\"); }                                   // file://server/share
+    while (i < n) {
+        Int c = __at(uri, i);
+        if (c == 37 && hex_digit(__at(uri, i + 1)) >= 0 && hex_digit(__at(uri, i + 2)) >= 0) {
+            c = hex_digit(__at(uri, i + 1)) << 4 | hex_digit(__at(uri, i + 2));
+            i += 2;
+        }
+        if (c == 47) { c = 92; }
+        __sb_putc(B_TEXT, c);
+        i += 1;
+    }
+    String path = __sb_str(B_TEXT);
+    if (__at(path, 0) == 92 && __at(path, 2) == 58) { path = __sub(path, 1, n); }           // /c:/...
+    String here = __recode(path, UTF8, 0);
+    if (here == "" || !__ok()) { return path; }
+    return here;
+}
+
+process uri_of_path(String path) -> String {
+    Int k = find_src(path);
+    if (k >= 0 && SRCS[k].open) { return SRCS[k].uri; }
+    String s = __recode(path, 0, UTF8);
+    __sb_reset(B_TEXT);
+    if (__at(s, 0) == 92 && __at(s, 1) == 92) { __sb_puts(B_TEXT, "file://"); s = __sub(s, 2, __len(s)); }
+    else { __sb_puts(B_TEXT, "file:///"); }
+    for (Int i = 0; i < __len(s); i++) {
+        Int c = __at(s, i);
+        if (c == 92) { c = 47; }
+        // editors write a drive in lower case
+        if (i == 0 && __at(s, 1) == 58 && c >= 65 && c <= 90) { c += 32; }
+        if (is_alpha(c) || is_digit(c) || c == 45 || c == 46 || c == 126 || c == 47) { __sb_putc(B_TEXT, c); }
+        else { __sb_putc(B_TEXT, 37); __sb_puts(B_TEXT, __sub("0123456789ABCDEF", c >> 4, 1)); __sb_puts(B_TEXT, __sub("0123456789ABCDEF", c & 15, 1)); }
+    }
+    return __sb_str(B_TEXT);
+}
+
+// --------------------------------------------------------------- positions ---
+// The front end counts bytes from 1, the protocol UTF-16 units from 0.
+process units(String s, Int from, Int to) -> Int {
+    Int n = 0;
+    for (Int i = from; i < to; i++) {
+        Int c = __at(s, i);
+        if (c < 0) { return n; }
+        if ((c & 192) != 128) { n += 1; }
+        if (c >= 240) { n += 1; }
+    }
+    return n;
+}
+
+process line_end(String s, Int at) -> Int {
+    while (__at(s, at) >= 0 && __at(s, at) != 10 && __at(s, at) != 13) { at += 1; }
+    return at;
+}
+
+// where line and character are in s; past the end of a line is its end
+process offset_at(String s, Int line, Int character) -> Int {
+    Int i = 0;
+    while (line > 0) {
+        i = line_end(s, i);
+        if (__at(s, i) < 0) { return i; }
+        if (__at(s, i) == 13 && __at(s, i + 1) == 10) { i += 1; }
+        i += 1;
+        line -= 1;
+    }
+    while (character > 0 && __at(s, i) >= 0 && __at(s, i) != 10 && __at(s, i) != 13) {
+        character -= 1;
+        if (__at(s, i) >= 240) { character -= 1; }
+        i += 1;
+        while ((__at(s, i) & 192) == 128 && __at(s, i) >= 0) { i += 1; }
+    }
+    return i;
+}
+
+process put_position(Int h, Int line, Int character) {
+    __sb_puts(h, "{\"line\":");
+    __sb_puti(h, line);
+    __sb_puts(h, ",\"character\":");
+    __sb_puti(h, character);
+    __sb_puts(h, "}");
+}
+
+// the range from byte a to byte b of module m; line_a is a's line, from 1
+process put_span(Int h, Int m, Int a, Int b) {
+    look_at(m);
+    Int la = line_index(a);
+    Int lb = line_index(b);
+    __sb_puts(h, "{\"start\":");
+    put_position(h, la, units(SRC, line_begin(la), a));
+    __sb_puts(h, ",\"end\":");
+    put_position(h, lb, units(SRC, line_begin(lb), b));
+    __sb_puts(h, "}");
+}
+
+// make m the module whose lines are in LINES
+process look_at(Int m) {
+    if (SRC_MOD != m) {
+        SRC_MOD = m;
+        SRC = MODS[m].src;
+        NLINES = 0;
+    }
+    index_lines();
+}
+process line_begin(Int line) -> Int {
+    if (line < 0) { return 0; }
+    if (line >= NLINES) { return __len(SRC); }
+    return LINES[line >> 16][line & 65535];
+}
+process line_index(Int at) -> Int {
+    Int low = 0;
+    Int high = NLINES - 1;
+    while (low < high) {
+        Int mid = (low + high + 1) / 2;
+        if (line_begin(mid) <= at) { low = mid; } else { high = mid - 1; }
+    }
+    return low;
+}
+
+process tk_start(Int t) -> Int { return TK[t >> 16][t & 65535].start; }
+process tk_end(Int t) -> Int { return tk_start(t) + tk_len(t); }
+process tk_mod(Int t) -> Int { return tk_line(t) >> 32; }
+process put_token(Int h, Int t) { put_span(h, tk_mod(t), tk_start(t), tk_end(t)); }

@@ -1,0 +1,456 @@
+// --------------------------------------------------------------- formatter ---
+// It changes nothing but the white space between tokens and comments, so what the
+// program means cannot change; and the edits it gives are only those places.
+//   - a line starts at 4 columns for each open brace
+//   - a statement that goes on in the next line keeps its indentation relative to its
+//     first line, at least 4
+//   - one space around binary operators and after commas, none inside brackets
+//   - an opening brace stays on the line of what it belongs to, and `else` on that of
+//     a closing brace that starts its line
+//   - at most one empty line in a row, none after `{` and before `}`
+//   - comments behind code keep their column, if there is room
+// Where the lines end is the author's choice, except for these braces.
+const Int IT_COMMENT = -1;          // instead of a token's kind
+struct It { Int kind; Int start; Int end; }
+global It[4][65536] IT;             // tokens and comments of the text
+global Int NIT = 0;
+global Int FMT_INDENT = 4;
+global Int FMT_BLANK = 1;           // empty lines in a row
+global Bool FMT_TABS = false;
+global String FT;                   // the text
+global Bool FMT_BAD = false;        // why nothing is formatted: it does not lex
+
+struct Gap { Int from; Int to; String text; }      // what comes between two items
+global Gap[2][65536] GAPS;                          // only those that change
+global Int NGAPS = 0;
+
+process it_kind(Int i) -> Int { return IT[i >> 16][i & 65535].kind; }
+process it_start(Int i) -> Int { return IT[i >> 16][i & 65535].start; }
+process it_end(Int i) -> Int { return IT[i >> 16][i & 65535].end; }
+
+process add_item(Int kind, Int start, Int end) {
+    if (NIT >= 262144) { FMT_BAD = true; return; }
+    IT[NIT >> 16][NIT & 65535].kind = kind;
+    IT[NIT >> 16][NIT & 65535].start = start;
+    IT[NIT >> 16][NIT & 65535].end = end;
+    NIT += 1;
+}
+
+process gap_comments(Int from, Int to) {
+    Int i = from;
+    while (i < to) {
+        if (__at(FT, i) == 47) {
+            Int end = i;
+            if (__at(FT, i + 1) == 47) {
+                end = line_end(FT, i);
+                while (blank(__at(FT, end - 1))) { end -= 1; }
+            } else {
+                end = i + 2;
+                while (end < to && !(__at(FT, end) == 42 && __at(FT, end + 1) == 47)) { end += 1; }
+                end += 2;
+            }
+            add_item(IT_COMMENT, i, end);
+            i = end;
+        } else { i += 1; }
+    }
+}
+
+// Lex FT behind the tokens of the program in the tables, and forget the tokens again
+process read_items() {
+    NIT = 0;
+    FMT_BAD = false;
+    Int tokens = NTOK;
+    Int texts = NSTRS;
+    Int errors = NERR;
+    Int noted = NDIAGS;
+    String src = SRC;
+    Int mod = SRC_MOD;
+    Bool library = LSTOP;
+    SRC = FT;
+    LPOS = 0;
+    LLINE = 1;
+    LCOL = 1;
+    LSTOP = false;
+    NERR = 0;
+    if (__catch() == 0) {
+        lex_all();
+        __uncatch();
+    } else { FMT_BAD = true; }
+    if (NERR != 0 || LSTOP) { FMT_BAD = true; }
+    Int behind = 0;
+    if (__at(FT, 0) == 239 && __at(FT, 1) == 187 && __at(FT, 2) == 191) { behind = 3; }
+    Int braces = 0;
+    for (Int t = tokens; t < NTOK && !FMT_BAD; t++) {
+        gap_comments(behind, tk_start(t));
+        if (tk_kind(t) == T_EOF) { break; }
+        add_item(tk_kind(t), tk_start(t), tk_end(t));
+        behind = tk_end(t);
+        if (tk_kind(t) == T_LBRACE) { braces += 1; }
+        if (tk_kind(t) == T_RBRACE) { braces -= 1; }
+        if (braces < 0) { FMT_BAD = true; }
+    }
+    if (braces != 0) { FMT_BAD = true; }
+    NTOK = tokens;
+    NSTRS = texts;
+    NERR = errors;
+    NDIAGS = noted;
+    LSTOP = library;
+    SRC = src;
+    SRC_MOD = mod;
+}
+
+// how many line ends are there between a and b
+process count_lines(Int a, Int b) -> Int {
+    Int n = 0;
+    for (Int i = a; i < b; i++) {
+        Int c = __at(FT, i);
+        if (c == 10 || (c == 13 && __at(FT, i + 1) != 10)) { n += 1; }
+    }
+    return n;
+}
+
+// the column of byte `at`, a tab counts as one step of indentation
+process column_of(Int at) -> Int {
+    Int i = at;
+    while (i > 0 && __at(FT, i - 1) != 10 && __at(FT, i - 1) != 13) { i -= 1; }
+    if (i == 0 && __at(FT, 0) == 239 && __at(FT, 1) == 187) { i = 3; }
+    Int c = 0;
+    while (i < at) {
+        if (__at(FT, i) == 9) { c = (c / FMT_INDENT + 1) * FMT_INDENT; }
+        else if ((__at(FT, i) & 192) != 128) { c += 1; }
+        i += 1;
+    }
+    return c;
+}
+
+// can the token end an operand? then an operator behind it has two sides
+process ends_operand(Int k) -> Bool {
+    return k == T_IDENT || k == T_INT || k == T_FLOAT || k == T_STR || k == T_CHAR || k == T_RPAREN || k == T_RBRACK
+        || k == K_true || k == K_false || k == K_null || k == T_INC || k == T_DEC;
+}
+process is_operator(Int k) -> Bool {
+    return (k >= T_PLUS && k <= T_CARET) || (k >= T_ASSIGN && k <= T_SHR) || (k >= T_PLUSEQ && k <= T_SHREQ) || k == T_ARROW;
+}
+
+// Is there a space between items a and b of one line? `unary`: the operator a has
+// only a right side.
+process spaced(Int a, Int b, Bool unary) -> Bool {
+    Int k = it_kind(a);
+    Int n = it_kind(b);
+    if (k == IT_COMMENT || n == IT_COMMENT) { return true; }
+    if (n == T_SEMI || n == T_COMMA || n == T_RPAREN || n == T_RBRACK || n == T_DOT) { return false; }
+    if (k == T_LPAREN || k == T_LBRACK || k == T_DOT || k == T_HASH || k == T_TILDE || k == T_BANG) { return false; }
+    if (n == T_LBRACK) { return is_operator(k) && !unary; }
+    if (k == T_COMMA || k == T_SEMI) { return true; }
+    if (k == T_LBRACE || n == T_LBRACE || k == T_RBRACE || n == T_RBRACE) { return true; }
+    if (unary) {
+        // `- -x` is not `--x`
+        return (k == T_MINUS && (n == T_MINUS || n == T_DEC)) || (k == T_PLUS && (n == T_PLUS || n == T_INC)) || (k == T_AMP && (n == T_AMP || n == T_ANDAND));
+    }
+    if (k == T_INC || k == T_DEC) {
+        // behind an operand: `x++ + y`; in front of one: `++x`
+        return a > 0 && is_left(a - 1) && it_kind(a - 1) != T_INC && it_kind(a - 1) != T_DEC;
+    }
+    if (n == T_INC || n == T_DEC) { return !is_left(a); }
+    if (n == T_LPAREN) {
+        if (k == T_RPAREN) { return !is_left(a); }
+        if (is_operator(k)) { return true; }
+        return k == K_if || k == K_while || k == K_for || k == K_return || k == K_new || k == K_delete || k == K_else;
+    }
+    return true;
+}
+
+// is the operator at item i without a left side?
+process is_unary(Int i) -> Bool {
+    Int k = it_kind(i);
+    if (k == T_BANG || k == T_TILDE) { return true; }
+    if (k != T_MINUS && k != T_STAR && k != T_AMP && k != T_PLUS) { return false; }
+    Int p = i - 1;
+    while (p >= 0 && it_kind(p) == IT_COMMENT) { p -= 1; }
+    if (p < 0) { return true; }
+    return !is_left(p);
+}
+
+// can item i be the left side of an operator?
+process is_left(Int i) -> Bool {
+    return ends_operand(it_kind(i)) && !(it_kind(i) == T_RPAREN && closes_condition(i));
+}
+
+// `if (x) *p = 1;`: does the parenthesis at item i end the head of a statement?
+process closes_condition(Int i) -> Bool {
+    Int depth = 0;
+    while (i >= 0) {
+        if (it_kind(i) == T_RPAREN) { depth += 1; }
+        if (it_kind(i) == T_LPAREN) {
+            depth -= 1;
+            if (depth == 0) { break; }
+        }
+        i -= 1;
+    }
+    if (i < 1) { return false; }
+    Int k = it_kind(i - 1);
+    return k == K_if || k == K_while || k == K_for;
+}
+
+process put_indent(Int columns) {
+    if (FMT_TABS) { while (columns >= FMT_INDENT) { __sb_putc(B_TEXT, 9); columns -= FMT_INDENT; } }
+    while (columns > 0) { __sb_putc(B_TEXT, 32); columns -= 1; }
+}
+
+process add_gap(Int from, Int to) {
+    String text = __sb_str(B_TEXT);
+    if (__sub(FT, from, to - from) == text) { return; }
+    if (NGAPS >= 131072) { FMT_BAD = true; return; }
+    GAPS[NGAPS >> 16][NGAPS & 65535].from = from;
+    GAPS[NGAPS >> 16][NGAPS & 65535].to = to;
+    GAPS[NGAPS >> 16][NGAPS & 65535].text = text;
+    NGAPS += 1;
+}
+
+// Fill GAPS with what has to change in FT
+process format_text() {
+    NGAPS = 0;
+    read_items();
+    if (FMT_BAD) { return; }
+    String eol = "\n";
+    Int first_end = line_end(FT, 0);
+    if (__at(FT, first_end) == 13 && __at(FT, first_end + 1) == 10) { eol = "\r\n"; }
+    Int depth = 0;                  // open braces
+    Int round = 0;                  // open parentheses and brackets
+    Bool fresh = true;              // a statement starts with the next token
+    Bool directive = false;            // in a line that starts with #
+    Int column = 0;                 // where the text written so far ends
+    Int line_item = 0;              // the first item of the line
+    Int line_old = 0;               // indentation of the line: as it was, as it is
+    Int line_new = 0;
+    Int head_old = 0;               // the same of the line the statement started in
+    Int head_new = 0;
+    Int note_old = -1;              // column of the comment behind the line before
+    Int note_new = 0;
+    Bool unary = false;
+    Int end = 0;                    // of the item before
+    if (__at(FT, 0) == 239 && __at(FT, 1) == 187 && __at(FT, 2) == 191) { end = 3; }
+    for (Int i = 0; i < NIT; i++) {
+        Int k = it_kind(i);
+        Int start = it_start(i);
+        Int p = T_SEMI;
+        if (i > 0) { p = it_kind(i - 1); }
+        Int lines = count_lines(end, start);
+        if (i == 0) { lines = 1; }
+        else if (k == T_LBRACE && (p == T_RPAREN || p == T_IDENT || p == T_RBRACK || p == K_else || (p >= K_Int && p <= K_AnyType))) { lines = 0; }
+        else if (k == K_else && p == T_RBRACE && line_item == i - 1) { lines = 0; }
+        else if (p == IT_COMMENT && lines == 0 && __at(FT, it_start(i - 1) + 1) == 47) { lines = 1; }
+        if (lines > 0 && directive) { directive = false; fresh = true; }
+        if (k == T_RBRACE) { depth -= 1; fresh = true; round = 0; }
+        __sb_reset(B_TEXT);
+        if (lines > 0) {
+            Int old = column_of(start);
+            Int now = depth * FMT_INDENT;
+            Bool closing = k == T_RPAREN || k == T_RBRACK;
+            if (k == IT_COMMENT && note_old >= 0 && old == note_old && lines == 1) { now = note_new; }
+            else {
+                if (!fresh) {
+                    Int more = old - head_old;
+                    if (more < FMT_INDENT && !(closing && more >= 0)) { more = FMT_INDENT; }
+                    if (closing && more < 0) { more = 0; }
+                    now = head_new + more;
+                }
+                note_old = -1;
+            }
+            if (i > 0) {
+                Int empty = lines - 1;
+                if (empty > FMT_BLANK) { empty = FMT_BLANK; }
+                if (p == T_LBRACE || k == T_RBRACE) { empty = 0; }
+                for (Int e = 0; e <= empty; e++) { __sb_puts(B_TEXT, eol); }
+            }
+            put_indent(now);
+            column = now;
+            line_item = i;
+            line_old = old;
+            line_new = now;
+        } else {
+            Int space = 0;
+            if (k == IT_COMMENT && (i + 1 == NIT || count_lines(it_end(i), it_start(i + 1)) > 0)) {
+                // behind the code
+                Int old = column_of(start);
+                Int now = old + line_new - line_old;
+                if (now < column + 1) { now = column + 1; }
+                space = now - column;
+                note_old = old;
+                note_new = now;
+            } else {
+                if (spaced(i - 1, i, unary)) { space = 1; }
+                if (k != IT_COMMENT) { note_old = -1; }
+            }
+            for (Int s = 0; s < space; s++) { __sb_putc(B_TEXT, 32); }
+            column += space;
+        }
+        add_gap(end, start);
+        end = it_end(i);
+        // the text itself
+        if (k == IT_COMMENT) {
+            for (Int b = start; b < end; b++) {
+                Int c = __at(FT, b);
+                if (c == 10 || c == 13) { column = 0; } else if ((c & 192) != 128) { column += 1; }
+            }
+            continue;
+        }
+        for (Int b = start; b < end; b++) { if ((__at(FT, b) & 192) != 128) { column += 1; } }
+        if (fresh) {
+            head_old = line_old;
+            head_new = line_new;
+            fresh = false;
+            directive = k == T_HASH;
+        }
+        unary = is_unary(i);
+        if (k == T_LPAREN || k == T_LBRACK) { round += 1; }
+        if (k == T_RPAREN || k == T_RBRACK) { round -= 1; }
+        if (k == T_LBRACE) { depth += 1; fresh = true; round = 0; }
+        if (k == T_RBRACE || (k == T_SEMI && round <= 0)) { fresh = true; }
+    }
+    __sb_reset(B_TEXT);
+    if (NIT > 0) { __sb_puts(B_TEXT, eol); }
+    add_gap(end, __len(FT));
+}
+
+// FT with its changes
+process formatted() -> String {
+    __sb_reset(B_MORE);
+    Int from = 0;
+    for (Int g = 0; g < NGAPS; g++) {
+        Gap c = GAPS[g >> 16][g & 65535];
+        __sb_puts(B_MORE, __sub(FT, from, c.from - from));
+        __sb_puts(B_MORE, c.text);
+        from = c.to;
+    }
+    __sb_puts(B_MORE, __sub(FT, from, __len(FT)));
+    return __sb_str(B_MORE);
+}
+
+// astra.toml comes first, then what the editor or command line says
+process format_settings(String dir, Int indent, Bool tabs) {
+    FMT_INDENT = indent;
+    FMT_TABS = tabs;
+    FMT_BLANK = 1;
+    if (FMT_INDENT < 1 || FMT_INDENT > 16) { FMT_INDENT = 4; }
+    if (dir == "") { return; }
+    load_project(dir);
+    if (P_INDENT > 0) { FMT_INDENT = P_INDENT; FMT_TABS = false; }
+    if (P_BLANK >= 0) { FMT_BLANK = P_BLANK; }
+}
+
+// from, to: only what touches these bytes
+process do_format(Int i, Int from, Int to) {
+    if (!is_ast(SRCS[i].path) && !string.starts_with(SRCS[i].uri, "untitled:")) { answer_null(); return; }
+    FT = SRCS[i].text;
+    format_text();
+    if (FMT_BAD) { answer_null(); return; }
+    lines_of(FT);
+    answer();
+    out("[");
+    Bool more = false;
+    for (Int g = 0; g < NGAPS; g++) {
+        Gap c = GAPS[g >> 16][g & 65535];
+        if (c.to < from || c.from > to) { continue; }
+        if (more) { out(","); }
+        more = true;
+        out("{\"range\":");
+        put_span(B_OUT, SRC_MOD, c.from, c.to);
+        out(",");
+        out_key("newText", c.text);
+        out("}");
+    }
+    out("]");
+    SRC_MOD = -1;
+    answer_end();
+}
+
+// ------------------------------------------------------------- `astra fmt` ---
+global Int FMT_FILES = 0;
+global Int FMT_CHANGED = 0;
+global Int FMT_FAILED = 0;
+global Bool FMT_CHECK = false;
+
+process format_file(String path) {
+    // names of files are in arena 0, texts live for one file
+    wipe(A_WORK);
+    use_arena(A_WORK);
+    FMT_FILES += 1;
+    format_one(path);
+    use_arena(0);
+}
+process format_one(String path) {
+    FT = __read(path);
+    if (!__ok()) { io.eprintln(cat2("error: cannot read ", path)); FMT_FAILED += 1; return; }
+    format_text();
+    if (FMT_BAD) { io.eprintln(cat2("error: not formatted, see `astra check`: ", path)); FMT_FAILED += 1; return; }
+    if (NGAPS == 0) { return; }
+    FMT_CHANGED += 1;
+    if (FMT_CHECK) { io.println(cat2("needs formatting: ", path)); return; }
+    String text = formatted();
+    // through a second file: the source is never half written
+    String part = cat2(path, ".fmt-tmp");
+    if (!__write(part, text) || !replace_file(part, path)) {
+        __remove(part);
+        io.eprintln(cat2("error: cannot write ", path));
+        FMT_FAILED += 1;
+        return;
+    }
+    io.println(cat2("formatted ", path));
+}
+
+process format_folder(String dir, Int depth) {
+    collections.StringList names = each_file(dir);
+    for (Int i = 0; i < names.count; i++) {
+        String n = collections.string_list_get(&names, i);
+        if (__at(n, __len(n) - 1) != 92) {
+            if (is_ast(n)) { format_file(cat2(dir, n)); }
+            continue;
+        }
+        if (__at(n, 0) == 46 || depth > 30 || (depth == 0 && (n == "packages\\" || n == "build\\"))) { continue; }
+        format_folder(cat2(dir, n), depth + 1);
+    }
+    collections.string_list_free(&names);
+}
+
+process format_command(Int from) {
+    use_arena(0);
+    Int files = 0;
+    for (Int a = from; a < __argc(); a++) {
+        String arg = __argv(a);
+        if (arg == "--check") { FMT_CHECK = true; continue; }
+        if (string.starts_with(arg, "-")) { io.eprintln(cat2("error: unknown option ", arg)); __exit(2); }
+        files += 1;
+    }
+    if (files == 0) {
+        String here = full_dir_path(".");
+        String dir = project_dir(cat2(here, "x"));
+        if (dir == "") { io.eprintln("error: name a file or a folder; there is no astra.toml here or above"); __exit(2); }
+        fmt_path(dir);
+    }
+    for (Int a = from; a < __argc(); a++) {
+        String arg = string.replace(__argv(a), "/", "\\");
+        if (string.starts_with(arg, "-")) { continue; }
+        if (!__exists(arg)) { io.eprintln(cat2("error: there is no ", arg)); FMT_FAILED += 1; continue; }
+        fmt_path(arg);
+    }
+    if (FMT_FAILED != 0) { __exit(1); }
+    if (FMT_CHECK) {
+        if (FMT_CHANGED != 0) { __exit(1); }
+        io.println("all files are formatted");
+    } else if (FMT_CHANGED == 0) { io.println("nothing to change"); }
+    __exit(0);
+}
+
+process fmt_path(String path) {
+    if (!__is_dir(path)) {
+        format_settings(project_dir(full_path(path)), 4, false);
+        if (NPDIAGS != 0) { io.eprintln("warning: the settings in astra.toml are not used, it has errors"); }
+        format_file(path);
+        return;
+    }
+    path = with_slash(path);
+    format_settings(project_dir(cat2(full_dir_path(path), "x")), 4, false);
+    if (NPDIAGS != 0) { io.eprintln("warning: the settings in astra.toml are not used, it has errors"); }
+    format_folder(path, 0);
+}

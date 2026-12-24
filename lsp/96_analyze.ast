@@ -1,0 +1,326 @@
+// ------------------------------------------------------- analyzing a program ---
+// analyze(root) runs the front end over a whole program, in two passes at most:
+//   strict   as the compiler does it, so the diagnostics are those of `astra check`;
+//   tolerant only when the first pass stopped early: with RECOVER, no diagnostics,
+//            to the end, so that names and types are known in unfinished code too.
+// Then it notes for every token what it names (SYM). All of that stays in the
+// tables of the front end until the next program is analyzed.
+//
+// 14000 lines take about 40 ms (docs/STAGE14_BENCH.txt), so nothing is patched:
+// every edit analyzes the program again. What is kept between two times are the
+// texts of the files and the packages.
+const Int SY_FN = 1;                // index into FNS
+const Int SY_VAR = 2;               // GLOBALS
+const Int SY_STRUCT = 3;            // STRUCTS
+const Int SY_FIELD = 4;             // FIELDS
+const Int SY_LOCAL = 5;             // LV
+const Int SY_MODULE = 6;            // MODS
+const Int SY_PRINT = 7;             // 1 to 4: io.print, println, eprint, eprintln
+process sy(Int kind, Int i) -> Int { return kind << 32 | i; }
+process sy_kind(Int s) -> Int { return s >> 32; }
+process sy_index(Int s) -> Int { return s & 4294967295; }
+
+// the parameters and local variables of all functions
+struct Lv {
+    Int name;
+    Int ty;
+    Int tok;
+    Int flags;
+    Int from;                       // the tokens where it can be used: from .. to - 1
+    Int to;
+}
+global Lv[65536] LV;
+global Int NLV = 0;
+global Int[8192] LMAP;              // variable of the function -> LV + 1
+
+global Int GEN = 1;                 // counts the changes of any text
+global Int DONE_GEN = 0;            // the one in the tables; 0: nothing usable there
+global String DONE_ROOT = "";
+global Bool USABLE = false;         // names are known
+global Bool CLEAN = false;          // the compiler accepts it
+global Int ANALYSES = 0;            // for tests and measurements
+global String[250] MOD_PATH;        // the full path of each module
+
+process reset_front_end() {
+    for (Int i = 0; i < NNAMES; i++) { NAME_FN[i] = 0; NAME_GL[i] = 0; NAME_LC[i] = 0; }
+    for (Int i = 0; i < 65536; i++) { HTAB[i] = 0; }
+    if (NMANGLED != 0) { for (Int i = 0; i < 65536; i++) { MANGLED[i] = 0; } }
+    for (Int i = 0; i <= NTOK && i < 262144; i++) { SYM[i >> 16][i & 65535] = 0; }
+    Nd nothing;
+    Pos nowhere;
+    for (Int i = 0; i <= NNODES && i < 262144; i++) {
+        N[i >> 16][i & 65535] = nothing;
+        NP[i >> 16][i & 65535] = nowhere;
+        ARRUNK[i >> 16][i & 65535] = false;
+        ENDS[i >> 16][i & 65535] = 0;
+    }
+    Ty no_type;
+    for (Int i = 12; i < NTYS; i++) { TYS[i] = no_type; }
+    St no_struct;
+    for (Int i = 0; i < 256; i++) { STRUCTS[i] = no_struct; }
+    Fl no_field;
+    for (Int i = 0; i < 4096; i++) { FIELDS[i] = no_field; FUNK[i] = 0; }
+    Mod no_module;
+    for (Int i = 0; i <= NMODS && i < MAX_MODS; i++) { MODS[i] = no_module; }
+    Imp no_import;
+    for (Int i = 0; i <= NIMPS && i < 4096; i++) { IMPS[i] = no_import; }
+    Fn no_function;
+    for (Int i = 0; i < 2048; i++) { FNS[i] = no_function; FN_SUM[i] = 0; FN_SUM2[i] = 0; FN_NVAR[i] = 0; }
+    Gl no_global;
+    for (Int i = 0; i <= NGLOBALS && i < 1024; i++) { GLOBALS[i] = no_global; }
+    NERR = 0; NWARN = 0; SRC = ""; SRC_MOD = 0; NLINES = 0;
+    NNAMES = 0; NMANGLED = 0; NTOK = 0; NSTRS = 0; LSTOP = false; LPOS = 0; LLINE = 1; LCOL = 1;
+    NTYS = 12; NSTRUCTS = 0; NFIELDS = 0;
+    NMODS = 0; CUR_MOD = 0; NIMPS = 1; IMPORT_PKG = false; QUAL_LEN = 0; NO_NAME = 0; BAD_NAME = 0;
+    NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
+    LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 2048;
+    NFNS = 0; NGLOBALS = 0; NVARS = 0; NSCOPE = 0; NKEPT = 0; CUR_RET = 0; LOOP_DEPTH = 0; FRAME_BYTES = 0;
+    MAIN_FN = -1; CALL_DEPTH = 0; NLITS = 0; TOO_DEEP = false;
+    CUR_F = 0; CUR_NVAR = 0; TAINT_CHANGED = false; SUM_CHANGED = false; REPORT = false; RET_HAS_PTR = false; ALIAS_GLB = false;
+    NLV = 0;
+}
+
+// as front_end() in selfhost/80_driver.ast; true when the checker went over everything
+process run_front_end(String root) -> Bool {
+    types_init();
+    FILE = root;
+    SRC = source_text(root);
+    if (!__ok()) { return false; }
+    load_program();
+    if (NERR != 0) { return false; }
+    parse_program();
+    if (NERR != 0) { return false; }
+    analyze();
+    return !TOO_DEEP;
+}
+
+// the same, and what ends the compiler only ends the pass
+process pass(String root, Bool tolerant) -> Bool {
+    wipe(A_PROGRAM);
+    reset_front_end();
+    RECOVER = tolerant;
+    ABORT = false;
+    __sb_reset(B_NOISE);
+    if (__catch() != 0) {
+        RECOVER = false;
+        if (LOG && tolerant && !ABORT) {
+            use_arena(A_MESSAGE);
+            String why = "";
+            if (NDIAGS > 0) { why = DIAGS[NDIAGS - 1].label; }
+            log_message(2, cat3(root, " could not be understood: ", cat3(why, "; ", __sub(__sb_str(B_NOISE), 0, 300))));
+        }
+        return false;
+    }
+    use_arena(A_PROGRAM);
+    Bool whole = run_front_end(root);
+    __uncatch();
+    RECOVER = false;
+    return whole;
+}
+
+// Make `root` the program in the tables. It is a library when it is no program by
+// itself: then main may be missing.
+process analyze_program(String root, Bool library) {
+    if (DONE_GEN == GEN && DONE_ROOT == root) { return; }
+    DONE_GEN = 0;
+    // from here on the name that stays: the caller's may be part of a message
+    if (DONE_ROOT != root) { DONE_ROOT = keep(root); }
+    root = DONE_ROOT;
+    ANALYSES += 1;
+    LIBRARY = library;
+    NDIAGS = 0;
+    USABLE = pass(root, false);
+    CLEAN = USABLE && NERR == 0;
+    Int found = NDIAGS;
+    if (!USABLE && !ABORT) { USABLE = pass(root, true); }
+    NDIAGS = found;
+    if (USABLE) {
+        if (__catch() != 0) { USABLE = false; }
+        else { index_program(); __uncatch(); }
+    }
+    use_arena(A_PROGRAM);
+    for (Int m = 0; m < NMODS; m++) {
+        MOD_PATH[m] = bare_path(MODS[m].path);
+        if (m == 0) { MOD_PATH[m] = root; }
+        else if (std_name(m)) { MOD_PATH[m] = full_path(MODS[m].real); }
+    }
+    use_arena(A_MESSAGE);
+    if (!ABORT) { DONE_GEN = GEN; }
+}
+
+process module_at(String path) -> Int {
+    for (Int m = 0; m < NMODS; m++) { if (MOD_PATH[m] == path) { return m; } }
+    return -1;
+}
+
+// -------------------------------------------------- what every token names ---
+process index_program() {
+    for (Int s = 0; s < NSTRUCTS; s++) { set_sym(STRUCTS[s].tok, sy(SY_STRUCT, s)); }
+    for (Int f = 0; f < NFIELDS; f++) { set_sym(FIELDS[f].tok, sy(SY_FIELD, f)); }
+    for (Int g = 0; g < NGLOBALS; g++) { set_sym(ntk(GLOBALS[g].node), sy(SY_VAR, g)); }
+    for (Int f = 0; f < NFNS; f++) {
+        set_sym(ntk(FNS[f].node), sy(SY_FN, f));
+        index_function(f);
+    }
+    // `math` in math.abs, `std` and `math` in std.math.abs
+    for (Int t = 2; t < NTOK; t++) {
+        Int s = sym_of(t);
+        Int k = sy_kind(s);
+        if ((k != SY_FN && k != SY_VAR && k != SY_STRUCT) || tk_kind(t - 1) != T_DOT || tk_kind(t - 2) != T_IDENT) { continue; }
+        if (sym_of(t - 2) == 0 || sy_kind(sym_of(t - 2)) == SY_MODULE) { set_sym(t - 2, sy(SY_MODULE, tk_mod(decl_token(s)))); }
+    }
+}
+
+process add_local(Int n, Int from, Int to) {
+    if (NLV >= 65536) { return; }
+    Int v = nc(n);
+    if (v < 0 || v >= 8192 || (v == 0 && LMAP[0] != 0)) { return; }      // the second: a declaration that was refused
+    LV[NLV].name = na(n);
+    LV[NLV].ty = nty(n);
+    LV[NLV].tok = ntk(n);
+    LV[NLV].flags = nd(n);
+    LV[NLV].from = from;
+    LV[NLV].to = to;
+    LMAP[v] = NLV + 1;
+    set_sym(ntk(n), sy(SY_LOCAL, NLV));
+    NLV += 1;
+}
+
+process index_function(Int f) {
+    Int n = FNS[f].node;
+    for (Int v = 0; v <= FN_NVAR[f] && v < 8192; v++) { LMAP[v] = 0; }
+    Int end = end_of(n);
+    if (end == 0) { end = ntk(nc(n)) + 1; }
+    for (Int p = nb(n); p != 0; p = nx(p)) { add_local(p, ntk(n), end); }
+    index_node(nc(n), end);
+}
+
+process index_list(Int n, Int to) {
+    while (n != 0) {
+        index_node(n, to);
+        n = nx(n);
+    }
+}
+
+// n is in a scope that ends before token `to`
+process index_node(Int n, Int to) {
+    if (n == 0) { return; }
+    Int k = nk(n);
+    if (k == N_VARDECL) {
+        index_node(nb(n), to);
+        Int from = end_of(n);
+        if (from == 0) { from = ntk(n) + 1; }
+        add_local(n, from, to);
+    } else if (k == N_BLOCK) {
+        if (end_of(n) != 0) { to = end_of(n); }
+        index_list(na(n), to);
+    } else if (k == N_FOR) {
+        if (end_of(n) != 0) { to = end_of(n); }
+        index_node(na(n), to);
+        index_node(nb(n), to);
+        index_node(nc(n), to);
+        index_node(nd(n), to);
+    } else if (k == N_IF) {
+        index_node(na(n), to);
+        index_node(nb(n), to);
+        index_node(nc(n), to);
+    } else if (k == N_CALL) {
+        Int f = nc(n);
+        // what was not checked has no function there
+        if (f >= 0 && f < NFNS && FNS[f].name == na(n)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
+        index_list(nb(n), to);
+    } else if (k == N_PRINT) {
+        Int t = ntk(n) + 2;
+        if (tk_kind(t + 1) == T_DOT) { t += 2; }
+        set_sym(t, sy(SY_PRINT, nc(n)));
+        index_list(na(n), to);
+    } else if (k == N_VAR) {
+        Int i = nc(n);
+        if (nd(n) == 1) { if (i < NGLOBALS && GLOBALS[i].name == na(n)) { set_sym(ntk(n), sy(SY_VAR, i)); } }
+        else if (i >= 0 && i < 8192 && LMAP[i] != 0 && LV[LMAP[i] - 1].name == na(n)) { set_sym(ntk(n), sy(SY_LOCAL, LMAP[i] - 1)); }
+    } else if (k == N_FIELD) {
+        index_node(na(n), to);
+        Int f = nc(n);
+        Int bt = nty(na(n));
+        if (bt > 0 && TYS[bt].kind == TK_STRUCT && f < 4096 && FIELDS[f].name == nb(n) && f >= STRUCTS[TYS[bt].sid].first
+            && f < STRUCTS[TYS[bt].sid].first + STRUCTS[TYS[bt].sid].count) { set_sym(ntk(n), sy(SY_FIELD, f)); }
+    } else if (k == N_BINARY || k == N_INDEX || k == N_ASSIGN || k == N_WHILE) {
+        index_node(na(n), to);
+        index_node(nb(n), to);
+    } else if (k == N_UNARY || k == N_INCDEC || k == N_ADDR || k == N_DEREF || k == N_ITOF || k == N_RETURN || k == N_EXPR || k == N_DELETE) {
+        index_node(na(n), to);
+    }
+}
+
+// a call starts at token t: the name before its parenthesis
+process callee_token(Int t) -> Int {
+    while (tk_kind(t + 1) == T_DOT && tk_kind(t + 2) == T_IDENT) { t += 2; }
+    return t;
+}
+
+// ----------------------------------------------------------------- symbols ---
+// the token of the name where it is declared, -1: it is not in a source
+process decl_token(Int s) -> Int {
+    Int i = sy_index(s);
+    Int k = sy_kind(s);
+    if (k == SY_FN) { return ntk(FNS[i].node); }
+    if (k == SY_VAR) { return ntk(GLOBALS[i].node); }
+    if (k == SY_STRUCT) { return STRUCTS[i].tok; }
+    if (k == SY_FIELD) { return FIELDS[i].tok; }
+    if (k == SY_LOCAL) { return LV[i].tok; }
+    return -1;
+}
+process is_module(Int s) -> Bool { return sy_kind(s) == SY_MODULE; }
+
+// a token as the source has it
+process token_text(Int t) -> String {
+    return __sub(MODS[tk_mod(t)].src, tk_start(t), tk_len(t));
+}
+process symbol_name(Int s) -> String {
+    if (is_module(s)) { return NAMES[MODS[sy_index(s)].ns]; }
+    Int t = decl_token(s);
+    if (t < 0) { return ""; }
+    return token_text(t);
+}
+process visibility(Int s) -> Int {
+    Int i = sy_index(s);
+    Int k = sy_kind(s);
+    if (k == SY_FN) { return nd(FNS[i].node); }
+    if (k == SY_VAR) { return nd(GLOBALS[i].node); }
+    if (k == SY_STRUCT) { return STRUCTS[i].vis; }
+    return 0;
+}
+process is_const(Int s) -> Bool {
+    if (sy_kind(s) == SY_VAR) { return GLOBALS[sy_index(s)].isconst != 0; }
+    return sy_kind(s) == SY_LOCAL && (LV[sy_index(s)].flags & F_CONST) != 0;
+}
+
+// the last token of module m that starts at or before byte `at`, -1: none
+process token_before(Int m, Int at) -> Int {
+    Int low = MODS[m].first - 1;
+    Int high = MODS[m].last - 1;        // not the end of the file
+    while (low < high) {
+        Int mid = (low + high + 1) / 2;
+        if (tk_start(mid) <= at) { low = mid; } else { high = mid - 1; }
+    }
+    if (low < MODS[m].first) { return -1; }
+    return low;
+}
+
+// the token that the cursor at byte `at` is on or directly behind, -1: none
+process token_at(Int m, Int at) -> Int {
+    Int t = token_before(m, at);
+    if (t < 0) { return -1; }
+    if (tk_start(t) == at && tk_kind(t) != T_IDENT && t > MODS[m].first && tk_end(t - 1) == at) { return t - 1; }
+    if (at > tk_end(t)) { return -1; }
+    return t;
+}
+
+// the function that token t is in, -1: none
+process function_at(Int t) -> Int {
+    for (Int f = 0; f < NFNS; f++) {
+        Int n = FNS[f].node;
+        if (ntk(n) <= t && t < end_of(n)) { return f; }
+    }
+    return -1;
+}
