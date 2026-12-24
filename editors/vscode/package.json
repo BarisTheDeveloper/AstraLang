@@ -1,0 +1,62 @@
+{
+  "name": "astra-language",
+  "displayName": "Astra",
+  "description": "The Astra programming language: diagnostics, completion, navigation, rename, formatting and highlighting, from Astra's own compiler.",
+  "version": "0.14.0",
+  "publisher": "astra-lang",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/BarisTheDeveloper/AstraLang.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.75.0" },
+  "os": ["win32"],
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./src/extension.js",
+  "activationEvents": ["onLanguage:astra", "workspaceContains:astra.toml"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In a folder that is not trusted, no language server is started from that folder and its setting astra.server.path is ignored.",
+      "restrictedConfigurations": ["astra.server.path"]
+    },
+    "virtualWorkspaces": { "supported": "limited", "description": "Only highlighting: the language server reads files from the disk." }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "astra", "aliases": ["Astra", "astra"], "extensions": [".ast"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "astra", "scopeName": "source.astra", "path": "./syntaxes/astra.tmLanguage.json" }
+    ],
+    "commands": [
+      { "command": "astra.restartServer", "title": "Restart Language Server", "category": "Astra" },
+      { "command": "astra.showLog", "title": "Show Language Server Log", "category": "Astra" }
+    ],
+    "configuration": {
+      "title": "Astra",
+      "properties": {
+        "astra.server.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Path of `astra-lsp.exe`, of `astra.exe`, or of the folder they are in. Relative paths start at the workspace folder. Empty: search `PATH`, then `build\\self` of the workspace folders."
+        },
+        "astra.diagnostics.delay": {
+          "type": "integer",
+          "default": 120,
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Milliseconds without typing before errors and warnings are updated."
+        },
+        "astra.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "enumDescriptions": ["Only problems of the server.", "Also how long each request took.", "Also the content of every message."],
+          "description": "What is written to the output channel 'Astra Language Server'."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[astra]": { "editor.tabSize": 4, "editor.insertSpaces": true, "editor.detectIndentation": false }
+    }
+  }
+}
