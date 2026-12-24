@@ -112,6 +112,8 @@ optimize = true
 | `build.profile` | `"debug"` | `"debug"` or `"release"`; `--debug`/`--release` win |
 | `build.debug.optimize` | `false` | run the optimizer |
 | `build.release.optimize` | `true` | run the optimizer |
+| `format.indent` | `4` | 1 to 16; for `astra fmt` and editors (`docs/LSP.md`), not used by a build |
+| `format.max_blank_lines` | `1` | 0 to 10; the same |
 
 There is no optimization level because the optimizer has none: it is on or off.
 The file is TOML; what a project file does not need (arrays, inline tables, lists

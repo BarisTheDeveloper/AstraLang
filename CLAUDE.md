@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **5118/5118** expected (about an hour; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
+| Tests | **5850/5850** expected (over an hour; needs Node.js; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -61,7 +61,7 @@ runtime info, async, exceptions, cross-block optimisation, inlining.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 5118/5118
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 5850/5850
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -112,6 +112,17 @@ choose and download; a build follows `astra.lock` and never uses the network. Wh
 from a package, a lock file or the cache is untrusted: check it before it becomes a path
 or an argument. After a change there: `bash tests/run_package_tests.sh` (local
 repositories stand in for GitHub).
+
+**Stage 14 (done)**: language server, `astra fmt`, VS Code extension (`docs/LSP.md`,
+`docs/EDITOR_SETUP.md` for users, `docs/STAGE14.md` for how). `tools/build_lsp.sh` makes
+`build/self/astra-lsp.exe` out of the front end in `selfhost/` and of `lsp/`; there is no
+second parser or checker, and there must not be one. `selfhost/05_host.ast` has the hooks (empty in
+the compiler), `RECOVER` is the mode for unfinished code: it answers questions, it never
+makes diagnostics. New global state of the front end has to go into `reset_front_end()`
+(`lsp/96_analyze.ast`). A String lives as long as its arena: what is kept for later needs
+`keep()`; `ASTRA_LSP_TIDY=1` finds what was forgotten. After a change in `selfhost/00`-`45`,
+`82`, `89`-`92` or `lsp/`: `bash tests/run_lsp_tests.sh`. A new keyword or literal also goes
+into `editors/vscode/syntaxes/astra.tmLanguage.json` (the grammar test compares with the lexer).
 
 **Stage 10 (done)**: the optimizer and code generator of the self-hosted
 compiler (`docs/STAGE10.md`: passes, invariants, limits, measurements). The
@@ -165,6 +176,8 @@ compiler/irlower.asm    AST-to-IR lowering: program, functions, statements (not 
 compiler/irlexpr.asm    AST-to-IR lowering: expressions and addresses
 compiler/diagnostics.asm table of diagnostic codes + Rust-style rendering
 compiler/main.asm       CLI, toolchain config, build/run/check/clean
+lsp/                    language server and formatter, in Astra, on the front end of selfhost/
+editors/vscode/         the VS Code extension: plain JavaScript, no packages
 std/<name>/mod.ast      the standard library, in Astra; every function is in docs/STDLIB.md
 runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic
 tests/run_tests.sh      runner (see below)
@@ -264,6 +277,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   using `build/cli_tmp/` and `build/cli_*`.
 * `tests/run_package_tests.sh` (section `self-packages`): the package manager, in
   `build/pk_tmp/`, without a network.
+* `tests/run_lsp_tests.sh` (section `self-lsp`): server, formatter and extension, in
+  `build/lsp_tmp/` and `build/vscode_tmp/`; needs Node.js. `tests/lsp/format/*.ast` have the
+  formatted text in `.expected`.
 * `tests/run_build_tests.sh` (section `self-build`): the build system, in
   `build/bs_tmp/`; `tests/build/config/{good,bad}/*.toml` with the lines the output
   must have.

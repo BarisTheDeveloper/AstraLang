@@ -40,8 +40,8 @@ string, math, convert, memory, collections, fs); `std.time`,
 `std.process` and the others are not.
 
 **Stage 8 — tooling.** Projects, incremental builds, `astra new` and `astra test`
-are done (`docs/STAGE12.md`), and packages from GitHub (`docs/PACKAGES.md`). `astra fmt`, `astra debug`, LSP server, VS Code
-extension: none of it is implemented.
+are done (`docs/STAGE12.md`), packages from GitHub (`docs/PACKAGES.md`), and `astra fmt`, the
+language server and the VS Code extension (`docs/STAGE14.md`). A debugger and a profiler are not.
 
 **Stage 9 — IR and optimizer.** Introduce a real intermediate representation,
 then constant folding, dead code elimination, and register allocation. The

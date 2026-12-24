@@ -39,17 +39,21 @@ Working today:
   message on stderr
 * diagnostics with source excerpts and carets
 * CLI: `new`, `build`, `run`, `check`, `test`, `clean`, `add`, `remove`, `install`,
-  `update`, `list`, `tree`, `explain`, `tokens`, `version`
+  `update`, `list`, `tree`, `fmt`, `lsp`, `explain`, `tokens`, `version`
 * **projects** with `astra.toml`, debug and release profiles, and incremental
   builds: only modules that a change can affect are compiled again
   (`docs/STAGE12.md`)
 * **packages** from GitHub and from folders: `astra add owner/repo`, `astra.lock`,
   exact and repeatable versions, offline builds, no registry (`docs/PACKAGES.md`)
+* a **language server** made of the compiler's own front end, and an extension for
+  **VS Code**: errors while you type, completion, hover, navigation, checked rename,
+  highlighting (`docs/EDITOR_SETUP.md`)
+* a **formatter**, `astra fmt` (`docs/LSP.md`)
 * **modules**: `#use "file.ast"`, `#use std.name`, `pub` and private declarations,
   `module.name` (`docs/LANGUAGE_SPEC.md`, section 8)
 * a **standard library** in Astra: `std.io`, `std.string`, `std.math`,
   `std.convert`, `std.memory`, `std.collections`, `std.fs` (`docs/STDLIB.md`)
-* about 5100 automated tests (`bash tests/run_tests.sh`)
+* about 5850 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, macros, `switch`, async, threads,
@@ -68,7 +72,8 @@ tests/        run + diagnostics test suites
 docs/         specification, architecture, memory model, roadmap
 selfhost/     the compiler written in Astra
 tools/        NASM, toolchain discovery, build and bootstrap scripts
-lsp/ debugger/ formatter/ vscode-extension/   skeleton only, no code yet
+lsp/          the language server and formatter, with the front end of selfhost/
+editors/      the extension for VS Code
 ```
 
 ## Building
@@ -90,6 +95,12 @@ build/astra.exe build --file examples/hello.ast --output hello.exe --release
 
 A project uses a package after `astra add owner/repo` in its folder
 (`docs/PACKAGES.md`); this needs Git.
+
+For an editor, build the language server, too, and see `docs/EDITOR_SETUP.md`:
+
+```bash
+bash tools/build_lsp.sh             # build/self/astra-lsp.exe
+```
 
 Details and troubleshooting: `docs/BUILDING.md`.
 

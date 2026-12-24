@@ -77,6 +77,20 @@ and never uses the network. `error: not installed: ...` or `astra.lock does not 
 means: run `astra install`. Git has to be in `PATH` for `add`, `install` and `update` of
 packages from GitHub (`docs/PACKAGES.md`).
 
+## Language server, formatter, VS Code
+
+```bash
+bash tools/bootstrap.sh             # once: build/self/astrac.exe
+bash tools/build_lsp.sh             # build/self/astra-lsp.exe
+node tools/package_vscode.js        # build/astra-language-VERSION.vsix
+bash tests/run_lsp_tests.sh         # their tests (Node.js, no packages)
+```
+
+`astra fmt` and `astra lsp` need `astra-lsp.exe` beside `astrac.exe`. Build it again after
+a change in `selfhost/` or `lsp/`. An editor may keep the old one running: the script
+renames it then, and the editor has to restart the server. Setting up an editor:
+`docs/EDITOR_SETUP.md`.
+
 What follows is about the form `astra build file.ast`.
 
 ## Command line behaviour
