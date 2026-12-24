@@ -1,0 +1,76 @@
+Stage 14 language server times. Written by tools/bench_lsp.js; see docs/STAGE14.md.
+Command: node tools/bench_lsp.js 15
+Machine: Intel Core i5-13400F, 16 GB, NVMe SSD, Windows 11 Pro 26300, Defender on, no
+tests running beside it. (With a game using 40 % of the processor the same run took about
+twice as long: 14,038 lines after typing 62 ms instead of 31.)
+
+From sending a message to having the answer, as an editor sees it, without its own delay
+(astra.diagnostics.delay, 120 ms in VS Code).
+  never ran before   a new copy of the program file, so Windows and Defender see it for the
+                     first time. The disk cache was not emptied.
+  first diagnostics  a new server each time (10 runs): project, files, whole analysis.
+  after typing       one letter changed; the whole program is analyzed again.
+  about 2 ms         is mostly waiting: the server looks for input about once in a
+                     millisecond or two (Sleep(1)). 0.0 means that the answer was there
+                     before the clock moved.
+  private memory     70 MiB of it are the fixed tables of the front end, mostly untouched.
+The numbers of an answer are taken with an analyzed program; "typing and completion
+together" is an edit and a question at once, which includes the analysis.
+
+13th Gen Intel(R) Core(TM) i5-13400F, 16 threads, 16 GiB, Windows 10.0.26300, Node v26.14.0
+15 runs. Milliseconds:                             median  fastest  slowest
+
+start (process, initialize, answer)
+  a program file that never ran before              119.5     98.8    563.7
+  again                                               4.5      4.1    114.5
+
+small: 9 lines and std.math
+  first diagnostics after opening                     2.9      2.7      3.4
+  diagnostics after typing                            2.5      1.9      3.7
+  completion after a dot                              2.0      1.0      2.3
+  completion of a statement                           2.0      0.3      2.8
+  hover                                               2.0      1.0      2.2
+  go to definition                                    2.0      1.4      2.5
+  find references                                     2.0      1.5      2.7
+  outline                                             2.0      0.1      3.1
+  semantic tokens                                     0.0      0.0      1.5
+  rename (checked)                                    3.1      1.2      4.0
+  format document                                     2.0      1.3      2.6
+  typing and completion together                      3.0      0.9      3.7
+  all symbols of the workspace (26)                   2.0      0.3      2.4
+  memory:     5.3 MiB working set,    75.5 MiB private
+  after 1000 more edits:     5.5 MiB working set,    75.5 MiB private
+
+project: 61 modules, 10,000 lines
+  first diagnostics after opening                    24.9     23.3    249.9
+  diagnostics after typing                           25.9     17.0     36.1
+  completion after a dot                              1.6      0.0      2.6
+  completion of a statement                           2.0      0.2      2.7
+  hover                                               2.0      1.2      2.8
+  go to definition                                    2.0      1.1      2.1
+  find references                                     4.7      4.2      5.8
+  outline                                             2.0      1.5      2.1
+  semantic tokens                                     2.0      0.0      2.1
+  rename (checked)                                   43.9     27.4     45.9
+  format document                                     2.0      1.2      3.2
+  typing and completion together                     30.2     18.1     40.0
+  all symbols of the workspace (1082)                 7.5      7.1      9.3
+  memory:    16.9 MiB working set,    78.4 MiB private
+  after 1000 more edits:    16.6 MiB working set,    77.4 MiB private
+
+one file: the compiler written in Astra, 14038 lines
+  first diagnostics after opening                    32.4     30.9     35.8
+  diagnostics after typing                           30.6     22.4     38.2
+  completion after a dot                              2.0      1.1      2.6
+  completion of a statement                           2.0      1.2      2.6
+  hover                                               2.1      1.5      2.6
+  go to definition                                    2.0      1.5      2.6
+  find references                                     3.3      2.1      4.9
+  outline                                             4.8      4.1      6.7
+  semantic tokens                                     8.3      6.9      9.0
+  rename (checked)                                   45.0     24.7     49.0
+  format document                                    19.4     18.6     21.1
+  typing and completion together                     34.5     22.6     40.6
+  all symbols of the workspace (1686)                 6.0      5.3      6.5
+  memory:    42.8 MiB working set,    89.6 MiB private
+  after 1000 more edits:    42.0 MiB working set,    89.1 MiB private
