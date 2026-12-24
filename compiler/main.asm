@@ -59,6 +59,7 @@ selfdir:        dq 0
 
 section .bss
 build_lock:     resq 1
+fw_server:      resq 1                    ; forward to astra-lsp.exe
 
 section .rdata
 msg_usage:
@@ -88,7 +89,10 @@ msg_usage:
         db 10
         db "packages from GitHub and from folders (see: astra build --help)", 10
         db "  add, remove, install, update, list, tree", 10, 10
-        db "not implemented in this build: fmt, debug, lsp, lock, search, info", 10, 0
+        db "for editors (docs/EDITOR_SETUP.md):", 10
+        db "  astra fmt [--check] [FILE.ast | FOLDER ...]", 10
+        db "  astra lsp                   (the language server, on standard input and output)", 10, 10
+        db "not implemented in this build: debug, lock, search, info", 10, 0
 msg_version: db "astra 0.1.0 (stage 2, x86-64 Windows, compiler written in NASM)", 10, 0
 msg_nofile:  db "error: no input file (expected main.ast)", 10
         db "       and no astra.toml here: name a project or a source file", 10, 0
@@ -149,6 +153,7 @@ a_help:    db "help"
 a_explain: db "explain"
 a_tokens:  db "tokens"
 a_fmt:     db "fmt"
+a_lsp:     db "lsp"
 a_test:    db "test"
 a_install: db "install"
 a_add:     db "add"
@@ -162,8 +167,11 @@ p_toml:    db "astra.toml", 0
 p_cache:   db "build\cache", 0
 p_astrac1: db "self\astrac.exe", 0
 p_astrac2: db "astrac.exe", 0
+p_lsp1:    db "self\astra-lsp.exe", 0
+p_lsp2:    db "astra-lsp.exe", 0
 msg_noself: db "error: this command is part of the compiler written in Astra, and there is no", 10
         db "       build\self\astrac.exe; make it with: bash tools/bootstrap.sh", 10, 0
+msg_nolsp: db "error: there is no build\self\astra-lsp.exe; make it with: bash tools/build_lsp.sh", 10, 0
 f_rest:    db "--"
 f_cache:   db "--cache"
 f_pkgcache: db "--package-cache"
@@ -2252,21 +2260,33 @@ try_project:
         ret
 
 ; ---------------------------------------------------------------------------
-; forward -- run astrac.exe with this command line and end with its exit code.
+; forward -- run astrac.exe (astra-lsp.exe when fw_server is set) with this command line and end with its exit code.
 ; Jumped to; never returns.
 ; ---------------------------------------------------------------------------
 forward:
         and     rsp, -16
         sub     rsp, 48
         lea     rdx, [rel p_astrac1]
+        cmp     qword [fw_server], 0
+        je      .first
+        lea     rdx, [rel p_lsp1]
+.first:
         call    .have
         test    eax, eax
         jnz     .found
         lea     rdx, [rel p_astrac2]
+        cmp     qword [fw_server], 0
+        je      .second
+        lea     rdx, [rel p_lsp2]
+.second:
         call    .have
         test    eax, eax
         jnz     .found
         lea     rcx, [rel msg_noself]
+        cmp     qword [fw_server], 0
+        je      .missing
+        lea     rcx, [rel msg_nolsp]
+.missing:
         call    out_c
         mov     ecx, 3
         call    ExitProcess
@@ -2417,13 +2437,18 @@ comp_main:
         call    arg_is
         test    eax, eax
         jnz     .tokens
-        ; recognised but unimplemented
         mov     ecx, 1
         lea     rdx, [rel a_fmt]
         mov     r8d, 3
         call    arg_is
         test    eax, eax
-        jnz     .unimpl
+        jnz     .server
+        mov     ecx, 1
+        lea     rdx, [rel a_lsp]
+        mov     r8d, 3
+        call    arg_is
+        test    eax, eax
+        jnz     .server
         mov     ecx, 1
         lea     rdx, [rel a_test]
         mov     r8d, 4
@@ -2489,6 +2514,9 @@ comp_main:
         mov     eax, 2
         leave
         ret
+.server:
+        mov     qword [fw_server], 1
+        jmp     forward
 .unimpl:
         lea     rcx, [rel msg_unimpl]
         call    out_c
