@@ -46,6 +46,9 @@ global astra_chkstk
 %define HS_NFILE    64                  ; open files; a power of two
 %define HS_INBUF    4096
 %define HS_MAXARG   256
+%define HS_NARENA   8                   ; a power of two
+%define HS_NCATCH   4
+%define HS_ARENA_BLOCK 0x100000
 %define HEAP_CAP      0x40000000          ; live bytes: 1 GiB
 %define HEAP_DEAD_MAX 32768               ; freed addresses kept over a rehash
 
@@ -163,6 +166,19 @@ astra_veh:
         mov     ecx, 101
         call    ExitProcess
 .other:
+        cmp     qword [hs_catch], 0       ; a wrong address while __catch waits is an
+        je      .search                   ; error like the others
+        cmp     dword [rax], 0xC0000005
+        jne     .search
+        mov     rdx, [rcx+8]              ; CONTEXT*
+        lea     rax, [rel .landing]
+        mov     [rdx+0xF8], rax           ; Rip
+        mov     eax, -1                   ; EXCEPTION_CONTINUE_EXECUTION
+        ret
+.landing:
+        mov     ecx, 101
+        jmp     hs_leave
+.search:
         xor     eax, eax                  ; EXCEPTION_CONTINUE_SEARCH
         ret
 
@@ -198,8 +214,11 @@ astra_print_str:
         test    rdx, rdx
         jz      .done
         cmp     qword [rt_target], 2
-        je      .to_err
         ja      .to_builder
+        cmp     qword [hs_capture], 0
+        jne     .captured
+        cmp     qword [rt_target], 2
+        je      .to_err
         cmp     qword [rt_stdout], 0
         jne     .use_out
         mov     rcx, -11
@@ -230,6 +249,14 @@ astra_print_str:
         mov     r8, rdx
         mov     rdx, rcx
         mov     ecx, HS_FMT
+        call    hs_append
+        leave
+        ret
+.captured:                                ; __capture
+        mov     r8, rdx
+        mov     rdx, rcx
+        mov     rcx, [hs_capture]
+        dec     rcx
         call    hs_append
         leave
         ret
@@ -633,7 +660,7 @@ rt_fatal:
         mov     rcx, rsi
         call    astra_print_str
         mov     ecx, 101
-        call    ExitProcess
+        jmp     hs_leave
 
 ; ---------------------------------------------------------------------------
 ; astra_panic() -- unrecoverable runtime error (no unwinding in stage 1).
@@ -647,7 +674,7 @@ astra_panic:
         mov     rdx, 23
         call    astra_print_str
         mov     ecx, 101
-        call    ExitProcess
+        jmp     hs_leave
 
 ; ===========================================================================
 ;  Heap behind `new` / `delete` (docs/POINTER_DESIGN.md)
@@ -917,6 +944,10 @@ extern FindNextFileA
 extern FindClose
 extern TerminateProcess
 extern GetTickCount64
+extern PeekNamedPipe
+extern GetFileAttributesExA
+extern MultiByteToWideChar
+extern WideCharToMultiByte
 
 global astra_fn___argc
 global astra_fn___argv
@@ -969,6 +1000,17 @@ global astra_fn___attributes
 global astra_fn___unprotect
 global astra_fn___write_limit
 global astra_fn___args_after
+global astra_fn___catch
+global astra_fn___uncatch
+global astra_fn___capture
+global astra_fn___arena
+global astra_fn___arena_size
+global astra_fn___arena_reset
+global astra_fn___stdin_wait
+global astra_fn___stdin_read
+global astra_fn___send
+global astra_fn___stamp
+global astra_fn___recode
 
 section .bss
 hs_ok:          resq 1
@@ -978,6 +1020,12 @@ hs_argend:      resq HS_MAXARG          ; where each ended on the command line
 hs_lock:        resq 4                  ; handles of the lock files, the last one first
 hs_wlimit:      resq 1                  ; __write_limit for the next __run_to, 0 = none
 hs_parsed:      resq 1
+hs_capture:     resq 1                  ; 1 + the builder that gets the output, 0: none
+hs_catch:       resq 1                  ; so many __catch wait for an error
+hs_jump:        resb 240*HS_NCATCH      ; their registers
+hs_arena:       resq 1                  ; the arena new Strings go to
+hs_ar_block:    resq HS_NARENA          ; its newest block
+hs_ar_used:     resq HS_NARENA
 hs_sb_ptr:      resq HS_NSB
 hs_sb_len:      resq HS_NSB
 hs_sb_cap:      resq HS_NSB
@@ -992,6 +1040,8 @@ section .text
 
 ; hs_new(rcx = length) -> rax = a String of that length, bytes zero
 hs_new:
+        cmp     qword [hs_arena], 0
+        jne     hs_arena_new
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
@@ -1571,8 +1621,464 @@ astra_fn___run:                         ; (command line) -> exit code, -1: not s
         ret
 
 astra_fn___exit:                        ; (code)
-        sub     rsp, 40
+; end with exit code ecx, or go back to __catch when there is one
+hs_leave:
+        cmp     qword [hs_catch], 0
+        jne     .back
+        and     rsp, -16
+        sub     rsp, 32
         call    ExitProcess
+.back:
+        lea     eax, [rcx+1]
+        dec     qword [hs_catch]
+        imul    rdx, [hs_catch], 240
+        lea     rcx, [hs_jump]
+        add     rcx, rdx
+        mov     rbx, [rcx]
+        mov     rsi, [rcx+8]
+        mov     rdi, [rcx+16]
+        mov     rbp, [rcx+24]
+        mov     r12, [rcx+32]
+        mov     r13, [rcx+40]
+        mov     r14, [rcx+48]
+        mov     r15, [rcx+56]
+        movups  xmm6, [rcx+80]
+        movups  xmm7, [rcx+96]
+        movups  xmm8, [rcx+112]
+        movups  xmm9, [rcx+128]
+        movups  xmm10, [rcx+144]
+        movups  xmm11, [rcx+160]
+        movups  xmm12, [rcx+176]
+        movups  xmm13, [rcx+192]
+        movups  xmm14, [rcx+208]
+        movups  xmm15, [rcx+224]
+        mov     rsp, [rcx+64]
+        cld
+        jmp     [rcx+72]
+
+; ---- for the language server (docs/LSP.md), which has to go on after an error ----
+; () -> 0. Afterwards __exit(n), and every error that would end the program with a
+; message, comes back to this place instead, once, with the result n + 1. The
+; function that called __catch must still be running then: __uncatch before it ends.
+; They nest, up to HS_NCATCH deep; an error goes to the innermost.
+astra_fn___catch:
+        cmp     qword [hs_catch], HS_NCATCH
+        jae     hs_bad_sb
+        imul    rdx, [hs_catch], 240
+        lea     rcx, [hs_jump]
+        add     rcx, rdx
+        mov     [rcx], rbx
+        mov     [rcx+8], rsi
+        mov     [rcx+16], rdi
+        mov     [rcx+24], rbp
+        mov     [rcx+32], r12
+        mov     [rcx+40], r13
+        mov     [rcx+48], r14
+        mov     [rcx+56], r15
+        lea     rax, [rsp+8]
+        mov     [rcx+64], rax
+        mov     rax, [rsp]
+        mov     [rcx+72], rax
+        movups  [rcx+80], xmm6
+        movups  [rcx+96], xmm7
+        movups  [rcx+112], xmm8
+        movups  [rcx+128], xmm9
+        movups  [rcx+144], xmm10
+        movups  [rcx+160], xmm11
+        movups  [rcx+176], xmm12
+        movups  [rcx+192], xmm13
+        movups  [rcx+208], xmm14
+        movups  [rcx+224], xmm15
+        inc     qword [hs_catch]
+        xor     eax, eax
+        ret
+
+astra_fn___uncatch:                     ; ()
+        cmp     qword [hs_catch], 0
+        je      .none
+        dec     qword [hs_catch]
+.none:
+        xor     eax, eax
+        ret
+
+; (h) what io.print and its kin write, to either stream, goes to string builder h
+; from now on; -1: to the streams again
+astra_fn___capture:
+        inc     rcx
+        mov     [hs_capture], rcx
+        xor     eax, eax
+        ret
+
+; (n) new Strings are made in arena n (1 to 7) from now on; 0: each by itself, for
+; as long as the program runs
+astra_fn___arena:
+        and     ecx, HS_NARENA-1
+        mov     [hs_arena], rcx
+        xor     eax, eax
+        ret
+
+astra_fn___arena_size:                  ; (n) -> bytes of the Strings in it
+        and     ecx, HS_NARENA-1
+        lea     rax, [hs_ar_used]
+        mov     rax, [rax+rcx*8]
+        ret
+
+; (n) all Strings of arena n are gone; the first block of memory is kept
+astra_fn___arena_reset:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        sub     rsp, 32
+        and     ecx, HS_NARENA-1
+        mov     rbx, rcx
+        lea     rax, [hs_ar_used]
+        mov     qword [rax+rbx*8], 0
+        lea     rax, [hs_ar_block]
+        mov     rcx, [rax+rbx*8]
+        test    rcx, rcx
+        jz      .done
+.free:
+        mov     rsi, [rcx]              ; the one before
+        test    rsi, rsi
+        jz      .first
+        call    astra_free
+        mov     rcx, rsi
+        jmp     .free
+.first:
+        lea     rax, [hs_ar_block]
+        mov     [rax+rbx*8], rcx
+        mov     qword [rcx+16], 32      ; nothing used but the header
+.done:
+        xor     eax, eax
+        add     rsp, 32
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+; hs_arena_new(rcx = length) -> rax = a String of that length, bytes zero, in the
+; current arena. A block: +0 the block before, +8 its size, +16 bytes used.
+hs_arena_new:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        sub     rsp, 48
+        mov     r12, rcx
+        lea     rsi, [rcx+9+15]         ; length, text, NUL
+        and     rsi, -16
+        mov     rbx, [hs_arena]
+        lea     rax, [hs_ar_used]
+        add     [rax+rbx*8], rsi
+        lea     rax, [hs_ar_block]
+        mov     rdi, [rax+rbx*8]
+        test    rdi, rdi
+        jz      .more
+        mov     rax, [rdi+16]
+        add     rax, rsi
+        cmp     rax, [rdi+8]
+        jbe     .room
+.more:
+        lea     rcx, [rsi+32]
+        cmp     rcx, HS_ARENA_BLOCK
+        jae     .size
+        mov     ecx, HS_ARENA_BLOCK
+.size:
+        mov     [rbp-40], rcx
+        call    rt_zalloc
+        test    rax, rax
+        jz      rt_heap_oom
+        mov     [rax], rdi
+        mov     rcx, [rbp-40]
+        mov     [rax+8], rcx
+        mov     qword [rax+16], 32
+        mov     rdi, rax
+        lea     rcx, [hs_ar_block]
+        mov     [rcx+rbx*8], rdi
+.room:
+        mov     rdx, [rdi+16]
+        add     [rdi+16], rsi
+        lea     rdx, [rdi+rdx]
+        mov     rdi, rdx
+        mov     rcx, rsi
+        shr     rcx, 3
+        xor     eax, eax
+        rep stosq
+        mov     rax, rdx
+        mov     [rax], r12
+        add     rsp, 48
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+; (milliseconds) -> Bool: is there standard input, or its end? Waits that long.
+astra_fn___stdin_wait:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        sub     rsp, 64
+        mov     eax, [hs_in_pos]
+        cmp     eax, [hs_in_len]
+        jb      .yes
+        mov     rbx, rcx
+        call    GetTickCount64
+        add     rbx, rax
+.look:
+        mov     ecx, -10
+        call    GetStdHandle
+        mov     rcx, rax
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        lea     rax, [rbp-24]
+        mov     dword [rax], 0
+        mov     [rsp+32], rax
+        mov     qword [rsp+40], 0
+        call    PeekNamedPipe
+        test    eax, eax
+        jz      .yes                    ; closed, or no pipe: reading does not wait
+        cmp     dword [rbp-24], 0
+        jne     .yes
+        call    GetTickCount64
+        cmp     rax, rbx
+        jge     .no
+        mov     ecx, 1
+        call    Sleep
+        jmp     .look
+.yes:
+        mov     eax, 1
+        jmp     .out
+.no:
+        xor     eax, eax
+.out:
+        add     rsp, 64
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+; (n) -> the next n bytes of standard input, after what __read_line took; fewer, and
+; __ok is false, at its end
+astra_fn___stdin_read:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        sub     rsp, 64
+        xor     eax, eax
+        test    rcx, rcx
+        cmovs   rcx, rax
+        mov     rbx, rcx                ; wanted
+        call    hs_new
+        mov     r12, rax
+        xor     edi, edi                ; read
+        mov     eax, [hs_in_pos]
+        lea     rdx, [hs_in_buf]
+.held:
+        cmp     rdi, rbx
+        jae     .took
+        cmp     eax, [hs_in_len]
+        jae     .took
+        mov     cl, [rdx+rax]
+        mov     [r12+rdi+8], cl
+        inc     eax
+        inc     rdi
+        jmp     .held
+.took:
+        mov     [hs_in_pos], eax
+.next:
+        cmp     rdi, rbx
+        jae     .done
+        mov     ecx, -10
+        call    GetStdHandle
+        mov     rcx, rax
+        lea     rdx, [r12+rdi+8]
+        mov     r8, rbx
+        sub     r8, rdi
+        mov     eax, 0x100000
+        cmp     r8, rax
+        cmova   r8, rax
+        lea     r9, [rbp-40]
+        mov     dword [r9], 0
+        mov     qword [rsp+32], 0
+        call    ReadFile
+        test    eax, eax
+        jz      .done
+        mov     eax, [rbp-40]
+        test    eax, eax
+        jz      .done
+        add     rdi, rax
+        jmp     .next
+.done:
+        mov     [r12], rdi
+        xor     eax, eax
+        cmp     rdi, rbx
+        sete    al
+        mov     [hs_ok], rax
+        mov     rax, r12
+        add     rsp, 64
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+astra_fn___send:                        ; (s) -> Bool: written to standard output, also under __capture
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        sub     rsp, 64
+        test    rcx, rcx
+        jz      .good
+        mov     rbx, [rcx]
+        lea     rsi, [rcx+8]
+.next:
+        test    rbx, rbx
+        jz      .good
+        mov     ecx, -11
+        call    GetStdHandle
+        mov     rcx, rax
+        mov     rdx, rsi
+        mov     r8, rbx
+        mov     eax, 0x100000
+        cmp     r8, rax
+        cmova   r8, rax
+        lea     r9, [rbp-24]
+        mov     dword [r9], 0
+        mov     qword [rsp+32], 0
+        call    WriteFile
+        test    eax, eax
+        jz      .bad
+        mov     eax, [rbp-24]
+        add     rsi, rax
+        sub     rbx, rax
+        jmp     .next
+.good:
+        mov     eax, 1
+        jmp     .out
+.bad:
+        xor     eax, eax
+.out:
+        add     rsp, 64
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+; (path) -> a number that changes when the file is written (from its time and size),
+; 0: there is no such file
+astra_fn___stamp:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        call    hs_cstr
+        mov     rcx, rax
+        xor     edx, edx                ; GetFileExInfoStandard
+        lea     r8, [rbp-40]
+        call    GetFileAttributesExA
+        test    eax, eax
+        jz      .out
+        mov     rax, [rbp-20]           ; time of the last write
+        mov     edx, [rbp-8]            ; size
+        rol     rdx, 40
+        xor     rax, rdx
+        or      rax, 1
+.out:
+        leave
+        ret
+
+; (s, code page, code page) -> s in the second one (0: that of file names here,
+; 65001: UTF-8); __ok is false when it has something the other lacks
+astra_fn___recode:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        sub     rsp, 80
+        mov     qword [hs_ok], 1
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .out
+        mov     rbx, rcx
+        mov     rax, rcx
+        cmp     qword [rcx], 0
+        je      .out
+        mov     [rbp-40], rdx
+        mov     r12, r8
+        mov     qword [hs_ok], 0
+        mov     rcx, [rbx]
+        add     rcx, rcx
+        call    hs_new                  ; UTF-16 is at most twice as long
+        mov     rsi, rax
+        mov     rcx, [rbp-40]
+        xor     edx, edx
+        cmp     ecx, 65001
+        jne     .wide
+        mov     edx, 8                  ; MB_ERR_INVALID_CHARS
+.wide:
+        lea     r8, [rbx+8]
+        mov     r9, [rbx]
+        lea     rax, [rsi+8]
+        mov     [rsp+32], rax
+        mov     rax, [rbx]
+        mov     [rsp+40], rax
+        call    MultiByteToWideChar
+        test    eax, eax
+        jz      .fail
+        mov     ebx, eax
+        lea     rcx, [rax+rax*2]
+        call    hs_new
+        mov     rdi, rax
+        mov     rcx, r12
+        xor     edx, edx
+        lea     r8, [rsi+8]
+        mov     r9d, ebx
+        lea     rax, [rdi+8]
+        mov     [rsp+32], rax
+        lea     rax, [rbx+rbx*2]
+        mov     [rsp+40], rax
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        mov     dword [rbp-44], 0
+        cmp     r12d, 65001
+        je      .narrow
+        mov     edx, 0x400              ; WC_NO_BEST_FIT_CHARS
+        lea     rax, [rbp-44]
+        mov     [rsp+56], rax
+.narrow:
+        call    WideCharToMultiByte
+        mov     [rdi], rax
+        cmp     dword [rbp-44], 0
+        jne     .made
+        test    eax, eax
+        jz      .made
+        mov     qword [hs_ok], 1
+.made:
+        mov     rax, rdi
+        jmp     .out
+.fail:
+        xor     eax, eax
+.out:
+        add     rsp, 80
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
 
 astra_fn___self:                        ; () -> path of this executable
         push    rbp
@@ -2073,19 +2579,30 @@ astra_fn___exists:                      ; (path) -> Bool
 ;  Used by the standard library (std/) and, __canon, by the compiler.
 ;  docs/STDLIB.md lists who uses what.
 ; ---------------------------------------------------------------------------
-astra_fn___canon:                       ; (path) -> the one full path of a file
+; (path) -> the one full path of a file; of a folder when the path ends in a backslash
+astra_fn___canon:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 1104
         mov     [rbp-8], rbx
         mov     qword [hs_ok], 0
+        mov     ebx, 0x80               ; without FILE_FLAG_BACKUP_SEMANTICS: files only
+        test    rcx, rcx
+        jz      .file
+        mov     rax, [rcx]
+        test    rax, rax
+        jz      .file
+        cmp     byte [rcx+rax+7], '\'
+        jne     .file
+        mov     ebx, 0x02000080
+.file:
         call    hs_cstr
         mov     rcx, rax
         xor     edx, edx                ; no access needed to ask for the name
         mov     r8d, 7                  ; share everything
         xor     r9d, r9d
         mov     qword [rsp+32], 3       ; OPEN_EXISTING
-        mov     qword [rsp+40], 0x80    ; no FILE_FLAG_BACKUP_SEMANTICS: files only
+        mov     [rsp+40], rbx
         mov     qword [rsp+48], 0
         call    CreateFileA
         cmp     rax, -1
