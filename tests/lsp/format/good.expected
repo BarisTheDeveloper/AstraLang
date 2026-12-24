@@ -1,0 +1,29 @@
+// A file that is as it should be.
+#use std.math
+
+struct Point {
+    Int x;      // across
+    Int y;      // down
+}
+
+/* one */ const Int A = 1;
+
+process sum(Int a, Int b) -> Int {
+    return a
+        + b;
+}
+
+process main() {
+    Point p;
+    p.x = -1;
+    if (p.x < 0) { io.println("less"); }
+    else if (p.x == 0) { io.println("same"); }
+    else { io.println("more"); }
+    if (p.x < 0) {
+        io.println(sum(p.x, 2));
+    } else {
+        // nothing
+    }
+    for (Int i = 0; i < 3; i++) { p.y += i; }
+    io.println(math.abs(p.y));
+}

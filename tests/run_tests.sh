@@ -22,7 +22,7 @@
 # which runs every part and adds the results up; without them everything runs.
 #   SECTIONS  of: fixtures limits ir irbackend cli self-boot self-exec
 #             self-noopt self-diag self-stage1 self-stage1-diag self-stress
-#             self-build self-packages
+#             self-build self-packages self-lsp
 #   SHARD=k/n every n-th fixture of the fixtures section, from the k-th (0-based)
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -1205,7 +1205,7 @@ self_suite() {  # label, compiler, parts, flags...
     note "self[$label]"
   fi
 }
-if want self-boot || want self-exec || want self-noopt || want self-diag || want self-stage1 || want self-stage1-diag || want self-stress || want self-build || want self-packages; then
+if want self-boot || want self-exec || want self-noopt || want self-diag || want self-stage1 || want self-stage1-diag || want self-stress || want self-build || want self-packages || want self-lsp; then
 echo "== compiler written in Astra =="
 if [ -n "${SKIP_SELF:-}" ]; then
   echo "SKIPPED: SKIP_SELF is set; the compiler written in Astra is not verified"
@@ -1258,6 +1258,14 @@ else
     grep '^FAIL' build/package_tests.log
     read -r p f < <(sed -n 's/^passed: \([0-9]*\)   failed: \([0-9]*\)\r*$/\1 \2/p' build/package_tests.log | tail -1)
     if [ -z "$p" ]; then fail=$((fail + 1)); echo "FAIL self/package_tests did not complete"; tail -5 build/package_tests.log; fi
+    pass=$((pass + ${p:-0})); fail=$((fail + ${f:-0}))
+    fi
+    if want self-lsp; then
+    # the language server, `astra fmt` and the VS Code extension
+    bash tests/run_lsp_tests.sh > build/lsp_tests.log 2>&1
+    grep '^FAIL' build/lsp_tests.log
+    read -r p f < <(sed -n 's/^passed: \([0-9]*\)   failed: \([0-9]*\)\r*$/\1 \2/p' build/lsp_tests.log | tail -1)
+    if [ -z "$p" ]; then fail=$((fail + 1)); echo "FAIL self/lsp_tests did not complete"; tail -5 build/lsp_tests.log; fi
     pass=$((pass + ${p:-0})); fail=$((fail + ${f:-0}))
     fi
     want self-exec && self_suite stage3 build/self/stage3.exe exec
