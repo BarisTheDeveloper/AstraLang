@@ -5,6 +5,8 @@
 # Everything happens in build/bs_tmp/. Needs build/self/astrac.exe.
 # Every incremental result is also compared, byte for byte, with what a build
 # without the cache makes of the same sources.
+# SHARD=k/n takes every n-th unit, from the k-th (0-based): the blocks that begin with
+# `if unit`, which need nothing from each other, and each program at "behave alike".
 cd "$(dirname "$0")/.." || exit 1
 TOP=$PWD
 A=$TOP/build/astra.exe
@@ -15,6 +17,8 @@ SELF=$TOP/build/self/astrac.exe
 W=$TOP/build/bs_tmp
 rm -rf "$W"; mkdir -p "$W"; cd "$W" || exit 1
 pass=0; fail=0
+unit_i=0
+unit() { [ -z "${SHARD:-}" ] && return 0; unit_i=$((unit_i + 1)); [ $(( (unit_i - 1) % ${SHARD#*/} )) -eq ${SHARD%/*} ]; }
 
 ok() { pass=$((pass + 1)); [ $verbose = 1 ] && echo "ok   build/$1"; return 0; }
 bad() { fail=$((fail + 1)); echo "FAIL build/$1"; [ -n "${2:-}" ] && echo "     $2"; sed 's/^/     | /' "$W/out" | head -20; return 0; }
@@ -54,14 +58,18 @@ same() {
 }
 compiled() { is "$1" "$(sed -n 's/^\[2\/4\] Cache: \([0-9]*\) reused, \([0-9]*\) to compile\r*$/\1+\2/p' "$W/out")" "$2"; }
 
-# ---------------------------------------------------------- command line ---
+# what every unit may use
 printf 'process main() -> Int {\n    io.println("one");\n    return 0;\n}\n' > one.ast
+mkdir empty
+
+# ---------------------------------------------------------- command line ---
+if unit; then
 project p
 r build --help; t cli_build_help 0 "--file" "--output" "--release" "--no-cache"
 r --help; t cli_help 0 "astra build" "astra new"
 r build; t cli_no_project 2 "astra.toml"
 r build nothere; t cli_no_folder 2 "no folder nothere"
-mkdir empty; r build empty; t cli_folder_without_toml 2 "no astra.toml in empty"
+r build empty; t cli_folder_without_toml 2 "no astra.toml in empty"
 r build p p; t cli_two_projects 2 "unexpected argument"
 r build p -f one.ast; t cli_project_and_file 2 "exclude each other"
 r build -f one.ast p; t cli_file_and_project 2 "exclude each other"
@@ -104,7 +112,9 @@ gone file_clean_exe build/one.exe
 exists file_clean_keeps_output named.exe
 exists file_clean_keeps_source one.ast
 
+fi
 # ---------------------------------------------------------- configuration ---
+if unit; then
 mkdir -p cfg/src; printf 'process main() { io.println("main"); }\n' > cfg/src/main.ast
 printf 'process main() { io.println("other"); }\n' > cfg/src/other.ast
 for f in "$TOP"/tests/build/config/good/*.toml; do
@@ -125,8 +135,10 @@ rm cfg/src/main.ast; printf '[package]\nname = "app"\n' > cfg/astra.toml
 r build cfg; t config_no_default_entry 1 "there is no src/main.ast"
 rm cfg/astra.toml; mkdir cfg/astra.toml; r build cfg; t config_is_folder 2 "no astra.toml"
 
+fi
 # ------------------------------------------------------------ incremental ---
 for o in "" --release; do
+  unit || continue
   k=inc${o#-}; prof=debug; [ -n "$o" ] && prof=release
   project p
   r build p $o; t $k/first 0 "[4/4] Linking"; compiled $k/first_compiles_all 0+5
@@ -178,6 +190,7 @@ for o in "" --release; do
   r build p $o; t $k/empty_state 0 "Nothing to compile"
 done
 
+if unit; then
 project p
 r build p; r build p --release; t profile_change 0; compiled profile_change_compiles 0+5
 r build p; t profile_back 0 "Up to date"
@@ -198,7 +211,9 @@ project p; r build p
 r build p --release; rm -rf moved; mv p moved
 r build moved --release; t moved_project 0; compiled moved_project_reuses 5+0
 
+fi
 # a compiler with other bytes: nothing it did not make itself is used
+if unit; then
 mkdir -p other/build/self; cp -r "$TOP/std" "$TOP/runtime" "$TOP/toolchain.conf" other/
 cp "$A" other/build/astra.exe; cp "$SELF" other/build/self/astrac.exe; echo x >> other/build/self/astrac.exe
 project p; r build p
@@ -217,7 +232,9 @@ rm other/build/self/astrac.exe
 other/build/astra.exe build p > out 2>&1 < /dev/null; rc=$?; t without_astrac 3 "bootstrap.sh"
 other/build/astra.exe build one.ast > out 2>&1 < /dev/null; rc=$?; t without_astrac_old_form 0
 
+fi
 # warnings come back each time, also when nothing changed
+if unit; then
 project p; printf 'process main() {\n    Int unused = 1;\n    io.println("w");\n}\n' > p/src/main.ast
 r build p; t warning 0 "unused variable" "with 1 warning"
 r build p; t warning_again 0 "unused variable" "Nothing to compile"
@@ -229,7 +246,9 @@ project p; sed -i 's/leaf.ast/lost.ast/' p/src/mid.ast
 r build p; t missing_module 1 "p\\src\\mid.ast:1"
 project p; r build p; rm p/src/leaf.ast; r build p; t deleted_module 1 "p\\src\\mid.ast:1"
 
+fi
 # -------------------------------------------------------------------- run ---
+if unit; then
 project p
 cat > p/src/main.ast <<'EOF'
 process __argc() -> Int;
@@ -251,7 +270,9 @@ sed -i 's/40/zz/' p/src/main.ast; r run p; t run_with_error 1 "undefined variabl
 printf 'process main() -> Int { Int[3] a; Int i = 3; a[i] = 1; return a[0]; }\n' > p/src/main.ast
 r run p; e1=$rc; r run p --release; is run_panic_same_code $e1 $rc
 
+fi
 # ------------------------------------------------------------------- test ---
+if unit; then
 rm -rf n; r new n; t new 0 "created n"
 r build n; t new_builds 0
 r run n; t new_runs 0 "Hello, Astra!"
@@ -278,7 +299,9 @@ rm -r n/tests; r test n; t test_none 0 "no tests"
 is test_leaves_nothing "$(ls n/build)" "cache
 debug"
 
+fi
 # ------------------------------------------------------------------ clean ---
+if unit; then
 project p; r build p; r build p --release
 mkdir -p p/build/debug/mine; echo keep > p/build/mine.txt; echo keep > p/build/debug/mine/a.exe
 echo keep > p/build/cache/obj/mine.obj; echo keep > p/build/debug/notes.exe
@@ -293,10 +316,12 @@ r clean p; t clean_again 0 "nothing to clean"
 r clean empty; t clean_no_project 2 "no astra.toml"
 project p; r build p -o "$W/mine.exe"; r clean p; exists clean_keeps_output_elsewhere mine.exe
 
+fi
 # --------------------------------------------- debug and release behave alike ---
 # programs of several files and of the library, built both ways
 cd "$TOP" || exit 1
 for f in tests/modules/run/*.ast tests/std/*.ast tests/std/runtime/*.ast tests/runtime/*.ast; do
+  unit || continue
   n=$(basename "$f" .ast); want=0; [ -f "${f%.ast}.exit" ] && want=$(tr -d '\r\n ' < "${f%.ast}.exit")
   for o in --debug --release; do
     x="$W/$n$o.exe"
@@ -315,6 +340,7 @@ cd "$W" || exit 1
 
 # ----------------------------------------------------------------- safety ---
 # a build folder that is a junction to somewhere else
+if unit; then
 project p; mkdir -p outside; echo keep > outside/file
 if cmd //c "mklink /J p\\build outside" > /dev/null 2>&1; then
   r build p; t junction_build 3 "leads out of the project"
@@ -322,7 +348,9 @@ if cmd //c "mklink /J p\\build outside" > /dev/null 2>&1; then
   is junction_untouched "$(ls outside)" file
   cmd //c "rmdir p\\build"
 fi
+fi
 # a build that was killed: half a file under tmp, nothing in the cache
+if unit; then
 project p; mkdir -p p/build/cache/tmp; echo half > p/build/cache/tmp/0123456789abcdef0123456789abcdef.obj
 r build p; t interrupted 0; is interrupted_tmp_empty "$(ls p/build/cache/tmp)" ""
 project p; r build p; cp p/build/debug/app.exe last.exe
@@ -332,18 +360,24 @@ for d in 0.02 0.05 0.08 0.12; do
   is "killed_after_$d" "$(p/build/debug/app.exe | tr -d '\r' | tr '\n' ' ')" "181 8 "
 done
 r build p; t after_kill 0; same after_kill_same p
+fi
 # a running program cannot be replaced, and survives
+if unit; then
 project p; printf 'process __sleep(Int ms);\nprocess main() { __sleep(9000); }\n' > p/src/main.ast; r build p
 p/build/debug/app.exe & k=$!; sleep 0.3; printf 'process main() { io.println("new"); }\n' > p/src/main.ast
 r build p; t running_program 3 "is it running"; exists running_program_kept p/build/debug/app.exe
 wait $k; r build p; t running_program_later 0; is running_program_new "$(p/build/debug/app.exe | tr -d '\r')" new
+fi
 # at the same time: one waits for the other
+if unit; then
 project p; rm -f c.*
 for i in 1 2 3 4 5 6; do ("$A" build p $([ $((i % 2)) = 0 ] && echo --release) > c.$i 2>&1; echo $? > c.$i.rc) & done; wait
 is concurrent_builds "$(cat c.*.rc | tr '\n' ' ')" "0 0 0 0 0 0 "
 is concurrent_result "$(p/build/debug/app.exe | tr -d '\r' | tr '\n' ' ')$(p/build/release/app.exe | tr -d '\r' | tr '\n' ' ')" "181 8 181 8 "
 same concurrent_same p --release
+fi
 # spaces, and a long list of modules
+if unit; then
 mkdir "with space"; project "with space/my app"; r build "with space/my app"; t path_with_spaces 0
 is path_with_spaces_runs "$("with space/my app/build/debug/app.exe" | wc -l)" 2
 rm -rf big; mkdir -p big/src; printf '[package]\nname = "app"\n' > big/astra.toml
@@ -351,6 +385,7 @@ rm -rf big; mkdir -p big/src; printf '[package]\nname = "app"\n' > big/astra.tom
 for i in $(seq 1 200); do echo "pub process f() -> Int { return $i; }" > big/src/m$i.ast; done
 r build big; t many_modules 0 "Resolved 201 modules"; is many_modules_run "$(big/build/debug/app.exe | tr -d '\r')" 20100
 echo '//' >> big/src/m7.ast; r build big; compiled many_modules_one_changed 200+1
+fi
 
 echo
 echo "passed: $pass   failed: $fail"

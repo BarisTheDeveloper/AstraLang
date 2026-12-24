@@ -22,8 +22,10 @@
 # which runs every part and adds the results up; without them everything runs.
 #   SECTIONS  of: fixtures limits ir irbackend cli self-boot self-exec
 #             self-noopt self-diag self-stage1 self-stage1-diag self-stress
-#             self-build self-packages self-lsp
-#   SHARD=k/n every n-th fixture of the fixtures section, from the k-th (0-based)
+#             self-checks self-build self-packages self-lsp
+#   SHARD=k/n every n-th test, or group of tests that belong together, from the k-th
+#             (0-based), of the sections fixtures, irbackend, self-exec, self-noopt,
+#             self-stage1, self-checks and self-build; the scripts they call read it too
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
@@ -37,7 +39,7 @@ verbose=0
 
 want() { [ -z "${SECTIONS:-}" ] && return 0; case " $SECTIONS " in *" $1 "*) return 0 ;; esac; return 1; }
 shard_i=0
-mine() { # true for the fixtures of this shard
+mine() { # true for what belongs to this shard
   [ -z "${SHARD:-}" ] && return 0
   shard_i=$((shard_i + 1)); [ $(( (shard_i - 1) % ${SHARD#*/} )) -eq ${SHARD%/*} ]
 }
@@ -1205,7 +1207,7 @@ self_suite() {  # label, compiler, parts, flags...
     note "self[$label]"
   fi
 }
-if want self-boot || want self-exec || want self-noopt || want self-diag || want self-stage1 || want self-stage1-diag || want self-stress || want self-build || want self-packages || want self-lsp; then
+if want self-boot || want self-exec || want self-noopt || want self-diag || want self-stage1 || want self-stage1-diag || want self-stress || want self-checks || want self-build || want self-packages || want self-lsp; then
 echo "== compiler written in Astra =="
 if [ -n "${SKIP_SELF:-}" ]; then
   echo "SKIPPED: SKIP_SELF is set; the compiler written in Astra is not verified"
@@ -1217,23 +1219,27 @@ else
     booted=0; pass=$((pass + 1)); note "self/bootstrap_stage2_equals_stage3"
   else booted=1; fi
   if [ $booted = 0 ]; then
-    if want self-boot; then
-    if bash tools/test_selfhost_verify.sh build/self/stage3.exe > build/verify.log 2>&1; then
+    if want self-checks; then
+    if ! mine; then :
+    elif bash tools/test_selfhost_verify.sh build/self/stage3.exe > build/verify.log 2>&1; then
       pass=$((pass + 1)); note "self/ir_verifier_rejects_broken_ir"
     else
       fail=$((fail + 1)); echo "FAIL self/ir_verifier_rejects_broken_ir"; tail -20 build/verify.log
     fi
-    if bash tools/test_selfhost_opt.sh build/self/stage3.exe > build/opt_shape.log 2>&1; then
+    if ! mine; then :
+    elif bash tools/test_selfhost_opt.sh build/self/stage3.exe > build/opt_shape.log 2>&1; then
       pass=$((pass + 1)); note "self/optimizations_apply"
     else
       fail=$((fail + 1)); echo "FAIL self/optimizations_apply"; cat build/opt_shape.log
     fi
-    if bash tools/test_selfhost_modules.sh build/self/stage3.exe > build/selfmod.log 2>&1; then
+    if ! mine; then :
+    elif bash tools/test_selfhost_modules.sh build/self/stage3.exe > build/selfmod.log 2>&1; then
       pass=$((pass + 1)); note "self/built_as_many_modules"
     else
       fail=$((fail + 1)); echo "FAIL self/built_as_many_modules"; tail -20 build/selfmod.log
     fi
-    if bash tools/test_held_files.sh build/self/stage3.exe > build/held.log 2>&1; then
+    if ! mine; then :
+    elif bash tools/test_held_files.sh build/self/stage3.exe > build/held.log 2>&1; then
       pass=$((pass + 1)); note "self/waits_for_held_files"
     else
       fail=$((fail + 1)); echo "FAIL self/waits_for_held_files"; cat build/held.log
@@ -1246,7 +1252,8 @@ else
     read -r p f < <(sed -n 's/^passed: \([0-9]*\)   failed: \([0-9]*\)\r*$/\1 \2/p' build/build_tests.log | tail -1)
     if [ -z "$p" ]; then fail=$((fail + 1)); echo "FAIL self/build_tests did not complete"; tail -5 build/build_tests.log; fi
     pass=$((pass + ${p:-0})); fail=$((fail + ${f:-0}))
-    if bash tools/diff_build.sh 1 24 5 > build/diffbuild.log 2>&1; then
+    if ! mine; then :
+    elif bash tools/diff_build.sh 1 24 5 > build/diffbuild.log 2>&1; then
       pass=$((pass + 1)); note "self/incremental_builds_equal_fresh_builds"
     else
       fail=$((fail + 1)); echo "FAIL self/incremental_builds_equal_fresh_builds"; tail -20 build/diffbuild.log

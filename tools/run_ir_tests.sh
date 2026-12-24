@@ -3,7 +3,8 @@
 # compare stdout, stderr and the exit code with what the fixture expects.
 #   bash tools/run_ir_tests.sh [--release|--no-opt|--ast] [--verbose]
 # tests/irrun programs run on the AST backend too, so the two are compared.
-# Eight workers, each in its own directory under build/irshard, because astra
+# SHARD=k/n takes every n-th fixture, from the k-th (0-based).
+# Eight workers (or WORKERS=n, at most 10), each in its own directory under build/irshard, because astra
 # writes to build\ relative to the current directory and holds a lock there.
 # Prints "FAIL <name>" lines and a final "passed: N failed: M".
 cd "$(dirname "$0")/.."
@@ -14,8 +15,9 @@ for a in "$@"; do [ "$a" = "--release" ] && { MODE_FLAG="--release"; MODE_NAME=r
 W="$ROOT/build/irshard-$MODE_NAME"
 rm -rf "$W"; mkdir -p "$W"
 ls "$ROOT"/tests/run/*.ast "$ROOT"/tests/modules/run/*.ast "$ROOT"/tests/std/*.ast "$ROOT"/tests/std/runtime/*.ast "$ROOT"/tests/runtime/*.ast "$ROOT"/tests/lifetime/pos/*.ast \
-   "$ROOT"/tests/warnings/*.ast "$ROOT"/tests/irrun/*.ast > "$W/list.txt"
-WORKERS=8
+   "$ROOT"/tests/warnings/*.ast "$ROOT"/tests/irrun/*.ast > "$W/all.txt"
+awk -v k="${SHARD:-0/1}" 'BEGIN { split(k, s, "/") } (NR - 1) % s[2] == s[1]' "$W/all.txt" > "$W/list.txt"
+WORKERS=${WORKERS:-8}
 
 worker() {
   i=$1; cd "$W/$i" || exit 1
