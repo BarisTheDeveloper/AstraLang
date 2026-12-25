@@ -1,0 +1,6 @@
+// the variable of a `for each` ends with its round
+global Ptr[Int] KEEP;
+process main() {
+    Int[2] xs = [1, 2];
+    for each (x in xs) { KEEP = &x; }
+}

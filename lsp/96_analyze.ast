@@ -74,7 +74,8 @@ process reset_front_end() {
     NMODS = 0; CUR_MOD = 0; NIMPS = 1; IMPORT_PKG = false; QUAL_LEN = 0; NO_NAME = 0; BAD_NAME = 0;
     NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
     LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 2048;
-    for (Int i = 0; i < 7; i++) { TEXT_FN[i] = 0; }
+    for (Int i = 0; i < 9; i++) { TEXT_FN[i] = 0; }
+    NEACH = 0;
     NFNS = 0; NGLOBALS = 0; NVARS = 0; NSCOPE = 0; NKEPT = 0; CUR_RET = 0; LOOP_DEPTH = 0; FRAME_BYTES = 0;
     MAIN_FN = -1; CALL_DEPTH = 0; NLITS = 0; TOO_DEEP = false;
     CUR_F = 0; CUR_NVAR = 0; TAINT_CHANGED = false; SUM_CHANGED = false; REPORT = false; RET_HAS_PTR = false; ALIAS_GLB = false;
@@ -174,7 +175,7 @@ process index_program() {
 }
 
 process add_local(Int n, Int from, Int to) {
-    if (NLV >= 65536) { return; }
+    if (NLV >= 65536 || is_own_name(na(n))) { return; }
     Int v = nc(n);
     if (v < 0 || v >= 8192 || (v == 0 && LMAP[0] != 0)) { return; }      // the second: a declaration that was refused
     LV[NLV].name = na(n);

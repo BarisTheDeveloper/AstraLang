@@ -319,6 +319,42 @@ process main() {
   same('let/references', (await c.request('textDocument/references', doc(s, 1, { context: { includeDeclaration: true } }))).length, 2);
 });
 
+// ---------------------------------------------------------------- for each ---
+tests.for_each = async () => session([W], async (c) => {
+  const s = source('each/main.ast', `struct P { Int left; }
+struct Q { P[2] ps; Int n; }
+process main() {
+    Q q;
+    Int k = 0;
+    for each ($1one, $2at in $6q.ps) {
+        io.println(one.$3left, $4at);
+    }
+    for each (c in "ab") { io.println($5c); }
+    for each (y in q.$7ps[k].left) { }
+    $8
+}
+`);
+  c.open(s.file);
+  await c.diagnosed(s.file, (d) => codes(d).includes('E0113'));
+  const hover = async (n) => JSON.stringify(await c.request('textDocument/hover', doc(s, n)));
+  const found = async (n) => (await c.request('textDocument/references', doc(s, n, { context: { includeDeclaration: true } }))).length;
+  ok('for_each/hover', (await hover(1)).includes('P one') && (await hover(2)).includes('Int at') && (await hover(4)).includes('Int at') && (await hover(5)).includes('Char c')
+    && (await hover(6)).includes('Q q'), [await hover(1), await hover(2), await hover(4), await hover(5), await hover(6)]);
+  same('for_each/members', labels(await c.request('textDocument/completion', doc(s, 3))), ['left']);
+  same('for_each/values', labels(await c.request('textDocument/completion', doc(s, 7))), ['ps', 'n']);
+  same('for_each/references', [await found(1), await found(2), await found(6), await found(5)], [2, 2, 3, 2]);
+  const names = labels(await c.request('textDocument/completion', doc(s, 8)));
+  ok('for_each/scope', names.includes('q') && names.includes('for each') && !names.includes('one') && !names.some((x) => x.startsWith('_')), names);
+  // unfinished
+  for (const [i, t] of ['for each (', 'for each (x', 'for each (x in', 'for each (x in q.$1', 'for each (x, ', 'for each (x, i in q.ps', 'for each (x in q.ps) {', 'for each (x in q.ps) { io.println(x.$1', 'for each (Int x in ) { x'].entries()) {
+    const h = source(`each/half${i}.ast`, `struct P { Int left; }\nstruct Q { P[2] ps; Int n; }\nprocess main() {\n    Q q;\n    ${t}\n}\n`);
+    c.open(h.file);
+    const d = await c.diagnosed(h.file, (x) => x.diagnostics.length > 0);
+    ok(`for_each/half_${i}`, codes(d)[0] === 'E0100', d);
+    if (h.at[1]) { same(`for_each/half_members_${i}`, labels(await c.request('textDocument/completion', doc(h, 1))), i === 3 ? ['ps', 'n'] : ['left']); }
+  }
+});
+
 // ----------------------------------------------------------- lists of values ---
 tests.arrays = async () => session([W], async (c) => {
   const s = source('arrays/main.ast', `struct P { Int left; }

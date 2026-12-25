@@ -267,6 +267,27 @@ if (cond) { ... } else if (other) { ... } else { ... }
 return value;
 ```
 
+`for each` goes through the values of an array, or the `Char`s of a `String`:
+
+```astra
+for each (x in xs) { io.println(x); }           // the type of x is that of the values
+for each (Float x in [1, 2]) { io.println(x); } // or a written one, as for `Float x = 1;`
+for each (c, i in "abc") { io.println(i, c); }  // i is the position, an Int from 0
+```
+
+* `x` is a new variable in every round, a copy of the value: assigning to `x` or `i`
+  changes neither the array nor the loop. Both end with the loop, and need names that
+  are not in use (`E0105`).
+* What stands behind `in` is evaluated once, before the first round. For a place, such as
+  `grid[j]` or `(*p).items`, that decides which array is meant; its values are read
+  round by round, so a round sees what an earlier one wrote into the array. The value of
+  a call, a list `[a, b]` and a `String` are kept as they were.
+* Anything but an array or a `String` behind `in` is `E0113`.
+* `in` is no keyword: it can still be the name of a variable. There are no ranges
+  (`0..3`); that is `for (Int i = 0; i < 3; i++)`.
+
+For all loops and blocks:
+
 * `break` and `continue` are only valid inside a `while` or `for` loop; using
   them anywhere else is a compile-time error (`E0110`).
 * Blocks introduce a new scope. An inner block cannot redeclare (shadow) a
@@ -539,7 +560,7 @@ is refused. `build`, `run` and `check` warn about unknown `--flags`; see
 Rejected with `E0300` (never silently accepted):
 
 classes, enums, generics (`type(T)`), `AnyType`, namespaces, module
-blocks, macros, `switch`, `each` loops, `async`/`await`, `unsafe`, `asm`
+blocks, macros, `switch`, `async`/`await`, `unsafe`, `asm`
 blocks, function type declarations, operator overloading.
 
 Also absent, and documented separately in `ROADMAP.md`: heap arrays, pointer arithmetic, references,

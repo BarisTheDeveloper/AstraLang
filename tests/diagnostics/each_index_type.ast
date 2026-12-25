@@ -1,0 +1,4 @@
+process main() {
+    Int[2][2] m = [[1, 2], [3, 4]];
+    for each (x in m[1.5]) { io.println(x); }
+}

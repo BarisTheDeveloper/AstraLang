@@ -1,0 +1,71 @@
+struct P { Int x; Float y; }
+struct Row { Int[3] n; String name; }
+const DAYS = [31, 28, 31];
+global Int CALLS = 0;
+process numbers(Int from) -> Int[4] {
+    CALLS++;
+    Int[4] a;
+    for (Int i = 0; i < 4; i++) { a[i] = from + i; }
+    return a;
+}
+process word(String s) -> String { CALLS++; return s; }
+process next() -> Int { CALLS++; return 1; }
+process first_over(Int[4] a, Int limit) -> Int {
+    for each (v in a) { if (v > limit) { return v; } }
+    return -1;
+}
+process main() {
+    Int[4] xs = [3, 1, 4, 1];
+    Int sum = 0;
+    for each (x in xs) { sum += x; }
+    io.println(sum);
+    for each (Int x, i in xs) { io.println(i, x); }
+    for each (let d in DAYS) { io.println(d); }
+    // text, one Char after the other
+    for each (c in "a\nb") { io.println(c); }
+    for each (Char c, i in word("xyz")) { if (i > 0) { io.print(","); } io.print(c); }
+    io.println("");
+    for each (_c in "") { io.println("never"); }
+    // a result, a list and a place with a call in it are found once
+    for each (n in numbers(10)) { io.println(n); }
+    io.println(CALLS);
+    for each (f in [1, 2.5, 3]) { io.println(f); }
+    Int[2][3] grid = [[1, 2, 3], [4, 5, 6]];
+    for each (g in grid[next()]) { io.println(g); }
+    io.println(CALLS);
+    // rows are copies, as every value
+    for each (row in grid) { row[0] = row[0] * 100; for each (v in row) { io.print(v, ""); } io.println(""); }
+    io.println(grid[0][0]);
+    P p; p.x = 7; p.y = 0.5;
+    for each (q in [p, p]) { q.x++; io.println(q.x, q.y); }
+    Row r;
+    r.n = [7, 8, 9];
+    r.name = "row";
+    Ptr[Row] at = &r;
+    for each (n in (*at).n) { io.println(n); }
+    for each (c in (*at).name) { io.println(c); }
+    // what the body does to the array is seen, what it does to the position is not
+    for each (x, i in xs) { if (i < 3) { xs[i + 1] = x * 2; } i = 100; }
+    for each (x in xs) { io.println(x); }
+    String s = "ab";
+    for each (c in s) { s = s + c; }
+    io.println(s);
+    // break, continue, nesting, one name twice
+    for each (x in xs) {
+        if (x == 6) { continue; }
+        if (x == 24) { break; }
+        for each (y in xs) { if (y > x) { break; } io.println(x, y); }
+    }
+    io.println(first_over(xs, 5), first_over(xs, 50));
+    Ptr[Int][2] ps = [&sum, null];
+    for each (Ptr[Int] z in ps) { if (z != null) { *z = 5; } }
+    io.println(sum);
+    Int in = 3;
+    for each (y in [in, in + 1]) io.println(y);
+    // which place is meant is found once
+    Int j = 0;
+    for each (g in grid[j]) { j = 1; io.println(g); }
+    Row r2; r2.n = [70, 80, 90]; r2.name = "two";
+    for each (n in (*at).n) { at = &r2; io.println(n); }
+    for each (a in [grid, grid]) for each (b, bi in a) for each (c, ci in b) { if (bi == ci) { io.println(c); } }
+}

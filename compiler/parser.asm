@@ -34,6 +34,7 @@ ps_vis:     dd 0           ; FL_PUB/FL_PRIV/FL_PROT read before this declaration
 section .rdata
 kw_use: db "use", 0
 t_expected_assign: db "expected '='", 0
+t_expected_in: db "expected 'in'", 0
 t_heap_array: db "heap arrays are not supported; new allocates one value", 0
 t_expected_type: db "expected a type name", 0
 t_expected_ident: db "expected an identifier", 0
@@ -1954,12 +1955,9 @@ parse_for:
         call    ps_type
         cmp     eax, TT_EACH
         jne     .classic
-        mov     ecx, E_UNIMPL
-        lea     rdx, [rel t_unimpl_switch]
-        call    ps_err
-        call    skip_decl
-        mov     dword [ps_panic], 0
-        xor     eax, eax
+        call    ps_adv
+        mov     rcx, [rbp-8]
+        call    parse_each
         leave
         ret
 .classic:
@@ -2018,6 +2016,148 @@ parse_for:
         mov     rcx, [rbp-8]
         mov     [rcx+NA_D], rax
         mov     rax, [rbp-8]
+        leave
+        ret
+
+; ps_at_in(ecx = k) -> eax = 1 when the word `in` stands k tokens ahead; it is no keyword
+ps_at_in:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+        call    ps_type_n
+        cmp     eax, TT_IDENT
+        jne     .no
+        mov     eax, [rbp-8]
+        add     rax, [ps_i]
+        imul    rax, TK_SIZE
+        add     rax, [ps_tok]
+        cmp     dword [rax+TK_LEN], 2
+        jne     .no
+        mov     rax, [rax+TK_PTR]
+        cmp     word [rax], 'in'
+        jne     .no
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; parse_each(rcx = N_FOR) -> rax: `for each (x in xs)`, also with a type, and with `, i`
+; behind the name for the position. The variable goes into NA_A, the values into NA_B, the
+; position into NA_C, the body into NA_D, until check_each makes an ordinary loop of it.
+parse_each:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rcx
+        mov     ecx, TT_LPAREN
+        lea     rdx, [rel t_expected_lparen]
+        call    ps_expect
+        mov     dword [rbp-16], TY_INT
+        mov     dword [rbp-20], FL_EACH | FL_LET
+        call    ps_type
+        cmp     eax, TT_IDENT
+        jne     .typed
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_COMMA
+        je      .name
+        mov     ecx, 1
+        call    ps_at_in
+        test    eax, eax
+        jnz     .name
+        call    ps_at_let
+        test    eax, eax
+        jz      .typed
+        call    ps_adv
+        jmp     .name
+.typed:
+        mov     dword [rbp-20], FL_EACH
+        call    parse_type_at
+        mov     [rbp-16], eax
+.name:
+        mov     ecx, [rbp-16]
+        mov     edx, [rbp-20]
+        call    .variable
+        test    rax, rax
+        jz      .out
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+        call    ps_type
+        cmp     eax, TT_COMMA
+        jne     .in
+        call    ps_adv
+        mov     ecx, TY_INT
+        mov     edx, FL_EACH
+        call    .variable
+        test    rax, rax
+        jz      .out
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_C], rax
+.in:
+        xor     ecx, ecx
+        call    ps_at_in
+        test    eax, eax
+        jz      .no_in
+        call    ps_adv
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_B], rax
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        call    parse_stmt
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_D], rax
+        mov     rax, rcx
+.out:
+        leave
+        ret
+.no_in:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_in]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        leave
+        ret
+; .variable(ecx = type, edx = flags) -> rax = its declaration, 0: there is no name here
+.variable:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        mov     [rbp-12], edx
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .no_name
+        mov     [rbp-24], rax
+        mov     ecx, N_VARDECL
+        call    ast_new
+        mov     [rbp-32], rax
+        mov     rcx, [rbp-24]
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     edx, [rbp-8]
+        mov     [rax+NA_TTYPE], edx
+        mov     edx, [rbp-12]
+        mov     [rax+NA_FLAGS], edx
+        call    ps_adv
+        mov     rax, [rbp-32]
+        leave
+        ret
+.no_name:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
         leave
         ret
 

@@ -20,7 +20,7 @@ strings, floats, diagnostics E0001–E0300 with source excerpts, CLI
 ## Next, in order
 
 **Stage 3 — types and aggregates.** Structs, arrays, `AnyType` with real
-runtime type tags, generic type parameters, member access, `for each`.
+runtime type tags, generic type parameters, member access. (`for each` is done, stage 15.)
 This is the first stage that needs heap allocation, so it also brings
 `astra_alloc` into the language surface and makes `new`/ownership rules
 explicit.

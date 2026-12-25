@@ -1,0 +1,5 @@
+process main() {
+    Int[3] xs = [1, 2, 3];
+    for each (x in xs) { io.println(x); }
+    io.println(x);
+}

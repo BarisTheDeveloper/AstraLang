@@ -1,0 +1,7 @@
+// a pointer out of an array keeps what is known of the array
+global Ptr[Int] KEEP;
+process main() {
+    Int n = 1;
+    Ptr[Int][2] ps = [&n, null];
+    for each (p in ps) { KEEP = p; }
+}

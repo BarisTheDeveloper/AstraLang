@@ -54,7 +54,9 @@ global types_assignable
 %define TF_FLOAT    4
 %define TF_BOOL     5
 %define TF_CHAR     6
-%define TF_COUNT    7
+%define TF_LEN      7    ; text -> its length
+%define TF_AT       8    ; (text, i) -> Char
+%define TF_COUNT    9
 %define F_NAME      0
 %define F_NLEN      8
 %define F_NODE      16
@@ -96,6 +98,10 @@ sm_nnameid:  dq 0
 section .bss
 sm_calldepth: resq 1
 sm_prog:    resq 1                      ; the N_PROGRAM
+each_count:  resd 1
+             resd 1
+each_first:  resq 1                     ; the declarations in front of a `for each`
+each_last:   resq 1
 sm_text_fns: resq 2*TF_COUNT            ; sm_text_fn: function entry, name node; 0 = not needed so far
 sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
 sm_vnode:   resq MAX_VARS                   ; every variable of the function, by vid
@@ -227,6 +233,7 @@ t_many_fields:  db "more than 256 struct fields in total", 0
 t_type_big:     db "a type cannot be larger than 16 MiB", 0
 t_table_full:   db "too many distinct types (the type table holds 256)", 0
 t_body_decl:    db "a declaration needs a { } block here", 0
+t_each_of:      db "for each needs an array or a String", 0
 t_not_callable: db "only a function name or io.print can be called", 0
 t_not_lvalue:   db "this expression cannot be assigned", 0
 t_bad_pointee:  db "a pointer cannot point to Void or AnyType", 0
@@ -240,10 +247,14 @@ tfn_int:         db "__text_int@0"
 tfn_float:       db "__fmt_float@0"
 tfn_bool:        db "__text_bool@0"
 tfn_char:        db "__text_char@0"
+tfn_len:         db "__len@0"
+tfn_at:          db "__at@0"
 tfn_end:
 align 8
-tf_names:       dq tfn_join, tfn_append, tfn_spaced, tfn_int, tfn_float, tfn_bool, tfn_char, tfn_end
-tf_types:       dd TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_FLOAT, TY_BOOL, TY_CHAR
+tf_names:       dq tfn_join, tfn_append, tfn_spaced, tfn_int, tfn_float, tfn_bool, tfn_char, tfn_len, tfn_at, tfn_end
+tf_types:       dd TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_FLOAT, TY_BOOL, TY_CHAR, TY_STRING, TY_STRING
+tf_second:      dd TY_STRING, TY_STRING, TY_STRING, 0, 0, 0, 0, 0, TY_INT   ; 0: there is none
+tf_rets:        dd TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_CHAR
 t_many_globals: db "more than 1024 globals", 0
 t_addr_place:   db "only a variable, field, element or *p has an address", 0
 t_addr_const:   db "there is no pointer to a constant", 0
@@ -3162,6 +3173,17 @@ check_stmt:
         dec     dword [sm_loopdepth]
         jmp     .done
 .for:
+        mov     rcx, [rbp-24]
+        mov     rax, [rcx+NA_A]
+        test    rax, rax
+        jz      .for_plain
+        cmp     dword [rax+NA_KIND], N_VARDECL
+        jne     .for_plain
+        test    dword [rax+NA_FLAGS], FL_EACH
+        jz      .for_plain
+        call    check_each
+        jmp     .done
+.for_plain:
         mov     rax, [sm_nslot]
         mov     [rbp-64], rax
         mov     eax, [sm_kept]
@@ -3243,6 +3265,449 @@ check_stmt:
 .done:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; `for each`: an ordinary loop is put in its place, so that later passes see nothing new.
+; Its own variables have names that no source can contain: _@0, _@1, ...
+; ---------------------------------------------------------------------------
+%define EACH_NAME   24          ; room for such a name
+
+; each_node(ecx = kind, rdx = the node whose position it gets) -> rax
+each_node:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], ecx
+        mov     [rbp-16], rdx
+        mov     ecx, NA_SIZE
+        call    arena_alloc
+        mov     ecx, [rbp-8]
+        mov     [rax+NA_KIND], ecx
+        mov     rdx, [rbp-16]
+        mov     ecx, [rdx+NA_LINE]
+        mov     [rax+NA_LINE], ecx
+        mov     ecx, [rdx+NA_COL]
+        mov     [rax+NA_COL], ecx
+        mov     ecx, [rdx+NA_SPAN]
+        mov     [rax+NA_SPAN], ecx
+        leave
+        ret
+
+; each_var(rcx = declaration, rdx = node for the position) -> rax = a use of it
+each_var:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     ecx, N_IDENT
+        call    each_node
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+NA_A]
+        mov     [rax+NA_A], rdx
+        mov     rdx, [rcx+NA_B]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+NA_LEN]
+        mov     [rax+NA_LEN], edx
+        leave
+        ret
+
+; each_decl(rcx = its value, rdx = node for the position, r8d = flags) -> rax = a new Int
+; variable in front of the loop
+each_decl:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rcx
+        mov     [rbp-16], r8
+        mov     ecx, N_VARDECL
+        call    each_node
+        mov     [rbp-24], rax
+        mov     rcx, [rbp-8]
+        mov     [rax+NA_C], rcx
+        mov     ecx, [rbp-16]
+        mov     [rax+NA_FLAGS], ecx
+        mov     dword [rax+NA_TTYPE], TY_INT
+        mov     ecx, TK_SIZE + EACH_NAME
+        call    arena_alloc
+        mov     r9, [rbp-24]
+        mov     [r9+NA_A], rax
+        mov     dword [rax+TK_TYPE], TT_IDENT
+        ; the digits are written from the end
+        lea     r8, [rax+TK_SIZE+EACH_NAME]
+        mov     [rbp-32], r8
+        mov     r10, rax
+        mov     eax, [each_count]
+        inc     dword [each_count]
+        mov     ecx, 10
+.digit:
+        xor     edx, edx
+        div     ecx
+        add     edx, '0'
+        dec     r8
+        mov     [r8], dl
+        test    eax, eax
+        jnz     .digit
+        sub     r8, 2
+        mov     word [r8], '_@'
+        mov     [r10+TK_PTR], r8
+        mov     [r9+NA_B], r8
+        mov     rax, [rbp-32]
+        sub     rax, r8
+        mov     [r10+TK_LEN], eax
+        mov     [r9+NA_LEN], eax
+        mov     rcx, r9
+        call    each_add
+        mov     rax, [rbp-24]
+        leave
+        ret
+
+; each_add(rcx = statement): behind the others
+each_add:
+        cmp     qword [each_first], 0
+        jne     .behind
+        mov     [each_first], rcx
+        jmp     .last
+.behind:
+        mov     rax, [each_last]
+        mov     [rax+NA_NEXT], rcx
+.last:
+        mov     [each_last], rcx
+        ret
+
+; each_keep(rcx = expression) -> rax = a use of a variable that has its value
+each_keep:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rdx, rcx
+        mov     r8d, FL_LET | FL_EACH
+        call    each_decl
+        mov     rcx, rax
+        mov     rdx, [rbp-8]
+        call    each_var
+        leave
+        ret
+
+; each_call(ecx = TF_*, rdx = node for the position, r8, r9 = arguments, r9 may be 0)
+each_call:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], ecx
+        mov     [rbp-16], r8
+        mov     [rbp-24], r9
+        mov     ecx, N_CALL
+        call    each_node
+        mov     rcx, rax
+        mov     edx, [rbp-8]
+        mov     r8, [rbp-16]
+        mov     r9, [rbp-24]
+        call    sm_text_call
+        leave
+        ret
+
+; each_place(rcx = place): which place is meant does not change while the loop runs, so its
+; indices and pointers are found once
+each_place:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_DEREF
+        je      .deref
+        cmp     eax, N_INDEX
+        je      .base
+        cmp     eax, N_MEMBER
+        jne     .out
+.base:
+        mov     rcx, [rcx+NA_A]
+        call    each_place
+        mov     rcx, [rbp-8]
+        cmp     dword [rcx+NA_KIND], N_INDEX
+        jne     .out
+        mov     rcx, [rcx+NA_B]
+        cmp     dword [rcx+NA_KIND], N_INTLIT
+        je      .out
+        cmp     dword [rcx+NA_KIND], N_UNOP
+        jne     .index
+        mov     rax, [rcx+NA_A]
+        cmp     dword [rax+NA_KIND], N_INTLIT
+        je      .out
+.index:
+        call    each_keep
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_B], rax
+        jmp     .out
+.deref:
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_NULL
+        je      .out
+        call    each_keep
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+.out:
+        leave
+        ret
+
+; each_block(rcx = statement, rdx = loop): the statement becomes the block of the
+; declarations and the loop, and is checked
+each_block:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rcx, rdx
+        call    each_add
+        mov     rcx, [rbp-8]
+        mov     dword [rcx+NA_KIND], N_BLOCK
+        mov     rax, [each_first]
+        mov     [rcx+NA_A], rax
+        xor     eax, eax
+        mov     [rcx+NA_B], rax
+        mov     [rcx+NA_C], rax
+        mov     [rcx+NA_D], rax
+        call    check_stmt
+        leave
+        ret
+
+; check_each(rcx = N_FOR as parse_each made it)
+check_each:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], r14
+        mov     [rbp-40], r15
+        mov     rbx, rcx
+        mov     r12, [rbx+NA_A]           ; the variable
+        mov     r13, [rbx+NA_B]           ; the values
+        mov     r14, [rbx+NA_C]           ; the position, or 0
+        mov     qword [each_first], 0
+        test    dword [r12+NA_FLAGS], FL_FOUND
+        jnz     .found
+        mov     rcx, [rbx+NA_D]
+        test    rcx, rcx
+        jz      .body_ok
+        cmp     dword [rcx+NA_KIND], N_VARDECL
+        jne     .body_ok
+        lea     rcx, [rel t_body_decl]
+        call    tail_str
+        mov     rcx, [rbx+NA_D]
+        mov     edx, E_SYNTAX
+        call    err_node
+.body_ok:
+        or      dword [r12+NA_FLAGS], FL_FOUND
+        mov     rcx, r13
+        call    mod_bind
+        mov     rcx, r13
+        call    sm_place_root
+        cmp     dword [rax+NA_KIND], N_IDENT
+        je      .place
+        cmp     dword [rax+NA_KIND], N_DEREF
+        je      .place
+        mov     rcx, r13
+        call    each_keep
+        mov     r13, rax
+        jmp     .outer
+.place:
+        mov     rcx, r13
+        call    each_place
+        cmp     qword [each_first], 0
+        je      .found
+.outer:
+        mov     ecx, N_FOR
+        mov     rdx, rbx
+        call    each_node
+        mov     [rax+NA_A], r12
+        mov     [rax+NA_B], r13
+        mov     [rax+NA_C], r14
+        mov     rcx, [rbx+NA_D]
+        mov     [rax+NA_D], rcx
+        mov     rcx, rbx
+        mov     rdx, rax
+        call    each_block
+        jmp     .out
+.found:
+        mov     rcx, r13
+        call    check_expr
+        mov     r15d, eax
+        cmp     eax, TY_ERROR
+        je      .loop
+        cmp     eax, TY_STRING
+        je      .text
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        je      .loop
+        lea     rcx, [rel t_each_of]
+        call    tail_str
+        mov     rcx, r13
+        mov     edx, E_NOTAGG
+        call    err_node
+        mov     r15d, TY_ERROR
+        jmp     .loop
+.text:
+        mov     rcx, r12
+        mov     edx, TF_LEN
+        call    sm_text_fn
+        test    rax, rax
+        jz      .text_full
+        mov     rcx, r12
+        mov     edx, TF_AT
+        call    sm_text_fn
+        test    rax, rax
+        jnz     .loop
+.text_full:
+        mov     r15d, TY_ERROR
+.loop:
+        ; Int k = 0; for (; k < count; k++) { let x = e[k]; Int i = k; body }
+        mov     ecx, N_FOR
+        mov     rdx, rbx
+        call    each_node
+        mov     [rbp-48], rax
+        cmp     r15d, TY_ERROR
+        jne     .build
+        test    dword [r12+NA_FLAGS], FL_LET
+        jz      .body
+        mov     dword [r12+NA_TTYPE], TY_ERROR
+        mov     dword [r12+NA_FLAGS], FL_EACH
+        jmp     .body
+.build:
+        cmp     r15d, TY_STRING
+        je      .length
+        mov     ecx, N_INTLIT
+        mov     rdx, r12
+        call    each_node
+        mov     [rbp-56], rax             ; how many there are
+        mov     dword [rax+NA_TTYPE], TY_INT
+        mov     ecx, r15d
+        call    ty_len
+        mov     rcx, [rbp-56]
+        mov     [rcx+NA_A], rax
+        jmp     .counter
+.length:
+        ; the text of a variable is kept, the body may change it
+        cmp     dword [r13+NA_KIND], N_IDENT
+        jne     .keep
+        mov     rax, [r13+NA_B]
+        cmp     word [rax], '_@'
+        je      .kept
+.keep:
+        mov     rcx, r13
+        call    each_keep
+        mov     r13, rax
+.kept:
+        mov     rcx, r13
+        mov     rdx, r12
+        call    each_var
+        mov     ecx, TF_LEN
+        mov     rdx, r12
+        mov     r8, rax
+        xor     r9d, r9d
+        call    each_call
+        mov     rcx, rax
+        mov     rdx, r12
+        xor     r8d, r8d
+        call    each_decl
+        mov     rcx, rax
+        mov     rdx, r12
+        call    each_var
+        mov     [rbp-56], rax
+.counter:
+        mov     ecx, N_INTLIT
+        mov     rdx, r12
+        call    each_node
+        mov     dword [rax+NA_TTYPE], TY_INT
+        mov     rcx, rax
+        mov     rdx, r12
+        xor     r8d, r8d
+        call    each_decl
+        mov     [rbp-64], rax             ; k
+        mov     rcx, rax
+        mov     rdx, r12
+        call    each_var
+        cmp     r15d, TY_STRING
+        je      .char
+        mov     [rbp-72], rax
+        mov     ecx, N_INDEX
+        mov     rdx, r12
+        call    each_node
+        mov     [rax+NA_A], r13
+        mov     rcx, [rbp-72]
+        mov     [rax+NA_B], rcx
+        jmp     .value
+.char:
+        mov     ecx, TF_AT
+        mov     rdx, r12
+        mov     r8, r13
+        mov     r9, rax
+        call    each_call
+.value:
+        mov     [r12+NA_C], rax
+        test    r14, r14
+        jz      .cond
+        mov     rcx, [rbp-64]
+        mov     rdx, r14
+        call    each_var
+        mov     [r14+NA_C], rax
+.cond:
+        mov     ecx, N_BINOP
+        mov     rdx, r12
+        call    each_node
+        mov     dword [rax+NA_OP], TT_LT
+        mov     rcx, [rbp-56]
+        mov     [rax+NA_B], rcx
+        mov     rcx, [rbp-48]
+        mov     [rcx+NA_B], rax
+        mov     [rbp-72], rax
+        mov     rcx, [rbp-64]
+        mov     rdx, r12
+        call    each_var
+        mov     rcx, [rbp-72]
+        mov     [rcx+NA_A], rax
+        mov     ecx, N_INCDEC
+        mov     rdx, r12
+        call    each_node
+        mov     dword [rax+NA_OP], TT_PLUSPLUS
+        mov     dword [rax+NA_FLAGS], FL_POSTFIX
+        mov     rcx, [rbp-48]
+        mov     [rcx+NA_C], rax
+        mov     [rbp-72], rax
+        mov     rcx, [rbp-64]
+        mov     rdx, r12
+        call    each_var
+        mov     rcx, [rbp-72]
+        mov     [rcx+NA_A], rax
+.body:
+        mov     ecx, N_BLOCK
+        mov     rdx, rbx
+        call    each_node
+        mov     [rax+NA_A], r12
+        mov     rcx, [rbp-48]
+        mov     [rcx+NA_D], rax
+        mov     rax, r12
+        test    r14, r14
+        jz      .link
+        mov     [rax+NA_NEXT], r14
+        mov     rax, r14
+.link:
+        mov     rcx, [rbx+NA_D]
+        mov     [rax+NA_NEXT], rcx
+        mov     rcx, rbx
+        mov     rdx, [rbp-48]
+        call    each_block
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        mov     r14, [rbp-32]
+        mov     r15, [rbp-40]
         leave
         ret
 
@@ -3365,6 +3830,8 @@ check_vardecl:
         je      .has_init
         cmp     dword [rcx+NA_KIND], N_ARRAY
         je      .has_init
+        test    dword [r12+NA_FLAGS], FL_EACH
+        jnz     .has_init
         lea     rcx, [rel t_arr_init]
         call    tail_str
         mov     rcx, r12
@@ -3374,8 +3841,11 @@ check_vardecl:
 ; the type comes from the value, so the value is checked first and the variable lies
 ; behind its call blocks
 .let:
+        test    dword [r12+NA_FLAGS], FL_EACH
+        jnz     .let_bound
         mov     rcx, [r12+NA_C]
         call    mod_bind
+.let_bound:
         mov     rcx, [r12+NA_C]
         call    check_expr
         mov     [r12+NA_TTYPE], eax
@@ -3398,6 +3868,8 @@ check_vardecl:
         je      .let_place
         cmp     dword [rcx+NA_KIND], N_ARRAY
         je      .let_place
+        test    dword [r12+NA_FLAGS], FL_EACH
+        jnz     .let_place
         lea     rcx, [rel t_arr_init]
         call    tail_str
         mov     rcx, r12
@@ -3429,8 +3901,11 @@ check_vardecl:
         mov     [rbp-72], rax
         jmp     .register
 .has_init:
+        test    dword [r12+NA_FLAGS], FL_EACH
+        jnz     .init_bound
         mov     rcx, [r12+NA_C]
         call    mod_bind
+.init_bound:
         mov     rcx, [r12+NA_C]
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_as
@@ -7079,7 +7554,10 @@ sm_text_call:
         mov     [rcx+NA_NEXT], rdx
         mov     [rbx+NA_B], rcx
         mov     dword [rbx+NA_SLOT], 0
-        mov     dword [rbx+NA_TTYPE], TY_STRING
+        mov     eax, [rbp-16]
+        lea     rcx, [rel tf_rets]
+        mov     eax, [rcx+rax*4]
+        mov     [rbx+NA_TTYPE], eax
         jmp     .out
 .full:
         mov     dword [rbx+NA_TTYPE], TY_ERROR
@@ -7133,7 +7611,9 @@ sm_text_fn:
         mov     [r12+NA_A], rcx
         mov     ecx, [rbp-48]
         mov     [r12+NA_LEN], ecx
-        mov     dword [r12+NA_D], TY_STRING
+        lea     rax, [rel tf_rets]
+        mov     eax, [rax+rbx*4]
+        mov     [r12+NA_D], eax
         mov     dword [r12+NA_FLAGS], FL_EXTERN
         mov     ecx, NA_SIZE
         call    arena_alloc
@@ -7146,12 +7626,15 @@ sm_text_fn:
         mov     ecx, [rcx+rbx*4]
         mov     [rax+NA_TTYPE], ecx
         mov     [r12+NA_B], rax
-        cmp     ebx, TF_SPACED
-        ja      .declared
+        lea     rcx, [rel tf_second]
+        cmp     dword [rcx+rbx*4], 0
+        je      .declared
         mov     ecx, NA_SIZE
         call    arena_alloc
         mov     dword [rax+NA_KIND], N_VARDECL
-        mov     dword [rax+NA_TTYPE], TY_STRING
+        lea     rcx, [rel tf_second]
+        mov     ecx, [rcx+rbx*4]
+        mov     [rax+NA_TTYPE], ecx
         mov     rcx, [r12+NA_B]
         mov     [rcx+NA_NEXT], rax
 .declared:
@@ -7169,14 +7652,17 @@ sm_text_fn:
         mov     rcx, [rbp-48]
         mov     [rax+F_NLEN], rcx
         mov     [rax+F_NODE], r12
-        mov     dword [rax+F_RET], TY_STRING
+        mov     ecx, [r12+NA_D]
+        mov     [rax+F_RET], ecx
         lea     rcx, [rel tf_types]
         mov     ecx, [rcx+rbx*4]
         mov     [rax+F_PTYPES], ecx
-        mov     dword [rax+F_PTYPES+4], TY_STRING
+        lea     rcx, [rel tf_second]
+        mov     ecx, [rcx+rbx*4]
+        mov     [rax+F_PTYPES+4], ecx
         mov     dword [rax+F_NPARAM], 1
-        cmp     ebx, TF_SPACED
-        ja      .entered
+        test    ecx, ecx
+        jz      .entered
         mov     dword [rax+F_NPARAM], 2
 .entered:
         ; the name in a call: a node with its token

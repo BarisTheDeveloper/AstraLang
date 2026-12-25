@@ -42,6 +42,9 @@ const Int F_PUB = 32;
 const Int F_PRIV = 64;
 const Int F_PROT = 128;
 const Int F_LET = 256;                  // N_VARDECL: the type comes from the value
+const Int F_EACH = 512;                 // N_VARDECL: made by `for each`; names in its value are
+                                        // bound, and it may be a copy of an array
+const Int F_FOUND = 1024;               // the same: its values have been looked at
 
 // k: node kind; a b c d: operands; nx: next in a list; tk: token (location);
 // ty: type; fl: flags
@@ -777,6 +780,48 @@ process unimplemented_stmt(String msg) -> Int {
     return 0;
 }
 
+// does the word `in` stand k tokens ahead? It is no keyword.
+process at_in(Int k) -> Bool {
+    return tk_kind(PPOS + k) == T_IDENT && NAMES[tk_val(PPOS + k)] == "in";
+}
+
+// `for each (x in xs)`, also with a type, and with `, i` behind the name for the position.
+// N_FOR with the variable in a, the values in b, the position in c, the body in d, until
+// check_each() makes an ordinary loop of it
+process parse_each(Int t) -> Int {
+    expect(T_LPAREN, "expected '('");
+    Int ty = TY_INT;
+    Int flags = F_EACH;
+    LAST_ARR_UNK = false;
+    if (cur() == T_IDENT && (peek1() == T_COMMA || at_in(1))) { flags = flags | F_LET; }
+    else if (at_let()) { adv(); flags = flags | F_LET; }
+    else { ty = parse_type(); }
+    Bool arrunk = LAST_ARR_UNK;
+    if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
+    Int v = adv();
+    Int x = node2(N_VARDECL, v, tk_val(v), 0);
+    ARRUNK[x >> 16][x & 65535] = arrunk;
+    set_ty(x, ty);
+    set_d(x, flags);
+    Int i = 0;
+    if (accept(T_COMMA)) {
+        if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
+        v = adv();
+        i = node2(N_VARDECL, v, tk_val(v), 0);
+        set_ty(i, TY_INT);
+        set_d(i, F_EACH);
+    }
+    if (!at_in(0)) { perr(100, "expected 'in'"); sync(); return 0; }
+    adv();
+    Int n = node(N_FOR, t);
+    set_a(n, x);
+    set_b(n, parse_expr());
+    set_c(n, i);
+    expect(T_RPAREN, "expected ')'");
+    set_d(n, parse_stmt());
+    return n;
+}
+
 process parse_stmt_in() -> Int {
     Int k = cur();
     Int t = PPOS;
@@ -804,7 +849,7 @@ process parse_stmt_in() -> Int {
     }
     if (k == K_for) {
         adv();
-        if (cur() == K_each) { return unimplemented_stmt("switch is not implemented yet (planned: stage 5)"); }
+        if (accept(K_each)) { return parse_each(t); }
         expect(T_LPAREN, "expected '('");
         Int n = node(N_FOR, t);
         if (cur() == T_SEMI) { adv(); }

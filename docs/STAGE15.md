@@ -11,7 +11,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | 3 | `let x = 5;`: the type comes from the value | done |
 | 4 | array literals: `Int[3] a = [1, 2, 3];` | done |
 | 5 | more than 4 parameters | done |
-| 6 | `for each` | open |
+| 6 | `for each` | done |
 | 7 | enums and `switch` | open |
 | 8 | methods on structs | open |
 | 9 | generics, growable lists of any type | open |
@@ -65,6 +65,23 @@ the caller's frame has the room from the start. The self-hosted compiler reads s
 parameter into the register its variable got, or into its slot; a call with one is never
 turned into a jump, and a function that has one always has a frame. The lifetime analysis
 puts parameters 0, 4, 8 ... into one group (`docs/LIFETIME_ANALYSIS.md`).
+
+## 6. `for each`
+
+The parser makes an `N_FOR` with the parts in it (`parse_each`), and the type checker
+(`check_each`) puts an ordinary loop in its place before anything behind it looks:
+
+```
+{ Int k = 0;  for (; k < 3; k++) { let x = xs[k];  Int i = k;  ... } }
+```
+
+The variables it needs are called `_@0`, `_@1`, which no source can contain. Indices and
+pointers in the place behind `in` go into such variables first, so they are evaluated once;
+a `String` is kept in one, and its `Char`s come from `__len` and `__at` of the runtime. The
+declarations carry `FL_EACH` (`F_EACH`): names in their values are bound already, and they
+may be copies of an array. The loop costs what the written one does.
+
+Found on the way: with `--ast`, `return;` in `main` left the exit code to chance.
 
 ## Outside
 

@@ -360,6 +360,7 @@ process statement_items() {
     keyword("else", "");
     keyword("while", "");
     keyword("for", "");
+    keyword("for each", "a loop over the values of an array or a text");
     keyword("return", "");
     keyword("break", "leave the loop");
     keyword("continue", "the next round of the loop");

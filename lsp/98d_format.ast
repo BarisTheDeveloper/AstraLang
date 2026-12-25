@@ -132,6 +132,15 @@ process is_operator(Int k) -> Bool {
     return (k >= T_PLUS && k <= T_CARET) || (k >= T_ASSIGN && k <= T_SHR) || (k >= T_PLUSEQ && k <= T_SHREQ) || k == T_ARROW;
 }
 
+// is item i the word `in` of `for each (x in xs)`? It is a name everywhere else
+process is_in(Int i) -> Bool {
+    if (i < 3 || it_kind(i) != T_IDENT || it_kind(i - 1) != T_IDENT) { return false; }
+    Int at = it_start(i);
+    if (it_end(i) != at + 2 || __at(FT, at) != 105 || __at(FT, at + 1) != 110) { return false; }
+    while (i > 1 && it_kind(i) != T_LPAREN && it_kind(i) != T_SEMI && it_kind(i) != T_RBRACE) { i -= 1; }
+    return it_kind(i) == T_LPAREN && it_kind(i - 1) == K_each;
+}
+
 // Is there a space between items a and b of one line? `unary`: the operator a has
 // only a right side.
 process spaced(Int a, Int b, Bool unary) -> Bool {
@@ -142,7 +151,7 @@ process spaced(Int a, Int b, Bool unary) -> Bool {
     if (n == T_SEMI || n == T_COMMA || n == T_RPAREN || n == T_RBRACK || n == T_DOT) { return false; }
     if (k == T_LPAREN || k == T_LBRACK || k == T_DOT || k == T_HASH || k == T_TILDE || k == T_BANG) { return false; }
     // an index stands close, a list of values does not
-    if (n == T_LBRACK) { return (is_operator(k) && !unary) || k == T_COMMA || k == K_return; }
+    if (n == T_LBRACK) { return (is_operator(k) && !unary) || k == T_COMMA || k == K_return || is_in(a); }
     if (k == T_COMMA || k == T_SEMI) { return true; }
     if (k == T_LBRACE || n == T_LBRACE || k == T_RBRACE || n == T_RBRACE) { return true; }
     if (unary) {
@@ -157,7 +166,7 @@ process spaced(Int a, Int b, Bool unary) -> Bool {
     if (n == T_LPAREN) {
         if (k == T_RPAREN) { return !is_left(a); }
         if (is_operator(k)) { return true; }
-        return k == K_if || k == K_while || k == K_for || k == K_return || k == K_new || k == K_delete || k == K_else;
+        return k == K_if || k == K_while || k == K_for || k == K_return || k == K_new || k == K_delete || k == K_else || k == K_each || is_in(a);
     }
     return true;
 }
@@ -175,7 +184,7 @@ process is_unary(Int i) -> Bool {
 
 // can item i be the left side of an operator?
 process is_left(Int i) -> Bool {
-    return ends_operand(it_kind(i)) && !(it_kind(i) == T_RPAREN && closes_condition(i));
+    return ends_operand(it_kind(i)) && !is_in(i) && !(it_kind(i) == T_RPAREN && closes_condition(i));
 }
 
 // `if (x) *p = 1;`: does the parenthesis at item i end the head of a statement?
@@ -191,7 +200,7 @@ process closes_condition(Int i) -> Bool {
     }
     if (i < 1) { return false; }
     Int k = it_kind(i - 1);
-    return k == K_if || k == K_while || k == K_for;
+    return k == K_if || k == K_while || k == K_for || k == K_each;
 }
 
 process put_indent(Int columns) {

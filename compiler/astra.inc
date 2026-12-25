@@ -202,6 +202,9 @@
 %define FL_PRIV         4096
 %define FL_PROT         8192
 %define FL_LET          16384 ; N_VARDECL: the type comes from the value
+%define FL_EACH         32768 ; N_VARDECL: made by `for each`; names in its value are bound,
+                              ; and it may be a copy of an array
+%define FL_FOUND        65536 ; the same: its values have been looked at
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0

@@ -1,0 +1,4 @@
+process nothing() { }
+process main() {
+    for each (x in nothing()) { io.println(x); }
+}

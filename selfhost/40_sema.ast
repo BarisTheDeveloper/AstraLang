@@ -319,10 +319,12 @@ const Int TF_INT = 3;                   // a value -> its text
 const Int TF_FLOAT = 4;
 const Int TF_BOOL = 5;
 const Int TF_CHAR = 6;
-global Int[7] TEXT_FN;                  // 1 + the function, 0: not needed so far
+const Int TF_LEN = 7;                   // text -> its length
+const Int TF_AT = 8;                    // (text, i) -> Char
+global Int[9] TEXT_FN;                  // 1 + the function, 0: not needed so far
 
 process is_text_fn(Int f) -> Bool {
-    for (Int i = 0; i < 7; i++) { if (TEXT_FN[i] == f + 1) { return true; } }
+    for (Int i = 0; i < 9; i++) { if (TEXT_FN[i] == f + 1) { return true; } }
     return false;
 }
 
@@ -338,19 +340,24 @@ process text_fn(Int which, Int at) -> Int {
     if (which == TF_FLOAT) { name = "__fmt_float@0"; takes = TY_FLOAT; }
     if (which == TF_BOOL) { name = "__text_bool@0"; takes = TY_BOOL; }
     if (which == TF_CHAR) { name = "__text_char@0"; takes = TY_CHAR; }
+    if (which == TF_LEN) { name = "__len@0"; }
+    if (which == TF_AT) { name = "__at@0"; }
     Int f = NFNS;
     NFNS += 1;
     TEXT_FN[which] = f + 1;
     FNS[f].name = intern(name);
     NAME_FN[FNS[f].name] = f + 1;
     FNS[f].ret = TY_STRING;
+    if (which == TF_LEN) { FNS[f].ret = TY_INT; }
+    if (which == TF_AT) { FNS[f].ret = TY_CHAR; }
     FNS[f].ext = F_EXTERN;
     FNS[f].params[0] = takes;
     FNS[f].params[1] = TY_STRING;
     FNS[f].np = 1;
     if (which <= TF_SPACED) { FNS[f].np = 2; }
+    if (which == TF_AT) { FNS[f].params[1] = TY_INT; FNS[f].np = 2; }
     Int n = node2(N_FN, 0, FNS[f].name, 0);
-    set_ty(n, TY_STRING);
+    set_ty(n, FNS[f].ret);
     set_c(n, node2(N_BLOCK, 0, 0, 0));
     set_d(n, F_EXTERN);
     FNS[f].node = n;
@@ -727,12 +734,12 @@ process check_local_decl(Int n) {
         return;
     }
     if ((nd(n) & F_LET) != 0) {
-        bind_names(ini);
+        if ((nd(n) & F_EACH) == 0) { bind_names(ini); }
         ty = check_expr(ini);
         if (ty == TY_NULL) { err_node(122, ini, "null is only usable where a pointer is expected"); ty = TY_ERR; }
         if (ty == TY_VOID) { err_node(121, n, "Void is not a value type"); ty = TY_ERR; }
         if (is_agg(ty)) {
-            if (TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL && nk(ini) != N_ARRAY) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
+            if (TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL && nk(ini) != N_ARRAY && (nd(n) & F_EACH) == 0) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
             else { require_place(ini); }
         }
         set_ty(n, ty);
@@ -744,7 +751,7 @@ process check_local_decl(Int n) {
         return;
     }
     // the seed reports the initialiser first, then the type (E0300 before E0111)
-    Bool arrinit = ini != 0 && nk(ini) != N_CALL && nk(ini) != N_ARRAY && (ARRUNK[n >> 16][n & 65535] ||
+    Bool arrinit = ini != 0 && (nd(n) & F_EACH) == 0 && nk(ini) != N_CALL && nk(ini) != N_ARRAY && (ARRUNK[n >> 16][n & 65535] ||
                    (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY));
     if (arrinit) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
     if (ty != TY_UNK && bad_type(ty, n)) { ty = TY_ERR; }
@@ -754,7 +761,7 @@ process check_local_decl(Int n) {
     if (ini != 0) {
         if (arrinit) {
         } else {
-            bind_names(ini);
+            if ((nd(n) & F_EACH) == 0) { bind_names(ini); }
             check_as(ini, ty);
             if (ty != TY_ERR && ty != TY_UNK && nty(ini) != TY_ERR) {
                 if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
@@ -772,7 +779,124 @@ process check_local_decl(Int n) {
     if (ty != TY_ERR) { frame_add(slot_bytes(ty), n); }
 }
 
+// ---- `for each`: an ordinary loop is put in its place, so that later passes see nothing
+// new. Its own variables have names that no source can contain.
+global Int NEACH = 0;
+global Int EACH_FIRST = 0;              // the declarations in front of the loop
+global Int EACH_LAST = 0;
+
+process same_pos(Int n, Int at) -> Int {
+    set_pos(n, nline(at), ncol(at), nsp(at));
+    return n;
+}
+process each_var(Int at, Int name) -> Int { return same_pos(node2(N_VAR, ntk(at), name, 0), at); }
+process each_int(Int at, Int value) -> Int { return same_pos(node2(N_INT, ntk(at), value, 0), at); }
+
+process each_decl(Int at, Int ty, Int flags, Int value) -> Int {
+    __sb_reset(4);
+    __sb_puts(4, "_@");
+    __sb_puti(4, NEACH);
+    NEACH += 1;
+    Int n = same_pos(node2(N_VARDECL, ntk(at), intern(__sb_str(4)), value), at);
+    set_ty(n, ty);
+    set_d(n, flags);
+    if (EACH_FIRST == 0) { EACH_FIRST = n; } else { set_nx(EACH_LAST, n); }
+    EACH_LAST = n;
+    return n;
+}
+process is_own_name(Int name) -> Bool { return __at(NAMES[name], 0) == 95 && __at(NAMES[name], 1) == 64; }
+
+// the value of e in a variable of its own: a name node for it
+process each_keep(Int e) -> Int { return each_var(e, na(each_decl(e, TY_INT, F_LET | F_EACH, e))); }
+
+process each_call(Int at, Int which, Int a, Int b) -> Int {
+    set_nx(a, b);
+    return same_pos(node2(N_CALL, ntk(at), FNS[text_fn(which, at)].name, a), at);
+}
+
+// Which place is meant does not change while the loop runs: its indices and pointers are
+// found once.
+process each_place(Int e) {
+    Int k = nk(e);
+    if (k == N_DEREF) {
+        if (nk(na(e)) != N_NULL) { set_a(e, each_keep(na(e))); }
+        return;
+    }
+    if (k == N_INDEX || k == N_FIELD) { each_place(na(e)); }
+    if (k == N_INDEX) {
+        Int i = nb(e);
+        if (nk(i) != N_INT && !(nk(i) == N_UNARY && nk(na(i)) == N_INT)) { set_b(e, each_keep(i)); }
+    }
+}
+
+// the block of the declarations and the loop f instead of n
+process each_block(Int n, Int f) {
+    if (EACH_FIRST == 0) { EACH_FIRST = f; } else { set_nx(EACH_LAST, f); }
+    set_k(n, N_BLOCK);
+    set_a(n, EACH_FIRST);
+    set_b(n, 0);
+    set_c(n, 0);
+    set_d(n, 0);
+    check_stmt(n);
+}
+
+process check_each(Int n) {
+    Int x = na(n);
+    Int e = nb(n);
+    Int i = nc(n);
+    EACH_FIRST = 0;
+    if ((nd(x) & F_FOUND) == 0) {
+        if (nk(nd(n)) == N_VARDECL) { err_node(100, nd(n), "a declaration needs a { } block here"); }
+        set_d(x, nd(x) | F_FOUND);
+        if (e != 0) {
+            bind_names(e);
+            if (is_place(e)) { each_place(e); } else { set_b(n, each_keep(e)); }
+        }
+        if (EACH_FIRST != 0) {
+            Int f = same_pos(node2(N_FOR, ntk(n), x, nb(n)), n);
+            set_c(f, i);
+            set_d(f, nd(n));
+            each_block(n, f);
+            return;
+        }
+    }
+    Int t = TY_ERR;
+    if (e != 0) { t = check_expr(e); }          // 0: unfinished code
+    Bool list = t != TY_ERR && TYS[t].kind == TK_ARRAY;
+    if (t != TY_ERR && t != TY_STRING && !list) { err_node(113, e, "for each needs an array or a String"); }
+    if (t == TY_STRING && (text_fn(TF_LEN, x) < 0 || text_fn(TF_AT, x) < 0)) { t = TY_ERR; }
+    // Int k = 0; for (; k < count; k++) { let x = e[k]; Int i = k; body }
+    Int f = same_pos(node(N_FOR, ntk(n)), n);
+    if (list || t == TY_STRING) {
+        Int count = 0;
+        if (list) { count = each_int(x, TYS[t].len); }
+        else {
+            if (nk(e) != N_VAR || !is_own_name(na(e))) { e = each_keep(e); }
+            count = each_var(x, na(each_decl(x, TY_INT, 0, each_call(x, TF_LEN, each_var(x, na(e)), 0))));
+        }
+        Int k = na(each_decl(x, TY_INT, 0, each_int(x, 0)));
+        if (list) { set_b(x, same_pos(node2(N_INDEX, ntk(x), e, each_var(x, k)), x)); }
+        else { set_b(x, each_call(x, TF_AT, e, each_var(x, k))); }
+        if (i != 0) { set_b(i, each_var(i, k)); }
+        set_b(f, same_pos(node2(N_BINARY, ntk(x), each_var(x, k), count), x));
+        set_c(nb(f), T_LT);
+        Int step = same_pos(node2(N_INCDEC, ntk(x), each_var(x, k), 0), x);
+        set_c(step, T_INC);
+        set_d(step, F_POSTFIX);
+        set_c(f, same_pos(node2(N_EXPR, ntk(x), step, 0), x));
+    } else if ((nd(x) & F_LET) != 0) { set_ty(x, TY_ERR); set_d(x, F_EACH); }
+    if (i != 0) { set_nx(x, i); set_nx(i, nd(n)); } else { set_nx(x, nd(n)); }
+    set_d(f, same_pos(node2(N_BLOCK, ntk(n), x, 0), n));
+    each_block(n, f);
+    // after an error: the language server still wants the names in it
+    if (e != 0 && !list && t != TY_STRING) { set_a(f, node2(N_EXPR, ntk(e), e, 0)); }
+}
+process is_each(Int n) -> Bool {
+    return nk(n) == N_FOR && na(n) != 0 && nk(na(n)) == N_VARDECL && (nd(na(n)) & F_EACH) != 0;
+}
+
 process check_stmt(Int n) {
+    if (is_each(n)) { check_each(n); return; }
     Int k = nk(n);
     if (k == N_VARDECL) { check_local_decl(n); return; }
     if (k == N_BLOCK) {
