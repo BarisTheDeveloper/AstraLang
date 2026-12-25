@@ -1,0 +1,17 @@
+// Pointers to arrays, some of a struct declared later: a type that only a
+// pointer leads to needs its size as well.
+struct H { Ptr[P[2][3]] far; Ptr[P[3]] one; Ptr[Int[2][2]] ints; }
+struct P { Int x; Int y; }
+struct Big { P[2][3] a; P[3] b; Int[2][2] c; }
+process fill(Ptr[P[2][3]] g) { (*g)[1][2].x = 8; (*g)[1][2].y = 9; }
+process main() {
+    Ptr[Big] b = new Big;
+    H h; h.far = &(*b).a; h.one = &(*b).b; h.ints = &(*b).c;
+    fill(h.far);
+    (*h.one)[2].x = 3; (*h.one)[2].y = 4; (*h.one)[1].y = 5;
+    (*h.ints)[1][1] = 6; (*h.ints)[1][0] = 7;
+    io.println((*b).a[1][2].x); io.println((*b).a[1][2].y);
+    io.println((*b).b[2].x); io.println((*b).b[2].y); io.println((*b).b[1].y);
+    io.println((*b).c[1][1]); io.println((*b).c[1][0]);
+    delete b;
+}

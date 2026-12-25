@@ -889,6 +889,8 @@ process analyze() {
         else { err_tok(117, DUP_TOK[i], "a struct with this name already exists"); }
     }
     for (Int d = 0; d < NSD; d++) { check_struct(d); }
+    // also those that only a pointer leads to; sema makes no further arrays
+    for (Int t = 12; t < NTYS; t++) { ty_layout(t); }
     Int n = TOP_HEAD;
     while (n != 0) {
         if (nk(n) == N_FN) { declare_fn(n); }

@@ -209,13 +209,25 @@ process unknown_text(Int name) -> String {
     return __sb_str(4);
 }
 
+// is an array over the limit? One of structs has to wait for sema: the struct may
+// be declared further down, and laying it out here would fix a wrong size.
+process too_big_already(Int array) -> Bool {
+    Int n = 8;
+    Int t = array;
+    while (TYS[t].kind == TK_ARRAY) {
+        if (n <= MAX_TYPE_BYTES) { n = n * TYS[t].len; }
+        t = TYS[t].elem;
+    }
+    return n > MAX_TYPE_BYTES && TYS[t].kind != TK_STRUCT;
+}
+
 // 0 on error
 // a type, with the limits that are reported where the type begins
 process parse_type() -> Int {
     Int start = PPOS;
     Int t = parse_type_in();
     if (NTYS > 258) { limit_stop(start, "too many distinct types (the type table holds 256)"); return TY_ERR; }
-    if (t > TY_UNK && TYS[t].kind == TK_ARRAY && TYS[TYS[t].elem].kind != TK_STRUCT && ty_layout(t) > MAX_TYPE_BYTES) {
+    if (t > TY_UNK && too_big_already(t)) {
         err_tok(203, start, "a type cannot be larger than 16 MiB");
         return TY_ERR;
     }

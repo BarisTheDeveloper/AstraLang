@@ -1,0 +1,4 @@
+// 65536 * 33 cells of 16 bytes; the struct is declared after the array.
+global Cell[65536][33] GRID;
+struct Cell { Int x; Int y; }
+process main() { }

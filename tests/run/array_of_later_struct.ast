@@ -1,0 +1,26 @@
+// Arrays of arrays of a struct that is declared further down: its size and the
+// places of its fields are known only after the whole file is read.
+global Cell[2][3] GRID;
+
+struct Outer { Row[2][3] rows; Int n; }
+struct Row { Int x; Cell[2][2] cells; }
+struct Cell { Int p; Int q; Int r; }
+
+process sum(Outer[2][2] all) -> Int { return all[1][1].rows[1][2].cells[1][1].r + all[1][1].n; }
+
+process main() {
+    for (Int i = 0; i < 2; i++) {
+        for (Int j = 0; j < 3; j++) { GRID[i][j].p = i; GRID[i][j].q = j; GRID[i][j].r = 10 * i + j; }
+    }
+    io.println(GRID[0][0].p + GRID[0][0].q + GRID[0][0].r);
+    io.println(GRID[1][2].p);
+    io.println(GRID[1][2].q);
+    io.println(GRID[1][2].r);
+    Outer[2][2] all;
+    all[1][1].rows[1][2].cells[1][1].q = 6;
+    all[1][1].rows[1][2].cells[1][1].r = 5;
+    all[1][1].rows[1][2].x = 1;
+    all[1][1].n = 7;
+    io.println(sum(all));
+    io.println(all[1][1].rows[1][2].cells[1][1].q);
+}

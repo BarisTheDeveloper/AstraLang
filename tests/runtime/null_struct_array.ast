@@ -1,0 +1,4 @@
+// The array type is never used but through this pointer.
+struct P { Int x; Int y; }
+process f(Ptr[P[3]] p) { (*p)[2].y = 1; }
+process main() { f(null); }
