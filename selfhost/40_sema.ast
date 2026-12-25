@@ -314,14 +314,15 @@ process has_effects(Int n) -> Bool {
 // passes see nothing new. A program without it has no trace of these functions.
 const Int TF_JOIN = 0;                  // (a, b) -> a + b
 const Int TF_APPEND = 1;                // (b, a) -> a + b
-const Int TF_INT = 2;                   // a value -> its text
-const Int TF_FLOAT = 3;
-const Int TF_BOOL = 4;
-const Int TF_CHAR = 5;
-global Int[6] TEXT_FN;                  // 1 + the function, 0: not needed so far
+const Int TF_SPACED = 2;                // (a, b) -> a, a space, b
+const Int TF_INT = 3;                   // a value -> its text
+const Int TF_FLOAT = 4;
+const Int TF_BOOL = 5;
+const Int TF_CHAR = 6;
+global Int[7] TEXT_FN;                  // 1 + the function, 0: not needed so far
 
 process is_text_fn(Int f) -> Bool {
-    for (Int i = 0; i < 6; i++) { if (TEXT_FN[i] == f + 1) { return true; } }
+    for (Int i = 0; i < 7; i++) { if (TEXT_FN[i] == f + 1) { return true; } }
     return false;
 }
 
@@ -332,6 +333,7 @@ process text_fn(Int which, Int at) -> Int {
     String name = "__concat@0";
     Int takes = TY_STRING;
     if (which == TF_APPEND) { name = "__append@0"; }
+    if (which == TF_SPACED) { name = "__spaced@0"; }
     if (which == TF_INT) { name = "__text_int@0"; takes = TY_INT; }
     if (which == TF_FLOAT) { name = "__fmt_float@0"; takes = TY_FLOAT; }
     if (which == TF_BOOL) { name = "__text_bool@0"; takes = TY_BOOL; }
@@ -346,7 +348,7 @@ process text_fn(Int which, Int at) -> Int {
     FNS[f].p0 = takes;
     FNS[f].p1 = TY_STRING;
     FNS[f].np = 1;
-    if (which <= TF_APPEND) { FNS[f].np = 2; }
+    if (which <= TF_SPACED) { FNS[f].np = 2; }
     Int n = node2(N_FN, 0, FNS[f].name, 0);
     set_ty(n, TY_STRING);
     set_c(n, node2(N_BLOCK, 0, 0, 0));
@@ -528,14 +530,25 @@ process check_expr_in(Int n) -> Int {
     }
     if (k == N_CALL) { return check_call(n); }
     if (k == N_PRINT) {
-        Int a = na(n);
-        if (a == 0) { return TY_VOID; }
-        Int t = check_expr(a);
-        if (t != TY_ERR && t != TY_INT && t != TY_FLOAT && t != TY_BOOL && t != TY_CHAR && t != TY_STRING) {
-            err_node(119, a, "this value cannot be printed");
+        Bool good = true;
+        for (Int a = na(n); a != 0; a = nx(a)) {
+            Int t = check_expr(a);
+            if (t != TY_ERR && !has_text(t)) { err_node(119, a, "this value cannot be printed"); }
+            good = good && has_text(t);
         }
-        // one argument only; the second is still checked, the rest are not
-        if (nd(n) > 1) { check_expr(nx(a)); err_node(109, n, "argument count does not match the declaration"); }
+        // several are one text with spaces between them
+        if (good && na(n) != 0 && nx(na(n)) != 0) {
+            Int rest = nx(na(n));
+            Int all = as_text(na(n));
+            while (rest != 0) {
+                Int a = rest;
+                rest = nx(a);
+                set_nx(a, 0);
+                all = text_call(node(N_CALL, ntk(a)), TF_SPACED, all, as_text(a));
+            }
+            set_a(n, all);
+            set_d(n, 1);
+        }
         return TY_VOID;
     }
     if (k == N_BINARY) { return check_binary(n); }

@@ -1,0 +1,4 @@
+process main() -> Int {
+    io.eprintln("line", 3, '!'); io.eprint(1, 2); io.println("out", true);
+    return 4;
+}

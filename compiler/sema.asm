@@ -49,11 +49,12 @@ global types_assignable
 ; what `+` with text on one side calls, in the order of tf_names
 %define TF_JOIN     0    ; (a, b) -> a + b
 %define TF_APPEND   1    ; (b, a) -> a + b
-%define TF_INT      2    ; a value -> its text
-%define TF_FLOAT    3
-%define TF_BOOL     4
-%define TF_CHAR     5
-%define TF_COUNT    6
+%define TF_SPACED   2    ; (a, b) -> a, a space, b
+%define TF_INT      3    ; a value -> its text
+%define TF_FLOAT    4
+%define TF_BOOL     5
+%define TF_CHAR     6
+%define TF_COUNT    7
 %define F_NAME      0
 %define F_NLEN      8
 %define F_NODE      16
@@ -234,14 +235,15 @@ t_text_place:   db "+= on text needs a target without a call, an assignment or +
 ; no name in a source has an @; what is emitted ends before it
 tfn_join:        db "__concat@0"
 tfn_append:      db "__append@0"
+tfn_spaced:      db "__spaced@0"
 tfn_int:         db "__text_int@0"
 tfn_float:       db "__fmt_float@0"
 tfn_bool:        db "__text_bool@0"
 tfn_char:        db "__text_char@0"
 tfn_end:
 align 8
-tf_names:       dq tfn_join, tfn_append, tfn_int, tfn_float, tfn_bool, tfn_char, tfn_end
-tf_types:       dd TY_STRING, TY_STRING, TY_INT, TY_FLOAT, TY_BOOL, TY_CHAR
+tf_names:       dq tfn_join, tfn_append, tfn_spaced, tfn_int, tfn_float, tfn_bool, tfn_char, tfn_end
+tf_types:       dd TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_FLOAT, TY_BOOL, TY_CHAR
 t_many_globals: db "more than 1024 globals", 0
 t_addr_place:   db "only a variable, field, element or *p has an address", 0
 t_addr_const:   db "there is no pointer to a constant", 0
@@ -4254,12 +4256,20 @@ check_expr:
         jz      .call_ns_bad
         mov     dword [r12+NA_OP], 4
 .builtin_args:
+        mov     dword [rbp-64], 1         ; every one can be printed
         mov     rbx, [r12+NA_B]
+.bi_arg:
         test    rbx, rbx
         jz      .bi_done
         mov     rcx, rbx
         call    check_expr
         mov     [rbp-40], eax
+        mov     ecx, eax
+        call    sm_has_text
+        test    eax, eax
+        jnz     .bi_printable
+        mov     dword [rbp-64], 0
+        mov     eax, [rbp-40]
         cmp     eax, TY_VOID
         je      .bi_unprintable
         mov     ecx, eax
@@ -4280,18 +4290,37 @@ check_expr:
         call    err_node
 .bi_printable:
         mov     rbx, [rbx+NA_NEXT]
-        cmp     rbx, 0
-        je      .bi_done
-        ; only one argument supported for the printers in this build
-        mov     rcx, rbx
-        call    check_expr
-        lea     rcx, [rel t_argcount]
-        call    tail_str
-        mov     rcx, r12
-        mov     edx, E_ARGS
-        call    err_node
-        mov     rdi, [rbp-40]
+        jmp     .bi_arg
 .bi_done:
+        ; several are one text with spaces between them
+        cmp     dword [rbp-64], 0
+        je      .bi_void
+        mov     rcx, [r12+NA_B]
+        test    rcx, rcx
+        jz      .bi_void
+        mov     rbx, [rcx+NA_NEXT]
+        test    rbx, rbx
+        jz      .bi_void
+        call    sm_as_text
+        mov     [rbp-72], rax             ; the text so far
+.bi_join:
+        mov     rcx, rbx
+        call    sm_node_at
+        mov     [rbp-80], rax
+        mov     rcx, rbx
+        mov     rbx, [rbx+NA_NEXT]
+        mov     qword [rcx+NA_NEXT], 0
+        call    sm_as_text
+        mov     r9, rax
+        mov     r8, [rbp-72]
+        mov     edx, TF_SPACED
+        mov     rcx, [rbp-80]
+        call    sm_text_call
+        mov     [rbp-72], rax
+        test    rbx, rbx
+        jnz     .bi_join
+        mov     [r12+NA_B], rax
+.bi_void:
         mov     dword [r12+NA_TTYPE], TY_VOID
         mov     eax, TY_VOID
         jmp     .fin
@@ -6558,7 +6587,7 @@ sm_text_fn:
         mov     ecx, [rcx+rbx*4]
         mov     [rax+NA_TTYPE], ecx
         mov     [r12+NA_B], rax
-        cmp     ebx, TF_APPEND
+        cmp     ebx, TF_SPACED
         ja      .declared
         mov     ecx, NA_SIZE
         call    arena_alloc
@@ -6587,7 +6616,7 @@ sm_text_fn:
         mov     [rax+F_PTYPES], ecx
         mov     dword [rax+F_PTYPES+4], TY_STRING
         mov     dword [rax+F_NPARAM], 1
-        cmp     ebx, TF_APPEND
+        cmp     ebx, TF_SPACED
         ja      .entered
         mov     dword [rax+F_NPARAM], 2
 .entered:

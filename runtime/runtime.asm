@@ -980,6 +980,7 @@ global astra_fn___canon
 global astra_fn___fmt_float
 global astra_fn___concat
 global astra_fn___append
+global astra_fn___spaced
 global astra_fn___text_int
 global astra_fn___text_bool
 global astra_fn___text_char
@@ -3156,6 +3157,33 @@ astra_fn___concat:                      ; (a, b) -> String
         dec     r9
         jmp     .next
 .copied:
+        ret
+
+astra_fn___spaced:                      ; (a, b) -> a, a space, b: for io.println(a, b)
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], rdx
+        mov     eax, 1
+        test    rcx, rcx
+        jz      .a
+        add     rax, [rcx]
+.a:
+        test    rdx, rdx
+        jz      .b
+        add     rax, [rdx]
+.b:
+        mov     rcx, rax
+        call    hs_new
+        lea     r8, [rax+8]
+        mov     rcx, [rbp-8]
+        call    astra_fn___concat.copy
+        mov     byte [r8], ' '
+        inc     r8
+        mov     rcx, [rbp-16]
+        call    astra_fn___concat.copy
+        leave
         ret
 
 ; one line of standard input without its line end; __ok is false at the end

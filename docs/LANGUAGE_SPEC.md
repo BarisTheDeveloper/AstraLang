@@ -342,7 +342,10 @@ Precedence, lowest to highest:
 for the duration of the call and restores it afterwards.
 
 All four accept `Int`, `Float`, `Bool`, `Char` or `String`, chosen by the
-static type of the argument.
+static type of the argument. They take any number of values and write a space between
+two: `io.println("level", 20, true)` writes `level 20 true`. All values are evaluated
+first, from left to right. Several values are joined into one `String` as with `+`, which
+is not freed; a single value needs no memory.
 
 `Int` to `Float` conversion of the extreme values prints `9.223372e+18` and
 `-9.223372e+18`.

@@ -7,7 +7,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 |---|---|---|
 | 1 | `+` and `+=` join text with text, numbers, `Bool` and `Char` | done |
 | 1b | `"Hello ${name}"`: values inside text | done |
-| 2 | `io.println(a, b)`: several values | open |
+| 2 | `io.println(a, b)`: several values | done |
 | 3 | `let x = 5;`: the type comes from the value | open |
 | 4 | array literals: `Int[3] a = [1, 2, 3];` | open |
 | 5 | more than 4 parameters | open |
@@ -36,6 +36,11 @@ behind a text of its own. The parser (`ps_template`, `parse_text`) makes the sam
 `+`; nothing behind it is new, apart from the message for a value that cannot be printed.
 The formatter and the language server work on the same tokens, so names in `${}` have
 completion, hover and references. `astra fmt` takes the spaces out: `${ a }` is `${a}`.
+
+## 2. Several values
+
+The type checker joins the values with `__spaced(a, b)` of the runtime, "a, a space, b", and
+the print functions behind it still have one argument.
 
 ## Outside
 

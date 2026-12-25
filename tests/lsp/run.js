@@ -497,7 +497,7 @@ process main() {
   ok('hover/std', abs.startsWith('```astra\npub process abs(Int x) -> Int\n```\n') && abs.endsWith('*public function in std.math*'), abs);
   same('hover/global', await hover(7), '```astra\nglobal Int total = 0\n```\n*private global variable in main.ast*');
   same('hover/local', await hover(8), '```astra\nInt x\n```\n*local variable*');
-  ok('hover/io', (await hover(9)).includes('io.println(value)'), await hover(9));
+  ok('hover/io', (await hover(9)).includes('io.println(value, ...)'), await hover(9));
   same('hover/module', await hover(1), '```astra\nmodule lib.ast\n```\nTools for tests.\nMore about them.\n\n*module*');
   const hoverAt = async (line, character) => { const r = await c.request('textDocument/hover', { textDocument: { uri: s.uri }, position: { line, character } }); return r && r.contents.value; };
   same('hover/struct_comment', await hoverAt(11, 6), '```astra\npub struct Pair {\n    Int a;      // the first\n    Int b;\n}\n```\nA pair\n   of numbers.\n\n*public struct in lib.ast*');
@@ -570,7 +570,8 @@ process main() {
   same('signature/inner', (await help('three(math.max(1, $1'))[2], 1);
   same('signature/brackets', await help('three(a[1, 2], (3), $1'), [...three, 2]);
   same('signature/no_parameters', await help('none($1)'), ['process none()', [], 0]);
-  same('signature/io', await help('io.print($1'), ['io.print(value)', ['value'], 0]);
+  same('signature/io', await help('io.print($1'), ['io.print(value, ...)', ['value'], 0]);
+  same('signature/io_second', await help('io.print(1, $1'), ['io.print(value, ...)', ['value'], 0]);
   same('signature/outside', [await help('three(1); $1'), await help('$1'), await help('if ($1')], [null, null, null]);
 });
 

@@ -1,0 +1,12 @@
+// several values: a space between two, all evaluated before anything is written
+#use std.io
+process f() -> Int { io.println("in f"); return 3; }
+process main() {
+    String name = "Ada"; Int level = 20;
+    io.println("Hello", name, "level", level);
+    io.println(1, 2.5, true, 'c', "");
+    io.print("a", 1); io.print("b\n");
+    io.println(f(), f() + 1); io.println("${level}!", "x" + 1);
+    std.io.println(level, level); io.println();
+    String empty; io.println(empty, empty, '|');
+}

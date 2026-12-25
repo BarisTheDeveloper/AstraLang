@@ -94,13 +94,13 @@ process print_name(Int i) -> String {
     if (i == 3) { return "eprint"; }
     return "eprintln";
 }
-process print_text(Int i) -> String { return cat3("io.", print_name(i), "(value)"); }
+process print_text(Int i) -> String { return cat3("io.", print_name(i), "(value, ...)"); }
 process print_doc(Int i) -> String {
     String to = "standard output";
     if (i > 2) { to = "standard error"; }
     String more = ".";
     if (i == 2 || i == 4) { more = ", and a line end."; }
-    return string.concat("Writes an Int, Float, Bool, Char or String to ", cat2(to, more));
+    return string.concat("Writes Int, Float, Bool, Char and String values, with a space between two, to ", cat2(to, more));
 }
 
 // the declaration, as Astra
@@ -378,7 +378,7 @@ process do_signature(Int m, Int at) {
 process put_help(Int s, Int active) {
     __sb_reset(B_LIST);
     put_declaration(B_LIST, s);
-    if (sy_kind(s) == SY_PRINT) { PARAMS[0] = "value"; NPARAMS = 1; }
+    if (sy_kind(s) == SY_PRINT) { PARAMS[0] = "value"; NPARAMS = 1; active = 0; }     // the same for all
     String label = __sb_str(B_LIST);
     answer();
     out("{\"signatures\":[{");
