@@ -489,6 +489,91 @@ process main() {
   }
 });
 
+// ---------------------------------------------------------------- generics ---
+tests.generics = async () => session([W], async (c) => {
+  const s = source('generics/main.ast', `#use std.collections
+// Two things.
+struct $1Pair[A, B] {
+    A $2first;
+    B second;
+    // The other way round.
+    process $3swap(self) -> Pair[B, A] { return Pair[B, A].$4make(self.second, self.first); }
+    process make(A a, B b) -> Pair[A, B] { Pair[A, B] p; p.first = a; p.second = b; return p; }
+}
+struct Point { Int x; Int y; process sum(self) -> Int { return self.x + self.y; } }
+// Of two values.
+process $5larger[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+process main() {
+    $6Pair[Int, String] p = Pair[Int, String].$7make(1, "a");
+    p.$9first = 2;
+    Pair[String, Int] r = p.$8swap();
+    io.println($Alarger[Int](1, $B2), r.first);
+    collections.List[Point] ps;
+    ps.$Dpush(ps[0]);
+    io.println(ps[0].$Esum());
+    for each (q in ps) { io.println(q.$Fx); }
+    collections.List[Pair[Int, Point]] deep;
+    deep[0].second.$Cx = 3;
+}
+`);
+  c.open(s.file);
+  same('generics/no_problems', codes(await c.diagnosed(s.file, () => true)), []);
+  const hover = async (n) => (await c.request('textDocument/hover', doc(s, n))).contents.value;
+  const list = async (n) => labels(await c.request('textDocument/completion', doc(s, n)));
+  let h = await hover(6);
+  ok('generics/hover_struct', h.includes('struct Pair[A, B]') && h.includes('Two things.') && h.split('process make').length === 2 && h.split('process swap').length === 2, h);
+  h = await hover(8);
+  ok('generics/hover_method', h.includes('process swap(self) -> Pair[B, A]\n') && h.includes('The other way round.') && h.includes('method of Pair'), h);
+  h = await hover('A');
+  ok('generics/hover_function', h.includes('process larger[T](T a, T b) -> T\n') && h.includes('Of two values.') && h.includes('private function in'), h);
+  h = await hover(9);
+  ok('generics/hover_field', h.includes('A first') && h.includes('field of Pair'), h);
+  h = await hover('D');
+  ok('generics/hover_library', h.includes('pub process push(self, T value)') && h.includes('method of List'), h);
+  const at = { 1: 2, 6: 2, 2: 3, 9: 3, 3: 6, 8: 6, 4: 7, 7: 7, 5: 11, A: 11, E: 9, F: 9, C: 9 };
+  for (const n of Object.keys(at)) same(`generics/definition_${n}`, (await c.request('textDocument/definition', doc(s, n))).range.start.line, at[n]);
+  const uses = async (n) => (await c.request('textDocument/references', doc(s, n, { context: { includeDeclaration: true } }))).map((x) => x.range.start.line);
+  const lines = { 1: [2, 6, 6, 7, 7, 13, 13, 15, 21], 2: [3, 6, 7, 14, 16], 3: [6, 15], 4: [6, 7, 13], 5: [11, 16] };
+  for (const n of Object.keys(lines)) same(`generics/references_${n}`, await uses(n), lines[n]);
+  same('generics/references_use', await uses('A'), lines[5]);
+  for (const n of [8, 9]) same(`generics/members_${n}`, await list(n), ['first', 'second', 'swap']);
+  for (const n of ['E', 'F', 'C']) same(`generics/members_${n}`, await list(n), ['x', 'y', 'sum']);
+  same('generics/statics', await list(7), ['make']);
+  let l = await list('D');
+  ok('generics/members_library', l.includes('push') && l.includes('count') && l.includes('sort') && l.filter((x) => x === 'push').length === 1, l);
+  l = await list(6);
+  ok('generics/offered_once', l.filter((x) => x === 'Pair').length === 1 && l.filter((x) => x === 'larger').length === 1 && l.filter((x) => x === 'List').length === 1 && !l.some((x) => /[\[#~@]/.test(x)), l);
+  const help = await c.request('textDocument/signatureHelp', doc(s, 'B'));
+  same('generics/signature', [help.signatures[0].label, help.activeParameter], ['process larger[T](T a, T b) -> T', 1]);
+  const [from, to] = help.signatures[0].parameters[1].label;
+  same('generics/signature_parameter', help.signatures[0].label.slice(from, to), 'T b');
+  const o = await c.request('textDocument/documentSymbol', { textDocument: { uri: s.uri } });
+  same('generics/outline', o.map((x) => x.name), ['std.collections', 'Pair', 'Point', 'larger', 'main']);
+  same('generics/outline_children', o[1].children.map((x) => x.name), ['first', 'second', 'swap', 'make']);
+  for (const [n, old, name, count] of [[1, 'Pair', 'Couple', 9], ['A', 'larger', 'biggest', 2], [8, 'swap', 'turn', 2], [9, 'first', 'head', 5], [7, 'make', 'of', 3]]) {
+    const r = await c.request('textDocument/rename', doc(s, n, { newName: name }));
+    const text = apply(s.text, r.documentChanges[0].edits);
+    const words = (w) => (text.match(new RegExp(`\\b${w}\\b`, 'g')) || []).length;
+    same(`generics/rename_${old}`, [words(name), words(old)], [count, 0]);
+  }
+  ok('generics/rename_library', !!(await c.ask('textDocument/rename', doc(s, 'D', { newName: 'add2' }))).error);
+  // unfinished
+  const u = source('generics/unfinished.ast', `#use std.collections
+struct Item { Int price; process show(self) { } }
+process pick[T](T a, T b) -> T { return a; }
+process main() {
+    collections.List[Item] items;
+    Int n = pick[Int](1, $1;
+    items[0].$2
+}
+`);
+  c.open(u.file);
+  await c.diagnosed(u.file, () => true);
+  same('generics/unfinished_members', labels(await c.request('textDocument/completion', doc(u, 2))), ['price', 'show']);
+  const half = await c.request('textDocument/signatureHelp', doc(u, 1));
+  same('generics/unfinished_signature', half && [half.signatures[0].label, half.activeParameter], ['process pick[T](T a, T b) -> T', 1]);
+});
+
 // ----------------------------------------------------------------- methods ---
 tests.methods = async () => session([W], async (c) => {
   source('methods/shape.ast', `pub struct Box {

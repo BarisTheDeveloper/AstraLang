@@ -1,0 +1,9 @@
+#use std.collections
+
+process main() {
+    io.println("before");
+    collections.Queue[Int] q;
+    q.push(4);
+    io.println(q[1]);
+    io.println("not reached");
+}

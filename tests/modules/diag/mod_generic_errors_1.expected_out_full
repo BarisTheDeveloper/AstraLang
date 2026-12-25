@@ -1,0 +1,31 @@
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_1.ast:8:19
+   |
+ 8 |     Box[Int] b; b.note();
+   |                   ^^^^ 'Box[Int].note' is declared without 'pub' at tests/modules/diag/../lib/generic_geo.ast:5
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_1.ast:12:19
+   |
+ 12 |     Box[Int] b; b.hidden();
+   |                   ^^^^^^ 'Box[Int].hidden' is declared without 'pub' at tests/modules/diag/../lib/generic_geo.ast:9
+error[E0101]: type mismatch
+  --> tests/modules/diag/mod_generic_errors_1.ast:20:87
+   |
+ 20 |     generic_geo.Box[generic_geo.Point] a; generic_geo.Box[generic_other.Point] b; a = b;
+   |                                                                                       ^  expected generic_geo.Box[generic_geo.Point], found generic_geo.Box[generic_other.Point]
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_1.ast:24:26
+   |
+ 24 |     generic_geo.Box[Int].hidden();
+   |                          ^^^^^^ 'Box[Int].hidden' is declared without 'pub' at tests/modules/diag/../lib/generic_geo.ast:9
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_generic_errors_1.ast:28:25
+   |
+ 28 |     io.println(Box[Int].nope(3));
+   |                         ^^^^ this struct has no method with that name
+error[E0103]: undefined function
+  --> tests/modules/diag/../lib/generic_geo.ast:19:49
+   |
+ 19 | pub process peek[T](Ptr[T] p) -> Int { return p.secret(); }
+   |                                                 ^^^^^^ this struct has no method with that name (in peek[generic_geo.Point])
+error: could not compile 'tests/modules/diag/mod_generic_errors_1.ast' due to 6 previous errors

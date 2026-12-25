@@ -1,0 +1,31 @@
+error[E0132]: generic and its types do not fit
+  --> tests/modules/diag/mod_generic_errors_3.ast:8:17
+   |
+ 8 |     generic_geo.Box b;
+   |                 ^^^ this struct needs its types in brackets
+error[E0132]: generic and its types do not fit
+  --> tests/modules/diag/mod_generic_errors_3.ast:12:17
+   |
+ 12 |     generic_geo.Box[Int, Int] b;
+   |                 ^^^ the number of types is not the one of the declaration
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_generic_errors_3.ast:16:21
+   |
+ 16 |     generic_geo.Box[Nope] b;
+   |                     ^^^^ unknown type name 'Nope'
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_generic_errors_3.ast:20:21
+   |
+ 20 |     generic_geo.Box[generic_geo.Nope] b;
+   |                     ^^^^^^^^^^^^^^^^ module 'generic_geo' has no type 'Nope'
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_generic_errors_3.ast:24:22
+   |
+ 24 |     generic_geo.pick[Nope](true, 1, 2);
+   |                      ^^^^ unknown type name 'Nope'
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_generic_errors_3.ast:28:5
+   |
+ 28 |     collections2[Int](1);
+   |     ^^^^^^^^^^^^ there is no generic function with this name here
+error: could not compile 'tests/modules/diag/mod_generic_errors_3.ast' due to 6 previous errors

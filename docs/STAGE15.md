@@ -14,7 +14,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | 6 | `for each` | done |
 | 7 | enums and `switch` | done |
 | 8 | methods on structs, `p.x` through a pointer | done |
-| 9 | generics, growable lists of any type | open |
+| 9 | generics, growable lists of any type | done |
 
 ## 1. Joining text
 
@@ -133,8 +133,51 @@ that of a function, unless it may be copied into its callers.
 
 The language server gets the place of a method's name from `note_method` in `05_host.ast`.
 
+## 9. Generics
+
+A generic is not compiled; its uses are. The parser finds the generics by looking at the tokens
+`struct Name [` and `process name [` before it reads anything (`GENS`, `gn_recs`). Where it meets
+`List[Int]` it makes a name that no source can write, `List#Int~`, with `?` between several
+types and the module behind it as always (`List#Int~@2`), and notes that this instance is
+wanted. After the rest of the program it reads the tokens of the declaration once more for every
+instance, with `T` standing for `Int` and the struct named like the instance, until nothing new is
+asked for (`parse_instances`; `compiler/generic.asm`, `selfhost/32_generics.ast`). From then on
+an instance is an ordinary struct or function: the type checker, both backends, the
+optimizer and the incremental build know nothing of generics. Messages show `List[Int]` for
+the name (`mod_shown`, `shown_name`).
+
+The declaration itself is read once with `T` as the type of something already reported, so
+everything that does not depend on `T` is checked even if nothing uses it. No code is made of it.
+The functions of instances are checked only when something that is checked calls them, in rounds
+until nothing new turns up (`FL_USED`, `FL_CHECKED`; `FN_CALLED`, `FN_CHECKED`). So `find` with its
+`==` may stand in `List[T]`, and only `List[Point].find` is an error. What was never
+checked is emptied, because later passes go over the whole tree.
+
+`x[i]` on a struct becomes `*x.at(i)` in the type checker (`at_method`, `sm_at_method`), before
+anything else looks at it, and `for each` over one the loop with `len` and `at`.
+
+The library needed one thing the language could not say: memory for a number of `T`s.
+`__mem_new[T]` and `__mem_at[T]` are declared as generics without a body, and all their
+instances are the same function of the runtime; `__words[T]()` is a number.
+
+The address rule had to learn more (`docs/LIFETIME_ANALYSIS.md`): with lists, pointers go into and
+come out of memory behind a parameter all the time.
+
+Limits that were too low for this went up: 1024 structs and enums, 8192 fields and enum values
+together, 1024 names of types, 4096 types, 8192 functions, 16384 pieces of text
+(`docs/ABI_HARDENING.md`).
+
+For errors that everyone makes once there are new messages: a `#use` that is missing in front of
+`collections.List[Int]`, and types in brackets behind a name that is no generic. One
+mistake in a type gives one error now.
+
+In the language server a generic and its instances are one symbol, because they are read from
+the same tokens (`name_sym` in `lsp/96_analyze.ast`): hover, references and rename go from
+any use to the declaration and to all other uses. The names shown are those of the source,
+`process push(self, T value)`; for a variable or a field behind a dot the types filled in count.
+
 ## Outside
 
-Not part of it: classes, async, a debugger.
+Not part of it: classes, async, a debugger. With part 9 the stage is complete.
 
 Done just before it: the warning `W0002` for a missing return, and `std.sys`.

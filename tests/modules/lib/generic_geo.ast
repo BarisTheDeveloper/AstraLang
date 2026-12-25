@@ -1,0 +1,23 @@
+#use std.collections
+pub struct Box[T] { T v; Int n;
+    pub process get(self) -> T { self.note(); return self.v; }
+    pub process set(self, T v) { self.v = v; total += 1; self.n = helper(self.n); }
+    process note(self) { total += 1; }
+    pub process make(T v) -> Box[T] { Box[T] b; b.v = v; b.set(v); return b; }
+    pub process at(self, Int i) -> Ptr[T] { return &self.v; }
+    pub process len(self) -> Int { return 1; }
+    process hidden(self) { }
+}
+struct Inner[T] { T v; process at(self, Int i) -> Ptr[T] { return &self.v; } }
+pub struct Point { Int x; Int y; process less(self, Point o) -> Bool { return self.x < o.x; } }
+global Int total;
+pub process seen() -> Int { return total; }
+process helper(Int n) -> Int { return n + 1; }
+pub process pick[T](Bool c, T a, T b) -> T { if (c) { return a; } return own[T](b); }
+process own[T](T a) -> T { total += 10; return a; }
+pub process least[T](T a, T b) -> T { if (a.less(b)) { return a; } return b; }
+pub process peek[T](Ptr[T] p) -> Int { return p.secret(); }
+pub process wrap[T](T a) -> Box[T] { Inner[T] i; i.v = a; return Box[T].make(i[0]); }
+pub process names() -> collections.List[String] { collections.List[String] l; l.push("n"); return l; }
+pub process show[T](T a) -> String { return "geo ${a}"; }
+pub process big() -> Box[Point] { Box[Point] b; b.v.x = 5; return b; }

@@ -1,0 +1,8 @@
+#use std.collections
+
+process main() {
+    io.println("before");
+    collections.List[Int] xs;
+    io.println(xs.last());
+    io.println("not reached");
+}

@@ -218,6 +218,19 @@ r build p; t method_parameter_fixed 0; compiled method_parameter_and_all_above 2
 sed -i 's/pub process add(self/process add(self/' p/src/leaf.ast
 r build p; t method_private 1 "p\\src\\mid.ast:4" "private declaration"
 
+# the code of a generic is in the modules that use it: they change with its body
+printf '// 1\npub struct Box[T] { T v; pub process get(self) -> T { return self.v; } }\npub process pick[T](T a, T b) -> T { return a; }\npub process plain() -> Int { return 1; }\n' > p/src/leaf.ast
+printf '#use "leaf.ast"\npub process text(Int n) -> Int {\n    leaf.Box[Int] b;\n    b.v = leaf.pick[Int](n, 7);\n    return b.get();\n}\n' > p/src/mid.ast
+r build p; t generic 0; r run p; t generic_run 0 "20"
+sed -i 's/return a; }/return b; }/' p/src/leaf.ast
+r build p; t generic_body 0; same generic_body_same p; r run p; t generic_body_run 0 "7"
+sed -i 's/return self.v; }/return self.v + self.v; }/' p/src/leaf.ast
+r build p; t generic_method_body 0; same generic_method_body_same p; r run p; t generic_method_body_run 0 "14"
+sed -i 's/return self.v + self.v; }/return self.nothing; }/' p/src/leaf.ast
+r build p; t generic_body_error 1 "p\\src\\leaf.ast:2" "this struct has no such field"
+sed -i 's/return self.nothing; }/return self.v; }/' p/src/leaf.ast
+sed -i 's/b.v = leaf.pick.*/b.v = n; leaf.Box[String] c; c.v = "x"; io.println(c.get());/' p/src/mid.ast
+r build p; t generic_new_types 0; same generic_new_types_same p; r run p; t generic_new_types_run 0 "x" "20"
 # the same project from another folder, and moved
 project p; r build p
 (cd p && "$A" build > "$W/out" 2>&1); rc=$?; t from_inside 0 "Up to date"

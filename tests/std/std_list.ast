@@ -1,0 +1,172 @@
+#use std.collections
+
+// List[T]: every method, small and large elements, growing, and lists in lists.
+
+struct Person {
+    String name;
+    Int age;
+}
+
+struct ByAge {
+    Int unused;
+    process less(Person a, Person b) -> Bool { return a.age < b.age; }
+}
+
+struct ByNumber {
+    Int unused;
+    pub process less(collections.List[Int] a, collections.List[Int] b) -> Bool { return a.len() > b.len(); }
+}
+
+process person(String name, Int age) -> Person {
+    Person p;
+    p.name = name;
+    p.age = age;
+    return p;
+}
+
+process show(Ptr[collections.List[Int]] xs) {
+    String s = "";
+    for each (x in xs) { s += " ${x}"; }
+    io.println("[${s} ] ${xs.len()}");
+}
+
+process numbers() {
+    collections.List[Int] xs;
+    show(&xs);
+    io.println(xs.find(1), xs.has(1));
+    xs.sort();
+    xs.reverse();
+    for (Int i = 0; i < 9; i++) { xs.push(i * 5 % 9); }
+    show(&xs);
+    xs.insert(0, 100);
+    xs.insert(xs.len(), 200);
+    xs.insert(5, 300);
+    show(&xs);
+    io.println(xs.remove(5), xs.remove(0), xs.remove(xs.len() - 1), xs.pop(), xs.last());
+    show(&xs);
+    xs[0] = 7;
+    xs[1] += 10;
+    xs[2]++;
+    xs.reverse();
+    show(&xs);
+    xs.sort();
+    show(&xs);
+    io.println(xs.find(7), xs.find(8), xs.has(15), xs.find(-1));
+    let other = xs.copy();
+    other[0] = -1;
+    xs.add(&other);
+    xs.add(&xs);
+    show(&xs);
+    show(&other);
+    Ptr[Int] p = &xs[3];
+    *p = 44;
+    io.println(xs[3], *xs.at(3));
+    xs.clear();
+    show(&xs);
+    xs.push(3);
+    show(&xs);
+    xs.free();
+    xs.free();
+    show(&xs);
+    xs.push(4);
+    show(&xs);
+    xs.free();
+    other.free();
+}
+
+process other_types() {
+    collections.List[Float] fs;
+    fs.push(2.5);
+    fs.push(1);
+    fs.push(-3.25);
+    fs.sort();
+    for each (f, i in fs) { io.println(i, f); }
+    collections.List[Bool] bs;
+    bs.push(true);
+    bs.push(false);
+    io.println(bs[0], bs.pop(), bs.find(false));
+    collections.List[Char] cs;
+    cs.push('x');
+    cs.push('y');
+    io.println(cs[1], cs.find('y'));
+    fs.free();
+    bs.free();
+    cs.free();
+}
+
+process structs() {
+    collections.List[Person] ps;
+    ps.push(person("Ann", 30));
+    ps.push(person("Bob", 20));
+    ps.push(person("Cid", 25));
+    ps.push(person("Dan", 20));
+    ps.insert(1, person("Eve", 41));
+    collections.sort_by[Person, ByAge](&ps);
+    for each (p in ps) { io.println(p.name, p.age); }
+    ps[0].age += 1;
+    ps[1] = ps[2];
+    io.println(ps[0].age, ps[1].name, ps.remove(0).name, ps.pop().name, ps.len());
+    ps.reverse();
+    io.println(ps[0].name, ps.last().name);
+    ps.free();
+}
+
+process nested() {
+    collections.List[collections.List[Int]] rows;
+    for (Int i = 0; i < 4; i++) {
+        collections.List[Int] row;
+        for (Int k = 0; k <= i; k++) { row.push(i * 10 + k); }
+        rows.push(row);
+    }
+    rows[1].push(99);
+    rows[3][0] = -5;
+    collections.sort_by[collections.List[Int], ByNumber](&rows);
+    for each (row in rows) { show(&row); }
+    for each (row in rows) { row.free(); }
+    rows.free();
+}
+
+process words() {
+    let ws = collections.parts("the quick brown Fox  jumps", " ");
+    io.println(ws.len(), ws[4] == "", ws.find("brown"));
+    collections.sort_by[String, collections.Alphabet](&ws);
+    io.println(collections.joined(&ws, "|"));
+    ws.free();
+    ws = collections.parts("", ",");
+    io.println(ws.len(), collections.joined(&ws, ",") == "");
+    ws.free();
+    ws = collections.parts("a::b::", "::");
+    io.println(ws.len(), collections.joined(&ws, "+"));
+    ws.free();
+    ws = collections.parts("abc", "");
+    io.println(ws.len(), ws[0]);
+    ws.free();
+    collections.List[String] none;
+    io.println(collections.joined(&none, ",") == "");
+}
+
+process large() {
+    collections.List[Int] xs;
+    Int seed = 1;
+    Int sum = 0;
+    for (Int i = 0; i < 100000; i++) {
+        seed = (seed * 1103515245 + 12345) & 2147483647;
+        xs.push(seed);
+        sum += seed;
+    }
+    xs.sort();
+    Bool sorted = true;
+    for (Int i = 1; i < xs.len(); i++) { if (xs[i - 1] > xs[i]) { sorted = false; } }
+    for each (x in xs) { sum -= x; }
+    io.println(xs.len(), sorted, sum);
+    xs.free();
+}
+
+process main() {
+    numbers();
+    other_types();
+    structs();
+    nested();
+    words();
+    large();
+}

@@ -100,8 +100,8 @@ the same text for everything, byte for byte.
 `docs/STDLIB.md`: `std.io`, `std.string`, `std.math`, `std.convert`, `std.memory`,
 `std.collections`, `std.fs`; 129 functions, all in Astra on top of the runtime
 functions listed there. The compilers do not know the modules. What the language
-cannot express was left out, not imitated: no generic containers (one version per
-element type), no overloads (`max`, `maxf`), no error type (results say so).
+could not express was left out, not imitated: no generic containers (one version per
+element type; Stage 15 added them), no overloads (`max`, `maxf`), no error type (results say so).
 
 ## Bugs found and fixed on the way
 
@@ -156,7 +156,7 @@ changes what is reported for programs that are rejected anyway.
 
 * 250 modules and 4095 imports in one program; a file has at most 16777215 lines
   (the seed packs the module into the line). All other limits are for the whole
-  program, not per module: 64 structs, 1024 fields, 2048 functions, 1024 globals.
+  program, not per module: 1024 structs, 8192 fields, 8192 functions, 1024 globals.
 * Every build compiles every module: there are no compiled interfaces or caches.
 * No renaming of an import and no re-export (`pub #use`, `E0100`). Two files with
   the same base name can both be imported, but what both make public can then not
@@ -168,6 +168,5 @@ changes what is reported for programs that are rejected anyway.
 
 ## Deferred
 
-Import aliases, re-exports, visibility of fields; generics, which the collections
-wait for; `std.time`, `std.process` and others; trigonometric functions; listing
+Import aliases, re-exports, visibility of fields; `std.time`, `std.process` and others; trigonometric functions; listing
 directories; packages and projects (Stages 12 and 13).

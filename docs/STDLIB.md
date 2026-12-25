@@ -187,11 +187,96 @@ with `astra: out of memory`).
 ## std.collections
 
 ```astra
-collections.IntList list = collections.int_list_new();
-collections.int_list_push(&list, 7);
-io.println(list.count);
-collections.int_list_free(&list);
+#use std.collections
+
+collections.List[Int] xs;                   // empty and ready
+xs.push(3);
+xs.push(1);
+xs[0] += 10;
+xs.sort();
+for each (x, i in xs) { io.println(i, x); }
+
+collections.Map[Int] ages;                  // from String to Int
+ages.set("Ann", 31);
+io.println(ages.get("Bob", -1), ages.has("Ann"));
+
+xs.free();
+ages.free();
 ```
+
+`List[T]`, `Queue[T]` and `Map[T]` hold any type: numbers, text, structs, pointers, other lists
+(`List[List[Int]]`). An array goes in as a field of a struct. A variable of one starts empty,
+without a call. `free` gives the memory back; afterwards it is empty and can be used again. A
+copy of the struct (`let b = a;`, a parameter without `Ptr`) shares the elements until one of
+the two grows, so use only one of them, hand over `&a`, or make a real copy with `a.copy()`.
+
+| `List[T]` | |
+|---|---|
+| `xs[i]` | element i, to read and to write; **stops** outside |
+| `len() -> Int` | how many |
+| `push(T value)` | at the end |
+| `pop() -> T` | takes the last one; **stops** when empty |
+| `last() -> T` | **stops** when empty |
+| `insert(Int i, T value)` | before position `i`; `i` may be the count; **stops** outside |
+| `remove(Int i) -> T` | the ones after it move down; **stops** outside |
+| `add(Ptr[List[T]] other)` | the elements of the other list at the end |
+| `copy() -> List[T]` | a list with elements of its own |
+| `find(T value) -> Int` | first position or -1; `T` needs `==` |
+| `has(T value) -> Bool` | |
+| `sort()` | smallest first; `T` needs `<` |
+| `reverse()` | |
+| `reserve(Int room)` | room for that many without moving |
+| `clear()` | keeps the memory |
+| `free()` | |
+| `at(Int i) -> Ptr[T]` | `&xs[i]`: valid until the list grows or is freed |
+
+| Function | |
+|---|---|
+| `sort_by[T, By](Ptr[List[T]] list)` | in the order of the struct `By`, see below |
+| `parts(String s, String separator) -> List[String]` | always one more than separators |
+| `joined(Ptr[List[String]] list, String separator) -> String` | |
+
+For types without `<`, or another order, write a struct with a function `less`:
+
+```astra
+struct ByAge {
+    Int unused;
+    process less(Person a, Person b) -> Bool { return a.age < b.age; }
+}
+
+collections.sort_by[Person, ByAge](&people);
+collections.sort_by[String, collections.Alphabet](&names);
+```
+
+Sorting takes n log n steps always, and equal elements keep their order.
+
+| `Alphabet` | an order for text: byte by byte |
+|---|---|
+| `less(String a, String b) -> Bool` | |
+
+| `Queue[T]` | first in, first out |
+|---|---|
+| `push(T value)` | at the back |
+| `pop() -> T` | from the front; **stops** when empty |
+| `peek() -> T` | the one `pop` would take; **stops** when empty |
+| `len() -> Int`, `free()` | |
+| `q[i]`, `for each` | 0 is the front |
+| `at(Int i) -> Ptr[T]` | `&q[i]`: valid until the queue grows or is freed |
+
+| `Map[T]` | from `String` to `T` (hash table) |
+|---|---|
+| `set(String key, T value)` | adds or replaces |
+| `get(String key, T fallback) -> T` | the fallback when the key is not there |
+| `has(String key) -> Bool` | |
+| `find(String key) -> Int` | its position in `keys` and `values`, or -1 |
+| `remove(String key) -> Bool` | false when it was not there; the last entry takes its position |
+| `len() -> Int`, `free()` | |
+| `keys`, `values` | two lists, to visit everything: `for each (k, i in m.keys) { ... m.values[i] ... }` |
+
+### Before generics
+
+The types below are from before a struct could have types in brackets. They stay as they are;
+new programs use the ones above.
 
 | Type | |
 |---|---|
@@ -365,12 +450,15 @@ written in Astra, without the checks that the modules add.
 | `std.math` | `__trunc`, `__sqrt` |
 | `std.convert` | `__len`, `__at`, `__fmt_float`, `__trunc`, `__chr`, `__ord`, `__sb_*` |
 | `std.memory` | `__mem_new`, `__mem_at`, `__mem_new_s`, `__mem_at_s`, `__exit` |
-| `std.collections` | `__len`, `__at`, `__sub`, `__sb_*`, `__exit`; memory through `std.memory` |
+| `std.collections` | `__len`, `__at`, `__sub`, `__sb_*`, `__exit`, `__mem_new[T]`, `__mem_at[T]`, `__words[T]`; else memory through `std.memory` |
 | `std.fs` | `__ok`, `__read`, `__write`, `__exists`, `__is_dir`, `__remove`, `__mkdir`, `__rmdir`, `__open`, `__fread`, `__fwrite`, `__close`, `__len`, `__at`, `__sub`, `__sb_*` |
 | `std.sys` | `__run`, `__run_to`, `__prog_*`, `__argc`, `__argv`, `__self`, `__exit`, `__my_id`, `__cpus`, `__cwd`, `__chdir`, `__getenv`, `__setenv`, `__sleep`, `__ticks`, `__ok`, `__read`, `__remove`, `__len`, `__at`, `__sub`, `__sb_*` |
 
 New in Stage 11: `__read_line`, `__concat`, `__chr`, `__ord`, `__trunc`,
 `__sqrt`, `__fmt_float`, `__mem_*`, `__is_dir`, `__rmdir`, `__open`, `__fread`,
-`__fwrite`, `__close`, and `__canon` for the compiler. `+` and `+=` on text use
+`__fwrite`, `__close`, and `__canon` for the compiler. `process __mem_new[T](Int words) -> Ptr[T];`
+and `process __mem_at[T](Ptr[T] p, Int words) -> Ptr[T];` are the same two functions for any
+pointer, counted in units of 8 bytes; `__words[T]()` is how many of them a `T` takes, a
+number that the compiler puts in. `+` and `+=` on text use
 `__concat`, `__append`, `__spaced`, `__fmt_float`, `__text_int`, `__text_bool` and `__text_char`. The library uses the
 string builders 16 to 20 and the runtime 23; a program has 0 to 15.

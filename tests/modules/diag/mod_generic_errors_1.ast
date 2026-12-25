@@ -1,0 +1,38 @@
+#use "../lib/generic_geo.ast"
+#use "../lib/generic_other.ast"
+struct Mine { Int v; process less(self, Mine o) -> Bool { return self.v < o.v; } process secret(self) -> Int { return 44; } }
+struct MyList[T] { List2[T] l; process push(self, T v) { self.l.push(v); } process at(self, Int i) -> Ptr[T] { return self.l.at(i); } }
+struct List2[T] { Box[T] b; process push(self, T v) { self.b.set(v); } process at(self, Int i) -> Ptr[T] { return self.b.at(i); } process len(self) -> Int { return 1; } }
+
+process c3() {
+    Box[Int] b; b.note();
+}
+
+process c4() {
+    Box[Int] b; b.hidden();
+}
+
+process c15() {
+    generic_geo.Point a; io.println(peek[generic_geo.Point](&a));
+}
+
+process c18() {
+    generic_geo.Box[generic_geo.Point] a; generic_geo.Box[generic_other.Point] b; a = b;
+}
+
+process c44() {
+    generic_geo.Box[Int].hidden();
+}
+
+process c46() {
+    io.println(Box[Int].nope(3));
+}
+
+process main() {
+    c3();
+    c4();
+    c15();
+    c18();
+    c44();
+    c46();
+}

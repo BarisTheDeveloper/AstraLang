@@ -15,9 +15,9 @@ Hello, Astra!
 
 ## Status
 
-Stage 3.9 (final architecture review): structs, fixed-size arrays, typed pointers, single-object heap
-allocation and aggregate function parameters and returns work end to end.
-Stage 3 is not finished.
+Not released yet. The language, the self-hosted compiler, modules, projects, packages, the
+language server and the everyday conveniences of Stage 15 (`docs/STAGE15.md`) are done; the
+language can still change before 1.0.
 
 Working today:
 
@@ -31,6 +31,10 @@ Working today:
 * **structs**: declarations, field read/write, nested structs, value semantics
   (copy on init and on assignment)
 * **methods** on structs: `p.move(1, 2)` with `self`, `Point.make(1, 2)` without
+* **generics**: `struct Pair[A, B] { ... }`, `process larger[T](T a, T b) -> T`, compiled
+  for the types they are used with; `x[i]` and `for each` for structs of your own
+* **lists, queues and maps** of any type: `collections.List[Int] xs; xs.push(3);`
+* text: `"Hello ${name}"`, `+`; `let x = 5;`; array literals `[1, 2, 3]`
 * **fixed-size arrays**: `Int[4] xs;`, multi-dimensional, arrays of structs and
   inside structs, bounds checked at compile time and at run time
 * **functions** take and return structs and arrays by value, and pointers
@@ -58,7 +62,7 @@ Working today:
   `std.convert`, `std.memory`, `std.collections`, `std.fs`, `std.sys` (`docs/STDLIB.md`)
 * about 7000 automated tests (`bash tests/run_tests.sh`)
 
-Not implemented: heap arrays, pointer arithmetic, classes, generics,
+Not implemented: heap arrays (use `List[T]`), pointer arithmetic, classes,
 `AnyType`, namespaces, macros, async, threads,
 exceptions, inlining and loop optimisation.
 

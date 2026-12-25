@@ -55,7 +55,10 @@ See `docs/STAGE7_*.md`. `tools/run_ir_tests.sh` runs every executable fixture
 through it (also `--no-opt`, `--ast`); `tools/diff_test.sh` compares the
 backends on random programs; `tools/bench.sh` benchmarks.
 
-Not implemented: heap arrays, classes, generics, `AnyType`
+Methods, generics (`struct List[T]`, `process max[T]`), `x[i]` on structs and
+`std.collections.List/Queue/Map`: section 3 of the language specification.
+
+Not implemented: heap arrays, classes, `AnyType`
 runtime info, async, exceptions, cross-block optimisation, inlining.
 
 Verify before you touch anything:
@@ -69,8 +72,9 @@ The build script used to skip the link step under Git Bash and report a stale
 
 ## What is left
 
-Stage 15, the everyday conveniences: the list, the order and what is done are in
-`docs/STAGE15.md`. Another candidate: the known defects below.
+Stage 15, the everyday conveniences, is done (`docs/STAGE15.md`). No stage is planned behind
+it; Astra is not released yet. Candidates: the known defects below, and what a first release
+needs (one download without NASM and the Microsoft linker, a licence, examples).
 
 **Out of scope until explicitly asked:** classes, async, exceptions, `AnyType` runtime type info.
 
@@ -123,6 +127,13 @@ makes diagnostics. New global state of the front end has to go into `reset_front
 `82`, `89`-`92` or `lsp/`: `bash tests/run_lsp_tests.sh`. A new keyword or literal also goes
 into `editors/vscode/syntaxes/astra.tmLanguage.json` (the grammar test compares with the lexer).
 
+**Stage 15 (done)**: conveniences, methods, generics (`docs/STAGE15.md`). A method is a
+function `Point.move`, an instance of a generic is read again from the tokens of the
+declaration under a name like `List#Int~` (`compiler/generic.asm`, `selfhost/32_generics.ast`)
+and checked only when something calls it; passes behind the type checker know neither. So
+several functions can have the same token as their place: never look a declaration up by its
+token alone. Names for messages go through `mod_shown`, `shown_name`.
+
 **Stage 10 (done)**: the optimizer and code generator of the self-hosted
 compiler (`docs/STAGE10.md`: passes, invariants, limits, measurements). The
 seed's code generator is unchanged. After a change there: `bash
@@ -164,6 +175,7 @@ compiler/mem.asm        bump arena, growable string builders (sb_*), b2_* text
 compiler/lexer.asm      source -> tokens
 compiler/type.asm       type table: one 32-byte descriptor per type
 compiler/module.asm     modules: loading, names, visibility (between lexer and parser)
+compiler/generic.asm    generics: finding them, instances (between lexer and parser)
 compiler/parser.asm     recursive descent + precedence climbing -> AST
 compiler/sema.asm       symbol tables, scopes, struct table, type checking
 compiler/codegen.asm    AST -> NASM text

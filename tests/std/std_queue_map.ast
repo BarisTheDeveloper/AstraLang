@@ -1,0 +1,105 @@
+#use std.collections
+#use std.string
+
+// Queue[T] and Map[T].
+
+struct Point {
+    Int x;
+    Int y;
+}
+
+process queue() {
+    collections.Queue[Int] q;
+    io.println(q.len());
+    Int next = 0;
+    Int taken = 0;
+    Bool right = true;
+    // it runs around its ring and grows with the front in the middle
+    for (Int round = 0; round < 50; round++) {
+        for (Int i = 0; i < round % 7 + 2; i++) { q.push(next); next += 1; }
+        for (Int i = 0; i < round % 5 + 1; i++) {
+            if (q.pop() != taken) { right = false; }
+            taken += 1;
+        }
+    }
+    io.println(q.len(), next - taken, right, q.peek() == taken);
+    Int i = 0;
+    for each (v, k in q) { if (v != taken + k) { right = false; } i += 1; }
+    io.println(right, i == q.len());
+    q[1] = -7;
+    q.pop();
+    io.println(q.pop());
+    q.free();
+    q.push(5);
+    io.println(q.len(), q.pop(), q.len());
+    q.free();
+    collections.Queue[Point] ps;
+    Point p;
+    for (Int k = 0; k < 10; k++) { p.x = k; p.y = k * k; ps.push(p); }
+    for (Int k = 0; k < 8; k++) { p = ps.pop(); }
+    io.println(p.y, ps.peek().y, ps[1].x);
+    ps.free();
+}
+
+process map() {
+    collections.Map[Int] ages;
+    io.println(ages.len(), ages.has("Ann"), ages.get("Ann", -1), ages.remove("Ann"), ages.find("Ann"));
+    ages.set("Ann", 30);
+    ages.set("Bob", 25);
+    ages.set("Ann", 31);
+    io.println(ages.len(), ages.get("Ann", 0), ages.has("Bob"), ages.has("Cid"));
+    for each (name, i in ages.keys) { io.println(name, ages.values[i]); }
+    io.println(ages.remove("Ann"), ages.has("Ann"), ages.len(), ages.get("Bob", 0));
+    ages.free();
+    io.println(ages.len(), ages.has("Bob"));
+
+    collections.Map[Int] counts;
+    for (Int i = 0; i < 20000; i++) {
+        String key = "k${i % 2500}";
+        counts.set(key, counts.get(key, 0) + 1);
+    }
+    for (Int i = 0; i < 2500; i += 3) { counts.remove("k${i}"); }
+    Int right = 0;
+    for (Int i = 0; i < 2500; i++) {
+        Int want = 8;
+        if (i % 3 == 0) { want = -1; }
+        if (counts.get("k${i}", -1) == want) { right += 1; }
+    }
+    io.println(counts.len(), right);
+    counts.free();
+
+    collections.Map[Point] places;
+    Point p;
+    p.x = 1;
+    p.y = 2;
+    places.set("a", p);
+    p.x = 3;
+    places.set("b", p);
+    places.set("", p);
+    places.values[0].y = 9;
+    io.println(places.get("a", p).y, places.get("b", p).x, places.get("", p).x, places.get("c", p).y);
+    places.free();
+
+    // a map to lists
+    collections.Map[collections.List[String]] groups;
+    let words = collections.parts("apple avocado banana blueberry cherry apricot", " ");
+    for each (w in words) {
+        String first = string.substring(w, 0, 1);
+        if (!groups.has(first)) {
+            collections.List[String] none;
+            groups.set(first, none);
+        }
+        groups.values[groups.find(first)].push(w);
+    }
+    for each (key, i in groups.keys) {
+        io.println(key, collections.joined(&groups.values[i], ","));
+        groups.values[i].free();
+    }
+    groups.free();
+    words.free();
+}
+
+process main() {
+    queue();
+    map();
+}

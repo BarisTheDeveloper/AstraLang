@@ -1,0 +1,78 @@
+#use "../lib/generic_geo.ast"
+#use "../lib/generic_other.ast"
+struct Mine { Int v; process less(self, Mine o) -> Bool { return self.v < o.v; } process secret(self) -> Int { return 44; } }
+struct MyList[T] { List2[T] l; process push(self, T v) { self.l.push(v); } process at(self, Int i) -> Ptr[T] { return self.l.at(i); } }
+struct List2[T] { Box[T] b; process push(self, T v) { self.b.set(v); } process at(self, Int i) -> Ptr[T] { return self.b.at(i); } process len(self) -> Int { return 1; } }
+
+process c5() {
+    generic_geo.Inner[Int] i;
+}
+
+process c6() {
+    Inner[Int] i;
+}
+
+process c8() {
+    own[Int](3);
+}
+
+process c9() {
+    generic_geo.own[Int](3);
+}
+
+process c16() {
+    Point p;
+}
+
+process c22() {
+    std.collections.List[String] l = generic_geo.names(); io.println(l[0]);
+}
+
+process c23() {
+    collections.List[String] l;
+}
+
+process c24() {
+    List[String] l;
+}
+
+process c27() {
+    io.println(show[Int](1));
+}
+
+process c30() {
+    generic_other.Priv[Int] p;
+}
+
+process c31() {
+    Priv[Int] p;
+}
+
+process c32() {
+    nope.Box[Int] b;
+}
+
+process c33() {
+    generic_geo.Nope[Int] b;
+}
+
+process c34() {
+    generic_geo.nope[Int](1);
+}
+
+process main() {
+    c5();
+    c6();
+    c8();
+    c9();
+    c16();
+    c22();
+    c23();
+    c24();
+    c27();
+    c30();
+    c31();
+    c32();
+    c33();
+    c34();
+}

@@ -1,14 +1,18 @@
-// std.collections: lists, a queue and a map that grow as needed. The language
-// has no generic types, so each is written for the element types it has.
+// std.collections: lists, queues and maps that grow as needed, of any type:
+// `List[T]`, `Queue[T]` and `Map[T]`, from String to T. A variable of one is empty
+// and ready; `free` gives the memory back. A copy of the struct is not a copy of
+// the elements: only one of the two may be used from then on. The fields can be
+// read; writing them is not supported. A position outside a list, and taking from
+// an empty list or queue, stops the program (exit 101), like an array index.
 //
-// Make one with its ..._new function, pass its address (`&list`) to the others
-// and end with ..._free. A copy of the struct is not a copy of the elements:
-// only one of the two may be used from then on. The fields can be read; writing
-// them is not supported. A position outside a list, and taking from an empty
-// list or queue, stops the program (exit 101), like an array index.
+//     collections.List[Int] xs;
+//     xs.push(3);
+//     xs[0] += 1;
+//     for each (x in xs) { io.println(x); }
+//     xs.free();
 //
-// A stack is an IntList or StringList with push, pop and last. For a size known
-// in the source, a fixed array (`Int[10]`) needs no library.
+// IntList, StringList, IntQueue and IntMap are from before there were types in
+// brackets, with functions in place of methods. They stay as they are.
 #use std.memory
 
 process __exit(Int code);
@@ -18,6 +22,9 @@ process __sub(String s, Int start, Int n) -> String;
 process __sb_reset(Int h);
 process __sb_puts(Int h, String s);
 process __sb_str(Int h) -> String;
+
+process __mem_new[T](Int words) -> Ptr[T];             // 8 bytes each, all 0
+process __mem_at[T](Ptr[T] p, Int words) -> Ptr[T];
 
 const Int SB = 19;                      // the string builder of this module
 
@@ -41,6 +48,342 @@ process check(Int i, Int count) {
 process grown(Int room) -> Int {
     if (room < 8) { return 8; }
     return room * 2;
+}
+
+// ---- List[T]
+
+pub struct List[T] {
+    Ptr[T] items;
+    Int count;
+    Int room;
+
+    pub process len(self) -> Int { return self.count; }
+
+    // The address of element i: `xs[i]` stands for `*xs.at(i)`. It is valid until the
+    // list grows or is freed.
+    pub process at(self, Int i) -> Ptr[T] {
+        check(i, self.count);
+        return __mem_at[T](self.items, i * __words[T]());
+    }
+
+    // room for that many without moving again
+    pub process reserve(self, Int room) {
+        if (room <= self.room) { return; }
+        Ptr[T] more = __mem_new[T](room * __words[T]());
+        for (Int i = 0; i < self.count; i++) {
+            *__mem_at[T](more, i * __words[T]()) = *__mem_at[T](self.items, i * __words[T]());
+        }
+        delete self.items;
+        self.items = more;
+        self.room = room;
+    }
+
+    // adds at the end
+    pub process push(self, T value) {
+        if (self.count == self.room) { self.reserve(grown(self.room)); }
+        *__mem_at[T](self.items, self.count * __words[T]()) = value;
+        self.count += 1;
+    }
+
+    // takes the last one
+    pub process pop(self) -> T {
+        if (self.count == 0) { stop("pop from an empty list"); }
+        self.count -= 1;
+        return *__mem_at[T](self.items, self.count * __words[T]());
+    }
+
+    pub process last(self) -> T {
+        if (self.count == 0) { stop("last of an empty list"); }
+        return self[self.count - 1];
+    }
+
+    // the elements from position i on move up; i may be the count
+    pub process insert(self, Int i, T value) {
+        check(i, self.count + 1);
+        self.push(value);
+        for (Int k = self.count - 1; k > i; k--) { self[k] = self[k - 1]; }
+        self[i] = value;
+    }
+
+    // takes the element at position i; those after it move down
+    pub process remove(self, Int i) -> T {
+        T value = self[i];
+        self.count -= 1;
+        for (Int k = i; k < self.count; k++) {
+            *__mem_at[T](self.items, k * __words[T]()) = *__mem_at[T](self.items, (k + 1) * __words[T]());
+        }
+        return value;
+    }
+
+    // the elements of the other list behind its own; it may be the same list
+    pub process add(self, Ptr[List[T]] other) {
+        Int n = other.count;
+        self.reserve(self.count + n);
+        for (Int i = 0; i < n; i++) { self.push(other[i]); }
+    }
+
+    // a list with elements of its own
+    pub process copy(self) -> List[T] {
+        List[T] other;
+        other.add(&self);
+        return other;
+    }
+
+    // the first position of a value, or -1, for types with `==`
+    pub process find(self, T value) -> Int {
+        for each (x, i in self) { if (x == value) { return i; } }
+        return -1;
+    }
+
+    pub process has(self, T value) -> Bool { return self.find(value) >= 0; }
+
+    pub process reverse(self) {
+        for (Int i = 0; i < self.count / 2; i++) {
+            T value = self[i];
+            self[i] = self[self.count - 1 - i];
+            self[self.count - 1 - i] = value;
+        }
+    }
+
+    // smallest first, for types with `<`; `sort_by` is for all others
+    pub process sort(self) { sort_by[T, Smaller[T]](&self); }
+
+    // no elements; keeps the memory for new ones
+    pub process clear(self) { self.count = 0; }
+
+    pub process free(self) {
+        delete self.items;
+        self.items = null;
+        self.count = 0;
+        self.room = 0;
+    }
+}
+
+struct Smaller[T] {
+    Int unused;
+    pub process less(T a, T b) -> Bool { return a < b; }
+}
+
+// The order of `sort_by` for text: byte by byte, capital letters before small ones.
+pub struct Alphabet {
+    Int unused;
+    pub process less(String a, String b) -> Bool {
+        Int n = __len(a);
+        if (__len(b) < n) { n = __len(b); }
+        for (Int i = 0; i < n; i++) {
+            if (__at(a, i) != __at(b, i)) { return __at(a, i) < __at(b, i); }
+        }
+        return __len(a) < __len(b);
+    }
+}
+
+// In the order of the struct By: its function `less(T a, T b) -> Bool` says whether a
+// comes before b. Equal elements keep their order (merge sort).
+pub process sort_by[T, By](Ptr[List[T]] list) {
+    Int n = list.count;
+    List[T] from = *list;
+    List[T] to;
+    to.reserve(n);
+    to.count = n;
+    for (Int width = 1; width < n; width *= 2) {
+        for (Int start = 0; start < n; start += 2 * width) {
+            Int a = start;
+            Int middle = start + width;
+            if (middle > n) { middle = n; }
+            Int b = middle;
+            Int end = middle + width;
+            if (end > n) { end = n; }
+            for (Int k = start; k < end; k++) {
+                if (b >= end || (a < middle && !By.less(from[b], from[a]))) {
+                    to[k] = from[a];
+                    a += 1;
+                } else {
+                    to[k] = from[b];
+                    b += 1;
+                }
+            }
+        }
+        List[T] swapped = from;
+        from = to;
+        to = swapped;
+    }
+    *list = from;
+    to.free();
+}
+
+// the parts of s between separators, always one more than there are separators;
+// an empty separator gives s as the only part
+pub process parts(String s, String separator) -> List[String] {
+    List[String] all;
+    Int step = __len(separator);
+    Int from = 0;
+    Int last = __len(s) - step;
+    Int i = 0;
+    while (step > 0 && i <= last) {
+        Int k = 0;
+        while (k < step && __at(s, i + k) == __at(separator, k)) { k += 1; }
+        if (k == step) {
+            all.push(__sub(s, from, i - from));
+            i += step;
+            from = i;
+        } else { i += 1; }
+    }
+    all.push(__sub(s, from, __len(s) - from));
+    return all;
+}
+
+// all elements in one String, the separator between them
+pub process joined(Ptr[List[String]] list, String separator) -> String {
+    __sb_reset(SB);
+    for each (s, i in list) {
+        if (i > 0) { __sb_puts(SB, separator); }
+        __sb_puts(SB, s);
+    }
+    return __sb_str(SB);
+}
+
+// ---- Queue[T]: first in, first out
+
+pub struct Queue[T] {
+    List[T] ring;
+    Int first;
+    Int count;
+
+    pub process len(self) -> Int { return self.count; }
+
+    // element i, 0 is the one that `pop` takes
+    pub process at(self, Int i) -> Ptr[T] {
+        check(i, self.count);
+        return self.ring.at((self.first + i) % self.ring.count);
+    }
+
+    // adds at the back
+    pub process push(self, T value) {
+        Int n = self.count;
+        if (n == self.ring.count) {
+            // the elements in order into a larger ring
+            List[T] larger;
+            larger.reserve(grown(n));
+            for each (x in self) { larger.push(x); }
+            larger.count = larger.room;
+            self.ring.free();
+            self.ring = larger;
+            self.first = 0;
+        }
+        self.count = n + 1;
+        self[n] = value;
+    }
+
+    // takes from the front
+    pub process pop(self) -> T {
+        if (self.count == 0) { stop("pop from an empty queue"); }
+        T value = self[0];
+        self.first = (self.first + 1) % self.ring.count;
+        self.count -= 1;
+        return value;
+    }
+
+    // the one pop would take
+    pub process peek(self) -> T {
+        if (self.count == 0) { stop("peek into an empty queue"); }
+        return self[0];
+    }
+
+    pub process free(self) {
+        self.ring.free();
+        self.first = 0;
+        self.count = 0;
+    }
+}
+
+// ---- Map[T]: a String leads to a T
+
+// The entries are keys[i] and values[i], to visit all of them: in the order in which they
+// were added, until something is removed. slots is a hash table of positions in them, plus
+// 1 (0: free), with linear probing, at most half full.
+pub struct Map[T] {
+    List[String] keys;
+    List[T] values;
+    List[Int] slots;
+
+    pub process len(self) -> Int { return self.keys.count; }
+
+    // the slot that holds key, or the free one where it belongs; slots is not empty
+    process slot_of(self, String key) -> Int {
+        Int mask = self.slots.count - 1;
+        Int i = hash(key) & mask;
+        while (self.slots[i] != 0 && self.keys[self.slots[i] - 1] != key) { i = (i + 1) & mask; }
+        return i;
+    }
+
+    // its position in keys and values, or -1
+    pub process find(self, String key) -> Int {
+        if (self.keys.count == 0) { return -1; }
+        return self.slots[self.slot_of(key)] - 1;
+    }
+
+    pub process has(self, String key) -> Bool { return self.find(key) >= 0; }
+
+    // the value of key, or the fallback when it is not there
+    pub process get(self, String key, T fallback) -> T {
+        Int i = self.find(key);
+        if (i < 0) { return fallback; }
+        return self.values[i];
+    }
+
+    // adds the key or replaces its value
+    pub process set(self, String key, T value) {
+        Int i = self.find(key);
+        if (i >= 0) {
+            self.values[i] = value;
+            return;
+        }
+        Int n = self.keys.count;
+        if (2 * n >= self.slots.count) {
+            Int room = 2 * grown(n);
+            self.slots.free();
+            self.slots.reserve(room);
+            self.slots.count = room;
+            for each (k, old in self.keys) { self.slots[self.slot_of(k)] = old + 1; }
+        }
+        self.slots[self.slot_of(key)] = n + 1;
+        self.keys.push(key);
+        self.values.push(value);
+    }
+
+    // false when the key is not there. The last entry takes its position.
+    pub process remove(self, String key) -> Bool {
+        Int entry = self.find(key);
+        if (entry < 0) { return false; }
+        Int mask = self.slots.count - 1;
+        Int hole = self.slot_of(key);
+        // close the gap: move back every later entry that may stand in it
+        Int i = (hole + 1) & mask;
+        while (self.slots[i] != 0) {
+            Int home = hash(self.keys[self.slots[i] - 1]) & mask;
+            if (((i - home) & mask) >= ((i - hole) & mask)) {
+                self.slots[hole] = self.slots[i];
+                hole = i;
+            }
+            i = (i + 1) & mask;
+        }
+        self.slots[hole] = 0;
+        Int last = self.keys.count - 1;
+        if (entry != last) {
+            self.slots[self.slot_of(self.keys[last])] = entry + 1;
+            self.keys[entry] = self.keys[last];
+            self.values[entry] = self.values[last];
+        }
+        self.keys.count = last;
+        self.values.count = last;
+        return true;
+    }
+
+    pub process free(self) {
+        self.keys.free();
+        self.values.free();
+        self.slots.free();
+    }
 }
 
 // ---- IntList

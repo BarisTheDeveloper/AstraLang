@@ -1,0 +1,71 @@
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_2.ast:8:5
+   |
+ 8 |     generic_geo.Inner[Int] i;
+   |     ^^^^^^^^^^^^^^^^^ 'Inner' is declared without 'pub' at tests/modules/diag/../lib/generic_geo.ast:11
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_2.ast:12:5
+   |
+ 12 |     Inner[Int] i;
+   |     ^^^^^ 'Inner' is declared without 'pub' at tests/modules/diag/../lib/generic_geo.ast:11
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_2.ast:16:5
+   |
+ 16 |     own[Int](3);
+   |     ^^^ 'own' is declared without 'pub' at tests/modules/diag/../lib/generic_geo.ast:17
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_2.ast:20:5
+   |
+ 20 |     generic_geo.own[Int](3);
+   |     ^^^^^^^^^^^^^^^ 'own' is declared without 'pub' at tests/modules/diag/../lib/generic_geo.ast:17
+error[E0130]: ambiguous name
+  --> tests/modules/diag/mod_generic_errors_2.ast:24:5
+   |
+ 24 |     Point p;
+   |     ^^^^^ 'Point' is public in both 'tests/modules/diag/../lib/generic_geo.ast' and 'tests/modules/diag/../lib/generic_other.ast'
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_generic_errors_2.ast:28:5
+   |
+ 28 |     std.collections.List[String] l = generic_geo.names(); io.println(l[0]);
+   |     ^^^ there is no module with this name here; is a '#use' missing?
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_generic_errors_2.ast:32:5
+   |
+ 32 |     collections.List[String] l;
+   |     ^^^^^^^^^^^ there is no module with this name here; is a '#use' missing?
+error[E0114]: invalid index expression
+  --> tests/modules/diag/mod_generic_errors_2.ast:36:10
+   |
+ 36 |     List[String] l;
+   |          ^^^^^^ array length must be an integer literal from 1 to 65536, and what is in front is no generic
+error[E0130]: ambiguous name
+  --> tests/modules/diag/mod_generic_errors_2.ast:40:16
+   |
+ 40 |     io.println(show[Int](1));
+   |                ^^^^ 'show' is public in both 'tests/modules/diag/../lib/generic_geo.ast' and 'tests/modules/diag/../lib/generic_other.ast'
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_2.ast:44:5
+   |
+ 44 |     generic_other.Priv[Int] p;
+   |     ^^^^^^^^^^^^^^^^^^ 'Priv' is declared without 'pub' at tests/modules/diag/../lib/generic_other.ast:4
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_generic_errors_2.ast:48:5
+   |
+ 48 |     Priv[Int] p;
+   |     ^^^^ 'Priv' is declared without 'pub' at tests/modules/diag/../lib/generic_other.ast:4
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_generic_errors_2.ast:52:5
+   |
+ 52 |     nope.Box[Int] b;
+   |     ^^^^ there is no module with this name here; is a '#use' missing?
+error[E0111]: unknown type name
+  --> tests/modules/diag/mod_generic_errors_2.ast:56:5
+   |
+ 56 |     generic_geo.Nope[Int] b;
+   |     ^^^^^^^^^^^^^^^^ module 'generic_geo' has no type 'Nope'
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_generic_errors_2.ast:60:5
+   |
+ 60 |     generic_geo.nope[Int](1);
+   |     ^^^^^^^^^^^^^^^^ there is no generic function with this name here
+error: could not compile 'tests/modules/diag/mod_generic_errors_2.ast' due to 14 previous errors

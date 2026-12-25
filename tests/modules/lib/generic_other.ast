@@ -1,0 +1,7 @@
+#use "generic_geo.ast"
+pub struct Point { Int z; process less(self, Point o) -> Bool { return self.z > o.z; } process secret(self) -> Int { return self.z; } }
+pub struct Two[A, B] { A a; B b; pub process flip(self) -> Two[B, A] { Two[B, A] t; t.a = self.b; t.b = self.a; return t; } }
+struct Priv[T] { T v; process secret(self) -> Int { return 3; } }
+pub process other_box() -> generic_geo.Box[Point] { Point p; p.z = 9; return generic_geo.Box[Point].make(p); }
+pub process show[T](T a) -> String { return "other ${a}"; }
+pub process chain(Int n) -> Int { return generic_geo.pick[Int](n > 3, n, 0) + Box[Int].make(4).v; }

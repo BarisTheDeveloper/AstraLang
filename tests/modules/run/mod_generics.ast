@@ -1,0 +1,118 @@
+#use "../lib/generic_geo.ast"
+#use "../lib/generic_other.ast"
+struct Mine { Int v; process less(self, Mine o) -> Bool { return self.v < o.v; } process secret(self) -> Int { return 44; } }
+struct MyList[T] { List2[T] l; process push(self, T v) { self.l.push(v); } process at(self, Int i) -> Ptr[T] { return self.l.at(i); } }
+struct List2[T] { Box[T] b; process push(self, T v) { self.b.set(v); } process at(self, Int i) -> Ptr[T] { return self.b.at(i); } process len(self) -> Int { return 1; } }
+
+process c0() {
+    Box[Int] b; b.set(4); io.println(b.get(), seen(), b.n);
+}
+
+process c1() {
+    generic_geo.Box[Int] b; Box[Int] c; b.set(3); c = b; io.println(c.get(), generic_geo.seen());
+}
+
+process c2() {
+    Box[String] b = generic_geo.Box[String].make("x"); io.println(b[0]); b[0] = "y"; for each (s in b) { io.println(s); }
+}
+
+process c7() {
+    io.println(pick[Int](true, 1, 2), generic_geo.pick[String](false, "a", "b"), seen());
+}
+
+process c10() {
+    generic_geo.Point a; generic_geo.Point b; a.x = 2; io.println(least[generic_geo.Point](a, b).x);
+}
+
+process c11() {
+    generic_other.Point a; generic_other.Point b; a.z = 2; io.println(least[generic_other.Point](a, b).z);
+}
+
+process c12() {
+    Mine a; Mine b; a.v = 2; io.println(least[Mine](a, b).v);
+}
+
+process c13() {
+    Mine a; io.println(peek[Mine](&a));
+}
+
+process c14() {
+    generic_other.Point a; io.println(peek[generic_other.Point](&a));
+}
+
+process c17() {
+    generic_geo.Box[generic_geo.Point] a; generic_geo.Box[generic_other.Point] b; a.v.x = 1; b.v.z = 2; io.println(a.v.x, b.v.z, generic_geo.big().v.x, generic_other.other_box().v.z);
+}
+
+process c19() {
+    Box[Box[Box[Int]]] b; b.v.v.set(3); io.println(b.v.v.v, b[0][0][0]);
+}
+
+process c20() {
+    io.println(wrap[Int](4).get(), wrap[String]("s").v, seen());
+}
+
+process c21() {
+    let l = generic_geo.names(); io.println(l[0], l.len());
+}
+
+process c25() {
+    Two[Int, String] t; t.b = "q"; io.println(t.flip().a, t.flip().flip().b);
+}
+
+process c26() {
+    generic_other.Two[Int, Box[Int]] t; t.b.set(7); io.println(t.flip().a.v);
+}
+
+process c28() {
+    io.println(generic_geo.show[Int](1), generic_other.show[Int](1), generic_geo.show[Float](1));
+}
+
+process c29() {
+    io.println(generic_other.chain(7), generic_other.chain(1));
+}
+
+process c40() {
+    Box[Mine] b; b.v.v = 4; io.println(b.get().v);
+}
+
+process c41() {
+    Int[2] geo; geo[1] = 3; io.println(geo[1]);
+}
+
+process c42() {
+    Int Box = 3; io.println(Box);
+}
+
+process c43() {
+    MyList[Int] m; m.push(4); io.println(m[0], m.l.len());
+}
+
+process c45() {
+    io.println(generic_geo.Box[Int].make(3).get());
+}
+
+process main() {
+    c0();
+    c1();
+    c2();
+    c7();
+    c10();
+    c11();
+    c12();
+    c13();
+    c14();
+    c17();
+    c19();
+    c20();
+    c21();
+    c25();
+    c26();
+    c28();
+    c29();
+    c40();
+    c41();
+    c42();
+    c43();
+    c45();
+}

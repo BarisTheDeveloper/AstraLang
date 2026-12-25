@@ -1,0 +1,10 @@
+#use std.collections
+
+process main() {
+    io.println("before");
+    collections.List[Int] xs;
+    xs.push(4);
+    xs.pop();
+    xs.remove(0);
+    io.println("not reached");
+}
