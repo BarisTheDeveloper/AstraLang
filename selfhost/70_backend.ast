@@ -383,15 +383,50 @@ process print_inst(Int i) {
     }
 }
 
+// argument k goes to a register, one past the fourth to [rsp + 8 * k]: above the
+// shadow space, where the function called finds it at [rbp + 16 + 8 * k]
+process stack_argument(Int k, Int v) {
+    String reg = "rax";
+    if (okind(v) == OK_LOCAL && is_agg(LOCTY[oidx(v)])) { address_of_place(reg, v); }
+    else if (OPTIMIZE) {
+        Int at = where(v);
+        if (at == SK_IMM) {
+            out("    mov qword [rsp+");
+            out_i(8 * k);
+            num_line("], ", CVAL[oidx(v)], "");
+            return;
+        }
+        if (at == SK_REG) { reg = SREG; } else { load(reg, v); }
+    } else { load(reg, v); }
+    num_line("    mov [rsp+", 8 * k, cat2("], ", reg));
+}
+
+process stack_arguments(Int i, Int done) {
+    for (Int k = REG_PARAMS; k < inargs(i); k++) {
+        if (k != done) { stack_argument(k, OPNDS[iargs(i) + k]); }
+    }
+}
+
 process call_arguments(Int i) {
     Int first = iargs(i);
-    for (Int k = 0; k < inargs(i); k++) {
+    // what is in rax has to go first: the others may pass through it
+    Int done = -1;
+    for (Int k = REG_PARAMS; k < inargs(i); k++) {
+        Int v = OPNDS[first + k];
+        if (okind(v) == OK_VALUE && oidx(v) == CUR_RAX) { done = k; }
+    }
+    if (done >= 0) {
+        stack_argument(done, OPNDS[first + done]);
+        stack_arguments(i, done);
+    }
+    for (Int k = 0; k < inargs(i) && k < REG_PARAMS; k++) {
         Int v = OPNDS[first + k];
         String reg = arg_reg(k);
         // an aggregate argument is the address of the caller's copy
         if (okind(v) == OK_LOCAL && is_agg(LOCTY[oidx(v)])) { address_of_place(reg, v); }
         else { load(reg, v); }
     }
+    if (done < 0) { stack_arguments(i, -1); }
     if (ib(i) != 0) { address_of_place("r10", ib(i)); }
     // the runtime follows the Windows convention: Floats are in xmm registers.
     // After all loads, which may read those registers.
@@ -403,6 +438,7 @@ process call_arguments(Int i) {
         }
     }
 }
+const Int REG_PARAMS = 4;
 process arg_reg(Int k) -> String {
     if (k == 0) { return "rcx"; }
     if (k == 1) { return "rdx"; }
@@ -697,7 +733,7 @@ process find_reachable() {
     }
 }
 
-global Int[4] PPSLOT;               // where the address of a split aggregate parameter is kept
+global Int[16] PPSLOT;              // where the address of a split aggregate parameter is kept
 
 process gen_fn(Int f) {
     // frame: the result address, the locals, then the value slots of a block
@@ -738,14 +774,19 @@ process gen_fn(Int f) {
     if (slots < 4 && (!OPTIMIZE || copied > 0)) { slots = 4; }
     SAVEBASE = off + 8 * slots;
     XSAVEBASE = SAVEBASE + 8 * NSAVED;
-    Int frame = (XSAVEBASE + 16 * NXSAVED + 48 + 15) / 16 * 16;
+    // below them the shadow space and the arguments that are passed on the stack
+    Int below = 48;
+    for (Int i = 0; i < NINST; i++) {
+        if (iop(i) == OP_CALL && inargs(i) * 8 > below) { below = inargs(i) * 8; }
+    }
+    Int frame = (XSAVEBASE + 16 * NXSAVED + below + 15) / 16 * 16;
 
     NEED_NULL = false;
     NEED_BOUNDS = false;
     NEED_SHIFT = false;
     NEED_ZERO = false;
     CUR_RAX = -1;
-    FRAMELESS = OPTIMIZE && off + slots + NSAVED + NXSAVED == 0 && is_leaf();
+    FRAMELESS = OPTIMIZE && off + slots + NSAVED + NXSAVED == 0 && is_leaf() && FNS[f].np <= REG_PARAMS;
     if (OPTIMIZE) { find_frame_safety(); }
     line("\nalign 16");             // placement measured in docs/STAGE10.md
     out("astra_fn_");
@@ -777,7 +818,7 @@ process gen_fn(Int f) {
     }
     // park the argument registers first: copying clobbers them
     Int np = FNS[f].np;
-    for (Int k = 0; k < np; k++) {
+    for (Int k = 0; k < np && k < REG_PARAMS; k++) {
         String reg = arg_reg(k);
         if (is_agg(LOCTY[k]) && OPTIMIZE && PSPLIT[k]) { num_line("    mov [rbp-", PPSLOT[k], out_reg_suffix(reg)); }
         else if (is_agg(LOCTY[k])) { num_line("    mov [rbp-", VBASE + 8 * k, out_reg_suffix(reg)); }
@@ -795,9 +836,30 @@ process gen_fn(Int f) {
             line(reg);
         } else { num_line("    mov [rbp-", LOFF[k], out_reg_suffix(reg)); }
     }
+    // the others wait on the stack
+    for (Int k = REG_PARAMS; k < np; k++) {
+        Bool split = OPTIMIZE && PSPLIT[k];
+        if (is_agg(LOCTY[k]) && !split) { continue; }
+        if (!split && OPTIMIZE && tracked(k) && IHI[k] < 0) { continue; }      // never read
+        if (!split && XREGOF[k] != 0) {
+            out("    movsd xmm");
+            out_i(XREGOF[k]);
+            num_line(", [rbp+", 16 + 8 * k, "]");
+        } else if (!split && REGOF[k] != 0) {
+            out("    mov ");
+            out(reg_name(REGOF[k]));
+            num_line(", [rbp+", 16 + 8 * k, "]");
+        } else {
+            Int home = LOFF[k];
+            if (split) { home = PPSLOT[k]; }
+            num_line("    mov rax, [rbp+", 16 + 8 * k, "]");
+            num_line("    mov [rbp-", home, "], rax");
+        }
+    }
     for (Int k = 0; k < np; k++) {
         if (is_agg(LOCTY[k]) && !(OPTIMIZE && PSPLIT[k])) {
-            num_line("    mov rsi, [rbp-", VBASE + 8 * k, "]");
+            if (k < REG_PARAMS) { num_line("    mov rsi, [rbp-", VBASE + 8 * k, "]"); }
+            else { num_line("    mov rsi, [rbp+", 16 + 8 * k, "]"); }
             num_line("    lea rdi, [rbp-", LOFF[k], "]");
             num_line("    mov ecx, ", TYS[LOCTY[k]].size, "");
             line("    rep movsb");

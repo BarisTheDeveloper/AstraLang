@@ -6,15 +6,16 @@ const Int TM_LOCAL = 1;             // may hold, or lead to, a local's address
 const Int TM_OUT = 2;               // may point outside the frame
 const Int TM_ADDR = 4;              // a pointer-bearing local whose address is taken
 const Int TM_GLB = 8;               // OUT because it came from a global
-const Int TM_P0 = 16;               // 16, 32, 64, 128: holds parameter i's value
+const Int TM_P0 = 16;               // 16, 32, 64, 128: holds the value of a parameter of group i
 const Int TM_VALUE = 251;           // every bit but ADDRTAKEN and HELD
 const Int TM_HELD = 256;            // the class was put in global memory
 
 global Int[8192] TAINT;
 global Int[8192] ALIAS;
 global Int[8192] ALIAS_CLS;
-global Int[2048] FN_SUM;            // bits 0-3 leak, 8-23 store out, 24-29 links
+global Int[2048] FN_SUM;            // bits 0-3 leak, 4-7 links in a group, 8-23 store out, 24-29 links
 global Int[2048] FN_SUM2;           // bits 0-3 result, 4 global, 8-11 global into param
+// parameter i and i + 4 are one group and share their bits
 global Int[2048] FN_NVAR;
 global Int CUR_F = 0;
 global Int CUR_NVAR = 0;
@@ -110,8 +111,8 @@ process taint_of(Int n) -> Int {
         if ((sum & 16) != 0) { marks = TM_OUT | TM_GLB; }
         Int a = nb(n);
         Int i = 0;
-        while (a != 0 && i < 4) {
-            if ((sum >> i & 1) != 0) { marks |= taint_of(a); }
+        while (a != 0) {
+            if ((sum >> (i & 3) & 1) != 0) { marks |= taint_of(a); }
             a = nx(a);
             i += 1;
         }
@@ -170,12 +171,12 @@ process alias_roots(Int n, Int v) -> Int {
             for (Int a = nb(n); a != 0; a = nx(a)) { v = alias_roots(a, v); }
             return v;
         } else if (k == N_CALL) {
-            Int sum = 15;               // no function record: any of the first four
+            Int sum = 15;               // no function record: any of them
             if (nc(n) >= 0) { sum = FN_SUM2[nc(n)]; }
             Int a = nb(n);
             Int i = 0;
-            while (a != 0 && i < 4) {
-                if ((sum >> i & 1) != 0) { v = alias_roots(a, v); }
+            while (a != 0) {
+                if ((sum >> (i & 3) & 1) != 0) { v = alias_roots(a, v); }
                 a = nx(a);
                 i += 1;
             }
@@ -208,6 +209,8 @@ process alias_params(Int v) {
         Int bits = pair_bits(p);
         if ((params & bits) == bits) { sum_or(1 << (p + 24)); }
     }
+    // two of one group cannot be told from one: assume two
+    if (FNS[CUR_F].np > 4) { sum_or(params << 4); }
 }
 
 process alias_assign(Int n) {
@@ -229,11 +232,11 @@ process alias_assign(Int n) {
 
 // parameters whose class has something in global memory
 process alias_held(Int p) {
-    Int bit = 8;
-    while (p != 0 && bit < 12) {
-        if (has_ptr(nty(p), 0) && (alias_marks(nc(p)) & TM_HELD) != 0) { sum2_or(1 << bit); }
+    Int i = 0;
+    while (p != 0) {
+        if (has_ptr(nty(p), 0) && (alias_marks(nc(p)) & TM_HELD) != 0) { sum2_or(1 << ((i & 3) + 8)); }
         p = nx(p);
-        bit += 1;
+        i += 1;
     }
 }
 
@@ -284,17 +287,23 @@ process taint_store(Int n, Int p, Int marks, String why) {
     taint_handle(p, marks);
 }
 
-// apply the callee's summary to the arguments of a call
+// apply the callee's summary to the arguments of a call: a bit of it counts for
+// every argument of the group
 process taint_call(Int n) {
     Int stores = FN_SUM2[nc(n)] & 3840;
     Int sum = FN_SUM[nc(n)];
     if (sum == 0 && stores == 0) { return; }
-    Int[4] args;
-    Int[4] marks;
+    Int[16] args;
+    Int[16] marks;
+    Int count = 0;
+    for (Int a = nb(n); a != 0 && count < MAX_PARAMS; a = nx(a)) { count += 1; }
     Int a = nb(n);
-    for (Int i = 0; i < 4 && a != 0; i++) {
-        args[i] = a;
-        marks[i] = taint_of(a);
+    for (Int i = 0; i < count; i++) {
+        // one without a pointer is left out where it may share its group with one that has some
+        if (count <= 4 || (has_ptr(nty(a), 0) && nk(a) != N_NULL)) {
+            args[i] = a;
+            marks[i] = taint_of(a);
+        }
         a = nx(a);
     }
     for (Int p = 0; p < 6; p++) {
@@ -308,26 +317,32 @@ process taint_call(Int n) {
                 hi = i;
             }
         }
-        alias_args(args[lo], args[hi]);
+        for (Int i = lo; i < count; i += 4) {
+            for (Int j = hi; j < count; j += 4) { alias_args(args[i], args[j]); }
+        }
     }
-    for (Int i = 0; i < 4; i++) {
-        if ((sum >> i & 1) == 0) { continue; }
+    for (Int i = 0; i < count; i++) {
+        if ((sum >> ((i & 3) + 4) & 1) == 0) { continue; }
+        for (Int j = i + 4; j < count; j += 4) { alias_args(args[i], args[j]); }
+    }
+    for (Int i = 0; i < count; i++) {
+        if ((sum >> (i & 3) & 1) == 0 || args[i] == 0) { continue; }
         Int v = alias_roots(args[i], -1);       // kept in a global by the callee
         if (v >= 0) { taint_or(v, TM_HELD); }
         sum_or(marks[i] >> 4 & 15);
         if ((marks[i] & TM_LOCAL) != 0) { esc_report(args[i], ": the callee stores it in a global"); }
     }
-    for (Int i = 0; i < 4; i++) {
-        for (Int j = 0; j < 4; j++) {
-            if ((sum >> (i * 4 + j + 8) & 1) == 0) { continue; }
+    for (Int i = 0; i < count; i++) {
+        for (Int j = 0; j < count; j++) {
+            if ((sum >> ((i & 3) * 4 + (j & 3) + 8) & 1) == 0) { continue; }
             alias_args(args[i], args[j]);
             if (marks[i] != 0 && args[i] != 0 && args[j] != 0) {
                 taint_store(args[i], args[j], marks[i], ": the callee stores it through a pointer");
             }
         }
     }
-    for (Int j = 0; j < 4; j++) {
-        if ((stores >> (j + 8) & 1) != 0 && args[j] != 0) {
+    for (Int j = 0; j < count; j++) {
+        if ((stores >> ((j & 3) + 8) & 1) != 0 && args[j] != 0) {
             taint_store(args[j], args[j], TM_OUT | TM_GLB, ": the callee stores it through a pointer");
         }
     }
@@ -426,11 +441,10 @@ process escape_fn(Int f, Bool report) {
     Int bit = TM_P0;
     while (p != 0) {
         if (has_ptr(nty(p), 0)) {
-            Int m = TM_OUT;
-            if (bit < TM_P0 << 4) { m |= bit; }
-            taint_or(nc(p), m);
+            taint_or(nc(p), TM_OUT | bit);
         }
         bit <<= 1;
+        if (bit == TM_P0 << 4) { bit = TM_P0; }     // the fifth shares the bit of the first
         p = nx(p);
     }
     RET_HAS_PTR = has_ptr(nty(n), 0);

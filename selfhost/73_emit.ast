@@ -504,6 +504,7 @@ process fast_return(Bool tail) {
 // may the call i be a jump? It is the last thing the function does, its result
 // is the function's, and nobody can know an address in this frame.
 process is_tail_call(Int i, Int n) -> Bool {
+    if (inargs(i) > REG_PARAMS) { return false; }       // they lie in this frame
     if (!FRAME_SAFE || HIDDEN != 0 || ib(i) != 0 || n < 0 || iop(n) != OP_RET) { return false; }
     if (ity(i) != FNS[CUR_FN].ret) { return false; }
     if (FNS[ia(i)].ext != 0 && ity(i) == TY_FLOAT) { return false; }     // its result is in xmm0

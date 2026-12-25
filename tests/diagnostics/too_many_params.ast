@@ -1,7 +1,7 @@
-process f(Int a, Int b, Int c, Int d, Int e) -> Int {
-    return a + b + c + d + e;
+process f(Int p0, Int p1, Int p2, Int p3, Int p4, Int p5, Int p6, Int p7, Int p8, Int p9, Int p10, Int p11, Int p12, Int p13, Int p14, Int p15, Int p16) -> Int {
+    return p0 + p16;
 }
 
 process main() -> Void {
-    io.println(f(1, 2, 3, 4, 5));
+    io.println(f(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16));
 }

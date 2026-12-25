@@ -10,7 +10,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | 2 | `io.println(a, b)`: several values | done |
 | 3 | `let x = 5;`: the type comes from the value | done |
 | 4 | array literals: `Int[3] a = [1, 2, 3];` | done |
-| 5 | more than 4 parameters | open |
+| 5 | more than 4 parameters | done |
 | 6 | `for each` | open |
 | 7 | enums and `switch` | open |
 | 8 | methods on structs | open |
@@ -56,6 +56,15 @@ treat it as they treat a call: it has a block of its own in the frame, which die
 statement, and its value is the address of that block. `sm_check_as`, `check_as` hand the
 type wanted down to it; nothing else looks at that. For a global the values are folded to
 literals and written into `.data`, in the IR of the seed as constants that follow each other.
+
+## 5. Sixteen parameters
+
+The first four are passed as before, so nothing that existed got slower. The others go to
+the stack above the shadow space, where Win64 has them too (`docs/FUNCTION_ABI.md`), and
+the caller's frame has the room from the start. The self-hosted compiler reads such a
+parameter into the register its variable got, or into its slot; a call with one is never
+turned into a jump, and a function that has one always has a frame. The lifetime analysis
+puts parameters 0, 4, 8 ... into one group (`docs/LIFETIME_ANALYSIS.md`).
 
 ## Outside
 

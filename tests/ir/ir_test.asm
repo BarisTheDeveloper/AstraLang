@@ -1697,7 +1697,7 @@ case_limit_parameters:
         mov     dword [broken], 0
         call    reset
         FUNC 6
-        mov ebx, 4
+        mov ebx, IR_MAX_PARAMS
 .a:
         CALL3 ir_func_param, 0, 1
         dec ebx

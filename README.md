@@ -23,7 +23,7 @@ Working today:
 
 * `Int`, `Float`, `Bool`, `Char`, `String`, `Void`
 * typed variable declarations, `const`, `global` (scalars, structs, arrays)
-* `process` functions with up to 4 parameters, return values, recursion
+* `process` functions with up to 16 parameters, return values, recursion
 * `if`/`else`, `while`, `for`, `break`, `continue`
 * full operator set with correct precedence, short-circuit `&&`/`||`
 * **structs**: declarations, field read/write, nested structs, value semantics

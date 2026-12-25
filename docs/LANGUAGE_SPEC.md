@@ -197,7 +197,7 @@ process main() -> Void {
 
 * Keyword: `process` (not `fn`, not `function`).
 * Return type is introduced by `->`. Omitted means `Void`.
-* Parameter passing: up to **4** parameters. More reports `E0200`.
+* Parameter passing: up to **16** parameters. More reports `E0200`.
 * Calls may be nested 64 deep in one expression (`E0203`).
 * Recursion is supported; the stack reserve is 64 MiB and frames are sized per
   function. Running out of stack prints `astra: stack overflow` to stderr and
@@ -484,7 +484,7 @@ Codes implemented:
 | `E0128` | a declaration that is not `pub`, used from another module or by a `pub` one |
 | `E0129` | circular import |
 | `E0130` | two imported modules have the name |
-| `E0200` | unsupported: more than 4 parameters |
+| `E0200` | unsupported: more than 16 parameters |
 | `E0201` | too many local bytes (over 32 MiB) or variables (over 8192) in one function |
 | `E0202` | unsupported: `main` returning a struct or array |
 | `E0203` | compiler limit exceeded (table in `ABI_HARDENING.md`) |

@@ -35,7 +35,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
-`global`, `process` functions (max 4 params), if/while/for/break/continue,
+`global`, `process` functions (max 16 params), if/while/for/break/continue,
 full operator set, `io.print/println/eprint/eprintln`, structs (value copy,
 nesting, globals), fixed-size inline arrays (multi-dim, of structs, in structs,
 bounds checked), `Ptr[T]`/`null`/`&`/`*`/`new`/`delete`

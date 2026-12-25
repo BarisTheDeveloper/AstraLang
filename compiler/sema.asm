@@ -25,7 +25,7 @@ global type_name
 global types_assignable
 
 %define MAX_CALL_NEST 64
-%define FN_SIZE     64
+%define FN_SIZE     (64 + 4 * MAX_PARAMS)
 %define GLOB_SIZE   48
 %define LOC_SIZE    48
 
@@ -60,9 +60,9 @@ global types_assignable
 %define F_NODE      16
 %define F_RET       24
 %define F_NPARAM    28
-%define F_PTYPES    32
+%define F_PTYPES    64  ; MAX_PARAMS dwords
 %define F_FLAGS     48
-%define F_SUM       56   ; summary: bits 0-3 param i reaches a global, bit 8+4i+j param i stored through param j
+%define F_SUM       56   ; summary: bits 0-3 param i reaches a global, bit 4+i two params of group i linked, bit 8+4i+j param i stored through param j, bit 24+ pair linked. Param i and i+4 are one group and share their bits
 %define F_SUM2      52   ; bits 0-3 param i may flow into the result, bit 4 result may be OUT/GLB, bit 8+j a global-derived value may be stored through param j
 %define F_NVAR      60   ; variable ids used in the body
 
@@ -209,7 +209,7 @@ tx_quote:       db "'", 0
 t_undef: db "not found in this scope", 0
 t_unused:       db "prefix the name with '_' if it is intentional", 0
 t_noreturn:     db "a path reaches the end without a return and gives back zero", 0
-t_toomany: db "the backend supports at most 4 parameters", 0
+t_toomany: db "a function has at most 16 parameters", 0
 t_anytype: db "AnyType needs runtime type info (planned: stage 3)", 0
 t_assign_const: db "constants cannot be reassigned", 0
 t_redecl: db "a variable with this name already exists in this scope", 0
@@ -289,7 +289,7 @@ extern mod_bad_name
 extern mod_plain
 extern mod_put_type
 extern mod_exposed
-%if FN_SIZE != MOD_FN_SIZE || GLOB_SIZE != MOD_GLOB_SIZE || F_NODE != MOD_FN_NODE || G_NODE != MOD_GLOB_NODE
+%if FN_SIZE != MOD_FN_SIZE || GLOB_SIZE != MOD_GLOB_SIZE || F_NODE != MOD_FN_NODE || F_NPARAM != MOD_FN_NPARAM || G_NODE != MOD_GLOB_NODE
 %error "module.asm reads these tables"
 %endif
 global sm_globals
@@ -984,9 +984,9 @@ sema_run:
         test    rcx, rcx
         jz      .p1_param_done
         inc     dword [sm_paramcount]
-        ; F_PTYPES is four slots (32 bytes) followed by F_FLAGS at +48; record
-        ; only what fits. sm_paramcount carries the true count for E0200.
-        cmp     r13d, 4
+        ; F_PTYPES has MAX_PARAMS slots; sm_paramcount carries the true count
+        ; for E0200.
+        cmp     r13d, MAX_PARAMS
         jae     .p1_param_skip
         mov     eax, [rcx+NA_TTYPE]
         mov     [rdx+F_PTYPES+r13*4], eax
@@ -998,7 +998,7 @@ sema_run:
         mov     rdx, [rbp-56]
         mov     eax, [sm_paramcount]
         mov     [rdx+F_NPARAM], eax
-        cmp     eax, 4
+        cmp     eax, MAX_PARAMS
         jbe     .p1_counted
         lea     rcx, [rel t_toomany]
         call    tail_str
@@ -4561,7 +4561,7 @@ check_expr:
         mov     rax, [r12+NA_E]
         cmp     r13d, [rax+F_NPARAM]
         jae     .argc_check
-        cmp     r13d, 4
+        cmp     r13d, MAX_PARAMS
         jae     .argc_check
         mov     edx, [rax+F_PTYPES+r13*4]
 .argc_check:
@@ -4571,10 +4571,9 @@ check_expr:
         mov     rdx, [r12+NA_E]
         cmp     r13d, [rdx+F_NPARAM]
         jae     .argc_next
-        ; F_PTYPES only holds the four parameters the backend supports; a
-        ; declaration with more was already rejected with E0200, so never read
-        ; past the recorded slots (that read used to land in the next record).
-        cmp     r13d, 4
+        ; a declaration with more was already rejected with E0200: never read
+        ; past the recorded slots
+        cmp     r13d, MAX_PARAMS
         jae     .argc_next
         mov     ecx, [rdx+F_PTYPES+r13*4]
         mov     edx, [rbp-40]
@@ -5235,7 +5234,7 @@ sm_place_root:
 %define TM_OUT   2                      ; may point into memory that outlives the frame
 %define TM_ADDR  4                      ; a pointer-bearing local whose address is taken
 %define TM_GLB   8                      ; OUT because it came from a global
-%define TM_P0    16                     ; PARAM0..3 = 16,32,64,128: may hold that parameter's value
+%define TM_P0    16                     ; PARAM0..3 = 16,32,64,128: may hold the value of a parameter of that group
 %define TM_PARAMS 0F0h
 %define TM_VALUE 0FBh                   ; every bit but ADDRTAKEN and HELD
 %define TM_HELD  100h                   ; something of this class was put in global memory
@@ -5391,14 +5390,15 @@ sm_escape_fn:
         mov     rax, [rbp-16]
         mov     ecx, [rax+NA_VID]
         mov     edx, TM_OUT
-        cmp     dword [rbp-24], TM_P0 << 4
-        jae     .seed_mark                ; a fifth parameter is already E0200
         or      edx, [rbp-24]
-.seed_mark:
         call    sm_taint_or
 .seed_next:
         mov     eax, [rbp-24]
         add     eax, eax
+        cmp     eax, TM_P0 << 4
+        jb      .seed_group
+        mov     eax, TM_P0                ; the fifth shares the bit of the first
+.seed_group:
         mov     [rbp-24], eax
         mov     rax, [rbp-16]
         mov     rax, [rax+NA_NEXT]
@@ -5625,9 +5625,8 @@ sm_taint_of:
         mov     rcx, [rbp-16]
         test    rcx, rcx
         jz      .args_done
-        cmp     dword [rbp-24], 4
-        jae     .args_done
         mov     ecx, [rbp-24]
+        and     ecx, 3
         bt      dword [rbp-36], ecx
         jnc     .c_next
         mov     rcx, [rbp-16]
@@ -6328,8 +6327,7 @@ sm_alias_roots:
         test    rcx, rcx
         jz      .done
         mov     eax, [rbp-24]
-        cmp     eax, 4
-        jae     .done
+        and     eax, 3
         bt      dword [rbp-20], eax
         jnc     .next
         mov     edx, [rbp-16]
@@ -6424,13 +6422,11 @@ sm_alias_held:
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], rcx
-        mov     dword [rbp-12], 8         ; summary bit of parameter 0
+        mov     dword [rbp-12], 0         ; parameter
 .param:
         mov     rax, [rbp-8]
         test    rax, rax
         jz      .done
-        cmp     dword [rbp-12], 12
-        jae     .done
         mov     ecx, [rax+NA_TTYPE]
         xor     edx, edx
         call    sm_has_ptr
@@ -6442,6 +6438,8 @@ sm_alias_held:
         test    eax, TM_HELD
         jz      .next
         mov     ecx, [rbp-12]
+        and     ecx, 3
+        add     ecx, 8
         mov     eax, 1
         shl     eax, cl
         mov     ecx, eax
@@ -6489,6 +6487,16 @@ sm_alias_params:
         inc     dword [rbp-12]
         jmp     .pair
 .done:
+        ; two of one group cannot be told from one: assume two
+        mov     rax, [sm_curF]
+        test    rax, rax
+        jz      .out
+        cmp     dword [rax+F_NPARAM], 4
+        jbe     .out
+        mov     ecx, [rbp-8]
+        shl     ecx, 4
+        call    sm_sum_or
+.out:
         leave
         ret
 
@@ -6533,11 +6541,14 @@ sm_alias_args:
 ;   * an argument the callee stores into another argument's referent is a
 ;     store through that argument
 ;   * a caller parameter passed on to a leaking parameter leaks too
+; A summary bit is that of a group: it counts for argument i, i+4, i+8, ...
 ; ---------------------------------------------------------------------------
+%define TC_ARG(i)  qword [rbp-208+i*8]
+%define TC_MARK(i) dword [rbp-272+i*4]
 sm_taint_call:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 144
+        sub     rsp, 320
         mov     [rbp-8], rcx
         mov     rax, [rcx+NA_A]
         cmp     dword [rax+NA_KIND], N_IDENT
@@ -6547,66 +6558,132 @@ sm_taint_call:
         jz      .done
         mov     edx, [rax+F_SUM2]
         and     edx, 0F00h                ; stores of global values
-        mov     [rbp-88], edx
+        mov     [rbp-36], edx
         mov     eax, [rax+F_SUM]
-        mov     [rbp-84], eax
+        mov     [rbp-32], eax
         or      eax, edx
         jz      .done                     ; the callee stores nothing
-        ; the first four arguments and their marks
+        mov     dword [rbp-28], 0         ; how many
         mov     rax, [rbp-8]
         mov     rax, [rax+NA_B]
-        xor     ecx, ecx
-.collect:
-        mov     qword [rbp-64+rcx*8], 0
-        mov     dword [rbp-80+rcx*4], 0
-        inc     ecx
-        cmp     ecx, 4
-        jb      .collect
-        xor     ecx, ecx
-.arg:
+.count:
         test    rax, rax
-        jz      .have_args
-        cmp     ecx, 4
-        jae     .have_args
-        mov     [rbp-64+rcx*8], rax
+        jz      .counted
+        cmp     dword [rbp-28], MAX_PARAMS
+        jae     .counted
+        inc     dword [rbp-28]
+        mov     rax, [rax+NA_NEXT]
+        jmp     .count
+.counted:
+        ; the arguments and their marks. One without a pointer is left out where
+        ; it may share its group with one that has some
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
         mov     [rbp-16], rax
-        mov     [rbp-20], ecx
-        mov     rcx, rax
+        mov     dword [rbp-20], 0
+.arg:
+        mov     ecx, [rbp-20]
+        cmp     ecx, [rbp-28]
+        jae     .have_args
+        mov     rax, [rbp-16]
+        mov     TC_ARG(rcx), rax
+        mov     TC_MARK(rcx), 0
+        cmp     dword [rbp-28], 4
+        jbe     .arg_marks
+        mov     ecx, [rax+NA_TTYPE]
+        xor     edx, edx
+        call    sm_has_ptr
+        test    eax, eax
+        jnz     .arg_marks
+        mov     ecx, [rbp-20]
+        mov     TC_ARG(rcx), 0
+        jmp     .arg_next
+.arg_marks:
+        mov     rcx, [rbp-16]
         call    sm_taint_of
         mov     ecx, [rbp-20]
-        mov     [rbp-80+rcx*4], eax
-        inc     ecx
+        mov     TC_MARK(rcx), eax
+.arg_next:
+        inc     dword [rbp-20]
         mov     rax, [rbp-16]
         mov     rax, [rax+NA_NEXT]
+        mov     [rbp-16], rax
         jmp     .arg
 .have_args:
-        mov     dword [rbp-96], 0         ; pair
+        mov     dword [rbp-40], 0         ; pair
 .linked:
-        mov     ecx, [rbp-96]
+        mov     ecx, [rbp-40]
         cmp     ecx, 6
         jae     .linked_done
         lea     eax, [rcx+24]
-        bt      dword [rbp-84], eax
+        bt      dword [rbp-32], eax
         jnc     .linked_next
         lea     rdx, [rel sm_pairs]
         movzx   eax, byte [rdx+rcx]
         bsf     ecx, eax
         bsr     eax, eax
-        mov     rdx, [rbp-64+rax*8]
-        mov     rcx, [rbp-64+rcx*8]
+        mov     [rbp-20], ecx             ; one of the first group
+        mov     [rbp-44], eax
+.linked_i:
+        mov     eax, [rbp-20]
+        cmp     eax, [rbp-28]
+        jae     .linked_next
+        mov     eax, [rbp-44]
+        mov     [rbp-24], eax             ; and one of the second
+.linked_j:
+        mov     eax, [rbp-24]
+        cmp     eax, [rbp-28]
+        jae     .linked_inext
+        mov     rdx, TC_ARG(rax)
+        mov     ecx, [rbp-20]
+        mov     rcx, TC_ARG(rcx)
         call    sm_alias_args
+        add     dword [rbp-24], 4
+        jmp     .linked_j
+.linked_inext:
+        add     dword [rbp-20], 4
+        jmp     .linked_i
 .linked_next:
-        inc     dword [rbp-96]
+        inc     dword [rbp-40]
         jmp     .linked
 .linked_done:
-        xor     ecx, ecx                  ; i
+        mov     dword [rbp-20], 0         ; two of one group
+.group_i:
+        mov     ecx, [rbp-20]
+        cmp     ecx, [rbp-28]
+        jae     .grouped
+        lea     eax, [rcx+4]
+        mov     [rbp-24], eax
+        and     ecx, 3
+        add     ecx, 4
+        bt      dword [rbp-32], ecx
+        jnc     .group_next
+.group_j:
+        mov     eax, [rbp-24]
+        cmp     eax, [rbp-28]
+        jae     .group_next
+        mov     rdx, TC_ARG(rax)
+        mov     ecx, [rbp-20]
+        mov     rcx, TC_ARG(rcx)
+        call    sm_alias_args
+        add     dword [rbp-24], 4
+        jmp     .group_j
+.group_next:
+        inc     dword [rbp-20]
+        jmp     .group_i
+.grouped:
+        mov     dword [rbp-20], 0         ; i
 .leak:
-        cmp     ecx, 4
+        mov     ecx, [rbp-20]
+        cmp     ecx, [rbp-28]
         jae     .stores
-        mov     [rbp-20], ecx
-        bt      dword [rbp-84], ecx
+        and     ecx, 3
+        bt      dword [rbp-32], ecx
         jnc     .leak_next
-        mov     rcx, [rbp-64+rcx*8]       ; the callee keeps it in a global
+        mov     ecx, [rbp-20]
+        mov     rcx, TC_ARG(rcx)          ; the callee keeps it in a global
+        test    rcx, rcx
+        jz      .leak_next
         mov     edx, -1
         call    sm_alias_roots
         cmp     eax, -1
@@ -6616,55 +6693,51 @@ sm_taint_call:
         call    sm_taint_or
 .leak_marks:
         mov     ecx, [rbp-20]
-        mov     eax, [rbp-80+rcx*4]
-        mov     edx, eax
-        shr     edx, 4
-        and     edx, 15
-        mov     [rbp-24], eax
-        mov     ecx, edx
+        mov     ecx, TC_MARK(rcx)
+        shr     ecx, 4
+        and     ecx, 15
         call    sm_sum_or                 ; our own parameters passed on leak
-        test    dword [rbp-24], TM_LOCAL
+        mov     ecx, [rbp-20]
+        test    TC_MARK(rcx), TM_LOCAL
         jz      .leak_next
         cmp     dword [sm_taint_report], 0
         je      .leak_next
-        mov     ecx, [rbp-20]
-        mov     rcx, [rbp-64+rcx*8]
+        mov     rcx, TC_ARG(rcx)
         lea     rdx, [rel t_esc_callee_g]
         call    sm_escape_report
 .leak_next:
-        mov     ecx, [rbp-20]
-        inc     ecx
+        inc     dword [rbp-20]
         jmp     .leak
 .stores:
-        xor     eax, eax                  ; i
+        mov     dword [rbp-20], 0         ; i
 .s_i:
-        cmp     eax, 4
+        mov     eax, [rbp-20]
+        cmp     eax, [rbp-28]
         jae     .storeout
-        mov     [rbp-28], eax
-        xor     ecx, ecx                  ; j
+        mov     dword [rbp-24], 0         ; j
 .s_j:
-        cmp     ecx, 4
+        mov     ecx, [rbp-24]
+        cmp     ecx, [rbp-28]
         jae     .s_inext
-        mov     [rbp-32], ecx
-        mov     eax, [rbp-28]
-        shl     eax, 2
-        add     eax, ecx
-        add     eax, 8
-        bt      dword [rbp-84], eax
+        and     ecx, 3
+        mov     eax, [rbp-20]
+        and     eax, 3
+        lea     eax, [rcx+rax*4+8]
+        bt      dword [rbp-32], eax
         jnc     .s_jnext
         ; argument i goes into argument j's referent: one class from here on
-        mov     eax, [rbp-32]
-        mov     rdx, [rbp-64+rax*8]
-        mov     eax, [rbp-28]
-        mov     rcx, [rbp-64+rax*8]
+        mov     eax, [rbp-24]
+        mov     rdx, TC_ARG(rax)
+        mov     eax, [rbp-20]
+        mov     rcx, TC_ARG(rax)
         call    sm_alias_args
-        mov     eax, [rbp-28]
-        mov     r8d, [rbp-80+rax*4]
+        mov     eax, [rbp-20]
+        mov     r8d, TC_MARK(rax)
         test    r8d, r8d
         jz      .s_jnext
-        mov     rcx, [rbp-64+rax*8]       ; the value's argument
-        mov     eax, [rbp-32]
-        mov     rdx, [rbp-64+rax*8]       ; the pointer's argument
+        mov     rcx, TC_ARG(rax)          ; the value's argument
+        mov     eax, [rbp-24]
+        mov     rdx, TC_ARG(rax)          ; the pointer's argument
         test    rcx, rcx
         jz      .s_jnext
         test    rdx, rdx
@@ -6672,23 +6745,23 @@ sm_taint_call:
         lea     r9, [rel t_esc_callee_t]
         call    sm_taint_store
 .s_jnext:
-        mov     ecx, [rbp-32]
-        inc     ecx
+        inc     dword [rbp-24]
         jmp     .s_j
 .s_inext:
-        mov     eax, [rbp-28]
-        inc     eax
+        inc     dword [rbp-20]
         jmp     .s_i
 .storeout:
-        xor     eax, eax                  ; j
+        mov     dword [rbp-24], 0         ; j
 .so_j:
-        cmp     eax, 4
+        mov     ecx, [rbp-24]
+        cmp     ecx, [rbp-28]
         jae     .done
-        mov     [rbp-28], eax
-        lea     ecx, [rax+8]
-        bt      dword [rbp-88], ecx
+        and     ecx, 3
+        add     ecx, 8
+        bt      dword [rbp-36], ecx
         jnc     .so_jnext
-        mov     rcx, [rbp-64+rax*8]
+        mov     ecx, [rbp-24]
+        mov     rcx, TC_ARG(rcx)
         test    rcx, rcx
         jz      .so_jnext
         mov     rdx, rcx
@@ -6696,8 +6769,7 @@ sm_taint_call:
         lea     r9, [rel t_esc_callee_t]
         call    sm_taint_store
 .so_jnext:
-        mov     eax, [rbp-28]
-        inc     eax
+        inc     dword [rbp-24]
         jmp     .so_j
 .done:
         leave

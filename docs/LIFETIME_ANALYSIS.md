@@ -22,7 +22,7 @@ only ever grow.
 | 1 | 2 | OUT | may point into memory that outlives the frame: a pointer parameter, a global pointer, `&global`, or something read through those |
 | 2 | 4 | ADDRTAKEN | a local with pointers in its type whose address is taken somewhere |
 | 3 | 8 | GLB | OUT because it came from a global |
-| 4-7 | 16..128 | PARAM0-3 | may hold the value of parameter *i* (for summaries) |
+| 4-7 | 16..128 | PARAM0-3 | may hold the value of parameter *i*, *i*+4, *i*+8 ... (for summaries) |
 
 A mark describes the target of a pointer, not the pointer variable's own
 lifetime. `null`, `new` results and `&heap` carry no mark. Marks are per whole
@@ -113,7 +113,14 @@ slots. Using a pointer after its block ends is not diagnosed.
 | Not yet investigated | interaction with future constructs (heap arrays, classes); very large functions near `MAX_VARS`; behaviour when a function table entry is a duplicate declaration (it has no summary) |
 
 Other limits: flow-insensitive (every statement is treated as if it may have
-run before every other); parameters beyond four are `E0200`.
+run before every other).
+
+A summary has room for four parameters. With more of them, parameters 0, 4, 8 ... are
+one group, 1, 5, 9 ... the next, and what holds for one of a group is taken to hold
+for all of it. That finds everything it found before, and with more than four
+parameters it may reject a call that is safe; an argument without a pointer is
+never counted. Two parameters of one group that a store links are remembered in bits
+4 to 7 of the first summary (`tests/lifetime/neg/many_*`).
 
 ## Verified examples
 

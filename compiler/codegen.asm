@@ -7,6 +7,8 @@
 ;      Float value                 -> xmm0
 ;      argument registers          -> rcx, rdx, r8, r9   (integer class)
 ;                                     xmm0..xmm3          (float class)
+;                                     past the four of its class, parameter i is
+;                                     at [rsp+8*i] of the caller, [rbp+16+8*i] here
 ;
 ;  Every function reserves a fixed 8 KiB frame:
 ;      [rbp-8 .. rbp-3200]    locals (400 slots)
@@ -35,6 +37,7 @@ cg_nstr:    dq 0
 cg_label:   dq 0
 cg_temp:    dq 0
 cg_framel:  dq 0               ; bytes of locals (r10 save included), 16-aligned
+cg_maxout:  dq 0               ; bytes of outgoing arguments, the shadow space included
 cg_maxtemp: dq 0               ; temporaries used by the current function
 cg_cur_node: dq 0              ; innermost node being generated (span for limit errors)
 cg_loop:    dq 0
@@ -120,6 +123,7 @@ t_st_end_z: db "], 0", 10, 0
 t_ld_i:     db "    mov rax, [rbp-", 0
 t_ld_f:     db "    movsd xmm0, [rbp-", 0
 t_ld_end:   db "]", 10, 0
+t_st_out:   db "    mov [rsp+", 0
 
 t_mov_rcx:  db "    mov rcx, rax", 10, 0
 t_mov_r8:   db "    mov r8, rax", 10, 0
@@ -1618,8 +1622,19 @@ cg_expr:
         xor     r13d, r13d                ; arg index
         mov     rbx, [r12+NA_B]
         mov     rax, [cg_temp]
-        mov     [rbp-72], rax             ; first of this call's four temporaries
-        add     qword [cg_temp], 4
+        mov     [rbp-72], rax             ; first of this call's temporaries: four or more
+        mov     rax, [r12+NA_E]
+        mov     eax, [rax+MOD_FN_NPARAM]
+        mov     ecx, 4
+        cmp     eax, ecx
+        cmovb   eax, ecx
+        mov     [rbp-104], eax
+        add     [cg_temp], rax
+        shl     eax, 3
+        cmp     rax, [cg_maxout]
+        jbe     .out_known
+        mov     [cg_maxout], rax
+.out_known:
         mov     eax, [r12+NA_SLOT]
         mov     [rbp-88], eax             ; where the next struct copy goes
         mov     dword [rbp-100], 0        ; size of a struct result, else 0
@@ -1754,8 +1769,9 @@ cg_expr:
         lea     rcx, [rel t_ld_rdx_t]
         jmp     .riemit
 .ri2:
-        cmp     r10d, 2
-        jne     .ri3
+        cmp     r10d, 3
+        ja      .to_stack
+        je      .ri3
         lea     rcx, [rel t_ld_r8_t]
         jmp     .riemit
 .ri3:
@@ -1783,8 +1799,9 @@ cg_expr:
         lea     rcx, [rel t_ld_x1_t]
         jmp     .rfemit
 .rf2:
-        cmp     r11d, 2
-        jne     .rf3
+        cmp     r11d, 3
+        ja      .to_stack
+        je      .rf3
         lea     rcx, [rel t_ld_x2_t]
         jmp     .rfemit
 .rf3:
@@ -1796,12 +1813,28 @@ cg_expr:
         lea     rcx, [rel t_ld_end]
         call    E
         inc     r11d
+        jmp     .regnext
+.to_stack:
+        ; either class: eight bytes, from the temporary to where the callee looks
+        lea     rcx, [rel t_ld_i]
+        call    E
+        mov     rcx, [rbp-64]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        lea     rcx, [rel t_st_out]
+        call    E
+        lea     ecx, [r13*8]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
 .regnext:
         inc     r13d
         mov     rbx, [rbx+NA_NEXT]
         jmp     .regloop
 .regdone:
-        sub     qword [cg_temp], 4
+        mov     eax, [rbp-104]
+        sub     [cg_temp], rax
         cmp     dword [rbp-100], 0
         je      .do_call
         lea     rcx, [rel t_lea_r10]
@@ -2702,6 +2735,7 @@ section .text
 ; ===========================================================================
 section .rdata
 t_pst_rcx:  db "    mov [rbp-", 0
+t_ld_in:    db "    mov rax, [rbp+", 0
 t_pend_rcx: db "], rcx", 10, 0
 t_pend_rdx: db "], rdx", 10, 0
 t_pend_r8:  db "], r8", 10, 0
@@ -2757,6 +2791,7 @@ emit_fn:
         mov     eax, [rax+NA_FRAME]
         mov     [cg_framel], rax
         mov     qword [cg_maxtemp], 0
+        mov     qword [cg_maxout], 32
         lea     rcx, [rel t_prol1]
         call    E
         mov     rcx, [cg_curret]
@@ -2782,6 +2817,7 @@ emit_fn:
 .no_dest:
 
         ; parameters -> slots
+        mov     dword [rbp-64], 0         ; which
         xor     r12d, r12d
         xor     r13d, r13d
         mov     rbx, [rbp-32]
@@ -2796,9 +2832,11 @@ emit_fn:
         mov     eax, [rbx+NA_TTYPE]
         cmp     eax, TY_FLOAT
         je      .pf
+        cmp     r12d, 4
+        jae     .pstack
         lea     rcx, [rel t_pst_rcx]
         call    E
-        mov     rcx, [rbp-56]
+        mov     ecx, [rbp-56]
         call    EI
         cmp     r12d, 0
         jne     .pi1
@@ -2820,10 +2858,27 @@ emit_fn:
         call    E
         inc     r12d
         jmp     .pnext
+.pstack:
+        lea     rcx, [rel t_ld_in]
+        call    E
+        mov     ecx, [rbp-64]
+        lea     ecx, [rcx*8+16]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     ecx, [rbp-56]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        jmp     .pnext
 .pf:
+        cmp     r13d, 4
+        jae     .pstack
         lea     rcx, [rel t_x0]             ; "movsd [rbp-" (mov cannot take xmm)
         call    E
-        mov     rcx, [rbp-56]
+        mov     ecx, [rbp-56]
         call    EI
         cmp     r13d, 0
         jne     .pf1
@@ -2845,6 +2900,7 @@ emit_fn:
         call    E
         inc     r13d
 .pnext:
+        inc     dword [rbp-64]
         mov     rbx, [rbx+NA_NEXT]
         jmp     .param
 .pdone:
@@ -2895,7 +2951,7 @@ emit_fn:
         call    EN
         lea     rcx, [rel t_epi]
         call    E
-        ; astra_frame_<id> equ align16(locals + 8*temporaries + 32 shadow)
+        ; astra_frame_<id> equ align16(locals + 8*temporaries + outgoing arguments)
         lea     rcx, [rel t_frame_a]
         call    E
         mov     rcx, [cg_curret]
@@ -2903,7 +2959,8 @@ emit_fn:
         lea     rcx, [rel t_frame_b]
         call    E
         mov     rcx, [cg_maxtemp]
-        lea     rcx, [rcx*8+32+15]
+        lea     rcx, [rcx*8+15]
+        add     rcx, [cg_maxout]
         add     rcx, [cg_framel]
         and     rcx, -16
         call    EI

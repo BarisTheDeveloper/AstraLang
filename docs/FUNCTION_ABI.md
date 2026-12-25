@@ -5,7 +5,8 @@ internal to Astra: it resembles Microsoft x64 but is not compatible with it.
 
 ## Parameters
 
-At most **4** parameters (`E0200`). No arguments are passed on the stack.
+At most **16** parameters (`E0200`). The first four of a class arrive in
+registers, the others on the stack.
 
 | Type | Class | Passed as |
 |---|---|---|
@@ -16,6 +17,16 @@ At most **4** parameters (`E0200`). No arguments are passed on the stack.
 Integer arguments use `rcx, rdx, r8, r9`; float arguments use `xmm0..xmm3`.
 Each class is counted separately, **not** by position as in Win64:
 `f(Float a, Int b)` passes `a` in `xmm0` and `b` in `rcx`.
+
+Parameter `i`, counted from 0 over all of them, that found no register left is
+at `[rsp+8*i]` of the caller, which is above the shadow space, and at
+`[rbp+16+8*i]` of the function called. The caller's frame has room for the
+longest list it passes; nothing is pushed.
+
+(The other two backends count by position, as Win64 does: parameters 0 to 3 are in
+registers, `i` from 4 on is in the same place as here. The hidden result address
+takes the first position in the IR backend of the seed, and `r10` in the
+self-hosted compiler.)
 
 Arguments are evaluated left to right. Each is saved (a scalar in a temporary,
 an aggregate as a full copy) before the next is evaluated, so in
@@ -96,7 +107,7 @@ save); `T` the number of temporaries the body used.
 | `rbp-8` | saved `r10` (reserved in every frame; written only by a function that returns a struct or array) |
 | `rbp-8` .. `rbp-L` | parameter slots, locals, call blocks, snapshots |
 | `rbp-L-8*(i+1)` | temporary `i`, 8 bytes each |
-| `rsp` .. `rsp+31` | shadow space; `rsp` = `rbp - align16(L + 8*T + 32)` |
+| `rsp` .. `rsp+A-1` | shadow space and the arguments passed on the stack; `A` = 8 * the longest argument list, at least 32; `rsp` = `rbp - align16(L + 8*T + A)` |
 
 The prologue is
 

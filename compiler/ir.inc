@@ -15,15 +15,15 @@
 %define IR_MAX_BLOCKS   262144
 %define IR_MAX_INSTS    1048576
 %define IR_MAX_OPNDS    2097152
-%define IR_MAX_PARAMS   4
+%define IR_MAX_PARAMS   16
 
 ; ---------------------------------------------------------------- records ---
-%define IRF_SIZE        64
+%define IRF_SIZE        128
 %define IRF_NAME        0           ; qword, borrowed, never dereferenced
 %define IRF_NLEN        8
 %define IRF_RET         12
 %define IRF_NPARAM      16
-%define IRF_PTYPES      20          ; 4 dwords
+%define IRF_PTYPES      64          ; IR_MAX_PARAMS dwords
 %define IRF_LOCAL0      36
 %define IRF_NLOCAL      40
 %define IRF_BLOCK0      44

@@ -1,5 +1,6 @@
 // ------------------------------------------------------- semantic analysis ---
-struct Fn { Int name; Int node; Int ret; Int np; Int p0; Int p1; Int p2; Int p3; Int ext; }
+const Int MAX_PARAMS = 16;          // the first four arrive in registers
+struct Fn { Int name; Int node; Int ret; Int np; Int[16] params; Int ext; }
 global Fn[2048] FNS;
 global Int NFNS = 0;
 global Int[65536] NAME_FN;          // name id -> function index + 1
@@ -170,14 +171,9 @@ process check_call(Int n) -> Int {
     Int arg = nb(n);
     while (arg != 0) {
         Int after = nx(arg);
-        Bool known = i < FNS[f].np && i < 4;
+        Bool known = i < FNS[f].np && i < MAX_PARAMS;
         Int want = TY_ERR;
-        if (known) {
-            want = FNS[f].p0;
-            if (i == 1) { want = FNS[f].p1; }
-            if (i == 2) { want = FNS[f].p2; }
-            if (i == 3) { want = FNS[f].p3; }
-        }
+        if (known) { want = FNS[f].params[i]; }
         check_as(arg, want);
         require_place(arg);
         if (known) {
@@ -192,8 +188,8 @@ process check_call(Int n) -> Int {
         i += 1;
     }
     CALL_DEPTH -= 1;
-    if (FNS[f].np <= 4 && i != FNS[f].np) { err_node(109, n, "argument count does not match the declaration"); }
-    else if (FNS[f].np <= 4) {
+    if (i != FNS[f].np) { err_node(109, n, "argument count does not match the declaration"); }
+    else {
         // the block that holds an aggregate result and aggregate argument copies
         Int bytes = 0;
         if (is_agg(FNS[f].ret)) { bytes = slot_bytes(FNS[f].ret); }
@@ -349,8 +345,8 @@ process text_fn(Int which, Int at) -> Int {
     NAME_FN[FNS[f].name] = f + 1;
     FNS[f].ret = TY_STRING;
     FNS[f].ext = F_EXTERN;
-    FNS[f].p0 = takes;
-    FNS[f].p1 = TY_STRING;
+    FNS[f].params[0] = takes;
+    FNS[f].params[1] = TY_STRING;
     FNS[f].np = 1;
     if (which <= TF_SPACED) { FNS[f].np = 2; }
     Int n = node2(N_FN, 0, FNS[f].name, 0);
@@ -940,10 +936,7 @@ process declare_fn(Int n) {
     Int p = nb(n);
     while (p != 0) {
         Int t = usable(nty(p));
-        if (i == 0) { FNS[f].p0 = t; }
-        if (i == 1) { FNS[f].p1 = t; }
-        if (i == 2) { FNS[f].p2 = t; }
-        if (i == 3) { FNS[f].p3 = t; }
+        if (i < MAX_PARAMS) { FNS[f].params[i] = t; }
         ty_layout(t);
         i += 1;
         p = nx(p);
@@ -952,7 +945,7 @@ process declare_fn(Int n) {
         check_exposed(nty(n), nd(n), loc(nline(n), ncol(n), nsp(n)));
         for (p = nb(n); p != 0; p = nx(p)) { check_exposed(nty(p), nd(n), loc(nline(p), ncol(p), nsp(p))); }
     }
-    if (i > 4) { err_node(200, n, "the backend supports at most 4 parameters"); i = 5; }
+    if (i > MAX_PARAMS) { err_node(200, n, "a function has at most 16 parameters"); }
     FNS[f].np = i;
     if (!again && name == intern("main")) {
         if (i != 0) { err_node(109, n, "'main' takes no parameters"); }

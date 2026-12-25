@@ -1,0 +1,23 @@
+struct N { Ptr[Int] p; Ptr[N] next; }
+global Ptr[Int] G = null;
+global Ptr[N] GN = null;
+// pointers in every position that stay where they may
+process sum(Ptr[Int] a, Ptr[Int] b, Ptr[Int] c, Ptr[Int] d, Ptr[Int] e, Ptr[Int] f) -> Int { return *a + *b * 10 + *c * 100 + *d * 1000 + *e * 10000 + *f * 100000; }
+process swap(Int i, Int j, Int k, Ptr[Int] a, Int l, Ptr[Int] b) { Int t = *a; *a = *b + i + j + k + l; *b = t; }
+process last(Int a, Int b, Int c, Int d, Ptr[Int] e) -> Ptr[Int] { if (a + b + c + d == 0) { return null; } return e; }
+process put(Ptr[N] to, Int a, Int b, Int c, Ptr[Int] v) { (*to).p = v; if (a + b + c > 0) { } }
+process heap(Int v) -> Ptr[N] {
+    Ptr[N] n = new N;
+    Ptr[Int] p = new Int;
+    *p = v;
+    put(n, 1, 2, 3, p);
+    return n;
+}
+process main() {
+    Int a = 1; Int b = 2; Int c = 3; Int d = 4; Int e = 5; Int f = 6;
+    io.println(sum(&a, &b, &c, &d, &e, &f));
+    swap(0, 0, 0, &a, 0, &f);
+    io.println(a, f);
+    io.println(*last(1, 1, 1, 1, &e));
+    io.println(*(*heap(77)).p);
+}

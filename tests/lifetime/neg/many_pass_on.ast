@@ -1,0 +1,9 @@
+struct N { Ptr[Int] p; Ptr[N] next; }
+global Ptr[Int] G = null;
+global Ptr[N] GN = null;
+process keep(Int a, Int b, Int c, Int d, Int e, Int f, Int g, Int h, Ptr[Int] p) { G = p; if (a + b + c + d + e + f + g + h > 0) { } }
+process on(Int a, Int b, Int c, Int d, Int e, Ptr[Int] p) { keep(a, b, c, d, e, 6, 7, 8, p); }
+process main() {
+    Int x = 1;
+    on(1, 2, 3, 4, 5, &x);
+}

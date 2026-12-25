@@ -1,0 +1,11 @@
+struct N { Ptr[Int] p; Ptr[N] next; }
+global Ptr[Int] G = null;
+global Ptr[N] GN = null;
+process fill(Int a, Int b, Int c, Int d, Ptr[Ptr[N]] to) { *to = GN; if (a + b + c + d > 0) { } }
+process main() {
+    GN = new N;
+    Int x = 1;
+    Ptr[N] n = null;
+    fill(1, 2, 3, 4, &n);
+    (*n).p = &x;
+}

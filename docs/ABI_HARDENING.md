@@ -31,7 +31,7 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 
 | Limit | Value | When exceeded | Test |
 |---|---|---|---|
-| Parameters per function | 4 | `E0200` | `tests/diagnostics` |
+| Parameters per function | 16 | `E0200` | `tests/diagnostics` |
 | Nested statements, parentheses and prefix operators (`PS_NEST_MAX`) | 200 *units*. An `if`/`while` with a block uses two, so about **100** nested blocks fit and 101 do not (probed). 198 nested parentheses pass, 199 fail. | `E0203` | `limit_if_nest_99`, `limit_while_nest_99`, `limit_paren_199`, `limit_unary_199`, `limit_nesting`, `*_5000` |
 | Expression/statement tree depth (`SM_DEPTH_MAX`) | 1000 (a flat chain of about 997 terms) | `E0203` with a span | `generated limit tests` (`flat_*`), `limit_chain_*` |
 | Calls nested in one expression | 64 | `E0203` | `limit_nesting` |

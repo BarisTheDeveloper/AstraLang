@@ -13,7 +13,7 @@ producing a working PE. Verified.
 
 **Stage 2 — core language.** Variables, `const`, `global`, arithmetic with
 correct precedence, comparisons, logical operators, `if`/`else`, `while`,
-`for`, `break`/`continue`, functions with up to four parameters, recursion,
+`for`, `break`/`continue`, functions with up to 16 parameters, recursion,
 strings, floats, diagnostics E0001–E0300 with source excerpts, CLI
 (`build`, `run`, `check`, `clean`, `explain`, `tokens`), automated test suite.
 

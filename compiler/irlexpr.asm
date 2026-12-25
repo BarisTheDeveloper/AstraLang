@@ -1446,7 +1446,7 @@ lower_array:
 ; each, then the call is emitted. A struct or array argument is copied into a
 ; temporary as it is evaluated.
 lower_call:
-        PROLOG  192
+        PROLOG  160+8*IR_MAX_PARAMS
 %define C_NODE  qword [rbp-8]
 %define C_FN    dword [rbp-16]
 %define C_N     dword [rbp-24]
@@ -1458,7 +1458,7 @@ lower_call:
 %define C_TMP   dword [rbp-72]
 %define C_PTYPE dword [rbp-80]
 %define C_SRC   qword [rbp-88]
-%define C_VALS  rbp-128                 ; IR_MAX_PARAMS values
+%define C_VALS  rbp-96-8*IR_MAX_PARAMS   ; their values
         mov     C_NODE, rcx
         cmp     dword [rcx+NA_OP], 0
         jne     .builtin

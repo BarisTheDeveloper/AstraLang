@@ -337,8 +337,10 @@ extern b2_space
 ; module.asm: a line number carries its module above bit MOD_SHIFT
 %define MOD_SHIFT       24
 %define MOD_MAX         250
-%define MOD_FN_SIZE     64   ; records of the tables in sema.asm, and where
+%define MAX_PARAMS      16   ; parameters of a function; the first four arrive in registers
+%define MOD_FN_SIZE     128  ; records of the tables in sema.asm, and where
 %define MOD_GLOB_SIZE   48   ; their node is
+%define MOD_FN_NPARAM   28
 %define MOD_FN_NODE     16
 %define MOD_GLOB_NODE   24
 extern lx_base

@@ -382,7 +382,7 @@ process split_params() {
         PSPLIT[k] = true;
     }
 }
-global Bool[4] PSPLIT;
+global Bool[16] PSPLIT;
 
 process split_aggregates() -> Bool {
     find_taken();

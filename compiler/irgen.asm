@@ -36,7 +36,7 @@ global irgen_run, irgen_line, irgen_col
 %define IRG_INTERNAL    2
 
 %define SAVE_AREA       64              ; saved registers and result address
-%define OUTGOING        48              ; shadow space and a fifth argument
+%define OUTGOING        48              ; shadow space and a fifth argument, at least
 %define FRAME_MAX       (0x2000000 + 0x12000) ; as irframe.asm
 %define NCALLEE         5               ; rbx, r12-r15: survive calls
 %define NREGS           13              ; r8-r11, which do not, and xmm2-xmm5
@@ -232,7 +232,7 @@ t_pfloat:   db "    movq xmm0, rax", 10, "    call astra_print_float", 10, 0
 t_pstr:     db "    mov rdx, [rax]", 10, "    lea rcx, [rax+8]", 10
             db "    call astra_print_str", 10, 0
 t_pnl:      db "    call astra_print_nl", 10, 0
-t_arg5:     db "    mov [rsp+32], rax", 10, 0
+t_argst:    db "    mov [rsp+", 1, "], rax", 10, 0
 t_argx:     db "    movq xmm", 1, ", rax", 10, 0
 t_hidarg:   db "    lea rcx, [rbp-", 1, "]", 10, 0
 t_call:     db "    call astra_fn_", 0
@@ -1892,7 +1892,7 @@ gen_call:
         add     ecx, [rbp-40]
         mov     [rbp-72], rcx           ; position
         cmp     ecx, 4
-        je      .stack
+        jae     .stack
         cmp     dword [rbp-56], TY_FLOAT
         je      .float
         lea     rax, [argregs]
@@ -1904,7 +1904,10 @@ gen_call:
         lea     rcx, [r_rax]
         mov     rdx, [rbp-64]
         call    load
-        OUT     t_arg5
+        mov     rax, [rbp-72]
+        shl     rax, 3
+        mov     [rbp-88], rax           ; its home, above the shadow space
+        OUT     t_argst, [rbp-88]
         jmp     .arg_next
 .float:
         lea     rcx, [r_rax]
@@ -1945,6 +1948,30 @@ gen_call:
         call    dest
 .done:
         leave
+        ret
+
+; ---------------------------------------------------------------------------
+; outgoing -> eax = bytes the calls of the function need above rsp
+; ---------------------------------------------------------------------------
+outgoing:
+        mov     eax, OUTGOING
+        mov     ecx, [g_first]
+        lea     r8, [ir_insts]
+.inst:
+        cmp     ecx, [g_end]
+        jae     .done
+        mov     edx, ecx
+        shl     rdx, 5
+        cmp     dword [r8+rdx+IRI_OP], IROP_CALL
+        jne     .next
+        mov     edx, [r8+rdx+IRI_NOPND] ; all but the first have a position
+        lea     edx, [rdx*8-8]
+        cmp     edx, eax
+        cmova   eax, edx
+.next:
+        inc     ecx
+        jmp     .inst
+.done:
         ret
 
 ; ---------------------------------------------------------------------------
@@ -1990,8 +2017,9 @@ gen_func:
         jz      .large
         call    allocate
 
-        mov     eax, [g_maxslots]
-        lea     rax, [rax*8+OUTGOING+15]
+        call    outgoing
+        mov     ecx, [g_maxslots]
+        lea     rax, [rax+rcx*8+15]
         add     rax, [g_spill_base]
         and     rax, -16
         cmp     rax, FRAME_MAX + 8 * IR_MAX_INSTS

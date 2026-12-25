@@ -1,0 +1,37 @@
+struct P { Int x; Float y; }
+struct Wide { Int[5] n; }
+process all(Int a, Float b, P c, Char d, Int e, Float f, P g, Char h, String i, Float j, Wide k, Bool l, Int m, Float n, P o, Int p) -> P {
+    io.println(a, b, c.x, c.y, d);
+    io.println(e, f, g.x, g.y, h);
+    io.println(i, j, k.n[0], k.n[4], l);
+    io.println(m, n, o.x, o.y, p);
+    g.x = 0;                    // its own copy
+    e = e + p;
+    return point(e, f + n);
+}
+process point(Int x, Float y) -> P { P p; p.x = x; p.y = y; return p; }
+// nine Floats, more than arrive in registers
+process poly(Float a, Float b, Float c, Float d, Float e, Float f, Float g, Float h, Float x) -> Float {
+    Float r = a;
+    for (Int i = 0; i < 3; i++) { r = r * x + b + c + d + e + f + g + h; }
+    return r;
+}
+process count(Int n, Int a, Int b, Int c, Int d, Int e, Int f) -> Int {
+    if (n == 0) { return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f; }
+    return count(n - 1, b, c, d, e, f, a);      // the arguments move by one
+}
+global Int LOG = 0;
+process note(Int v) -> Int { LOG = LOG * 10 + v; return v; }
+process six(Int a, Int b, Int c, Int d, Int e, Int f) -> Int { return a - b + c - d + e - f; }
+process main() {
+    P p = point(7, 0.5);
+    P q = point(8, 1.5);
+    Wide w;
+    w.n = [1, 2, 3, 4, 5];
+    P r = all(1, 2, p, 'c', 5, 6.5, q, 'h', "nine", 10.5, w, true, 13, 14, point(15, 15.5), 16);
+    io.println(r.x, r.y, q.x);
+    io.println(poly(1, 2, 3, 4, 5, 6, 7, 8, 2));
+    io.println(count(8, 1, 2, 3, 4, 5, 6), count(100000, 1, 2, 3, 4, 5, 6));
+    io.println(six(note(1), note(2), note(3), note(4), note(5), note(6)), LOG);
+    io.println(six(six(9, 8, 7, 6, 5, 4), 1, six(1, 1, 1, 1, 1, 2), 1, 1, six(0, 0, 0, 0, 0, 1)));
+}

@@ -59,13 +59,6 @@ process ir_check_block_ref(Int b) {
     if (b < 0 || b >= NBLOCK) { vbad("branch to a missing block"); }
 }
 
-process ir_param_type(Int f, Int k) -> Int {
-    if (k == 0) { return FNS[f].p0; }
-    if (k == 1) { return FNS[f].p1; }
-    if (k == 2) { return FNS[f].p2; }
-    return FNS[f].p3;
-}
-
 process ir_is_agg_local(Int v, Int t) -> Bool {
     return okind(v) == OK_LOCAL && oidx(v) < NLOCAL && LOCTY[oidx(v)] == t;
 }
@@ -73,7 +66,7 @@ process ir_is_agg_local(Int v, Int t) -> Bool {
 process ir_check_call(Int i) {
     Int f = ia(i);
     if (f < 0 || f >= NFNS) { vbad("call of a missing function"); return; }
-    if (inargs(i) != FNS[f].np || inargs(i) > 4) { vbad("wrong argument count"); return; }
+    if (inargs(i) != FNS[f].np || inargs(i) > MAX_PARAMS) { vbad("wrong argument count"); return; }
     if (iargs(i) < 0 || iargs(i) + inargs(i) > NOPNDS) { vbad("call arguments out of range"); return; }
     Int ret = FNS[f].ret;
     if (ir_agg_type(ret)) {
@@ -85,7 +78,7 @@ process ir_check_call(Int i) {
     }
     for (Int k = 0; k < inargs(i); k++) {
         Int v = OPNDS[iargs(i) + k];
-        Int want = ir_param_type(f, k);
+        Int want = FNS[f].params[k];
         if (ir_agg_type(want)) {
             if (!ir_is_agg_local(v, want)) { vbad("aggregate argument needs a local of the parameter type"); }
         } else if (ir_value_of(v, i) != want) {

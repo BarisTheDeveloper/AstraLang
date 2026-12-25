@@ -533,10 +533,10 @@ process lower_array(Int n) -> Int {
 
 process lower_call(Int n) -> Int {
     Int f = nc(n);
-    Int[4] vals;
+    Int[16] vals;
     Int count = 0;
     Int a = nb(n);
-    while (a != 0 && count < 4) {
+    while (a != 0 && count < MAX_PARAMS) {
         Int want = nty(a);
         if (is_agg(want)) {
             Int src = lower_place(a);
@@ -560,7 +560,7 @@ process lower_call(Int n) -> Int {
     Int i = emit_inst(OP_CALL, ty);
     set_ia(i, f);
     set_ib(i, out);
-    if (NOPNDS + 4 > 65536) { fatal_node("function too large (capacity 65536 call arguments)"); }
+    if (NOPNDS + count > 65536) { fatal_node("function too large (capacity 65536 call arguments)"); }
     IR[i >> 16][i & 65535].args = NOPNDS;
     IR[i >> 16][i & 65535].nargs = count;
     for (Int k = 0; k < count; k++) {
@@ -592,7 +592,7 @@ process inline_now(Int f) -> Bool {
 
 // the arguments are evaluated (an aggregate one is a copy of its own, which
 // becomes the parameter)
-process lower_inline(Int f, Int[4] vals, Int count) -> Int {
+process lower_inline(Int f, Int[16] vals, Int count) -> Int {
     Int ret = FNS[f].ret;
     Bool flat = inline_kind(f) == INL_STRAIGHT;
     Int out = 0;
@@ -681,10 +681,10 @@ process inline_return(Int e) {
 // parameters and the body starts again
 global Int TAIL_HEAD = -1;
 process lower_tail_self(Int e) {
-    Int[4] vals;
+    Int[16] vals;
     Int count = 0;
     Int a = nb(e);
-    while (a != 0 && count < 4) {
+    while (a != 0 && count < MAX_PARAMS) {
         Int want = nty(a);
         if (is_agg(want)) {
             Int src = lower_place(a);
