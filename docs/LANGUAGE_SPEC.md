@@ -527,7 +527,8 @@ Precedence, lowest to highest:
   `io.print` writes it: `"level " + 20 + ", " + true` is `level 20, true`. `+` goes from
   left to right, so `1 + 2 + "a"` is `3a` and `"a" + 1 + 2` is `a12`. `Char + Char`
   without a `String` stays `E0101`; write `"" + a + b`. `s += x` is `s = s + x` for the
-  same types; its target may not contain a call, an assignment or `++` (`E0300`). The
+  same types, but finds `s` once: in `names[next()] += "x"` the value comes first, then
+  `next()` is called, one time. The
   strings made this way are never freed, and `s += x` copies all of `s` each time. A
   global's initialiser is still a literal.
 * **Values inside text**: `"Hello ${name}, level ${level + 1}"` is

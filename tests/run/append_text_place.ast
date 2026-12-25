@@ -1,0 +1,45 @@
+// `+=` on text where the target has a call, an index of a list or `++` in it
+#use std.collections
+struct Item { String name; Int n; }
+struct Row {
+    String[3] cells;
+    process at(self, Int i) -> Ptr[String] { io.println("at", i); return &self.cells[i]; }
+}
+global Int calls = 0;
+global Item shared;
+process next() -> Int { calls += 1; return calls; }
+process there() -> Ptr[Item] { calls += 1; return &shared; }
+process say(String s) -> String { io.println("value", s); return s; }
+
+process main() {
+    collections.List[String] names;
+    names.push("a");
+    names.push("b");
+    names[0] += "x";
+    names[1] += 5;
+    names[1] += names[0];
+    io.println(names[0], names[1]);
+    collections.List[Item] items;
+    Item it;
+    items.push(it);
+    items[0].name += "item";
+    items[0].name += true;
+    items[0].n += 2;
+    io.println(items[0].name, items[0].n);
+    String[4] a = ["0", "1", "2", "3"];
+    a[next()] += "!";               // once
+    io.println(a[1], a[2], calls);
+    Int i = 1;
+    a[i++] += i;                    // the value first, then the index
+    io.println(a[1], a[2], i);
+    there().name += "s";
+    (*there()).name += 'c';
+    io.println(shared.name, calls);
+    Row r;
+    r[2] += say("v");               // the value, then `at`, once
+    r[2] += 1.5;
+    io.println(r.cells[2]);
+    String t = names[0] += "y";
+    io.println(t, names[0]);
+    for each (n, k in names) { names[k] += "."; io.println(n, names[k]); }
+}

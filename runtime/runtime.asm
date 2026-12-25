@@ -980,6 +980,7 @@ global astra_fn___canon
 global astra_fn___fmt_float
 global astra_fn___concat
 global astra_fn___append
+global astra_fn___append_to
 global astra_fn___spaced
 global astra_fn___text_int
 global astra_fn___text_bool
@@ -3072,6 +3073,20 @@ astra_fn___fmt_float:                   ; (x) -> String, the text io.print write
 astra_fn___append:                      ; (b, a) -> a + b: `a += b` evaluates b first
         xchg    rcx, rdx
         jmp     astra_fn___concat
+
+astra_fn___append_to:                   ; (b, p) -> *p = *p + b
+        push    rbx
+        sub     rsp, 32
+        test    rdx, rdx
+        jz      astra_null_deref
+        mov     rbx, rdx
+        mov     rdx, rcx
+        mov     rcx, [rbx]
+        call    astra_fn___concat
+        mov     [rbx], rax
+        add     rsp, 32
+        pop     rbx
+        ret
 
 astra_fn___text_bool:                   ; (Bool) -> what io.print writes, also below
         test    cl, cl

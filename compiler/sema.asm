@@ -68,7 +68,8 @@ global tail_unknown_type
 %define TF_CHAR     6
 %define TF_LEN      7    ; text -> its length
 %define TF_AT       8    ; (text, i) -> Char
-%define TF_COUNT    9
+%define TF_APPEND_TO 9   ; (b, p) -> *p = *p + b
+%define TF_COUNT    10
 %define F_NAME      0
 %define F_NLEN      8
 %define F_NODE      16
@@ -266,7 +267,6 @@ t_not_callable: db "only a function name or io.print can be called", 0
 t_not_lvalue:   db "this expression cannot be assigned", 0
 t_bad_pointee:  db "a pointer cannot point to Void or AnyType", 0
 t_many_fns:     db "more than 8192 functions", 0
-t_text_place:   db "+= on text needs a target without a call, an assignment or ++ in it", 0
 ; no name in a source has an @; what is emitted ends before it
 tfn_join:        db "__concat@0"
 tfn_append:      db "__append@0"
@@ -277,12 +277,13 @@ tfn_bool:        db "__text_bool@0"
 tfn_char:        db "__text_char@0"
 tfn_len:         db "__len@0"
 tfn_at:          db "__at@0"
+tfn_append_to:   db "__append_to@0"
 tfn_end:
 align 8
-tf_names:       dq tfn_join, tfn_append, tfn_spaced, tfn_int, tfn_float, tfn_bool, tfn_char, tfn_len, tfn_at, tfn_end
-tf_types:       dd TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_FLOAT, TY_BOOL, TY_CHAR, TY_STRING, TY_STRING
-tf_second:      dd TY_STRING, TY_STRING, TY_STRING, 0, 0, 0, 0, 0, TY_INT   ; 0: there is none
-tf_rets:        dd TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_CHAR
+tf_names:       dq tfn_join, tfn_append, tfn_spaced, tfn_int, tfn_float, tfn_bool, tfn_char, tfn_len, tfn_at, tfn_append_to, tfn_end
+tf_types:       dd TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_FLOAT, TY_BOOL, TY_CHAR, TY_STRING, TY_STRING, TY_STRING
+tf_second:      dd TY_STRING, TY_STRING, TY_STRING, 0, 0, 0, 0, 0, TY_INT, -1   ; 0: there is none, -1: Ptr[String]
+tf_rets:        dd TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_STRING, TY_INT, TY_CHAR, TY_STRING
 t_many_globals: db "more than 1024 globals", 0
 t_addr_place:   db "only a variable, field, element or *p has an address", 0
 t_addr_const:   db "there is no pointer to a constant", 0
@@ -6032,17 +6033,27 @@ check_expr:
         call    sm_has_text
         test    eax, eax
         jz      .as_plain
-        ; it becomes `target = target + value`, which finds the target twice
+        ; it becomes `target = target + value`, or a call where finding the target twice
+        ; would do something twice
         mov     rcx, [r12+NA_A]
         call    sm_has_effects
         test    eax, eax
         jz      .as_text
-        lea     rcx, [rel t_text_place]
-        call    tail_str
+        mov     rcx, [r12+NA_B]
+        call    sm_as_text
+        mov     [rbp-64], rax
+        mov     rcx, [r12+NA_A]
+        mov     edx, TY_STRING
+        mov     r8, r12
+        call    sm_self
         mov     rcx, r12
-        mov     edx, E_UNIMPL
-        call    err_node
-        jmp     .as_err
+        mov     edx, TF_APPEND_TO
+        mov     r8, [rbp-64]
+        mov     r9, rax
+        call    sm_text_call
+        cmp     dword [r12+NA_TTYPE], TY_ERROR
+        je      .as_err
+        jmp     .as_done
 .as_text:
         mov     rcx, [r12+NA_B]
         call    sm_as_text
@@ -9738,6 +9749,20 @@ sm_text_call:
         leave
         ret
 
+; sm_tf_second(ecx = TF_*) -> eax = the type of its second argument, 0: there is none
+sm_tf_second:
+        lea     rax, [rel tf_second]
+        mov     eax, [rax+rcx*4]
+        test    eax, eax
+        js      .text_ptr
+        ret
+.text_ptr:
+        sub     rsp, 40
+        mov     ecx, TY_STRING
+        call    ty_ptr
+        add     rsp, 40
+        ret
+
 ; sm_text_fn(rcx = node for an error, edx = TF_*) -> rax = its entry, rdx = a name node
 ; for a call; rax = 0: reported that there is no room
 sm_text_fn:
@@ -9803,8 +9828,11 @@ sm_text_fn:
         mov     ecx, NA_SIZE
         call    arena_alloc
         mov     dword [rax+NA_KIND], N_VARDECL
-        lea     rcx, [rel tf_second]
-        mov     ecx, [rcx+rbx*4]
+        mov     [rbp-56], rax
+        mov     ecx, ebx
+        call    sm_tf_second
+        mov     ecx, eax
+        mov     rax, [rbp-56]
         mov     [rax+NA_TTYPE], ecx
         mov     rcx, [r12+NA_B]
         mov     [rcx+NA_NEXT], rax
@@ -9828,8 +9856,11 @@ sm_text_fn:
         lea     rcx, [rel tf_types]
         mov     ecx, [rcx+rbx*4]
         mov     [rax+F_PTYPES], ecx
-        lea     rcx, [rel tf_second]
-        mov     ecx, [rcx+rbx*4]
+        mov     [rbp-56], rax
+        mov     ecx, ebx
+        call    sm_tf_second
+        mov     ecx, eax
+        mov     rax, [rbp-56]
         mov     [rax+F_PTYPES+4], ecx
         mov     dword [rax+F_NPARAM], 1
         test    ecx, ecx

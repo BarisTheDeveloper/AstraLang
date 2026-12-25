@@ -75,7 +75,7 @@ process reset_front_end() {
     NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PERR_AT = -1; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
     NGENS = 0; NINSTS = 0; NGP = 0; GEN_BASE = false; IN_BASE = false; INST_NAME = -1; IN_INST = false; INST_SHOWN = 0; NSAID = 0;
     LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 8192;
-    for (Int i = 0; i < 9; i++) { TEXT_FN[i] = 0; }
+    for (Int i = 0; i < 10; i++) { TEXT_FN[i] = 0; }
     NEACH = 0; IN_CASE = false; NCASE_SEEN = 0;
     NFNS = 0; NGLOBALS = 0; NVARS = 0; NSCOPE = 0; NKEPT = 0; CUR_RET = 0; LOOP_DEPTH = 0; FRAME_BYTES = 0;
     MAIN_FN = -1; CALL_DEPTH = 0; NLITS = 0; TOO_DEEP = false;

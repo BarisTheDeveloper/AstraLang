@@ -439,10 +439,11 @@ const Int TF_BOOL = 5;
 const Int TF_CHAR = 6;
 const Int TF_LEN = 7;                   // text -> its length
 const Int TF_AT = 8;                    // (text, i) -> Char
-global Int[9] TEXT_FN;                  // 1 + the function, 0: not needed so far
+const Int TF_APPEND_TO = 9;             // (b, p) -> *p = *p + b
+global Int[10] TEXT_FN;                  // 1 + the function, 0: not needed so far
 
 process is_text_fn(Int f) -> Bool {
-    for (Int i = 0; i < 9; i++) { if (TEXT_FN[i] == f + 1) { return true; } }
+    for (Int i = 0; i < 10; i++) { if (TEXT_FN[i] == f + 1) { return true; } }
     return false;
 }
 
@@ -460,6 +461,7 @@ process text_fn(Int which, Int at) -> Int {
     if (which == TF_CHAR) { name = "__text_char@0"; takes = TY_CHAR; }
     if (which == TF_LEN) { name = "__len@0"; }
     if (which == TF_AT) { name = "__at@0"; }
+    if (which == TF_APPEND_TO) { name = "__append_to@0"; }
     Int f = NFNS;
     NFNS += 1;
     TEXT_FN[which] = f + 1;
@@ -474,6 +476,7 @@ process text_fn(Int which, Int at) -> Int {
     FNS[f].np = 1;
     if (which <= TF_SPACED) { FNS[f].np = 2; }
     if (which == TF_AT) { FNS[f].params[1] = TY_INT; FNS[f].np = 2; }
+    if (which == TF_APPEND_TO) { FNS[f].params[1] = ty_make(TK_PTR, TY_STRING, 0); FNS[f].np = 2; }
     Int n = node2(N_FN, 0, FNS[f].name, 0);
     set_ty(n, FNS[f].ret);
     set_c(n, node2(N_BLOCK, 0, 0, 0));
@@ -605,12 +608,13 @@ process check_assign(Int n) -> Int {
         }
     }
     if (op == T_PLUSEQ && tt == TY_STRING && has_text(vt)) {
-        // it becomes `target = target + value`, which finds the target twice
-        if (has_effects(target)) {
-            err_node(300, n, "+= on text needs a target without a call, an assignment or ++ in it");
-            return TY_ERR;
-        }
+        // it becomes `target = target + value`, or a call where finding the target twice
+        // would do something twice
         Int value = as_text(nb(n));
+        if (has_effects(target)) {
+            text_call(n, TF_APPEND_TO, value, self_of(target, tt, 0, n));
+            return nty(n);
+        }
         set_c(n, T_ASSIGN);
         set_b(n, text_call(node(N_CALL, ntk(nb(n))), TF_APPEND, value, target));
         return nty(nb(n));

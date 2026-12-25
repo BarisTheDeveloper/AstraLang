@@ -460,5 +460,5 @@ New in Stage 11: `__read_line`, `__concat`, `__chr`, `__ord`, `__trunc`,
 and `process __mem_at[T](Ptr[T] p, Int words) -> Ptr[T];` are the same two functions for any
 pointer, counted in units of 8 bytes; `__words[T]()` is how many of them a `T` takes, a
 number that the compiler puts in. `+` and `+=` on text use
-`__concat`, `__append`, `__spaced`, `__fmt_float`, `__text_int`, `__text_bool` and `__text_char`. The library uses the
+`__concat`, `__append`, `__append_to`, `__spaced`, `__fmt_float`, `__text_int`, `__text_bool` and `__text_char`. The library uses the
 string builders 16 to 20 and the runtime 23; a program has 0 to 15.
