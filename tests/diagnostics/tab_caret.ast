@@ -1,0 +1,4 @@
+process main() {
+	Int x = "a";
+		x = 5; io.println(	y);
+}
