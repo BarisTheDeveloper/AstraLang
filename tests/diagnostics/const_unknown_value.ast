@@ -1,0 +1,6 @@
+process main() {
+    const Int a = 1;
+    const b = zz;
+    b = 2; b++; b += "x"; a = 3; a++; b.c = 5;
+    a = zz;
+}

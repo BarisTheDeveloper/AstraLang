@@ -1,0 +1,3 @@
+struct In { Ptr[Lost] p; Int n; }
+process f() -> In { Int x = 1; In o; o.p = &x; o.p = null; if (o.p == null) { o.n = 1; } return o; }
+process main() { In a = f(); io.println(a.n); }

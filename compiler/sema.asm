@@ -2359,6 +2359,18 @@ sm_check_structs:
         call    sm_ty_reaches
         test    eax, eax
         jnz     .recursive
+        ; reported above: a use of the field must not be reported again
+        mov     ecx, [rbp-52]
+        call    sm_field_at
+        mov     ecx, [rax+16]
+        xor     r8d, r8d
+        call    ty_has_unknown
+        test    eax, eax
+        jz      .known
+        mov     ecx, [rbp-52]
+        call    sm_field_at
+        mov     dword [rax+16], TY_ERROR
+.known:
         inc     dword [rbp-52]
         dec     dword [rbp-56]
         jmp     .rc
@@ -5988,8 +6000,11 @@ check_expr:
         mov     rcx, [r12+NA_A]
         call    check_lvalue
         mov     [rbp-40], eax
+        cmp     eax, TY_ERROR             ; already reported
+        je      .as_value
         mov     rcx, [r12+NA_A]
         call    sm_check_writable
+.as_value:
         mov     rcx, [r12+NA_B]
         mov     edx, [rbp-40]
         call    sm_check_as
@@ -6164,11 +6179,11 @@ check_expr:
         mov     rcx, [r12+NA_A]
         call    check_lvalue
         mov     [rbp-40], eax
+        cmp     eax, TY_ERROR              ; already reported
+        je      .bin_err
         mov     rcx, [r12+NA_A]
         call    sm_check_writable
         mov     eax, [rbp-40]
-        cmp     eax, TY_ERROR              ; already reported
-        je      .bin_err
         cmp     eax, TY_INT
         je      .inc_ok
         cmp     eax, TY_FLOAT

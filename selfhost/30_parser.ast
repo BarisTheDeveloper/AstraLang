@@ -508,7 +508,7 @@ process parse_primary() -> Int {
                 Int head = 0;
                 Int tail = 0;
                 Int count = 0;
-                while (cur() != T_RPAREN && cur() != T_EOF) {
+                while (cur() != T_RPAREN) {
                     Int arg = parse_expr();
                     if (arg == 0) { break; }
                     if (head == 0) { head = arg; } else { set_nx(tail, arg); }
@@ -533,7 +533,7 @@ process parse_primary() -> Int {
             Int head = 0;
             Int tail = 0;
             Int count = 0;
-            while (cur() != T_RPAREN && cur() != T_EOF) {
+            while (cur() != T_RPAREN) {
                 Int arg = parse_expr();
                 if (arg == 0) { break; }
                 if (head == 0) { head = arg; } else { set_nx(tail, arg); }
@@ -585,7 +585,7 @@ process parse_postfix() -> Int {
             Int head = 0;
             Int tail = 0;
             Int args = 0;
-            while (cur() != T_RPAREN && cur() != T_EOF) {
+            while (cur() != T_RPAREN) {
                 Int arg = parse_expr();
                 if (arg == 0) { break; }
                 if (head == 0) { head = arg; } else { set_nx(tail, arg); }

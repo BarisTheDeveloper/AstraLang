@@ -298,11 +298,11 @@ process parse_generic_call(Int t, Int qual, Bool known) -> Int {
 
 // `(a, b)`: the arguments and their number go into call n
 process parse_args(Int n) {
-    expect(T_LPAREN, "expected '('");
+    if (!expect(T_LPAREN, "expected '('")) { return; }
     Int head = 0;
     Int tail = 0;
     Int count = 0;
-    while (cur() != T_RPAREN && cur() != T_EOF) {
+    while (cur() != T_RPAREN) {
         Int arg = parse_expr();
         if (arg == 0) { break; }
         if (head == 0) { head = arg; } else { set_nx(tail, arg); }
