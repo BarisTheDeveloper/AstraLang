@@ -309,6 +309,9 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 * `tests/run_build_tests.sh` (section `self-build`): the build system, in
   `build/bs_tmp/`; `tests/build/config/{good,bad}/*.toml` with the lines the output
   must have.
+* `tests/check_examples.ast` (not part of the suite; `build/astra.exe run tests/check_examples.ast`,
+  needs the self-hosted compiler): `examples/beginner/*.ast` in every mode of both compilers
+  against their `.expected`. A new example goes into its list `names` too.
 * A fixture missing its marker file is a **failure**, not a skip.
 * Line endings are normalised, so a CRLF checkout does not fail everything.
 

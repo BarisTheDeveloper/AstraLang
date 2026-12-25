@@ -1,0 +1,17 @@
+// A variable has a type, which never changes. `let` takes it from the value.
+const Int LIVES = 3;                 // a constant: it cannot be changed
+
+process main() {
+    String name = "Ada";
+    Int score = 10;
+    Float speed = 2.5;
+    Bool alive = true;
+    let level = 1;                   // an Int, because 1 is one
+
+    score += 5;
+    level++;
+
+    io.println(name, "has", score, "points");
+    io.println("level", level, "speed", speed);
+    io.println("alive:", alive, "lives:", LIVES);
+}

@@ -1,0 +1,24 @@
+// Writes a file, reads it again and removes it.
+#use std.fs
+
+process main() -> Int {
+    String path = "beginner_notes.txt";
+
+    if (!fs.write_file(path, "first line\nsecond line\n")) {
+        io.eprintln("cannot write ${path}");
+        return 1;                            // not 0: something went wrong
+    }
+    fs.append_file(path, "third line\n");
+
+    fs.File file = fs.open_read(path);
+    Int number = 1;
+    while (!fs.at_end(&file)) {
+        io.println("${number}: ${fs.read_line(&file)}");
+        number++;
+    }
+    fs.close(&file);
+
+    fs.remove_file(path);
+    io.println("still there?", fs.exists(path));
+    return 0;
+}

@@ -1,0 +1,4 @@
+// Every program starts in `main`.
+process main() {
+    io.println("Hello, world!");
+}

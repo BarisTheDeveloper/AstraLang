@@ -1,0 +1,21 @@
+// Asks for a name and a number. Press Enter after each answer.
+#use std.io
+#use std.string
+#use std.convert
+
+process main() {
+    io.print("What is your name? ");
+    String name = string.trim(std.io.read_line());
+    if (name == "") { name = "stranger"; }
+
+    io.print("How old are you? ");
+    String answer = string.trim(std.io.read_line());
+
+    io.println("Hello ${name}!");
+    if (convert.is_int(answer)) {
+        Int age = convert.string_to_int(answer, 0);
+        io.println("In ten years you will be ${age + 10}.");
+    } else {
+        io.println("That was not a number.");
+    }
+}

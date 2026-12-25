@@ -1,0 +1,9 @@
+// A program of two files. This one uses shapes.ast, which is beside it.
+#use "shapes.ast"
+
+process main() {
+    shapes.Rectangle door = shapes.rectangle(2.0, 3.5);
+    io.println("area:", door.area());
+    io.println("around it:", door.outline());
+    io.println("area of a circle:", shapes.circle_area(1.0));
+}

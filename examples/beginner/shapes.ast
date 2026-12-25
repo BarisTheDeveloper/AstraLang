@@ -1,0 +1,23 @@
+// Used by 15_modules.ast. Only what is `pub` can be used from another file.
+#use std.math
+
+pub struct Rectangle {
+    Float width;
+    Float height;
+
+    pub process area(self) -> Float { return self.width * self.height; }
+    pub process outline(self) -> Float { return 2 * (self.width + self.height); }
+}
+
+pub process rectangle(Float width, Float height) -> Rectangle {
+    Rectangle r;
+    r.width = width;
+    r.height = height;
+    return r;
+}
+
+pub process circle_area(Float radius) -> Float {
+    return math.PI * square(radius);
+}
+
+process square(Float x) -> Float { return x * x; }

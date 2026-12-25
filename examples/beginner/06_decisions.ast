@@ -1,0 +1,29 @@
+// if, else, and conditions joined with && (and), || (or), ! (not)
+process grade(Int points) -> String {
+    if (points >= 90) {
+        return "excellent";
+    } else if (points >= 50) {
+        return "passed";
+    } else {
+        return "try again";
+    }
+}
+
+process main() {
+    io.println(95, grade(95));
+    io.println(60, grade(60));
+    io.println(20, grade(20));
+
+    Int age = 15;
+    Bool with_parent = true;
+    if (age >= 18 || with_parent) { io.println("you may come in"); }
+    if (age > 12 && age < 20) { io.println("a teenager"); }
+    if (!with_parent) { io.println("alone"); }
+
+    // switch chooses one case. A case ends by itself.
+    switch (age % 3) {
+        case 0: io.println("can be divided by three");
+        case 1, 2: io.println("something is left over");
+        default: io.println("a negative number");
+    }
+}

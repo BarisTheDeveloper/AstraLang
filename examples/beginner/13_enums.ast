@@ -1,0 +1,20 @@
+// An enum is a type with a few values that have names.
+enum Light { Red, Yellow, Green }
+
+process next(Light now) -> Light {
+    // A switch over an enum must name every value. Forget one and Astra says so.
+    switch (now) {
+        case Red: return Light.Green;
+        case Green: return Light.Yellow;
+        case Yellow: return Light.Red;
+    }
+}
+
+process main() {
+    Light light = Light.Red;
+    for (Int i = 0; i < 4; i++) {
+        io.println("the light is", light);
+        light = next(light);
+    }
+    if (light != Light.Red) { io.println("you may go"); }
+}

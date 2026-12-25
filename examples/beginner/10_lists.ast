@@ -1,0 +1,23 @@
+// A list grows. The type of its values stands in brackets.
+#use std.collections
+
+process main() {
+    collections.List[String] shopping;       // empty
+    shopping.push("milk");
+    shopping.push("bread");
+    shopping.push("apples");
+    io.println("things to buy:", shopping.len());
+
+    shopping[0] = "oat milk";
+    String done = shopping.remove(1);
+    io.println("bought:", done);
+    for each (item in shopping) { io.println("-", item); }
+
+    collections.List[Int] scores;
+    scores.push(30);
+    scores.push(10);
+    scores.push(20);
+    scores.sort();
+    for each (s, i in scores) { io.println(i, s); }
+    io.println("is 20 there?", scores.has(20));
+}

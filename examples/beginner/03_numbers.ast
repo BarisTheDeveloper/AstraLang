@@ -1,0 +1,17 @@
+// Int is a whole number, Float has a decimal point.
+#use std.math
+#use std.convert
+
+process main() {
+    io.println(7 + 3, 7 - 3, 7 * 3);
+    io.println("7 / 2 is", 7 / 2, "with", 7 % 2, "left over");
+    io.println("7 / 2.0 is", 7 / 2.0);
+
+    io.println("the larger one:", math.max(4, 9));
+    io.println("square root of 2:", math.sqrt(2.0));
+    io.println("2 to the power of 10:", math.pow(2, 10));
+
+    // A Float becomes an Int only when you ask. 0 is the answer if it does not fit.
+    Int whole = convert.float_to_int(math.round(3.7), 0);
+    io.println("3.7 rounded:", whole);
+}

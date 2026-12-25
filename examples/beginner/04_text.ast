@@ -1,0 +1,21 @@
+// Text is a String. `${}` puts a value into it, `+` joins two.
+#use std.string
+
+process main() {
+    String name = "Astra";
+    Int year = 2026;
+
+    io.println("Hello ${name}, it is ${year}!");
+    io.println("Next year is ${year + 1}.");
+
+    String line = "-" + name + "-";
+    line += "!";
+    io.println(line);
+
+    io.println(string.to_upper(name), string.length(name));
+    io.println(string.replace("I like tea", "tea", "cake"));
+    io.println(string.contains(name, "str"));
+
+    // Texts are compared with ==
+    if (name == "Astra") { io.println("the same"); }
+}

@@ -1,0 +1,21 @@
+// An array has a fixed number of values. The first one has the position 0.
+process sum(Int[5] numbers) -> Int {
+    Int total = 0;
+    for each (n in numbers) { total += n; }
+    return total;
+}
+
+process main() {
+    Int[5] numbers = [4, 8, 15, 16, 23];
+    numbers[0] = 5;
+    io.println("first:", numbers[0], "last:", numbers[4]);
+    io.println("sum:", sum(numbers));
+
+    // With a second name you get the position, too.
+    let days = ["Mon", "Tue", "Wed"];
+    for each (day, i in days) { io.println(i, day); }
+
+    // Rows and columns: 2 rows of 3
+    Int[2][3] grid = [[1, 2, 3], [4, 5, 6]];
+    io.println("row 1, column 2:", grid[1][2]);
+}

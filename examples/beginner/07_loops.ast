@@ -1,0 +1,27 @@
+// Three ways to do something again and again.
+process main() {
+    // for: when you count
+    for (Int i = 1; i <= 3; i++) {
+        io.println("round", i);
+    }
+
+    // while: as long as something is true
+    Int fuel = 10;
+    while (fuel > 0) {
+        fuel -= 5;
+    }
+    io.println("fuel:", fuel);
+
+    // for each: every value of an array, a list or a text
+    for each (letter in "abc") {
+        io.print(letter, "");
+    }
+    io.println("");
+
+    // continue goes on with the next round, break ends the loop
+    for (Int n = 1; n < 100; n++) {
+        if (n % 2 == 0) { continue; }
+        if (n > 7) { break; }
+        io.println("odd:", n);
+    }
+}

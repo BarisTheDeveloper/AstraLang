@@ -1,0 +1,31 @@
+// A struct puts values that belong together under one name.
+// Its functions are methods: `self` is the value in front of the dot.
+struct Player {
+    String name;
+    Int health;
+
+    process make(String name) -> Player {
+        Player p;
+        p.name = name;
+        p.health = 100;
+        return p;
+    }
+
+    process hit(self, Int damage) {
+        self.health -= damage;
+        if (self.health < 0) { self.health = 0; }
+    }
+
+    process alive(self) -> Bool { return self.health > 0; }
+}
+
+process main() {
+    Player hero = Player.make("Mia");
+    Player copy = hero;                      // a copy: it goes its own way
+
+    hero.hit(30);
+    io.println(hero.name, hero.health, hero.alive());
+    hero.hit(500);
+    io.println(hero.name, hero.health, hero.alive());
+    io.println("the copy:", copy.health);
+}

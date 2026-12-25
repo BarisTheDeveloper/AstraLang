@@ -1,0 +1,24 @@
+// A map finds a value by its name, like a phone book.
+#use std.collections
+
+process main() {
+    collections.Map[Int] ages;
+    ages.set("Ann", 31);
+    ages.set("Bob", 25);
+    ages.set("Ann", 32);                     // replaces the 31
+
+    // The second value is the answer when the name is not there.
+    io.println("Ann:", ages.get("Ann", 0));
+    io.println("Zoe:", ages.get("Zoe", 0));
+    io.println("is Bob there?", ages.has("Bob"));
+
+    // Counting words
+    collections.Map[Int] counts;
+    collections.List[String] words = collections.parts("the cat and the dog", " ");
+    for each (word in words) {
+        counts.set(word, counts.get(word, 0) + 1);
+    }
+    for each (word, i in counts.keys) {
+        io.println(word, counts.values[i]);
+    }
+}

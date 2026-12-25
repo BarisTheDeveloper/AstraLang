@@ -75,7 +75,7 @@ Known limitations are listed in `CLAUDE.md`.
 compiler/     the compiler (NASM): lexer, parser, sema, codegen, diagnostics, CLI
 runtime/      freestanding runtime (NASM, kernel32 only)
 std/          the standard library, written in Astra
-examples/     sample programs
+examples/     sample programs; beginner/ has 15 small ones in learning order
 tests/        run + diagnostics test suites
 docs/         specification, architecture, memory model, roadmap
 selfhost/     the compiler written in Astra
@@ -139,6 +139,7 @@ Details and troubleshooting: `docs/BUILDING.md`.
 
 | File | Contents |
 |------|----------|
+| `docs/BEGINNER_GUIDE.md` | first steps, for people who have never written Astra |
 | `docs/LANGUAGE_SPEC.md` | exactly what the current compiler accepts |
 | `docs/COMPILER_ARCHITECTURE.md` | pipeline, data structures, ABI, frame layout |
 | `docs/FUNCTION_ABI.md` | calling convention, aggregates by value, frame layout, registers |

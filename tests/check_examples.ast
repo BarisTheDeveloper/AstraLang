@@ -1,0 +1,107 @@
+// Compiles and runs every program of examples/beginner/ and compares what it writes with
+// its .expected file: with both compilers, and in every mode of each. From the root of the
+// repository, after tools/bootstrap.sh:
+//
+//     build/astra.exe run tests/check_examples.ast
+//
+// It runs up to 8 examples at a time. `build/check_examples.exe 2` runs 2: under Wine, which
+// keeps a byte for every page a program reserves, each Astra program takes 2.5 GB.
+//
+// Ends with 0 only if everything matched. Without the self-hosted compiler it fails: a
+// check that was left out must not look like one that passed.
+#use std.fs
+#use std.string
+#use std.sys
+#use std.math
+#use std.convert
+
+const FOLDER = "examples/beginner/";
+const SEED = "build\\astra.exe";
+const SELF = "build\\self\\astrac.exe";
+
+global Int jobs = 1;
+global Int passed = 0;
+global Int failed = 0;
+
+process unix_lines(String s) -> String { return string.replace(s, "\r\n", "\n"); }
+
+process report(Bool good, String what, String got) {
+    if (good) {
+        passed++;
+        return;
+    }
+    failed++;
+    io.println("FAIL ${what}");
+    io.println(got);
+}
+
+// The seed writes a line "built ..." before the program runs, the other compiler does not.
+process without_built(String s) -> String {
+    if (!string.starts_with(s, "built ")) { return s; }
+    Int end = string.find(s, "\n");
+    if (end < 0) { return ""; }
+    return string.substring(s, end + 1, string.length(s));
+}
+
+process out_file(String name) -> String { return "build\\examples_${name}.txt"; }
+
+process start(String name, String compiler, String mode) -> sys.App {
+    String file = out_file(name);
+    return sys.execute_to("${compiler} run ${mode} ${FOLDER}${name}.ast", file, "");
+}
+
+process finish(sys.App app, String name, String compiler, String mode) {
+    String what = "${name} (${compiler} ${mode})";
+    Bool ended = sys.started(app) && sys.wait_for(app, 60000);
+    if (!ended) { sys.stop(app); }
+    Int code = sys.exit_code(app);
+    String out = unix_lines(fs.read_file(out_file(name)));
+    fs.remove_file(out_file(name));
+    String expected = unix_lines(fs.read_file("${FOLDER}${name}.expected"));
+    if (!fs.ok() || expected == "") {
+        report(false, what, "no ${name}.expected");
+        return;
+    }
+    report(ended && code == 0 && without_built(out) == expected, what, "exit ${code}\n${out}");
+}
+
+// All examples with one compiler in one mode, several at a time. Never the same example
+// twice at once: its files in build/ have its name.
+process check_all(String[15] names, String compiler, String mode) {
+    sys.App[15] apps;
+    for (Int first = 0; first < 15; first += jobs) {
+        Int end = math.min(first + jobs, 15);
+        for (Int i = first; i < end; i++) { apps[i] = start(names[i], compiler, mode); }
+        for (Int i = first; i < end; i++) { finish(apps[i], names[i], compiler, mode); }
+    }
+}
+
+// 05_input again, this time with answers.
+process check_answers() {
+    String answers = "build\\examples_answers.txt";
+    fs.write_file(answers, "Ada\n15\n");
+    String got = unix_lines(sys.shell_output("build\\05_input.exe < ${answers}"));
+    Bool good = sys.ok() && string.contains(got, "Hello Ada!")
+        && string.contains(got, "In ten years you will be 25.");
+    fs.remove_file(answers);
+    report(good, "05_input with answers", got);
+}
+
+process main() -> Int {
+    let names = [
+        "01_hello", "02_variables", "03_numbers", "04_text", "05_input",
+        "06_decisions", "07_loops", "08_functions", "09_arrays", "10_lists",
+        "11_maps", "12_structs", "13_enums", "14_files", "15_modules",
+    ];
+    if (!fs.exists(SELF)) {
+        io.eprintln("${SELF} is missing: run tools/bootstrap.sh first");
+        return 1;
+    }
+    jobs = math.clamp(convert.string_to_int(sys.argument(0), sys.cpu_count()), 1, 8);
+    for each (mode in ["", "--no-opt", "--ast"]) { check_all(names, SEED, mode); }
+    for each (mode in ["", "--no-opt"]) { check_all(names, SELF, mode); }
+    check_answers();
+    io.println("examples: ${passed} passed, ${failed} failed");
+    if (failed > 0) { return 1; }
+    return 0;
+}

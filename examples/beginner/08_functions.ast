@@ -1,0 +1,22 @@
+// A function is a `process`. What it gives back stands behind `->`.
+process add(Int a, Int b) -> Int {
+    return a + b;
+}
+
+// Nothing behind the brackets: it gives nothing back.
+process greet(String name) {
+    io.println("Hi ${name}!");
+}
+
+// A function may call itself.
+process factorial(Int n) -> Int {
+    if (n <= 1) { return 1; }
+    return n * factorial(n - 1);
+}
+
+process main() {
+    greet("Ada");
+    greet("Linus");
+    io.println("2 + 3 =", add(2, 3));
+    io.println("5! =", factorial(5));
+}
