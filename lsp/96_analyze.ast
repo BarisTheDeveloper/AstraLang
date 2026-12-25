@@ -74,6 +74,7 @@ process reset_front_end() {
     NMODS = 0; CUR_MOD = 0; NIMPS = 1; IMPORT_PKG = false; QUAL_LEN = 0; NO_NAME = 0; BAD_NAME = 0;
     NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
     LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 2048;
+    for (Int i = 0; i < 6; i++) { TEXT_FN[i] = 0; }
     NFNS = 0; NGLOBALS = 0; NVARS = 0; NSCOPE = 0; NKEPT = 0; CUR_RET = 0; LOOP_DEPTH = 0; FRAME_BYTES = 0;
     MAIN_FN = -1; CALL_DEPTH = 0; NLITS = 0; TOO_DEEP = false;
     CUR_F = 0; CUR_NVAR = 0; TAINT_CHANGED = false; SUM_CHANGED = false; REPORT = false; RET_HAS_PTR = false; ALIAS_GLB = false;
@@ -159,6 +160,7 @@ process index_program() {
     for (Int f = 0; f < NFIELDS; f++) { set_sym(FIELDS[f].tok, sy(SY_FIELD, f)); }
     for (Int g = 0; g < NGLOBALS; g++) { set_sym(ntk(GLOBALS[g].node), sy(SY_VAR, g)); }
     for (Int f = 0; f < NFNS; f++) {
+        if (is_text_fn(f)) { continue; }
         set_sym(ntk(FNS[f].node), sy(SY_FN, f));
         index_function(f);
     }
@@ -227,7 +229,7 @@ process index_node(Int n, Int to) {
     } else if (k == N_CALL) {
         Int f = nc(n);
         // what was not checked has no function there
-        if (f >= 0 && f < NFNS && FNS[f].name == na(n)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
+        if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_text_fn(f)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
         index_list(nb(n), to);
     } else if (k == N_PRINT) {
         Int t = ntk(n) + 2;
@@ -320,7 +322,7 @@ process token_at(Int m, Int at) -> Int {
 process function_at(Int t) -> Int {
     for (Int f = 0; f < NFNS; f++) {
         Int n = FNS[f].node;
-        if (ntk(n) <= t && t < end_of(n)) { return f; }
+        if (ntk(n) <= t && t < end_of(n) && !is_text_fn(f)) { return f; }
     }
     return -1;
 }

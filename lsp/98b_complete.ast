@@ -72,7 +72,7 @@ process module_items(Int m, Bool own, Bool types_only, Int group) {
     }
     if (types_only) { return; }
     for (Int f = 0; f < NFNS; f++) {
-        if (tk_mod(ntk(FNS[f].node)) == m && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
+        if (tk_mod(ntk(FNS[f].node)) == m && !is_text_fn(f) && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
     }
     for (Int g = 0; g < NGLOBALS; g++) {
         if (tk_mod(ntk(GLOBALS[g].node)) == m && (own || is_public_symbol(sy(SY_VAR, g)))) { item_of(sy(SY_VAR, g), group); }

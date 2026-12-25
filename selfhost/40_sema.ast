@@ -300,6 +300,88 @@ process pointer_binary(Int n, Int lt, Int rt) -> Int {
     return TY_BOOL;
 }
 
+// does evaluating the expression write memory?
+process has_effects(Int n) -> Bool {
+    if (n == 0) { return false; }
+    Int k = nk(n);
+    if (k == N_CALL || k == N_ASSIGN || k == N_INCDEC) { return true; }
+    if (k == N_FIELD || k == N_ADDR || k == N_DEREF || k == N_UNARY || k == N_ITOF) { return has_effects(na(n)); }
+    if (k == N_INDEX || k == N_BINARY) { return has_effects(nb(n)) || has_effects(na(n)); }
+    return false;
+}
+
+// ---- `+` with text on one side: a call of the runtime, put in here, so that later
+// passes see nothing new. A program without it has no trace of these functions.
+const Int TF_JOIN = 0;                  // (a, b) -> a + b
+const Int TF_APPEND = 1;                // (b, a) -> a + b
+const Int TF_INT = 2;                   // a value -> its text
+const Int TF_FLOAT = 3;
+const Int TF_BOOL = 4;
+const Int TF_CHAR = 5;
+global Int[6] TEXT_FN;                  // 1 + the function, 0: not needed so far
+
+process is_text_fn(Int f) -> Bool {
+    for (Int i = 0; i < 6; i++) { if (TEXT_FN[i] == f + 1) { return true; } }
+    return false;
+}
+
+process text_fn(Int which, Int at) -> Int {
+    if (TEXT_FN[which] != 0) { return TEXT_FN[which] - 1; }
+    if (NFNS >= 2048) { err_node(203, at, "more than 2048 functions"); return -1; }
+    // no name in a source has an @
+    String name = "__concat@0";
+    Int takes = TY_STRING;
+    if (which == TF_APPEND) { name = "__append@0"; }
+    if (which == TF_INT) { name = "__text_int@0"; takes = TY_INT; }
+    if (which == TF_FLOAT) { name = "__fmt_float@0"; takes = TY_FLOAT; }
+    if (which == TF_BOOL) { name = "__text_bool@0"; takes = TY_BOOL; }
+    if (which == TF_CHAR) { name = "__text_char@0"; takes = TY_CHAR; }
+    Int f = NFNS;
+    NFNS += 1;
+    TEXT_FN[which] = f + 1;
+    FNS[f].name = intern(name);
+    NAME_FN[FNS[f].name] = f + 1;
+    FNS[f].ret = TY_STRING;
+    FNS[f].ext = F_EXTERN;
+    FNS[f].p0 = takes;
+    FNS[f].p1 = TY_STRING;
+    FNS[f].np = 1;
+    if (which <= TF_APPEND) { FNS[f].np = 2; }
+    Int n = node2(N_FN, 0, FNS[f].name, 0);
+    set_ty(n, TY_STRING);
+    set_c(n, node2(N_BLOCK, 0, 0, 0));
+    set_d(n, F_EXTERN);
+    FNS[f].node = n;
+    return f;
+}
+
+// node n becomes the call; b may be 0
+process text_call(Int n, Int which, Int a, Int b) -> Int {
+    Int f = text_fn(which, n);
+    if (f < 0) { set_ty(n, TY_ERR); return n; }
+    set_k(n, N_CALL);
+    set_a(n, FNS[f].name);
+    set_b(n, a);
+    set_nx(a, b);
+    set_c(n, f);
+    set_ty(n, TY_STRING);
+    return n;
+}
+
+process has_text(Int t) -> Bool {
+    return t == TY_STRING || t == TY_INT || t == TY_FLOAT || t == TY_BOOL || t == TY_CHAR;
+}
+
+process as_text(Int n) -> Int {
+    Int t = nty(n);
+    if (t == TY_STRING) { return n; }
+    Int which = TF_INT;
+    if (t == TY_FLOAT) { which = TF_FLOAT; }
+    if (t == TY_BOOL) { which = TF_BOOL; }
+    if (t == TY_CHAR) { which = TF_CHAR; }
+    return text_call(node(N_CALL, ntk(n)), which, n, 0);
+}
+
 process check_binary(Int n) -> Int {
     Int op = nc(n);
     check_expr(na(n));
@@ -308,6 +390,10 @@ process check_binary(Int n) -> Int {
     Int rt = nty(nb(n));
     if (lt == TY_ERR || rt == TY_ERR) { return TY_ERR; }
     if (is_ptr(lt) || is_ptr(rt) || lt == TY_NULL || rt == TY_NULL) { return pointer_binary(n, lt, rt); }
+    if (op == T_PLUS && (lt == TY_STRING || rt == TY_STRING) && has_text(lt) && has_text(rt)) {
+        Int left = as_text(na(n));
+        return nty(text_call(n, TF_JOIN, left, as_text(nb(n))));
+    }
     if (op == T_PLUS || op == T_MINUS || op == T_STAR || op == T_SLASH) {
         Int c = arith_common(n, lt, rt);
         if (c != TY_INT && c != TY_FLOAT) { return bad_operands(n, lt, rt); }
@@ -375,6 +461,17 @@ process check_assign(Int n) -> Int {
             err_node(122, nb(n), "null is only usable where a pointer is expected");
             return TY_ERR;
         }
+    }
+    if (op == T_PLUSEQ && tt == TY_STRING && has_text(vt)) {
+        // it becomes `target = target + value`, which finds the target twice
+        if (has_effects(target)) {
+            err_node(300, n, "+= on text needs a target without a call, an assignment or ++ in it");
+            return TY_ERR;
+        }
+        Int value = as_text(nb(n));
+        set_c(n, T_ASSIGN);
+        set_b(n, text_call(node(N_CALL, ntk(nb(n))), TF_APPEND, value, target));
+        return nty(nb(n));
     }
     if (!converts(vt, tt)) { mismatch(nb(n), tt, vt); return TY_ERR; }
     if (TYS[tt].kind == TK_ARRAY && (op != T_ASSIGN || nk(nb(n)) != N_CALL)) {

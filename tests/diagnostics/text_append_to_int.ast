@@ -1,0 +1,4 @@
+process main() {
+    Int n = 1;
+    n += "a";
+}

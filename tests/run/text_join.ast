@@ -1,0 +1,18 @@
+// + and += with text on one side
+struct P { String name; Int n; }
+global String LOG = "";
+process note(String s) -> Int { LOG += s; return 1; }
+process main() {
+    String name = "Ada"; Int level = 20;
+    io.println("Hello " + name + ", level " + level);
+    io.println(1 + 2 + "a" + 1 + 2);
+    io.println("f " + 1.5 + ' ' + true + '!' + false + -0.0);
+    io.println("" + -9223372036854775807 + " " + (-9223372036854775807 - 1) + " " + 0);
+    String s = "x"; s += "y"; s += 3; s += 2.0; s += 'c'; s += true; io.println(s);
+    P[2] p; p[1].name += "in"; p[1].name += p[1].name + p[1].name; io.println(p[1].name);
+    s = "a"; s += s; s += s + "b"; io.println(s);
+    note("1" + "2"); LOG += note("3"); io.println(LOG);
+    String empty; io.println("[" + empty + empty + "]");
+    if ("a" + "b" == "ab" && "a" + 1 != "a2") { io.println("equal"); }
+    Ptr[P] q = new P; (*q).name += "heap"; (*q).name += (*q).n; io.println((*q).name); delete q;
+}

@@ -1,0 +1,11 @@
+// the order of evaluation is that of Int; targets are any place
+global String S = "a"; global Int I = 1;
+process f() -> String { S += "f"; return "r"; }
+process g() -> Int { I += 10; return 100; }
+process main() {
+    String x = S + f(); io.println(x); S += f(); io.println(S);
+    Int y = I + g(); io.println(y); I += g(); io.println(I);
+    Ptr[String] p = &S; *p += "p"; *p += *p; io.println(*p);
+    String[3] t; for (Int i = 0; i < 3; i++) { t[i] += i; t[i] += t[i]; } io.println(t[0] + t[1] + t[2]);
+    Bool b = S == "a" + 'b' || S != "" + 1.0; io.println("b=" + b + (1 < 2) + (3 + 4) + -5 + !b);
+}

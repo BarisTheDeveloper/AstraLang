@@ -46,6 +46,14 @@ global types_assignable
 %define G_NODE      24
 %define G_USED      32
 
+; what `+` with text on one side calls, in the order of tf_names
+%define TF_JOIN     0    ; (a, b) -> a + b
+%define TF_APPEND   1    ; (b, a) -> a + b
+%define TF_INT      2    ; a value -> its text
+%define TF_FLOAT    3
+%define TF_BOOL     4
+%define TF_CHAR     5
+%define TF_COUNT    6
 %define F_NAME      0
 %define F_NLEN      8
 %define F_NODE      16
@@ -86,6 +94,8 @@ sm_nnameid:  dq 0
 
 section .bss
 sm_calldepth: resq 1
+sm_prog:    resq 1                      ; the N_PROGRAM
+sm_text_fns: resq 2*TF_COUNT            ; sm_text_fn: function entry, name node; 0 = not needed so far
 sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
 sm_vnode:   resq MAX_VARS                   ; every variable of the function, by vid
 sm_vused:   resb MAX_VARS                   ; was it read, by vid (slots are reused)
@@ -220,6 +230,18 @@ t_not_callable: db "only a function name or io.print can be called", 0
 t_not_lvalue:   db "this expression cannot be assigned", 0
 t_bad_pointee:  db "a pointer cannot point to Void or AnyType", 0
 t_many_fns:     db "more than 2048 functions", 0
+t_text_place:   db "+= on text needs a target without a call, an assignment or ++ in it", 0
+; no name in a source has an @; what is emitted ends before it
+tfn_join:        db "__concat@0"
+tfn_append:      db "__append@0"
+tfn_int:         db "__text_int@0"
+tfn_float:       db "__fmt_float@0"
+tfn_bool:        db "__text_bool@0"
+tfn_char:        db "__text_char@0"
+tfn_end:
+align 8
+tf_names:       dq tfn_join, tfn_append, tfn_int, tfn_float, tfn_bool, tfn_char, tfn_end
+tf_types:       dd TY_STRING, TY_STRING, TY_INT, TY_FLOAT, TY_BOOL, TY_CHAR
 t_many_globals: db "more than 1024 globals", 0
 t_addr_place:   db "only a variable, field, element or *p has an address", 0
 t_addr_const:   db "there is no pointer to a constant", 0
@@ -856,6 +878,7 @@ sema_run:
         mov     qword [sm_main], 0
         mov     qword [sm_nglobal], 0
         mov     [rbp-32], rcx
+        mov     [sm_prog], rcx
 
         ; the tree must be shallow enough for every later pass to recurse over
         mov     rcx, [rbp-32]
@@ -3523,7 +3546,7 @@ check_expr:
         je      .ptr_binop
         mov     eax, [rbp-56]
         cmp     eax, TT_PLUS
-        je      .arith
+        je      .plus
         cmp     eax, TT_MINUS
         je      .arith
         cmp     eax, TT_STAR
@@ -3564,6 +3587,33 @@ check_expr:
         je      .compare
         mov     ecx, N_BINOP               ; an operator with no typing rule
         call    dg_ice_node
+; text on one side, and on the other something that can be printed: a call
+.plus:
+        cmp     dword [rbp-40], TY_STRING
+        je      .text
+        cmp     dword [rbp-48], TY_STRING
+        jne     .arith
+.text:
+        mov     ecx, [rbp-40]
+        call    sm_has_text
+        test    eax, eax
+        jz      .arith
+        mov     ecx, [rbp-48]
+        call    sm_has_text
+        test    eax, eax
+        jz      .arith
+        mov     rcx, [r12+NA_A]
+        call    sm_as_text
+        mov     [rbp-64], rax
+        mov     rcx, [r12+NA_B]
+        call    sm_as_text
+        mov     r9, rax
+        mov     r8, [rbp-64]
+        mov     edx, TF_JOIN
+        mov     rcx, r12
+        call    sm_text_call
+        mov     eax, [r12+NA_TTYPE]
+        jmp     .fin
 ; only ==, !=, ===, !== : same pointer type, or a pointer and null
 .ptr_binop:
         mov     eax, [rbp-56]
@@ -3831,6 +3881,43 @@ check_expr:
         call    err_node
         jmp     .as_err
 .as_compat:
+        cmp     dword [r12+NA_OP], TT_PLUSEQ
+        jne     .as_plain
+        cmp     dword [rbp-40], TY_STRING
+        jne     .as_plain
+        mov     ecx, [rbp-48]
+        call    sm_has_text
+        test    eax, eax
+        jz      .as_plain
+        ; it becomes `target = target + value`, which finds the target twice
+        mov     rcx, [r12+NA_A]
+        call    sm_has_effects
+        test    eax, eax
+        jz      .as_text
+        lea     rcx, [rel t_text_place]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNIMPL
+        call    err_node
+        jmp     .as_err
+.as_text:
+        mov     rcx, [r12+NA_B]
+        call    sm_as_text
+        mov     [rbp-64], rax
+        mov     rcx, [r12+NA_B]
+        call    sm_node_at
+        mov     rcx, rax
+        mov     edx, TF_APPEND
+        mov     r8, [rbp-64]
+        mov     r9, [r12+NA_A]
+        call    sm_text_call
+        mov     [r12+NA_B], rax
+        mov     dword [r12+NA_OP], TT_ASSIGN
+        mov     ecx, [rax+NA_TTYPE]
+        cmp     ecx, TY_ERROR
+        je      .as_err
+        jmp     .as_done
+.as_plain:
         mov     ecx, [rbp-40]
         mov     edx, [rbp-48]
         call    types_assignable
@@ -6291,6 +6378,224 @@ sm_mismatch_code:
         ret
 .ptr:
         mov     eax, E_PTRTYPE
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; `+` and `+=` with text on one side become calls of the runtime here, so that the
+; passes behind sema see nothing new. A program without them has no trace of these
+; functions. The same as text_fn() and its neighbours in selfhost/40_sema.ast.
+; ---------------------------------------------------------------------------
+; sm_has_text(ecx = type) -> eax = 1 for what io.print can write
+sm_has_text:
+        xor     eax, eax
+        cmp     ecx, TY_STRING
+        je      .yes
+        cmp     ecx, TY_INT
+        je      .yes
+        cmp     ecx, TY_FLOAT
+        je      .yes
+        cmp     ecx, TY_BOOL
+        je      .yes
+        cmp     ecx, TY_CHAR
+        jne     .r
+.yes:
+        inc     eax
+.r:
+        ret
+
+; sm_node_at(rcx = node) -> rax = a new empty one at its place in the source
+sm_node_at:
+        push    rbx
+        sub     rsp, 32
+        mov     rbx, rcx
+        mov     ecx, NA_SIZE
+        call    arena_alloc
+        mov     ecx, [rbx+NA_LINE]
+        mov     [rax+NA_LINE], ecx
+        mov     ecx, [rbx+NA_COL]
+        mov     [rax+NA_COL], ecx
+        mov     ecx, [rbx+NA_SPAN]
+        mov     [rax+NA_SPAN], ecx
+        add     rsp, 32
+        pop     rbx
+        ret
+
+; sm_as_text(rcx = checked expression) -> rax = one of type String
+sm_as_text:
+        mov     edx, TF_INT
+        mov     eax, [rcx+NA_TTYPE]
+        cmp     eax, TY_STRING
+        jne     .convert
+        mov     rax, rcx
+        ret
+.convert:
+        cmp     eax, TY_INT
+        je      .which
+        mov     edx, TF_FLOAT
+        cmp     eax, TY_FLOAT
+        je      .which
+        mov     edx, TF_BOOL
+        cmp     eax, TY_BOOL
+        je      .which
+        mov     edx, TF_CHAR
+.which:
+        push    rbx
+        sub     rsp, 48
+        mov     rbx, rcx
+        mov     [rsp+40], rdx
+        call    sm_node_at
+        mov     rcx, rax
+        mov     rdx, [rsp+40]
+        mov     r8, rbx
+        xor     r9d, r9d
+        call    sm_text_call
+        add     rsp, 48
+        pop     rbx
+        ret
+
+; sm_text_call(rcx = node, edx = TF_*, r8, r9 = arguments, r9 may be 0) -> rax = the
+; node, which is that call now
+sm_text_call:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     rbx, rcx
+        mov     [rbp-16], rdx
+        mov     [rbp-24], r8
+        mov     [rbp-32], r9
+        call    sm_text_fn
+        test    rax, rax
+        jz      .full
+        mov     [rbx+NA_E], rax
+        mov     [rbx+NA_A], rdx
+        mov     dword [rbx+NA_KIND], N_CALL
+        mov     dword [rbx+NA_OP], 0
+        mov     rcx, [rbp-24]
+        mov     rdx, [rbp-32]
+        mov     [rcx+NA_NEXT], rdx
+        mov     [rbx+NA_B], rcx
+        mov     dword [rbx+NA_SLOT], 0
+        mov     dword [rbx+NA_TTYPE], TY_STRING
+        jmp     .out
+.full:
+        mov     dword [rbx+NA_TTYPE], TY_ERROR
+.out:
+        mov     rax, rbx
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; sm_text_fn(rcx = node for an error, edx = TF_*) -> rax = its entry, rdx = a name node
+; for a call; rax = 0: reported that there is no room
+sm_text_fn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     ebx, edx
+        lea     r13, [rel sm_text_fns]
+        mov     rax, rbx
+        shl     rax, 4
+        add     r13, rax
+        mov     rax, [r13]
+        mov     rdx, [r13+8]
+        test    rax, rax
+        jnz     .out
+        cmp     qword [sm_nfunc], 2048
+        jb      .room
+        mov     [rbp-32], rcx
+        lea     rcx, [rel t_many_fns]
+        call    tail_str
+        mov     rcx, [rbp-32]
+        mov     edx, E_LIMIT
+        call    err_node
+        xor     eax, eax
+        jmp     .out
+.room:
+        lea     rax, [rel tf_names]
+        mov     rcx, [rax+rbx*8]
+        mov     [rbp-40], rcx             ; the name
+        mov     rax, [rax+rbx*8+8]
+        sub     rax, rcx
+        mov     [rbp-48], rax             ; its length
+        ; the declaration, as the parser makes it, in front of the others
+        mov     ecx, NA_SIZE
+        call    arena_alloc
+        mov     r12, rax
+        mov     dword [r12+NA_KIND], N_FN
+        mov     rcx, [rbp-40]
+        mov     [r12+NA_A], rcx
+        mov     ecx, [rbp-48]
+        mov     [r12+NA_LEN], ecx
+        mov     dword [r12+NA_D], TY_STRING
+        mov     dword [r12+NA_FLAGS], FL_EXTERN
+        mov     ecx, NA_SIZE
+        call    arena_alloc
+        mov     dword [rax+NA_KIND], N_BLOCK
+        mov     [r12+NA_C], rax
+        mov     ecx, NA_SIZE
+        call    arena_alloc
+        mov     dword [rax+NA_KIND], N_VARDECL
+        lea     rcx, [rel tf_types]
+        mov     ecx, [rcx+rbx*4]
+        mov     [rax+NA_TTYPE], ecx
+        mov     [r12+NA_B], rax
+        cmp     ebx, TF_APPEND
+        ja      .declared
+        mov     ecx, NA_SIZE
+        call    arena_alloc
+        mov     dword [rax+NA_KIND], N_VARDECL
+        mov     dword [rax+NA_TTYPE], TY_STRING
+        mov     rcx, [r12+NA_B]
+        mov     [rcx+NA_NEXT], rax
+.declared:
+        mov     rax, [sm_prog]
+        mov     rcx, [rax+NA_A]
+        mov     [r12+NA_NEXT], rcx
+        mov     [rax+NA_A], r12
+        ; its entry
+        imul    rax, [sm_nfunc], FN_SIZE
+        add     rax, [sm_fns]
+        inc     qword [sm_nfunc]
+        mov     [r13], rax
+        mov     rcx, [rbp-40]
+        mov     [rax+F_NAME], rcx
+        mov     rcx, [rbp-48]
+        mov     [rax+F_NLEN], rcx
+        mov     [rax+F_NODE], r12
+        mov     dword [rax+F_RET], TY_STRING
+        lea     rcx, [rel tf_types]
+        mov     ecx, [rcx+rbx*4]
+        mov     [rax+F_PTYPES], ecx
+        mov     dword [rax+F_PTYPES+4], TY_STRING
+        mov     dword [rax+F_NPARAM], 1
+        cmp     ebx, TF_APPEND
+        ja      .entered
+        mov     dword [rax+F_NPARAM], 2
+.entered:
+        ; the name in a call: a node with its token
+        mov     ecx, NA_SIZE + TK_SIZE
+        call    arena_alloc
+        mov     dword [rax+NA_KIND], N_IDENT
+        lea     rdx, [rax+NA_SIZE]
+        mov     [rax+NA_A], rdx
+        mov     rcx, [rbp-40]
+        mov     [rdx+TK_PTR], rcx
+        mov     [rax+NA_B], rcx
+        mov     ecx, [rbp-48]
+        mov     [rdx+TK_LEN], ecx
+        mov     [rax+NA_LEN], ecx
+        mov     [r13+8], rax
+        mov     rdx, rax
+        mov     rax, [r13]
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
         leave
         ret
 

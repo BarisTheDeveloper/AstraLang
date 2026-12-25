@@ -1,0 +1,5 @@
+process f() -> Int { return 0; }
+process main() {
+    String[2] t;
+    t[f()] += "a";
+}

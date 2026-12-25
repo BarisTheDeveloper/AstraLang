@@ -431,16 +431,6 @@ process lower_logic(Int n) -> Int {
     return load_place(tmp, TY_BOOL);
 }
 
-// does evaluating the expression write memory?
-process has_effects(Int n) -> Bool {
-    if (n == 0) { return false; }
-    Int k = nk(n);
-    if (k == N_CALL || k == N_ASSIGN || k == N_INCDEC) { return true; }
-    if (k == N_FIELD || k == N_ADDR || k == N_DEREF || k == N_UNARY || k == N_ITOF) { return has_effects(na(n)); }
-    if (k == N_INDEX || k == N_BINARY) { return has_effects(nb(n)) || has_effects(na(n)); }
-    return false;
-}
-
 process lower_assign(Int n) -> Int {
     Int op = nc(n);
     Int target = na(n);

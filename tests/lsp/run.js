@@ -299,6 +299,27 @@ tests.diagnostics = async () => session([W], async (c) => {
   ok('diagnostics/ring', codes(d)[0] === 'E0129' && d.diagnostics[0].message.includes('r1.ast:1 -> r2.ast:1 -> r1.ast'), d);
 });
 
+// ------------------------------------------------------------- joining text ---
+tests.text_join = async () => session([W], async (c) => {
+  const s = source('join/main.ast', `process main() {
+    String who = "Ada";
+    String $1line = "Hi " + who + 1 + 2.5 + true + 'c';
+    $2line += $3who + 1;
+    io.println(line);$4
+}
+`);
+  const seen = c.diagnosed(s.file);
+  c.open(s.file);
+  same('text_join/no_problems', codes(await seen), []);
+  // what the checker puts in for + is nobody's to see
+  const l = labels(await c.request('textDocument/completion', doc(s, 4)));
+  ok('text_join/completion', l.includes('line') && l.includes('main') && !l.some((x) => x.startsWith('__')), l);
+  same('text_join/symbols', (await c.request('textDocument/documentSymbol', { textDocument: { uri: s.uri } })).map((x) => x.name), ['main']);
+  ok('text_join/hover', /String line/.test(JSON.stringify(await c.request('textDocument/hover', doc(s, 2)))));
+  ok('text_join/hover_operand', /String who/.test(JSON.stringify(await c.request('textDocument/hover', doc(s, 3)))));
+  same('text_join/references', (await c.request('textDocument/references', doc(s, 1, { context: { includeDeclaration: true } }))).length, 3);
+});
+
 // -------------------------------------------------------------- completion ---
 tests.completion = async () => session([W], async (c) => {
   source('comp/shapes.ast', '// Shapes.\npub struct Box { Int w; Int h; }\nstruct Secret { Int s; }\n// The area.\npub process area(Box b) -> Int { return b.w * b.h; }\nprocess helper() { }\npub const Int SIDES = 4;\nInt hidden_counter;\n');

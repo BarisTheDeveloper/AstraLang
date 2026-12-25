@@ -1,0 +1,5 @@
+// 220 operands, left to right
+process main() {
+    String a = "x"; Int k = 7;
+    io.println(a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k + a + k);
+}

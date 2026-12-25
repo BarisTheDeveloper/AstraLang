@@ -310,10 +310,18 @@ Precedence, lowest to highest:
 * `==`, `!=`, `===` and `!==` also work on two `Bool`s or two `Char`s; mixed
   types (`Char` with `Int`, `Bool` with `Int`) and ordering are `E0101`.
 * Pointers compare with `==` and `!=` (section 3c); `null == null` is `E0122`.
+* **`+` with text**: when one side is a `String` and the other a `String`, `Int`,
+  `Float`, `Bool` or `Char`, the result is both as one new `String`, each written as
+  `io.print` writes it: `"level " + 20 + ", " + true` is `level 20, true`. `+` goes from
+  left to right, so `1 + 2 + "a"` is `3a` and `"a" + 1 + 2` is `a12`. `Char + Char`
+  without a `String` stays `E0101`; write `"" + a + b`. `s += x` is `s = s + x` for the
+  same types; its target may not contain a call, an assignment or `++` (`E0300`). The
+  strings made this way are never freed, and `s += x` copies all of `s` each time. A
+  global's initialiser is still a literal.
 * `==` / `!=` on `String` compare bytes through `astra_str_eq`. Other string
   comparisons (`<`, `>`, …) are rejected (`E0101`).
-* Compound assignment works on `Int` (all operators) and `Float`
-  (`+=` `-=` `*=` `/=`). Anything else is `E0101`.
+* Compound assignment works on `Int` (all operators), `Float`
+  (`+=` `-=` `*=` `/=`) and `String` (`+=`, above). Anything else is `E0101`.
 * `++` / `--` work on `Int` and `Float`.
 * In an assignment the right-hand side is evaluated first, then the target's
   index: in `a[k] += k++` the element written is `a[k]` with the new `k`. The

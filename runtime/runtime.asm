@@ -979,6 +979,10 @@ global astra_fn___sleep
 global astra_fn___canon
 global astra_fn___fmt_float
 global astra_fn___concat
+global astra_fn___append
+global astra_fn___text_int
+global astra_fn___text_bool
+global astra_fn___text_char
 global astra_fn___read_line
 global astra_fn___open
 global astra_fn___fread
@@ -3061,6 +3065,57 @@ astra_fn___fmt_float:                   ; (x) -> String, the text io.print write
         mov     ecx, HS_FMT
         call    astra_fn___sb_str
         leave
+        ret
+
+; what `+` and `+=` with text on one side call (sema puts the calls in)
+astra_fn___append:                      ; (b, a) -> a + b: `a += b` evaluates b first
+        xchg    rcx, rdx
+        jmp     astra_fn___concat
+
+astra_fn___text_bool:                   ; (Bool) -> what io.print writes, also below
+        test    cl, cl
+        lea     rcx, [rt_true]
+        mov     edx, 4
+        jnz     hs_make
+        lea     rcx, [rt_false]
+        mov     edx, 5
+        jmp     hs_make
+
+astra_fn___text_char:                   ; (Char) -> String of one byte
+        sub     rsp, 40
+        mov     [rsp+32], cl
+        lea     rcx, [rsp+32]
+        mov     edx, 1
+        call    hs_make
+        add     rsp, 40
+        ret
+
+astra_fn___text_int:                    ; (Int) -> String
+        sub     rsp, 72
+        lea     r8, [rsp+64]            ; the digits go down from here
+        mov     r9, r8
+        mov     rax, rcx
+        neg     rax                     ; the most negative one stays, and is right unsigned
+        cmovs   rax, rcx
+        mov     r10d, 10
+.digit:
+        xor     edx, edx
+        div     r10
+        add     dl, '0'
+        dec     r8
+        mov     [r8], dl
+        test    rax, rax
+        jnz     .digit
+        test    rcx, rcx
+        jns     .done
+        dec     r8
+        mov     byte [r8], '-'
+.done:
+        mov     rcx, r8
+        mov     rdx, r9
+        sub     rdx, r8
+        call    hs_make
+        add     rsp, 72
         ret
 
 astra_fn___concat:                      ; (a, b) -> String

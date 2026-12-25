@@ -1,0 +1,5 @@
+process main() {
+    const String s = "x";
+    s += "a";
+    io.println(s);
+}

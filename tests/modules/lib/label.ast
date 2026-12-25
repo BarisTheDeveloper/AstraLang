@@ -1,0 +1,4 @@
+// joins text itself, in a module of its own
+pub struct Tag { String name; Int id; }
+pub global String log = "";
+pub process of(Tag t) -> String { log += t.id; return "<" + t.name + "#" + t.id + ">"; }

@@ -1,0 +1,2 @@
+global String G = "a" + "b";
+process main() { io.println(G); }

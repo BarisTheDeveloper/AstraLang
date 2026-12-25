@@ -1,0 +1,4 @@
+process main() {
+    Ptr[Int] p = null;
+    io.println("a" + p);
+}

@@ -1,0 +1,5 @@
+struct P { Int n; }
+process main() {
+    P p;
+    io.println("a" + p);
+}
