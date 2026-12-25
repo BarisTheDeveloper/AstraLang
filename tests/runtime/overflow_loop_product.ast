@@ -1,6 +1,4 @@
 process main() {
-    Int max = 9223372036854775807;
-    Int min = -9223372036854775808;
     // i * 1000000007 grows with i
     Int n = 100000000000;
     Int last = 0;

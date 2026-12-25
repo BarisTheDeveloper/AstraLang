@@ -1,6 +1,4 @@
 process main() {
-    Int max = 9223372036854775807;
-    Int min = -9223372036854775808;
     // known while compiling; it is still the program that stops, when it gets there
     io.println("before");
     io.println(9223372036854775807 + 1);

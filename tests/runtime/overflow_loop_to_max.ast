@@ -1,6 +1,5 @@
 process main() {
     Int max = 9223372036854775807;
-    Int min = -9223372036854775808;
     // i <= max is always true: the step past it stops
     Int count = 0;
     for (Int i = max - 2; i <= max; i++) { io.println(i); count++; }

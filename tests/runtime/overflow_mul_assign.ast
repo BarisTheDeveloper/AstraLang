@@ -1,5 +1,4 @@
 process main() {
-    Int max = 9223372036854775807;
     Int min = -9223372036854775808;
     Ptr[Int] p = new Int;
     *p = min;
