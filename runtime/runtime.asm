@@ -44,6 +44,7 @@ global astra_chkstk
 %define HS_NSB      24                  ; string builders: 0..15 programs, 16..23 std and runtime
 %define HS_FMT      23                  ; the one print_float writes into for __fmt_float
 %define HS_NFILE    64                  ; open files; a power of two
+%define HS_NPROC    256                 ; programs that go on; a power of two
 %define HS_INBUF    4096
 %define HS_MAXARG   256
 %define HS_NARENA   8                   ; a power of two
@@ -944,6 +945,10 @@ extern FindFirstFileA
 extern FindNextFileA
 extern FindClose
 extern TerminateProcess
+extern GetCurrentProcessId
+extern GetActiveProcessorCount
+extern GetCurrentDirectoryA
+extern SetCurrentDirectoryA
 extern GetTickCount64
 extern PeekNamedPipe
 extern GetFileAttributesExA
@@ -1012,6 +1017,15 @@ global astra_fn___stdin_read
 global astra_fn___send
 global astra_fn___stamp
 global astra_fn___recode
+global astra_fn___prog_start
+global astra_fn___prog_wait
+global astra_fn___prog_code
+global astra_fn___prog_id
+global astra_fn___prog_stop
+global astra_fn___my_id
+global astra_fn___cpus
+global astra_fn___cwd
+global astra_fn___chdir
 
 section .bss
 hs_ok:          resq 1
@@ -1033,6 +1047,12 @@ hs_sb_cap:      resq HS_NSB
 hs_files:       resq HS_NFILE           ; Win32 handles, 0 = free
 hs_file_no:     resq HS_NFILE           ; the number the program has for it
 hs_file_last:   resq 1
+hs_prog:        resq HS_NPROC           ; process handles, 0 = ended or never used
+hs_prog_job:    resq HS_NPROC
+hs_prog_no:     resq HS_NPROC           ; the number the program has for it
+hs_prog_id:     resq HS_NPROC
+hs_prog_code:   resq HS_NPROC
+hs_prog_last:   resq 1
 hs_in_pos:      resd 1                  ; buffered standard input
 hs_in_len:      resd 1
 hs_in_buf:      resb HS_INBUF
@@ -2157,16 +2177,127 @@ astra_fn___remove:                      ; (path) -> Bool: no such file remains
         leave
         ret
 
+; hs_job_limit(rcx = job, edx = its only limits) -> eax = 0 when that failed
+hs_job_limit:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 208
+        mov     [rbp-8], rdi
+        lea     rdi, [rbp-160]          ; JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        xor     eax, eax
+        mov     r8, rcx
+        mov     ecx, 18
+        rep     stosq
+        mov     [rbp-160+16], edx
+        mov     rcx, r8
+        mov     edx, 9
+        lea     r8, [rbp-160]
+        mov     r9d, 144
+        call    SetInformationJobObject
+        mov     rdi, [rbp-8]
+        leave
+        ret
+
+; hs_spawn(rcx = command line, rdx = STARTUPINFOA, r8 = PROCESS_INFORMATION, r9d = job
+; limits) -> eax = 1 when the program runs, rdx = the job it is in, or 0. The job is
+; there first and the program starts in it: there is no moment at which this program
+; could be killed and leave the other one suspended or out of the job.
+hs_spawn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 448
+        mov     [rbp-8], rsi
+        mov     [rbp-16], rdi
+        mov     [rbp-24], rcx
+        mov     [rbp-32], rdx
+        mov     [rbp-40], r8
+        mov     [rbp-48], r9
+        xor     ecx, ecx
+        xor     edx, edx
+        call    CreateJobObjectA
+        mov     [rbp-56], rax
+        test    rax, rax
+        jz      .plain
+        mov     rcx, rax
+        mov     edx, [rbp-48]
+        call    hs_job_limit
+        test    eax, eax
+        jz      .no_job
+        mov     qword [rbp-64], 144     ; the attribute list, for one attribute
+        lea     rcx, [rbp-208]
+        mov     edx, 1
+        xor     r8d, r8d
+        lea     r9, [rbp-64]
+        call    InitializeProcThreadAttributeList
+        test    eax, eax
+        jz      .no_job
+        lea     rcx, [rbp-208]
+        xor     edx, edx
+        mov     r8d, 0x2000D            ; PROC_THREAD_ATTRIBUTE_JOB_LIST
+        lea     r9, [rbp-56]
+        mov     qword [rsp+32], 8
+        mov     qword [rsp+40], 0
+        mov     qword [rsp+48], 0
+        call    UpdateProcThreadAttribute
+        test    eax, eax
+        jz      .no_job
+        mov     rsi, [rbp-32]
+        lea     rdi, [rbp-320]          ; STARTUPINFOEXA
+        mov     ecx, 13
+        rep     movsq
+        mov     dword [rbp-320], 112
+        lea     rax, [rbp-208]
+        mov     [rbp-320+104], rax
+        mov     eax, 0x80000            ; EXTENDED_STARTUPINFO_PRESENT
+        lea     rdx, [rbp-320]
+        call    .create
+        test    eax, eax
+        jnz     .out
+.no_job:                                ; then only the program itself can be stopped
+        mov     rcx, [rbp-56]
+        call    CloseHandle
+        mov     qword [rbp-56], 0
+.plain:
+        xor     eax, eax
+        mov     rdx, [rbp-32]
+        call    .create
+.out:
+        mov     rdx, [rbp-56]
+        mov     rsi, [rbp-8]
+        mov     rdi, [rbp-16]
+        leave
+        ret
+.create:                                ; eax = flags, rdx = startup information -> eax
+        sub     rsp, 88
+        mov     [rsp+40], rax
+        mov     [rsp+64], rdx
+        mov     rcx, [rbp-24]
+        call    hs_cstr
+        mov     rdx, rax                ; CreateProcessA may edit its copy
+        xor     ecx, ecx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        mov     qword [rsp+32], 1
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        mov     rax, [rbp-40]
+        mov     [rsp+72], rax
+        call    CreateProcessA
+        test    eax, eax
+        setne   al
+        movzx   eax, al
+        add     rsp, 88
+        ret
+
 ; (command line, stdout file, stderr file, milliseconds) -> exit code (0 to
 ; 2^32-1), -1: not started, -2: stopped after that time, -3: stopped because it and
 ; the programs it started wrote more than __write_limit allowed. Standard input is
 ; empty. "Stopped" includes the programs it started. All of them also end when this
-; program is killed meanwhile: the job is there before the program is, and Windows
-; ends what is in it with the last handle.
+; program is killed meanwhile: Windows ends what is in the job with its last handle.
 astra_fn___run_to:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 880
+        sub     rsp, 400
         mov     [rbp-8], rbx
         mov     [rbp-16], rsi
         mov     [rbp-24], rdi
@@ -2205,54 +2336,12 @@ astra_fn___run_to:
         je      .close
         cmp     qword [rbp-64], -1
         je      .close
-        xor     ecx, ecx
-        xor     edx, edx
-        call    CreateJobObjectA
-        mov     [rbp-232], rax
-        test    rax, rax
-        jz      .plain
-        mov     edx, 0x2000             ; JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        call    .limit
-        test    eax, eax
-        jz      .no_job
-        mov     qword [rbp-488], 144    ; the attribute list, for one attribute
-        lea     rcx, [rbp-640]
-        mov     edx, 1
-        xor     r8d, r8d
-        lea     r9, [rbp-488]
-        call    InitializeProcThreadAttributeList
-        test    eax, eax
-        jz      .no_job
-        lea     rcx, [rbp-640]
-        xor     edx, edx
-        mov     r8d, 0x2000D            ; PROC_THREAD_ATTRIBUTE_JOB_LIST
-        lea     r9, [rbp-232]
-        mov     qword [rsp+32], 8
-        mov     qword [rsp+40], 0
-        mov     qword [rsp+48], 0
-        call    UpdateProcThreadAttribute
-        test    eax, eax
-        jz      .no_job
-        lea     rsi, [rbp-160]          ; STARTUPINFOEXA
-        lea     rdi, [rbp-480]
-        mov     ecx, 13
-        rep     movsq
-        mov     dword [rbp-480], 112
-        lea     rax, [rbp-640]
-        mov     [rbp-376], rax
-        mov     eax, 0x80000            ; EXTENDED_STARTUPINFO_PRESENT
-        lea     rdx, [rbp-480]
-        call    .create
-        test    eax, eax
-        jnz     .wait
-.no_job:                                ; then only the program itself can be stopped
-        mov     rcx, [rbp-232]
-        call    CloseHandle
-        mov     qword [rbp-232], 0
-.plain:
-        xor     eax, eax
+        mov     rcx, [rbp-32]
         lea     rdx, [rbp-160]
-        call    .create
+        lea     r8, [rbp-192]           ; PROCESS_INFORMATION
+        mov     r9d, 0x2000             ; JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        call    hs_spawn
+        mov     [rbp-232], rdx
         test    eax, eax
         jz      .close
 .wait:
@@ -2313,8 +2402,9 @@ astra_fn___run_to:
         call    CloseHandle
         cmp     qword [rbp-232], 0
         je      .close
+        mov     rcx, [rbp-232]
         xor     edx, edx                ; what it left running may go on
-        call    .limit
+        call    hs_job_limit
         mov     rcx, [rbp-232]
         call    CloseHandle
 .close:
@@ -2334,40 +2424,6 @@ astra_fn___run_to:
         mov     rsi, [rbp-16]
         mov     rdi, [rbp-24]
         leave
-        ret
-.create:                                ; eax = flags, rdx = startup information -> eax
-        sub     rsp, 88
-        mov     [rsp+40], rax
-        mov     [rsp+64], rdx
-        mov     rcx, [rbp-32]
-        call    hs_cstr
-        mov     rdx, rax
-        xor     ecx, ecx
-        xor     r8d, r8d
-        xor     r9d, r9d
-        mov     qword [rsp+32], 1
-        mov     qword [rsp+48], 0
-        mov     qword [rsp+56], 0
-        lea     rax, [rbp-192]          ; PROCESS_INFORMATION
-        mov     [rsp+72], rax
-        call    CreateProcessA
-        add     rsp, 88
-        ret
-.limit:                                 ; edx = the only limits of the job -> eax
-        push    rdi
-        sub     rsp, 32
-        lea     rdi, [rbp-784]          ; JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        xor     eax, eax
-        mov     ecx, 18
-        rep     stosq
-        mov     [rbp-784+16], edx
-        mov     rcx, [rbp-232]
-        mov     edx, 9
-        lea     r8, [rbp-784]
-        mov     r9d, 144
-        call    SetInformationJobObject
-        add     rsp, 32
-        pop     rdi
         ret
 .file:                                  ; rcx = String, edx = access, eax = disposition
         sub     rsp, 72
@@ -2393,6 +2449,285 @@ hs_nul_open:                            ; an inheritable handle that reads nothi
         mov     qword [rsp+48], 0
         call    CreateFileA
         add     rsp, 72
+        ret
+
+; ---- programs that go on while this one does. A number is a slot of the table plus a
+; multiple of HS_NPROC, so that it never means a program started later in that slot.
+; When __prog_wait has seen the end, the handles are closed and the slot may be used
+; again; until then it still knows the exit code.
+
+; (command line, stdout file, stderr file) -> number, or -1: not started. Without the
+; names it has the input and output of this program; with them its input is empty. An
+; empty second name: stderr goes to the first file as well.
+astra_fn___prog_start:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 304
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rsi
+        mov     [rbp-24], rdi
+        mov     [rbp-32], rcx
+        mov     [rbp-40], rdx
+        mov     [rbp-48], r8
+        mov     rbx, [hs_prog_last]     ; go round, so that exit codes are kept for long
+        shr     rbx, 8
+        lea     rax, [hs_prog]
+        mov     ecx, HS_NPROC
+.slot:
+        and     ebx, HS_NPROC-1
+        cmp     qword [rax+rbx*8], 0
+        je      .free
+        inc     ebx
+        dec     ecx
+        jnz     .slot
+        mov     rax, -1
+        jmp     .out
+.free:
+        lea     rdi, [rbp-160]          ; STARTUPINFOA, its three handles at the end
+        xor     eax, eax
+        mov     ecx, 13
+        rep     stosq
+        mov     dword [rbp-160], 104
+        mov     qword [rbp-216], 24     ; SECURITY_ATTRIBUTES: handles are inherited
+        mov     qword [rbp-208], 0
+        mov     qword [rbp-200], 1
+        mov     rsi, -1                 ; the number
+        mov     rcx, [rbp-40]
+        test    rcx, rcx
+        jz      .go
+        cmp     qword [rcx], 0
+        je      .go
+        mov     dword [rbp-100], 0x100  ; STARTF_USESTDHANDLES
+        call    .file
+        mov     [rbp-72], rax
+        mov     [rbp-64], rax
+        cmp     rax, -1
+        je      .close
+        mov     rcx, [rbp-48]
+        test    rcx, rcx
+        jz      .input
+        cmp     qword [rcx], 0
+        je      .input
+        call    .file
+        mov     [rbp-64], rax
+        cmp     rax, -1
+        je      .close
+.input:
+        lea     rcx, [hs_nul]
+        call    hs_nul_open
+        mov     [rbp-80], rax
+.go:
+        mov     rcx, [rbp-32]
+        lea     rdx, [rbp-160]
+        lea     r8, [rbp-192]
+        xor     r9d, r9d                ; it may go on after the end of this program
+        call    hs_spawn
+        mov     [rbp-224], rdx
+        test    eax, eax
+        jz      .close
+        mov     rcx, [rbp-184]
+        call    CloseHandle
+        mov     rcx, [rbp-192]
+        lea     rax, [hs_prog]
+        mov     [rax+rbx*8], rcx
+        mov     rcx, [rbp-224]
+        lea     rax, [hs_prog_job]
+        mov     [rax+rbx*8], rcx
+        mov     ecx, [rbp-176]
+        lea     rax, [hs_prog_id]
+        mov     [rax+rbx*8], rcx
+        mov     rsi, [hs_prog_last]
+        add     rsi, HS_NPROC
+        mov     [hs_prog_last], rsi
+        add     rsi, rbx
+        lea     rax, [hs_prog_no]
+        mov     [rax+rbx*8], rsi
+.close:
+        mov     rcx, [rbp-80]
+        call    .shut
+        mov     rcx, [rbp-72]
+        call    .shut
+        mov     rcx, [rbp-64]
+        cmp     rcx, [rbp-72]
+        je      .closed
+        call    .shut
+.closed:
+        mov     rax, rsi
+.out:
+        mov     rbx, [rbp-8]
+        mov     rsi, [rbp-16]
+        mov     rdi, [rbp-24]
+        leave
+        ret
+.shut:                                  ; rcx = a handle, 0 or -1
+        lea     rax, [rcx+1]
+        cmp     rax, 1
+        jbe     .none
+        sub     rsp, 40
+        call    CloseHandle
+        add     rsp, 40
+.none:
+        ret
+.file:                                  ; rcx = name -> a new file for writing
+        sub     rsp, 72
+        call    hs_cstr
+        mov     rcx, rax
+        mov     edx, 0x40000000
+        mov     r8d, 1                  ; others may read
+        lea     r9, [rbp-216]
+        mov     qword [rsp+32], 2       ; CREATE_ALWAYS
+        mov     qword [rsp+40], 0x80
+        mov     qword [rsp+48], 0
+        call    CreateFileA
+        add     rsp, 72
+        ret
+
+; hs_prog_of(rcx = number) -> rax = the slot, or -1 when the number is not known (any more)
+hs_prog_of:
+        mov     eax, ecx
+        and     eax, HS_NPROC-1
+        lea     rdx, [hs_prog_no]
+        cmp     [rdx+rax*8], rcx
+        jne     .no
+        test    rcx, rcx
+        jg      .r
+.no:
+        mov     rax, -1
+.r:
+        ret
+
+astra_fn___prog_wait:                   ; (number, milliseconds, -1: for ever) -> Bool: it has ended
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rdx
+        call    hs_prog_of
+        mov     rbx, rax
+        test    rbx, rbx
+        js      .ended
+        lea     rax, [hs_prog]
+        mov     rcx, [rax+rbx*8]
+        test    rcx, rcx
+        jz      .ended
+        mov     edx, [rbp-16]
+        call    WaitForSingleObject
+        test    eax, eax
+        jnz     .runs
+        lea     rax, [hs_prog]
+        mov     rcx, [rax+rbx*8]
+        mov     qword [rbp-24], 0
+        lea     rdx, [rbp-24]
+        call    GetExitCodeProcess
+        mov     rcx, [rbp-24]
+        lea     rax, [hs_prog_code]
+        mov     [rax+rbx*8], rcx
+        lea     rax, [hs_prog]
+        mov     rcx, [rax+rbx*8]
+        mov     qword [rax+rbx*8], 0
+        call    CloseHandle
+        lea     rax, [hs_prog_job]
+        mov     rcx, [rax+rbx*8]
+        test    rcx, rcx
+        jz      .ended
+        call    CloseHandle
+.ended:
+        mov     eax, 1
+        jmp     .out
+.runs:
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+astra_fn___prog_code:                   ; (number) -> exit code, or -1: runs, or not known
+        call    hs_prog_of
+        test    rax, rax
+        js      .r
+        lea     rdx, [hs_prog]
+        cmp     qword [rdx+rax*8], 0
+        jne     .runs
+        lea     rdx, [hs_prog_code]
+        mov     rax, [rdx+rax*8]
+.r:
+        ret
+.runs:
+        mov     rax, -1
+        ret
+
+astra_fn___prog_id:                     ; (number) -> the number Windows has for it, or -1
+        call    hs_prog_of
+        test    rax, rax
+        js      .r
+        lea     rdx, [hs_prog_id]
+        mov     rax, [rdx+rax*8]
+.r:
+        ret
+
+astra_fn___prog_stop:                   ; (number) ends it and what it started, with exit code 1
+        sub     rsp, 40
+        call    hs_prog_of
+        test    rax, rax
+        js      .out
+        lea     rdx, [hs_prog]
+        cmp     qword [rdx+rax*8], 0
+        je      .out
+        lea     rcx, [hs_prog_job]
+        mov     rcx, [rcx+rax*8]
+        test    rcx, rcx
+        jz      .one
+        mov     edx, 1
+        call    TerminateJobObject
+        jmp     .out
+.one:
+        mov     rcx, [rdx+rax*8]
+        mov     edx, 1
+        call    TerminateProcess
+.out:
+        xor     eax, eax
+        add     rsp, 40
+        ret
+
+astra_fn___my_id:                       ; () -> the number Windows has for this program
+        sub     rsp, 40
+        call    GetCurrentProcessId
+        add     rsp, 40
+        ret
+
+astra_fn___cpus:                        ; () -> threads that can run at the same time
+        sub     rsp, 40
+        mov     ecx, 0xFFFF             ; ALL_PROCESSOR_GROUPS
+        call    GetActiveProcessorCount
+        add     rsp, 40
+        ret
+
+astra_fn___cwd:                         ; () -> the current folder
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 1072
+        mov     ecx, 1024
+        lea     rdx, [rbp-1024]
+        call    GetCurrentDirectoryA
+        cmp     eax, 1024
+        jb      .fits
+        xor     eax, eax
+.fits:
+        lea     rcx, [rbp-1024]
+        mov     edx, eax
+        call    hs_make
+        leave
+        ret
+
+astra_fn___chdir:                       ; (path) -> Bool
+        sub     rsp, 40
+        call    hs_cstr
+        mov     rcx, rax
+        call    SetCurrentDirectoryA
+        test    eax, eax
+        setne   al
+        movzx   eax, al
+        add     rsp, 40
         ret
 
 astra_fn___rename:                      ; (from, to) -> Bool: replaces `to` in one step

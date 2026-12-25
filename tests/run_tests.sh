@@ -1040,6 +1040,9 @@ verdict lexer_errors_in_one_literal $ok
 echo "== standard input =="
 FOUT="$(bash tools/test_std_io.sh "$ASTRA")"; FRC=$?
 verdict std_io_input $FRC
+FOUT="$("$ASTRA" run tests/std/input/std_sys_many.ast 2>&1 | tail -n +2 | tr -d '\r' | tr '\n' ' ')"
+[ "$FOUT" = "256 false 256 5 -1 5 " ]; FRC=$?
+verdict std_sys_many $FRC
 FOUT="$(bash tools/check_stdlib_docs.sh 2>&1)"; FRC=$?
 verdict stdlib_docs_match $FRC
 

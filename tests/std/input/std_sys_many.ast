@@ -1,0 +1,25 @@
+// The table of std.sys: 256 programs at a time, and an old number never means a
+// program that was started later. Its own test because it starts 257 programs.
+#use std.sys
+#use std.string
+
+process main() -> Int {
+    if (sys.argument_count() > 0) { return 5; }
+    String child = string.concat(sys.quote(sys.program_path()), " x");
+    sys.App[256] apps;
+    Int started = 0;
+    for (Int i = 0; i < 256; i++) {
+        apps[i] = sys.execute_to(child, "NUL", "");
+        if (sys.started(apps[i])) { started += 1; }
+    }
+    io.println(started);
+    io.println(sys.started(sys.execute_to(child, "NUL", "")));     // no room: nobody asked for an end yet
+    Int fine = 0;
+    for (Int i = 0; i < 256; i++) { if (sys.wait(apps[i]) == 5) { fine += 1; } }
+    io.println(fine);
+    sys.App last = sys.execute_to(child, "NUL", "");
+    io.println(sys.wait(last));
+    io.println(sys.exit_code(apps[0]));                            // its place has the last one now
+    io.println(sys.exit_code(apps[1]));
+    return 0;
+}

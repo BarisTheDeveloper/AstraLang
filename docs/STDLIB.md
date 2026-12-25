@@ -1,6 +1,6 @@
 # The standard library
 
-Seven modules, written in Astra, in `std/<name>/mod.ast`. They are ordinary
+Eight modules, written in Astra, in `std/<name>/mod.ast`. They are ordinary
 modules: nothing in the compilers knows them, except that `io.print` and its
 three relatives, which are part of the language, may also be written
 `std.io.print` where `std.io` is imported.
@@ -284,6 +284,74 @@ opened for reading cannot be written and the other way round.
 There is no listing of a directory, no rename, no seek, no size or time of a
 file.
 
+## std.sys
+
+Other programs, and the system this one runs on.
+
+```astra
+sys.run("git status");                      // wait for it; its exit code
+String text = sys.output("git --version");  // what it wrote
+sys.App game = sys.execute("game.exe");     // start it and go on
+if (sys.running(game)) { sys.stop(game); }
+```
+
+A command is one line, as typed in a terminal. Windows looks for the program beside
+this one, in the current folder and along `PATH`; `.exe` may be left out. No shell
+reads the line: `*`, `>` and `|` mean nothing, and `dir` is no program. `shell` is for
+those. What does not come from the program itself, such as a file name or what a user
+typed, goes into a command through `quote`, and never into `shell`, where it could
+become a command of its own.
+
+| Function | |
+|---|---|
+| `run(String command) -> Int` | waits; the exit code, or -1 when it did not start. It has the input and output of this program |
+| `shell(String command) -> Int` | the same for a line that `cmd.exe` reads |
+| `output(String command) -> String` | waits; what it wrote to its standard output, without the last line end |
+| `shell_output(String command) -> String` | the same for a line that `cmd.exe` reads |
+| `ok() -> Bool` | did the program of the last `output`, `shell_output` or `capture` run and end with 0? |
+| `capture(String command, Int milliseconds) -> Result` | waits, at most so long (0: for ever), then stops it with all that it had started |
+| `quote(String argument) -> String` | one argument, so that the program gets exactly this text |
+| `execute(String command) -> App` | starts it and goes on; it shares input and output with this program and may outlive it |
+| `execute_to(String command, String out_file, String err_file) -> App` | the same with empty input and its output in files; with `err_file` `""` the errors go to `out_file` as well |
+| `started(App a) -> Bool` | did it start? |
+| `running(App a) -> Bool` | |
+| `wait(App a) -> Int` | until it ends; the exit code, or -1 when it did not start |
+| `wait_for(App a, Int milliseconds) -> Bool` | at most so long; has it ended? |
+| `exit_code(App a) -> Int` | -1 while it runs and when it did not start |
+| `stop(App a) -> Bool` | ends it and all that it had started, at once: nothing is saved, the exit code is 1; true when it has ended |
+| `id(App a) -> Int` | the number in the Task Manager, or -1 |
+| `argument_count() -> Int` | the words after the name of this program |
+| `argument(Int i) -> String` | `argument(0)` is the first of them; `""` when there is none |
+| `program_path() -> String` | this program |
+| `process_id() -> Int` | its number |
+| `exit(Int code)` | ends this program now |
+| `sleep(Int milliseconds)` | |
+| `ticks() -> Int` | milliseconds since the system started; for durations |
+| `current_directory() -> String` | |
+| `change_directory(String path) -> Bool` | |
+| `os() -> String` | the system this program was made for: `"windows"`, the only one so far |
+| `cpu_count() -> Int` | threads that can run at the same time |
+| `env(String name) -> String` | an environment variable; `""` when there is none |
+| `has_env(String name) -> Bool` | |
+| `set_env(String name, String value)` | for this program and those it starts from then on; `""` removes it |
+| `user_name() -> String` | |
+| `computer_name() -> String` | |
+| `home_directory() -> String` | |
+| `temp_directory() -> String` | |
+
+`Result` has `started`, `timed_out`, `code` (-1 when there is none), `out` and `err`
+(at most 64 MiB each; more is given as `""`). `capture` and `output` keep the text in
+two files in `temp_directory()` while the program runs.
+
+An `App` is a number and can be copied. At most 256 can be open: one that has ended
+counts until `running`, `wait` or `wait_for` has said so. Its exit code is known until
+about 255 more were started.
+
+**Some programs only hand over** to another one that Windows starts, and end: the
+Notepad and other Store apps of Windows 11, a browser or an editor that is open
+already. Such an `App` has ended at once, `running` is false, and `stop` cannot reach
+the window. There is no way here to stop a program that this one did not start.
+
 ## Runtime functions behind it
 
 Declared in the modules (`process __name(...);`, `LANGUAGE_SPEC.md` 4a) and
@@ -299,8 +367,9 @@ written in Astra, without the checks that the modules add.
 | `std.memory` | `__mem_new`, `__mem_at`, `__mem_new_s`, `__mem_at_s`, `__exit` |
 | `std.collections` | `__len`, `__at`, `__sub`, `__sb_*`, `__exit`; memory through `std.memory` |
 | `std.fs` | `__ok`, `__read`, `__write`, `__exists`, `__is_dir`, `__remove`, `__mkdir`, `__rmdir`, `__open`, `__fread`, `__fwrite`, `__close`, `__len`, `__at`, `__sub`, `__sb_*` |
+| `std.sys` | `__run`, `__run_to`, `__prog_*`, `__argc`, `__argv`, `__self`, `__exit`, `__my_id`, `__cpus`, `__cwd`, `__chdir`, `__getenv`, `__setenv`, `__sleep`, `__ticks`, `__ok`, `__read`, `__remove`, `__len`, `__at`, `__sub`, `__sb_*` |
 
 New in Stage 11: `__read_line`, `__concat`, `__chr`, `__ord`, `__trunc`,
 `__sqrt`, `__fmt_float`, `__mem_*`, `__is_dir`, `__rmdir`, `__open`, `__fread`,
 `__fwrite`, `__close`, and `__canon` for the compiler. The library uses the
-string builders 16 to 19 and the runtime 23; a program has 0 to 15.
+string builders 16 to 20 and the runtime 23; a program has 0 to 15.

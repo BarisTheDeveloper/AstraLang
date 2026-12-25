@@ -52,7 +52,7 @@ Working today:
 * **modules**: `#use "file.ast"`, `#use std.name`, `pub` and private declarations,
   `module.name` (`docs/LANGUAGE_SPEC.md`, section 8)
 * a **standard library** in Astra: `std.io`, `std.string`, `std.math`,
-  `std.convert`, `std.memory`, `std.collections`, `std.fs` (`docs/STDLIB.md`)
+  `std.convert`, `std.memory`, `std.collections`, `std.fs`, `std.sys` (`docs/STDLIB.md`)
 * about 5850 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,

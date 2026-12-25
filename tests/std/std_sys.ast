@@ -1,0 +1,134 @@
+// The test runs itself: `words`, `sleeper` and `parent` are what it starts.
+#use std.sys
+#use std.fs
+#use std.string
+
+global Int bad = 0;
+
+process check(String name, Bool good) {
+    if (!good) { io.print("wrong: "); io.println(name); bad += 1; }
+}
+
+process join(String a, String b) -> String { return string.concat(a, b); }
+
+process me(String mode) -> String { return join(sys.quote(sys.program_path()), join(" ", mode)); }
+
+process gone(String held) -> Bool {     // is nobody writing to it any more?
+    for (Int i = 0; i < 300; i++) {
+        if (fs.remove_file(held)) { return true; }
+        sys.sleep(10);
+    }
+    return false;
+}
+
+process appears(String held) -> Bool {
+    for (Int i = 0; i < 1000 && !fs.exists(held); i++) { sys.sleep(10); }
+    return fs.exists(held);
+}
+
+process helper(String mode) -> Int {
+    if (mode == "words") {
+        for (Int i = 1; i < sys.argument_count(); i++) { io.print("["); io.print(sys.argument(i)); io.println("]"); }
+        io.eprint("to stderr");
+        return sys.argument_count();
+    }
+    if (mode == "sleeper") {
+        fs.File f = fs.open_write(sys.argument(1));
+        sys.sleep(20000);
+        fs.close(&f);
+        return 0;
+    }
+    if (mode == "parent") { return sys.wait(sys.execute(me(join("sleeper ", sys.argument(1))))); }
+    if (mode == "variable") { io.print(sys.env("ASTRA_SYS_TEST")); return 0; }
+    if (mode == "leave") { sys.exit(5); }
+    return 99;
+}
+
+process main() -> Int {
+    if (sys.argument_count() > 0) { return helper(sys.argument(0)); }
+    String dir = "build/std_sys_test";
+    String held = "build/std_sys_test/held";
+    fs.make_directory("build"); fs.make_directory(dir); fs.remove_file(held);
+
+    // the system and this program
+    check("os", sys.os() == "windows");
+    check("cpu_count", sys.cpu_count() >= 1);
+    check("argument", sys.argument(0) == "" && sys.argument(-1) == "");
+    check("program_path", fs.exists(sys.program_path()));
+    check("process_id", sys.process_id() > 0);
+    check("names", sys.user_name() == sys.env("USERNAME") && sys.computer_name() == sys.env("COMPUTERNAME"));
+    check("directories", fs.is_directory(sys.temp_directory()) && sys.home_directory() == sys.env("USERPROFILE"));
+    Int t = sys.ticks(); sys.sleep(60); t = sys.ticks() - t;
+    check("sleep", t >= 40 && t < 10000);
+    sys.sleep(0); sys.sleep(-5);
+
+    // variables go to the programs that are started
+    sys.set_env("ASTRA_SYS_TEST", "a b");
+    check("set_env", sys.env("ASTRA_SYS_TEST") == "a b" && sys.has_env("ASTRA_SYS_TEST"));
+    check("env_inherited", sys.output(me("variable")) == "a b");
+    sys.set_env("ASTRA_SYS_TEST", "");
+    check("env_removed", !sys.has_env("ASTRA_SYS_TEST") && sys.env("ASTRA_SYS_TEST") == "");
+
+    // the current folder
+    String here = sys.current_directory();
+    check("change_directory", sys.change_directory(dir) && string.ends_with(sys.current_directory(), "std_sys_test"));
+    check("change_back", sys.change_directory(here) && sys.current_directory() == here);
+    check("change_nowhere", !sys.change_directory("build/std_sys_test/none") && sys.current_directory() == here);
+
+    // run and wait
+    check("run", sys.run(me("leave")) == 5);
+    check("run_nothing", sys.run("astra_no_such_program") == -1 && sys.run("") == -1);
+    check("shell", sys.shell("exit 3") == 3);
+    check("shell_quotes", sys.shell_output("echo one&& echo \"two\"") == "one\r\n\"two\"");
+    check("no_shell", sys.output(me("words a > b | c")) == "[a]\n[>]\n[b]\n[|]\n[c]");
+
+    // what it wrote
+    sys.Result r = sys.capture(me("words x"), 0);
+    check("capture", r.started && !r.timed_out && r.code == 2 && r.err == "to stderr" && string.starts_with(r.out, "[x]"));
+    check("not_ok", !sys.ok());
+    sys.output(me("variable"));
+    check("ok", sys.ok());
+    r = sys.capture("astra_no_such_program", 0);
+    check("capture_nothing", !r.started && !r.timed_out && r.code == -1 && r.out == "" && r.err == "" && !sys.ok());
+
+    // every argument arrives as it is
+    sys.output(me("variable"));
+    String odd = "a \"b\" \\\" c\\\\";
+    r = sys.capture(join(me("words "), join(sys.quote(odd), join(" ", join(sys.quote("C:\\dir\\"), join(" ", sys.quote("")))))), 0);
+    io.println(r.out);
+
+    // a time limit stops all of it
+    t = sys.ticks();
+    r = sys.capture(me(join("parent ", held)), 800);
+    check("timed_out", r.started && r.timed_out && r.code == -1 && sys.ticks() - t < 15000);
+    check("timed_out_all", gone(held));
+
+    // start, look, stop
+    sys.App a = sys.execute(me(join("parent ", held)));
+    check("started", sys.started(a) && sys.id(a) > 0 && sys.id(a) != sys.process_id());
+    check("running", appears(held) && sys.running(a) && sys.exit_code(a) == -1 && !sys.wait_for(a, 50) && !fs.remove_file(held));
+    check("stop", sys.stop(a) && !sys.running(a) && sys.exit_code(a) == 1 && gone(held));
+    check("stop_again", sys.stop(a) && sys.wait(a) == 1 && sys.wait_for(a, 0));
+    sys.App none = sys.execute("astra_no_such_program");
+    check("not_started", !sys.started(none) && !sys.running(none) && sys.wait(none) == -1 && sys.id(none) == -1 && sys.exit_code(none) == -1 && sys.stop(none));
+
+    // several at the same time, into files
+    sys.App[8] many;
+    for (Int i = 0; i < 8; i++) { many[i] = sys.execute_to(me("words p"), join("build/std_sys_test/out", string.substring("01234567", i, 1)), ""); }
+    Int sum = 0;
+    for (Int i = 0; i < 8; i++) {
+        sum += sys.wait(many[i]);
+        String name = join("build/std_sys_test/out", string.substring("01234567", i, 1));
+        String text = fs.read_file(name);
+        if (string.starts_with(text, "[p]") && string.ends_with(text, "to stderr") && fs.remove_file(name)) { sum += 100; }
+    }
+    check("many", sum == 816);
+    check("no_such_folder", !sys.started(sys.execute_to(me("words"), "build/std_sys_test/no/such", "")) && !sys.started(sys.execute_to(me("words"), "", "")));
+    a = sys.execute_to(me("words q"), "build/std_sys_test/o", "build/std_sys_test/e");
+    check("two_files", sys.wait(a) == 2 && fs.read_file("build/std_sys_test/e") == "to stderr" && string.length(fs.read_file("build/std_sys_test/o")) < 6);
+    fs.remove_file("build/std_sys_test/o"); fs.remove_file("build/std_sys_test/e");
+
+    check("clean", fs.remove_directory(dir));
+    io.println(bad);
+    return 0;
+}
