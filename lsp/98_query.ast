@@ -13,8 +13,12 @@ process in_import(Int t) -> Bool {
 // the first token of the declaration whose name is token t
 process first_token(Int t) -> Int {
     Int low = MODS[tk_mod(t)].first;
+    Int depth = 0;                      // Pair[Int, String] p
     while (t > low) {
         Int k = tk_kind(t - 1);
+        if (k == T_RBRACK) { depth += 1; }
+        if (k == T_LBRACK) { depth -= 1; }
+        if (k == T_COMMA && depth > 0) { t -= 1; continue; }
         if (k == T_SEMI || k == T_RBRACE || k == T_LBRACE || k == T_LPAREN || k == T_RPAREN || k == T_COMMA || k == T_STR || in_import(t - 1)) { return t; }
         t -= 1;
     }
@@ -37,6 +41,26 @@ process last_token(Int s) -> Int {
 }
 
 process put_type(Int h, Int t) { ty_puts(h, t); }
+
+// the type of a field or a local; in a generic nothing but the source knows it
+process put_type_of(Int h, Int s) {
+    Int i = sy_index(s);
+    Bool open = false;
+    if (sy_kind(s) == SY_LOCAL) {
+        Int f = function_at(LV[i].tok);
+        open = f >= 0 && (nd(FNS[f].node) & F_GENERIC) != 0 && !is_self(i);
+    }
+    for (Int k = 0; k < NSTRUCTS && sy_kind(s) == SY_FIELD; k++) {
+        if (STRUCTS[k].gen != 0 && i >= STRUCTS[k].first && i < STRUCTS[k].first + STRUCTS[k].count) { open = true; }
+    }
+    if (open) {
+        Int t = decl_token(s);
+        Int a = first_token(t);
+        while (a < t && (tk_kind(a) == K_const || tk_kind(a) == K_pub || tk_kind(a) == K_priv || tk_kind(a) == K_prot)) { a += 1; }
+        if (a < t) { put_tokens(h, a, t); return; }
+    }
+    if (sy_kind(s) == SY_LOCAL) { put_type(h, local_type(i)); } else { put_type(h, FIELDS[i].ty); }
+}
 
 process is_word(Int k) -> Bool { return k == T_IDENT || k >= KW; }
 
@@ -63,11 +87,19 @@ process put_signature(Int h, Int f) {
     if ((nd(n) & F_PUB) != 0) { __sb_puts(h, "pub "); }
     __sb_puts(h, "process ");
     __sb_puts(h, token_text(t));
+    if (tk_kind(t + 1) == T_LBRACK) {       // larger[T]
+        Int first = t + 1;
+        while (t < end && tk_kind(t) != T_RBRACK && tk_kind(t) != T_LBRACE) { t += 1; }
+        put_tokens(h, first, t + 1);
+    }
     __sb_putc(h, 40);
     Int a = t + 2;
     Int i = a;
+    Int depth = 0;
     while (i < end && tk_kind(i) != T_LBRACE && tk_kind(i) != T_SEMI) {
-        if (tk_kind(i) == T_COMMA || tk_kind(i) == T_RPAREN) {
+        if (tk_kind(i) == T_LBRACK) { depth += 1; }
+        if (tk_kind(i) == T_RBRACK) { depth -= 1; }
+        if ((tk_kind(i) == T_COMMA && depth <= 0) || tk_kind(i) == T_RPAREN) {
             if (i > a && NPARAMS < 64) {
                 __sb_reset(B_TEXT);
                 put_tokens(B_TEXT, a, i);
@@ -85,8 +117,13 @@ process put_signature(Int h, Int f) {
     if (tk_kind(i) == T_RPAREN && tk_kind(i + 1) == T_ARROW) {
         a = i + 2;
         i = a;
-        while (i < end && (is_word(tk_kind(i)) || tk_kind(i) == T_DOT || tk_kind(i) == T_LBRACK || tk_kind(i) == T_RBRACK || tk_kind(i) == T_INT)
-               && (i == a || !is_word(tk_kind(i)) || tk_kind(i - 1) == T_DOT || tk_kind(i - 1) == T_LBRACK)) { i += 1; }
+        depth = 0;
+        while (i < end && (is_word(tk_kind(i)) || tk_kind(i) == T_DOT || tk_kind(i) == T_LBRACK || tk_kind(i) == T_RBRACK || tk_kind(i) == T_INT || (tk_kind(i) == T_COMMA && depth > 0))
+               && (i == a || !is_word(tk_kind(i)) || tk_kind(i - 1) == T_DOT || tk_kind(i - 1) == T_LBRACK || tk_kind(i - 1) == T_COMMA)) {
+            if (tk_kind(i) == T_LBRACK) { depth += 1; }
+            if (tk_kind(i) == T_RBRACK) { depth -= 1; }
+            i += 1;
+        }
         __sb_puts(h, " -> ");
         put_tokens(h, a, i);
     }
@@ -124,7 +161,7 @@ process put_declaration(Int h, Int s) {
     }
     if (k == SY_LOCAL || k == SY_FIELD) {
         if (is_const(s)) { __sb_puts(h, "const "); }
-        if (k == SY_LOCAL) { put_type(h, local_type(i)); } else { put_type(h, FIELDS[i].ty); }
+        put_type_of(h, s);
         __sb_putc(h, 32);
         __sb_puts(h, symbol_name(s));
         return;
@@ -392,6 +429,21 @@ process function_named(Int t) -> Int {
     return 0;
 }
 
+// the name in front of the types in brackets that end at token t, or t
+process before_types(Int t) -> Int {
+    if (t < 0 || tk_kind(t) != T_RBRACK) { return t; }
+    Int depth = 0;
+    Int i = t;
+    while (i > 0) {
+        Int k = tk_kind(i);
+        if (k == T_RBRACK) { depth += 1; }
+        if (k == T_LBRACK) { depth -= 1; if (depth == 0) { return i - 1; } }
+        if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_LPAREN) { return t; }
+        i -= 1;
+    }
+    return t;
+}
+
 process do_signature(Int m, Int at) {
     Int t = token_before(m, at - 1);
     Int depth = 0;
@@ -407,7 +459,8 @@ process do_signature(Int m, Int at) {
         if (k == T_LPAREN) {
             if (depth == 0) {
                 Int s = 0;
-                if (t > MODS[m].first && tk_kind(t - 1) == T_IDENT) { s = sym_of(t - 1); if (s == 0) { s = function_named(t - 1); } }
+                Int n = before_types(t - 1);
+                if (t > MODS[m].first && n >= MODS[m].first && tk_kind(n) == T_IDENT) { s = sym_of(n); if (s == 0) { s = function_named(n); } }
                 if (sy_kind(s) == SY_FN || sy_kind(s) == SY_PRINT) { put_help(s, active); return; }
                 active = 0;                         // parentheses around an expression
             } else { depth -= 1; }
@@ -466,7 +519,7 @@ process put_outline(Int s) {
     if (sy_kind(s) == SY_FN) { put_signature(B_LIST, sy_index(s)); }
     else if (sy_kind(s) == SY_VAR) { put_type(B_LIST, GLOBALS[sy_index(s)].ty); }
     else if (is_value(s)) { __sb_puti(B_LIST, FIELDS[sy_index(s)].off); }
-    else if (sy_kind(s) == SY_FIELD) { put_type(B_LIST, FIELDS[sy_index(s)].ty); }
+    else if (sy_kind(s) == SY_FIELD) { put_type_of(B_LIST, s); }
     out(",");
     out_key("detail", __sb_str(B_LIST));
     out(",\"kind\":");

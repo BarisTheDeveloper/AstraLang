@@ -1,0 +1,131 @@
+error[E0102]: undefined variable
+  --> tests/diagnostics/generics_errors_3.ast:36:38
+   |
+ 36 | process bad110[T](T a) -> T { return nothing; }
+   |                                      ^^^^^^^ not found in this scope
+error[E0102]: undefined variable
+  --> tests/diagnostics/generics_errors_3.ast:40:38
+   |
+ 40 | process bad111[T](T a) -> T { return nothing; } process c111() { bad111[Int](3); }
+   |                                      ^^^^^^^ not found in this scope
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_3.ast:42:9
+   |
+ 42 | process bad116[T](T a) -> U { return a; }
+   |         ^^^^^^ unknown type name
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_3.ast:46:21
+   |
+ 46 | process bad117[T](U a) -> T { return a; }
+   |                     ^ unknown type name
+error[E0115]: pointer type mismatch
+  --> tests/diagnostics/generics_errors_3.ast:50:120
+   |
+ 50 | process bad127[T](Ptr[T] a) -> T { return *a; } process c127() { Int a = 3; io.println(bad127[Int](&a)); bad127[Float](&a); }
+   |                                                                                                                        ^^  expected Ptr[Float], found Ptr[Int]
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_3.ast:58:97
+   |
+ 58 | process bad134[T](T a) { a = 3; a += 1; a++; -a; !a; *a; &a; a[0]; a[0] = 3; a.b = 3; a.b.c(3); a(); }
+   |                                                                                                 ^ not found in this scope
+error[E0102]: undefined variable
+  --> tests/diagnostics/generics_errors_3.ast:62:118
+   |
+ 62 | process bad135[T](T a) { if (a) { } while (a) { } for (T b = a; b; b++) { } switch (a) { case 1: io.println(1); case Red: io.println(2); } }
+   |                                                                                                                      ^^^ not found in this scope
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/generics_errors_3.ast:66:123
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                                                                           ^ an array can only be initialised from a function call or a list of values
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:41
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                         ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:55
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                       ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:66
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                  ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:79
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                               ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:93
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                                             ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:109
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                                                             ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:123
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                                                                           ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:132
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                                                                                    ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:66:145
+   |
+ 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
+   |                                                                                                                                                 ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_3.ast:70:28
+   |
+ 70 | process bad143[T](T a) { T d = 1; } process c143() { bad143[Int](1); bad143[Float](1); bad143[String]("a"); bad143[P](P.make(1, 2)); }
+   |                            ^ prefix the name with '_' if it is intentional
+error[E0110]: break/continue outside of a loop
+  --> tests/diagnostics/generics_errors_3.ast:72:26
+   |
+ 72 | process bad144[T](T a) { break; continue; return 3; }
+   |                          ^^^^^ move it inside a while or for loop
+error[E0110]: break/continue outside of a loop
+  --> tests/diagnostics/generics_errors_3.ast:72:33
+   |
+ 72 | process bad144[T](T a) { break; continue; return 3; }
+   |                                 ^^^^^^^^ move it inside a while or for loop
+error[E0108]: return type mismatch
+  --> tests/diagnostics/generics_errors_3.ast:72:50
+   |
+ 72 | process bad144[T](T a) { break; continue; return 3; }
+   |                                                  ^ returned value does not match the declared return type
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_3.ast:16:37
+   |
+ 16 | process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+   |                                     ^^^^^ operator > is not defined for P (in max[P])
+error[E0114]: invalid index expression
+  --> tests/diagnostics/generics_errors_3.ast:56:41
+   |
+ 56 | process bad133[T](T[3] a) -> T { return a[5]; } process c133() { io.println(bad133[Int]([1, 2, 3])); }
+   |                                         ^ index out of bounds (in bad133[Int])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_3.ast:70:32
+   |
+ 70 | process bad143[T](T a) { T d = 1; } process c143() { bad143[Int](1); bad143[Float](1); bad143[String]("a"); bad143[P](P.make(1, 2)); }
+   |                                ^  expected String, found Int (in bad143[String])
+error[E0120]: invalid address-of
+  --> tests/diagnostics/generics_errors_3.ast:52:43
+   |
+ 52 | process bad130[T](T a) -> Ptr[T] { return &a; } process c130() { Int a = 3; io.println(*bad130[Int](a)); }
+   |                                           ^^ the address of a local would outlive it: it is returned (in bad130[Int])
+error[E0120]: invalid address-of
+  --> tests/diagnostics/generics_errors_3.ast:54:43
+   |
+ 54 | process bad131[T](T a) -> Ptr[T] { return &a; } process c131() { Int a = 3; io.println(*bad131[Int](a)); io.println(*bad131[Float](a)); }
+   |                                           ^^ the address of a local would outlive it: it is returned (in bad131[Int])
+error: could not compile 'tests/diagnostics/generics_errors_3.ast' due to 16 previous errors

@@ -1,0 +1,166 @@
+struct P { Int x; Int y; process sum(self) -> Int { return self.x + self.y; } }
+struct L { Int[3] v; Int n; process at(self, Int i) -> Ptr[Int] { return &self.v[i]; } process len(self) -> Int { return self.n; } process make() -> L { L l; l.n = 3; l.v = three(); return l; } }
+struct Names { String a; String b; process at(self, Int i) -> Ptr[String] { if (i == 0) { return &self.a; } return &self.b; } process len(self) -> Int { return 2; } }
+struct Pts { P a; P b; process len(self) -> Int { return 2; } process at(self, Int i) -> Ptr[P] { if (i == 0) { return &self.a; } return &self.b; } }
+struct NoLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } }
+struct BadAt { Int a; process at(self, Int i) -> Int { return self.a; } process len(self) -> Int { return 1; } }
+struct BadLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } process len(self, Int b) -> Int { return 1; } }
+struct NoSelf { Int a; process at(Int i, Int k) -> Ptr[Int] { return null; } process len() -> Int { return 1; } }
+struct Two { Int a; process at(self, Int i, Int k) -> Ptr[Int] { return &self.a; } process len(self) -> Int { return 1; } }
+process three() -> Int[3] { return [1, 2, 3]; }
+process f(Ptr[L] l) -> Int { l.v[0] += 1; return 1; }
+
+process c0() -> Int { L xs; xs.n = 3; for each (x in xs) { return x; } return xs[0]; }
+
+process c12() { L.make()[1]; }
+
+process c13() { L.make()[1] = 3; }
+
+process c14() { for each (x in L.make()) { io.println(x); } }
+
+process t17(L a) -> Int { a[1] = 3; return a[0] + a[1]; }
+process c17() {
+}
+
+process t18(Ptr[L] a) -> Int { a[1] = 3; return a[0] + (*a)[1]; }
+process c18() {
+}
+
+process t20(Ptr[L] a) { for each (x in a) { x = 3; } for each (y in *a) { io.println(y); } }
+process c20() {
+}
+
+process t22(Ptr[L] a) { for each (Float x in a) { io.println(x); } }
+process c22() {
+}
+
+process t23(L[3] a) { a[1][2] = 5; for each (r in a) { for each (x, i in r) { io.println(x, i); } } for each (x in a[2]) { io.println(x); } }
+process c23() {
+}
+
+process t26(Ptr[L] a) -> Ptr[Int] { return &a[1]; }
+process c26() {
+}
+
+process t28(Ptr[L] a) { a[1]++; ++a[1]; a[1] -= a[a[0]]; a[a[a[1]]] <<= 1; }
+process c28() {
+}
+
+process t32(Ptr[L] a) { switch (a[1]) { case 1: io.println("one"); default: io.println(a[1]); } }
+process c32() {
+}
+
+process t33(Ptr[L] a) { while (a[1] < 3 && a[0] == 1) { a[1] += 1; } if (a[2] > 1) { } }
+process c33() {
+}
+
+process t34(Ptr[L] a) { let q = a[1]; Int w = a[1] + a[2]; const Int e34 = a[1]; io.println(q, w, e34, "${a[1]}"); }
+process c34() {
+}
+
+process t35(Ptr[L] a) { Int[2] z = [a[1], a[2]]; z[a[0]] = a[1]; a[z[1]] = z[0]; io.println(z[a[0]]); }
+process c35() {
+}
+
+enum C36 { X, Y } process t36(Ptr[L] a) { a[C36.X] = 1; }
+process c36() {
+}
+
+process t38(Ptr[L] a) { L b = *a; *a = b; b[1] = (*a)[1]; delete a; }
+process c38() {
+}
+
+process t43(Ptr[L] a) { for each (x in a) io.println(x); }
+process c43() {
+}
+
+struct W44 { L l; Ptr[L] p; } process t44(Ptr[W44] w) { w.l[1] = 2; w.p[1] = 3; for each (x in w.l) { io.println(x); } for each (x in w.p) { io.println(x); } }
+process c44() {
+}
+
+struct W45 { L l; Ptr[L] p; process f45(self) { self.l[1] = 2; for each (x in self.p) { io.println(x); } } }
+process c45() {
+}
+
+process t49(Ptr[L] a) { _u49(a[1], a[0]); a[1] = _u49(a[1], 2) + a[1]; } process _u49(Int _a, Int _b) -> Int { return 1; }
+process c49() {
+}
+
+process t50(Ptr[L] a) { Ptr[Int] p = &a[1]; *p = 3; io.println(p == &a[1]); }
+process c50() {
+}
+
+process c51() {
+    L xs; xs.n = 3; xs[0] = 5; xs[1] = xs[0] + 1; xs[2]++; for each (x, i in xs) { xs[i] = x * 2; } io.println(xs[0], xs[1], xs[2]);
+}
+
+process c52() {
+    L xs; xs.n = 3; Ptr[L] p = &xs; p[2] = 7; for each (x in p) { p = null; io.println(x); }
+}
+
+process c53() {
+    L[2] xs; Int i = 0; for each (x in xs[i]) { i = 1; io.println(x); }
+}
+
+process c54() {
+    Names n; for each (s in n) { for each (c in s) { io.print(c, ""); } } io.println(n[1] + "!", n[0] == n[1]);
+}
+
+process c55() {
+    Names n; for each (c in n[1]) { io.print(c, ""); n.a = "changed"; } io.println();
+}
+
+process c56() {
+    Pts p; p[1].x = 4; p[1].y += 2; let q = p[1]; q.x = 9; p[0] = p[1]; p[1].x++; io.println(p[0].x, p[0].y, p[1].x, q.x); for each (r in p) { r.x = 100; io.println(r.x + r.y); }
+}
+
+process c57() {
+    Pts p; for each (r, i in p) { p[i].x = i + r.x; } io.println(p[1].x, p[1].sum(), p[0].sum());
+}
+
+process c58() {
+    let xs = L.make(); for each (x in L.make()) { io.print(x, ""); xs[1] += x; } io.println(xs[1]);
+}
+
+process c59() {
+    L xs; xs.n = 3; xs[f(&xs)] = f(&xs) + xs[0]; xs[1] += f(&xs); io.println(xs[0], xs[1], xs[2]);
+}
+
+process c61() {
+    L xs; xs.n = 3; for each (x in xs) { xs.n = 0; io.println("once", x); }
+}
+
+process main() {
+    c0();
+    c12();
+    c13();
+    c14();
+    c17();
+    c18();
+    c20();
+    c22();
+    c23();
+    c26();
+    c28();
+    c32();
+    c33();
+    c34();
+    c35();
+    c36();
+    c38();
+    c43();
+    c44();
+    c45();
+    c49();
+    c50();
+    c51();
+    c52();
+    c53();
+    c54();
+    c55();
+    c56();
+    c57();
+    c58();
+    c59();
+    c61();
+}

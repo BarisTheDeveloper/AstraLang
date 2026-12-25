@@ -51,6 +51,8 @@ const Int F_EACH = 512;                 // N_VARDECL: made by `for each`; names 
                                         // bound, and it may be a copy of an array
 const Int F_FOUND = 1024;               // the same: its values have been looked at
 
+const Int F_GENERIC = 4096;             // N_FN: of a generic, read for itself: there is no code
+const Int F_INST = 8192;                // N_FN: of a generic with its types
 const Int F_SELF = 2048;                // N_FN: its first parameter is `self`
 
 // k: node kind; a b c d: operands; nx: next in a list; tk: token (location);
@@ -192,7 +194,7 @@ process node2(Int k, Int tok, Int a, Int b) -> Int {
 
 global Bool PFATAL = false;
 global Int NTYNAMES = 0;            // distinct type names written
-global Int[64] TYNAMES;
+global Int[1024] TYNAMES;
 global Bool IN_NEW = false;         // the type after `new`
 
 // report once, then act as if the input ended
@@ -212,7 +214,7 @@ process note_type_name(Int name) {
     for (Int i = 0; i < NTYNAMES; i++) {
         if (TYNAMES[i] == name) { return; }
     }
-    if (NTYNAMES >= 64) { limit_stop(PPOS, "more than 64 distinct type names"); return; }
+    if (NTYNAMES >= 1024) { limit_stop(PPOS, "more than 1024 distinct type names"); return; }
     TYNAMES[NTYNAMES] = name;
     NTYNAMES += 1;
 }
@@ -260,7 +262,7 @@ process too_big_already(Int array) -> Bool {
 process parse_type() -> Int {
     Int start = PPOS;
     Int t = parse_type_in();
-    if (NTYS > 258) { limit_stop(start, "too many distinct types (the type table holds 256)"); return TY_ERR; }
+    if (NTYS > 4098) { limit_stop(start, "too many distinct types (the type table holds 4096)"); return TY_ERR; }
     if (t > TY_UNK && too_big_already(t)) {
         err_tok(203, start, "a type cannot be larger than 16 MiB");
         return TY_ERR;
@@ -288,6 +290,25 @@ process resolve_type() -> Int {
     return name;
 }
 
+// past `[...]` with brackets in it, or to the end of the statement
+process skip_brackets() {
+    Int depth = 0;
+    while (cur() != T_EOF && cur() != T_SEMI && cur() != T_LBRACE && cur() != T_RBRACE) {
+        if (cur() == T_LBRACK) { depth += 1; }
+        if (cur() == T_RBRACK) { depth -= 1; }
+        adv();
+        if (depth <= 0) { return; }
+    }
+}
+
+const String NO_MODULE = "there is no module with this name here; is a '#use' missing?";
+
+// the last token of `a.b.c`, for a name whose module is not known
+process end_of_path(Int t) -> Int {
+    while (tk_kind(t + 1) == T_DOT && tk_kind(t + 2) == T_IDENT) { t += 2; }
+    return t;
+}
+
 process parse_type_in() -> Int {
     Int k = cur();
     Bool in_new = IN_NEW;
@@ -311,16 +332,26 @@ process parse_type_in() -> Int {
         if (e == TY_ERR) { t = TY_ERR; }
         else if (e == TY_VOID || e == TY_ANY) { t = TY_BADPTR; }
         else { t = ty_make(TK_PTR, e, 0); }
+    } else if (k == T_IDENT && type_param() >= 0) {
+        t = type_param();
+        adv();
+    } else if (k == T_IDENT && qualifier_at(PPOS) < 0 && end_of_path(PPOS) != PPOS) {
+        perr(111, NO_MODULE);
+        PPOS = end_of_path(PPOS) + 1;
     } else if (k == T_IDENT) {
         Int name = resolve_type();
+        Bool read = true;
         if (name < 0) { t = TY_ERR; }
-        else {
+        else if (struct_of_name(name) >= 0 && STRUCTS[struct_of_name(name)].gen != 0) {
+            t = generic_struct(struct_of_name(name));
+            read = false;
+        } else {
             note_type_name(name);
             Int s = struct_of_name(name);
             if (s < 0) { UNKNOWN_NAME = name; t = TY_UNK; }
             else { t = STRUCTS[s].ty; note_type(PPOS, s); }
         }
-        adv();
+        if (read) { adv(); }
     } else {
         perr(100, "expected a type name");
         return TY_ERR;
@@ -342,17 +373,25 @@ process parse_type_in() -> Int {
             }
             return TY_ERR;
         }
-        adv();
-        if (cur() != T_INT || tk_val(PPOS) < 1 || tk_val(PPOS) > 65536) {
-            perr(114, "array length must be an integer literal from 1 to 65536");
-            if (cur() == T_INT) {
+        if (peek1() != T_INT) {
+            // it follows from an error in the name
+            if (t != TY_ERR) {
                 adv();
-                if (!expect(T_RBRACK, "expected ']'")) { return TY_ERR; }
+                if (cur() == T_IDENT || top_type(cur())) { perr(114, "array length must be an integer literal from 1 to 65536, and what is in front is no generic"); }
+                else { perr(114, "array length must be an integer literal from 1 to 65536"); }
+                PPOS -= 1;
                 t = TY_ERR;
-                continue;
             }
-            sync();
-            return TY_ERR;
+            skip_brackets();
+            continue;
+        }
+        adv();
+        if (tk_val(PPOS) < 1 || tk_val(PPOS) > 65536) {
+            perr(114, "array length must be an integer literal from 1 to 65536");
+            adv();
+            if (!expect(T_RBRACK, "expected ']'")) { return TY_ERR; }
+            t = TY_ERR;
+            continue;
         }
         dims[nd_] = tk_val(PPOS);
         nd_ += 1;
@@ -430,6 +469,35 @@ process parse_primary() -> Int {
             PPOS = t + 3;
             if (print_mode() != 0) { name = qual - Q_STD; }
             else { PPOS = mark; }
+        }
+        if (qual >= 0 && generic_at(t + QUAL_LEN) != 0) { PPOS = t + QUAL_LEN + 1; }
+        if (qual < 0 && cur() == T_DOT) {
+            // `T.make()` in a generic
+            PPOS = t;
+            if (type_param() >= 0) { return parse_type_value(t); }
+            // `math.max[Int](1, 2)` without the '#use'
+            Int end = end_of_path(t);
+            if (end != t && top_type(tk_kind(end + 2)) && generic_at(end) != 0) {
+                if (generic_at(end) == 2) { return parse_type_value(t); }
+                perr(111, NO_MODULE);
+                PPOS = end;
+                return parse_generic_call(t, -1, false);
+            }
+            PPOS = t + 1;
+        }
+        if (cur() == T_LBRACK) {
+            Int called = tk_val(PPOS - 1);
+            Int use = generic_at(PPOS - 1);
+            if (use == 1 && qual < 0 && NAMES[called] == "__words") { return parse_words(t); }
+            if (use == 1 && sees_generic(called, qual, true)) { PPOS -= 1; return parse_generic_call(t, qual, true); }
+            if (use == 2 && sees_generic(called, qual, false)) { PPOS = t; return parse_type_value(t); }
+            if (use != 0 && top_type(tk_kind(PPOS + 1))) {
+                if (use == 2) { PPOS = t; return parse_type_value(t); }
+                err_span(103, loc_tokens(t, PPOS - 1), "there is no generic function with this name here");
+                PPOS -= 1;
+                return parse_generic_call(t, qual, false);
+            }
+            PPOS = t + 1;
         }
         if (NAMES[name] == "io" && cur() == T_DOT && peek1() == T_IDENT) {
             Int mode = print_mode();
@@ -529,12 +597,12 @@ process parse_postfix() -> Int {
             Int base = e;
             while (nk(base) == N_FIELD) { base = na(base); }
             // only a name can be called: reported by sema at the base
-            Int call = node2(N_CALL, t, -1, 0);
+            Int call = 0;
             if (nk(e) == N_FIELD) {
                 call = node2(N_METHOD, t, na(e), head);
                 set_c(call, ntk(e));
                 set_d(call, args);
-            }
+            } else { call = node2(N_CALL, t, -1, 0); }
             copy_pos(call, base);
             e = call;
         } else if (accept(T_DOT)) {
@@ -724,7 +792,7 @@ process starts_decl() -> Bool {
     if (top_type(k)) { return true; }
     if (k != T_IDENT) { return false; }
     Int last = PPOS;                // of the type's name
-    if (qualifier_at(PPOS) >= 0) { last += QUAL_LEN; }
+    if (qualifier_at(PPOS) >= 0) { last += QUAL_LEN; } else { last = end_of_path(PPOS); }
     if (tk_kind(last) != T_IDENT) { return false; }
     if (tk_kind(last + 1) == T_IDENT) { return true; }
     if (tk_kind(last + 1) != T_LBRACK) { return false; }
@@ -999,59 +1067,81 @@ global Int TOP_TAIL = 0;
 
 process top_add(Int n) {
     if (n == 0) { return; }
+    if (GEN_BASE) { set_d(n, nd(n) | F_GENERIC); }
+    else if (INST_NAME >= 0) { set_d(n, nd(n) | F_INST); }
     if (TOP_HEAD == 0) { TOP_HEAD = n; } else { set_nx(TOP_TAIL, n); }
     TOP_TAIL = n;
 }
 
-// struct names are known before anything is parsed, so types can use them
+process add_struct(Int name, Int tok, Int kind) -> Int {
+    if (NSTRUCTS >= 1024) { err_tok(203, tok, "more than 1024 structs and enums"); summary(); __exit(1); }
+    Int s = NSTRUCTS;
+    NSTRUCTS += 1;
+    STRUCTS[s].name = name;
+    STRUCTS[s].tok = tok;
+    STRUCTS[s].ty = ty_new(kind, 0, 0);
+    TYS[NTYS - 1].sid = s;
+    STRUCTS[s].count = -1;
+    return s;
+}
+
+// the visibility written in front of token i
+process vis_before(Int i) -> Int {
+    Int vis = 0;
+    for (Int v = i - 1; v >= MODS[CUR_MOD].first && is_modifier(tk_kind(v)); v--) { vis = vis | visibility_of(tk_kind(v)); }
+    return vis;
+}
+
+// struct names are known before anything is parsed, so types can use them; generic
+// functions as well, to tell `max[Int](1)` from an element of an array
 process declare_struct_names() {
+    Int depth = 0;
     for (Int i = MODS[CUR_MOD].first; i < MODS[CUR_MOD].last; i++) {
         Int k = tk_kind(i);
+        if (k == T_LBRACE) { depth += 1; }
+        if (k == T_RBRACE) { depth -= 1; }
+        if (k == K_process && depth <= 0 && tk_kind(i + 1) == T_IDENT && tk_kind(i + 2) == T_LBRACK) { declare_generic(i, vis_before(i)); }
         if ((k == K_struct || k == K_enum) && tk_kind(i + 1) == T_IDENT) {
             Int name = mangle(tk_val(i + 1));
             if (struct_of_name(name) >= 0) { continue; }
-            if (NSTRUCTS >= 64) { err_tok(203, i + 1, "more than 64 structs and enums"); summary(); __exit(1); }
-            STRUCTS[NSTRUCTS].name = name;
-            STRUCTS[NSTRUCTS].tok = i + 1;
-            STRUCTS[NSTRUCTS].mod = CUR_MOD;
-            // other modules may use it before its own is parsed
-            for (Int v = i - 1; v >= MODS[CUR_MOD].first && is_modifier(tk_kind(v)); v--) {
-                STRUCTS[NSTRUCTS].vis = STRUCTS[NSTRUCTS].vis | visibility_of(tk_kind(v));
-            }
             Int kind = TK_STRUCT;
             if (k == K_enum) { kind = TK_ENUM; }
-            STRUCTS[NSTRUCTS].ty = ty_new(kind, 0, 0);
-            TYS[NTYS - 1].sid = NSTRUCTS;
-            STRUCTS[NSTRUCTS].count = -1;
-            NSTRUCTS += 1;
+            Int s = add_struct(name, i + 1, kind);
+            STRUCTS[s].mod = CUR_MOD;
+            // other modules may use it before its own is parsed
+            STRUCTS[s].vis = vis_before(i);
+            if (k == K_struct && tk_kind(i + 2) == T_LBRACK) {
+                declare_generic(i, STRUCTS[s].vis);
+                STRUCTS[s].gen = generic_of(name, false) + 1;
+            }
         }
     }
 }
 
-global Int[4096] FUNK;               // the unknown type name of a field
+global Int[16384] FUNK;              // the unknown type name of a field
 
 // every struct declaration in source order, duplicates included: the checker
 // looks at each one's fields
-global Int[128] SD_SID;
-global Int[128] SD_FIRST;
-global Int[128] SD_COUNT;
-global Int[128] SD_TOK;
-global Int[128] SD_VIS;
+global Int[1152] SD_SID;
+global Int[1152] SD_FIRST;
+global Int[1152] SD_COUNT;
+global Int[1152] SD_TOK;
+global Int[1152] SD_VIS;
 global Int NSD = 0;
-global Int[64] DUP_TOK;             // duplicate names, reported by the checker
-global Bool[64] DUP_FIELD;
+global Int[128] DUP_TOK;            // duplicate names, reported by the checker
+global Bool[128] DUP_FIELD;
 global Int NDUP = 0;
-global Int NSPARE = 2048;           // fields of duplicate structs go up here
+global Int NSPARE = 8192;           // fields of duplicate structs go up here
 
 process note_dup(Int tok, Bool field) {
-    if (NDUP < 64) {
+    if (NDUP < 128) {
         DUP_TOK[NDUP] = tok;
         DUP_FIELD[NDUP] = field;
         NDUP += 1;
     }
 }
 
-const Int MAX_FIELDS = 1024;
+const Int MAX_FIELDS = 8192;
 
 // `enum Color { Red, Green, Blue = 7 }`: a value without a number has the one after the
 // value before it, the first has 0
@@ -1077,7 +1167,7 @@ process parse_enum(Int vis) {
             else { perr(100, "expected an integer"); sync(); break; }
         }
         if (!again) {
-            if (NFIELDS >= MAX_FIELDS) { err_tok(203, f, "more than 1024 struct fields and enum values in total"); summary(); __exit(1); }
+            if (NFIELDS >= MAX_FIELDS) { err_tok(203, f, "more than 8192 struct fields and enum values in total"); summary(); __exit(1); }
             for (Int i = first; i < NFIELDS; i++) {
                 if (FIELDS[i].name == tk_val(f) || FIELDS[i].off == next) { note_dup(f, true); break; }
             }
@@ -1160,6 +1250,8 @@ process parse_struct(Int vis) {
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
     Int t = adv();
     Int s = struct_of_name(mangle(tk_val(t)));
+    if (INST_NAME >= 0) { s = struct_of_name(INST_NAME); skip_type_params(); }
+    else if (cur() == T_LBRACK) { read_type_params(); }
     Bool again = STRUCTS[s].count >= 0;
     if (again) { note_dup(t, false); }
     expect(T_LBRACE, "expected '{'");
@@ -1185,8 +1277,8 @@ process parse_struct(Int vis) {
         }
         Int f = adv();
         Int slot = first + count;
-        if (!again && NFIELDS >= MAX_FIELDS) { err_tok(203, f, "more than 1024 struct fields and enum values in total"); summary(); __exit(1); }
-        if (slot < 4096) {
+        if (!again && NFIELDS >= MAX_FIELDS) { err_tok(203, f, "more than 8192 struct fields and enum values in total"); summary(); __exit(1); }
+        if (slot < 16384) {
             Int dup = 0;
             for (Int i = first; i < slot; i++) {
                 if (FIELDS[i].name == tk_val(f)) { dup = 1; }
@@ -1204,7 +1296,7 @@ process parse_struct(Int vis) {
     }
     expect(T_RBRACE, "expected '}'");
     if (count == 0) { perr(100, "a struct needs at least one field"); }
-    if (NSD < 128) {
+    if (NSD < 1152) {
         SD_SID[NSD] = s;
         SD_FIRST[NSD] = first;
         SD_COUNT[NSD] = count;
@@ -1239,8 +1331,16 @@ process parse_fn(Int owner, Int owner_ty) -> Int {
     if (cur() != T_IDENT) { perr(100, "expected a function name"); sync(); return 0; }
     Int t = adv();
     Int called = tk_val(t);
-    if (owner != 0) { called = method_name(NAMES[tk_val(owner)], called); }
+    if (owner != 0) { called = method_name(plain_name(STRUCTS[TYS[owner_ty].sid].name), called); }
     Int n = node2(N_FN, t, mangle(called), 0);
+    if (INST_NAME >= 0 && owner == 0) { set_a(n, INST_NAME); skip_type_params(); }
+    else if (cur() == T_LBRACK && owner != 0) {
+        err_tok(132, PPOS, "only a struct or a function outside of one can have types in brackets");
+        skip_type_params();
+    } else if (cur() == T_LBRACK) {
+        if (NAMES[na(n)] == "main") { err_tok(132, PPOS, "'main' cannot be generic"); }
+        read_type_params();
+    }
     if (cur() == K_type) {
         perr(300, "generic parameters are not implemented yet (planned: stage 3)");
         adv();
@@ -1352,6 +1452,7 @@ process parse_program() {
         parse_module();
         if (PFATAL) { return; }
     }
+    parse_instances();
 }
 
 process parse_module() {
@@ -1374,8 +1475,10 @@ process parse_module() {
             Int n = parse_fn(0, 0);
             if (n != 0) { set_d(n, nd(n) | vis); }
             top_add(n);
+            end_generic();
         } else if (k == K_struct) {
             parse_struct(vis);
+            end_generic();
         } else if (k == K_enum) {
             parse_enum(vis);
         } else if (__len(unimplemented_decl(k)) != 0) {

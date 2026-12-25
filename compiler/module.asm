@@ -56,6 +56,36 @@ global mod_enum
 global mod_type
 global mod_private
 global mod_span
+global mod_shown
+global mod_typed
+global mod_runtime
+global mod_add_struct
+global mod_first_import
+global import_fits
+global import_next
+global find_struct
+global resolve
+global fatal_limit
+global text_eq
+global mod_at
+global ps_token
+global set_at
+global err_at
+global at_line
+global at_col
+global at_span
+global mq_len
+global dup_b2
+global k_alloc
+global k_puts
+global k_putc
+global k_cstr
+global k_i64
+
+extern gn_recs
+extern gn_n
+extern gn_declare
+extern dg_inst
 
 ; ---- one module
 %define MP_PATH     0           ; what it is: std.name or the file's final path
@@ -87,12 +117,12 @@ global mod_span
 %define MS_LINE     16
 %define MS_FLAGS    20
 %define MS_SIZE     24
-%define MAX_MSTR    1024
+%define MAX_MSTR    4096
 
 %define MAX_CAND    64
 %define KD_FN       0
 %define KD_VAR      1
-%define KD_TYPE     2
+%define KD_TYPE     2                   ; KD_GEN is in astra.inc
 %define UNKNOWN     0
 %define REPORTED    -1
 
@@ -915,7 +945,7 @@ mod_show:
         ret
 
 ; ------------------------------------------------------------------- names ---
-; mod_plain(rcx = name, rdx = length) -> the same without `@N`
+; mod_plain(rcx = name, rdx = length) -> the same without the `@N` at its end
 mod_plain:
         mov     rax, rdx
 .back:
@@ -923,10 +953,160 @@ mod_plain:
         jle     .r
         dec     rax
         cmp     byte [rcx+rax], '@'
-        jne     .back
+        je      .hit
+        cmp     byte [rcx+rax], '0'
+        jb      .r
+        cmp     byte [rcx+rax], '9'
+        jbe     .back
+.r:
+        ret
+.hit:
+        mov     rdx, rax
+        ret
+
+; mod_runtime(rcx = name, rdx = length) -> the name of a function of the runtime, of which
+; `__mem_new[Point]` is one use
+mod_runtime:
+        sub     rsp, 8
+        call    mod_plain
+        add     rsp, 8
+        xor     eax, eax
+.one:
+        cmp     rax, rdx
+        jae     .r
+        cmp     byte [rcx+rax], '#'
+        je      .hit
+        inc     rax
+        jmp     .one
+.hit:
         mov     rdx, rax
 .r:
         ret
+
+; mod_shown(rcx = name, rdx = length) -> rcx, rdx = as the source would have it: `List[Int]`
+; for List#Int~, see generic.asm
+mod_shown:
+        xor     eax, eax
+.look:
+        cmp     rax, rdx
+        jae     .same
+        cmp     byte [rcx+rax], '#'
+        je      .go
+        inc     rax
+        jmp     .look
+.same:
+        ret
+.go:
+        FN      0
+        mov     rsi, rcx
+        mov     rbx, rdx
+        lea     rcx, [rdx+rdx+8]
+        xor     eax, eax
+.room:                                  ; a module's name may come in front of every type
+        cmp     byte [rsi+rax], '@'
+        jne     .counted
+        add     rcx, IDENT_MAX+1
+.counted:
+        inc     rax
+        cmp     rax, rdx
+        jb      .room
+        call    k_alloc
+        mov     r12, rax
+        mov     rdi, rax
+        add     rbx, rsi                ; its end
+.one:
+        cmp     rsi, rbx
+        jae     .done
+        lodsb
+        cmp     al, '#'
+        je      .open
+        cmp     al, '~'
+        je      .close
+        cmp     al, '?'
+        je      .comma
+        cmp     al, '@'
+        je      .module
+        stosb
+        jmp     .one
+.open:
+        mov     al, '['
+        stosb
+        jmp     .owner
+.close:
+        mov     al, ']'
+        stosb
+        jmp     .one
+.comma:
+        mov     ax, ', '
+        stosw
+.owner:                                 ; the module of the name that begins here
+        mov     rcx, rsi
+        xor     edx, edx                ; depth
+.find:
+        cmp     rcx, rbx
+        jae     .one
+        mov     al, [rcx]
+        inc     rcx
+        cmp     al, '#'
+        jne     .not_open
+        inc     edx
+        jmp     .find
+.not_open:
+        cmp     al, '?'
+        je      .may_end
+        cmp     al, '~'
+        jne     .not_close
+        dec     edx
+        jns     .find
+        jmp     .one
+.may_end:
+        test    edx, edx
+        jz      .one
+        jmp     .find
+.not_close:
+        cmp     al, '@'
+        jne     .find
+        test    edx, edx
+        jnz     .find
+        xor     eax, eax
+.digit:
+        cmp     rcx, rbx
+        jae     .number
+        movzx   r8d, byte [rcx]
+        sub     r8d, '0'
+        cmp     r8d, 9
+        ja      .number
+        imul    eax, 10
+        add     eax, r8d
+        inc     rcx
+        jmp     .digit
+.number:
+        cmp     eax, [mod_n]
+        jae     .one
+        mov     ecx, eax
+        call    mod_at
+        mov     rcx, [rax+MP_NLEN]
+        mov     r8, rsi
+        mov     rsi, [rax+MP_NS]
+        rep     movsb
+        mov     rsi, r8
+        mov     al, '.'
+        stosb
+        jmp     .one
+.module:
+        cmp     rsi, rbx
+        jae     .done
+        cmp     byte [rsi], '0'
+        jb      .one
+        cmp     byte [rsi], '9'
+        ja      .one
+        inc     rsi
+        jmp     .module
+.done:
+        mov     rcx, r12
+        mov     rdx, rdi
+        sub     rdx, r12
+        RET_FN
 
 ; mod_own_name(rcx = name, rdx = length) -> rax, rdx = what the declaration is
 ; called when the current module makes it
@@ -1018,13 +1198,72 @@ mod_put_type:
 .name:
         mov     rcx, rbx
         mov     rdx, r14
+        call    mod_shown
         call    r13
         RET_FN
 
+; mod_add_struct(rcx = name, rdx = length, r8d = line, r9d = flags) -- List[Int]
+mod_add_struct:
+        mov     eax, [nstructs]
+        cmp     eax, MAX_MSTR           ; there are not so many instances
+        jae     .r
+        inc     dword [nstructs]
+        imul    eax, eax, MS_SIZE
+        lea     r10, [structs]
+        add     rax, r10
+        mov     [rax+MS_NAME], rcx
+        mov     [rax+MS_NLEN], rdx
+        mov     [rax+MS_LINE], r8d
+        mov     [rax+MS_FLAGS], r9d
+.r:
+        ret
+
+; mod_first_import() -> eax = the first import of the current module, 0 = none
+mod_first_import:
+        sub     rsp, 40
+        mov     ecx, [mod_cur]
+        call    mod_at
+        mov     eax, [rax+MP_IMPS]
+        add     rsp, 40
+        ret
+
+; import_next(ecx = import) -> eax = the next one or 0, edx = the module of this one
+import_next:
+        shl     rcx, 4
+        lea     rax, [imps]
+        mov     edx, [rax+rcx+IM_MOD]
+        mov     eax, [rax+rcx+IM_NEXT]
+        ret
+
+; written_vis(rcx = token of a declaration, rdx = first token of the module) -> eax = FL_PUB
+; when `pub` is in front of it
+written_vis:
+        xor     eax, eax
+.modifier:
+        sub     rcx, TK_SIZE
+        cmp     rcx, rdx
+        jb      .r
+        mov     r8d, [rcx+TK_TYPE]
+        cmp     r8d, TT_PRIV
+        je      .modifier
+        cmp     r8d, TT_PROT
+        je      .modifier
+        cmp     r8d, TT_INLINE
+        je      .modifier
+        cmp     r8d, TT_ASYNC
+        je      .modifier
+        cmp     r8d, TT_PUB
+        jne     .r
+        mov     eax, FL_PUB
+        jmp     .modifier
+.r:
+        ret
+
 ; mod_scan_structs() -- every struct name of every module, before anything is
-; parsed: a type can be used before its declaration
+; parsed: a type can be used before its declaration. Also the generic functions, to tell
+; `max[Int](1)` from an element of an array
 mod_scan_structs:
-        FN      0
+        FN      8
         xor     r12d, r12d
 .module:
         cmp     r12d, [mod_n]
@@ -1037,13 +1276,39 @@ mod_scan_structs:
         mov     r14, [rax+MP_NTOK]
         imul    r14, TK_SIZE
         lea     r14, [rsi+r14-TK_SIZE]
+        mov     dword [rbp-64], 0       ; depth of braces
 .token:
         cmp     rsi, r14
         jae     .next_module
-        cmp     dword [rsi+TK_TYPE], TT_STRUCT
+        mov     eax, [rsi+TK_TYPE]
+        cmp     eax, TT_STRUCT
         je      .type
-        cmp     dword [rsi+TK_TYPE], TT_ENUM
+        cmp     eax, TT_ENUM
+        je      .type
+        cmp     eax, TT_PROCESS
+        je      .function
+        cmp     eax, TT_LBRACE
+        jne     .not_open
+        inc     dword [rbp-64]
+.not_open:
+        cmp     eax, TT_RBRACE
         jne     .next
+        dec     dword [rbp-64]
+        jmp     .next
+.function:
+        cmp     dword [rbp-64], 0
+        jg      .next
+        cmp     dword [rsi+TK_SIZE+TK_TYPE], TT_IDENT
+        jne     .next
+        cmp     dword [rsi+2*TK_SIZE+TK_TYPE], TT_LBRACKET
+        jne     .next
+        mov     rcx, rsi
+        mov     rdx, r13
+        call    written_vis
+        mov     rcx, rsi
+        mov     edx, eax
+        call    gn_declare
+        jmp     .next
 .type:
         cmp     dword [rsi+TK_SIZE+TK_TYPE], TT_IDENT
         jne     .next
@@ -1073,23 +1338,16 @@ mod_scan_structs:
         cmove   eax, ecx
         mov     [rbx+MS_FLAGS], eax
         mov     rcx, rsi
-.modifier:
-        sub     rcx, TK_SIZE
-        cmp     rcx, r13
-        jb      .next
-        mov     eax, [rcx+TK_TYPE]
-        cmp     eax, TT_PRIV
-        je      .modifier
-        cmp     eax, TT_PROT
-        je      .modifier
-        cmp     eax, TT_INLINE
-        je      .modifier
-        cmp     eax, TT_ASYNC
-        je      .modifier
-        cmp     eax, TT_PUB
+        mov     rdx, r13
+        call    written_vis
+        or      [rbx+MS_FLAGS], eax
+        cmp     dword [rsi+TK_TYPE], TT_STRUCT
         jne     .next
-        or      dword [rbx+MS_FLAGS], FL_PUB
-        jmp     .modifier
+        cmp     dword [rsi+2*TK_SIZE+TK_TYPE], TT_LBRACKET
+        jne     .next
+        mov     rcx, rsi
+        mov     edx, eax
+        call    gn_declare
 .next:
         add     rsi, TK_SIZE
         jmp     .token
@@ -1207,9 +1465,19 @@ find_all:
         lea     rbx, [structs]
         mov     r12d, [nstructs]
         mov     r13d, MS_SIZE
+        cmp     ecx, KD_GEN
+        jne     .one
+        lea     rbx, [gn_recs]
+        mov     r12, [gn_n]
+        mov     r13d, MOD_GEN_SIZE
 .one:
         test    r12, r12
         jz      .done
+        cmp     dword [rbp-64], KD_GEN
+        jne     .name
+        cmp     dword [rbx+MOD_GEN_FN], 0
+        je      .next
+.name:
         ; every table starts with name, length
         mov     r14, [rbx+8]
         cmp     r14, rdi
@@ -1237,7 +1505,7 @@ find_all:
         mov     eax, [rbx+MS_LINE]
         mov     ecx, [rbx+MS_FLAGS]
         cmp     dword [rbp-64], KD_TYPE
-        je      .where
+        jae     .where
         mov     r8, [rbx+MOD_FN_NODE]
         cmp     dword [rbp-64], KD_FN
         je      .node
@@ -1808,6 +2076,33 @@ mod_span:
         mov     [rcx+NA_SPAN], r9d
         ret
 
+; mod_typed(rcx = N_TYPE) -- look up a struct or enum of which the parser only knew the
+; name; NA_D = -1: reported, -3: it is neither
+mod_typed:
+        cmp     qword [rcx+NA_D], -2
+        je      .go
+        ret
+.go:
+        FN      0
+        mov     rbx, rcx
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_kind
+        mov     rcx, -1
+        cmp     eax, TY_NAMED
+        je      .known
+        mov     rcx, -3
+        cmp     eax, TY_STRUCT
+        je      .struct
+        cmp     eax, TY_ENUM
+        jne     .known
+.struct:
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_sid
+        mov     ecx, eax
+.known:
+        mov     [rbx+NA_D], rcx
+        RET_FN
+
 ; mod_type(rcx = N_MEMBER) -> eax = 1: as mod_enum, but a struct will do as well
 mod_type:
         mov     dword [any_type], 1
@@ -1821,7 +2116,7 @@ mod_enum:
         FN      0
         mov     rbx, [rcx+NA_A]         ; in front of the dot
         cmp     dword [rbx+NA_KIND], N_TYPE
-        je      .yes
+        je      .typed
         mov     qword [mq_len], 0
         mov     dword [mq_std], 0
         cmp     dword [rbx+NA_KIND], N_IDENT
@@ -1919,6 +2214,10 @@ mod_enum:
         mov     rcx, rax
         call    sm_find_struct
         mov     [rbx+NA_D], rax
+        jmp     .yes
+.typed:
+        mov     rcx, rbx
+        call    mod_typed
 .yes:
         mov     eax, 1
         jmp     .out
@@ -2056,6 +2355,8 @@ mod_bind:
         mov     eax, [at_span]
         mov     [rbx+NA_SPAN], eax
 .callee:
+        test    dword [rsi+NA_FLAGS], FL_BOUND
+        jnz     .args
         mov     ecx, KD_FN
         mov     rdx, [rsi+NA_B]
         mov     r8d, [rsi+NA_LEN]
@@ -2101,6 +2402,7 @@ mod_private:
         mov     rcx, r12
         mov     rdx, r13
         call    mod_plain
+        call    mod_shown
         call    k_puts
         TEXT    x_nopub
         mov     ebx, [rbx+NA_LINE]
@@ -2127,6 +2429,8 @@ mod_exposed:
         mov     esi, edx
         test    r8d, FL_PUB
         jz      .out
+        cmp     dword [dg_inst], 0      ; it was said about the generic
+        jne     .out
         cmp     dword [rbx+NA_LINE], 1 << MOD_SHIFT
         jb      .out
 .peel:
@@ -2168,6 +2472,7 @@ mod_exposed:
         mov     rcx, [rdi]
         mov     rdx, [rdi+8]
         call    mod_plain
+        call    mod_shown
         call    k_puts
         TEXT    x_quote
         call    tail_b2

@@ -1,0 +1,65 @@
+struct P { Int x; Int y; }
+process __mem_new[T](Int words) -> Ptr[T];
+process __mem_at[T](Ptr[T] p, Int i) -> Ptr[T];
+struct List[T] {
+    Ptr[T] items; Int count; Int room;
+    process len(self) -> Int { return self.count; }
+    process at(self, Int i) -> Ptr[T] { return __mem_at[T](self.items, i * __words[T]()); }
+    process last(self) -> T { return self[self.count - 1]; }
+    process push(self, T v) {
+        if (self.count == self.room) {
+            Int room = self.room * 2; if (room < 8) { room = 8; }
+            Ptr[T] more = __mem_new[T](room * __words[T]());
+            for (Int i = 0; i < self.count; i++) { *__mem_at[T](more, i * __words[T]()) = self[i]; }
+            delete self.items;
+            self.items = more; self.room = room;
+        }
+        self.count += 1;
+        self[self.count - 1] = v;
+    }
+}
+struct Tree { Int v; List[Ptr[Tree]] kids; }
+struct F { Ptr[P] v; process at(self, Int i) -> Ptr[Ptr[P]] { return &self.v; } process len(self) -> Int { return 1; } }
+struct Fi { P v; process at(self, Int i) -> Ptr[P] { return &self.v; } process len(self) -> Int { return 1; } }
+struct N { Ptr[N] next; Ptr[P] p; Int v; }
+process id(Ptr[P] p) -> Ptr[P] { return p; }
+process getp(Ptr[Ptr[P]] p) -> Ptr[P] { return *p; }
+process box(Ptr[P] p) -> Ptr[Ptr[P]] { Ptr[Ptr[P]] b = new Ptr[P]; *b = p; return b; }
+process set(Ptr[Ptr[P]] d, Ptr[P] s) { *d = s; }
+process copy(Ptr[Ptr[P]] d, Ptr[Ptr[P]] s) { *d = *s; }
+process addall(Ptr[List[Ptr[P]]] d, Ptr[List[Ptr[P]]] s) { for each (x in s) { d.push(x); } }
+process link(Ptr[N] a, Ptr[N] b) { a.next = b; }
+process swap(Ptr[Ptr[P]] a, Ptr[Ptr[P]] b) { let t = *a; *a = *b; *b = t; }
+process leak1(Ptr[P] p) { G = p; } process leakc(Ptr[Ptr[P]] p) { G = *p; } process leakl(Ptr[List[Ptr[P]]] l) { G = l.last(); }
+process replace(Ptr[List[Ptr[P]]] l, Ptr[P] v) -> Ptr[P] { let old = l[0]; l[0] = v; return old; }
+global Ptr[P] G; global List[Ptr[P]] GLI;
+process t58() -> Ptr[P] { List[Ptr[P]] l; l.push(new P); return l.last(); }
+process t59() -> Ptr[P] { List[Ptr[P]] l; l.push(new P); return l[0]; }
+process t60() -> Ptr[P] { List[Ptr[P]] l; l.push(new P); for each (x in l) { return x; } return null; }
+process t61() -> Ptr[P] { List[Ptr[P]] l; for (Int i = 0; i < 3; i++) { Ptr[P] n = new P; n.x = i; l.push(n); } Ptr[P] best = l[0]; for each (x in l) { if (x.x > best.x) { best = x; } } return best; }
+process t62() -> List[Ptr[P]] { List[Ptr[P]] l; l.push(new P); return l; }
+process t63() -> List[Ptr[P]] { List[Ptr[P]] l; List[Ptr[P]] k; P p; k.push(&p); l.push(new P); return l; }
+process t64() -> List[P] { List[P] l; P p; l.push(p); return l; }
+process t65() { P p; List[Ptr[P]] l; l.push(&p); for each (x in l) { x.x = 3; } io.println(l[0].x); }
+process t66(Ptr[List[Ptr[P]]] l, Ptr[P] p) { l.push(p); (*l)[0] = p; l[0] = p; }
+process t67(Ptr[List[Ptr[P]]] l) -> Ptr[P] { return l.last(); }
+process t68(Ptr[Tree] a) -> Ptr[Tree] { Ptr[Tree] k = new Tree; a.kids.push(k); return a.kids.last(); }
+process t69(Ptr[Tree] a) -> Ptr[Tree] { for each (k in a.kids) { if (k.v == 1) { return k; } } return a; }
+process t70() { GLI.push(new P); List[Ptr[P]] l; l.push(new P); GLI.push(l[0]); GLI = l; }
+process t71() -> Tree { Tree a; a.kids.push(new Tree); a.kids[0].v = 3; return a; }
+process t72() -> Ptr[Tree] { Tree a; a.kids.push(new Tree); return a.kids[0]; }
+process t73() -> Ptr[Tree] { Tree a; a.kids.push(new Tree); for each (k in a.kids) { return k; } return null; }
+process t74() -> List[List[Ptr[P]]] { List[List[Ptr[P]]] a; List[Ptr[P]] b; b.push(new P); a.push(b); a[0].push(new P); return a; }
+process t75() -> List[Ptr[P]] { List[Ptr[P]] a; List[Ptr[P]] b; b.push(new P); addall(&a, &b); return a; }
+process t76() -> Ptr[P] { Ptr[P] q = new P; return getp(&q); }
+process t77() -> Ptr[P] { Ptr[P] q = new P; Ptr[P] r = new P; swap(&q, &r); return q; }
+process t78() -> Ptr[P] { return *box(new P); }
+process t79() { Ptr[P] q = new P; leakc(&q); leak1(q); List[Ptr[P]] l; l.push(q); leakl(&l); }
+process t80() -> Ptr[P] { List[Ptr[P]] a; a.push(new P); return replace(&a, new P); }
+process t81() -> Ptr[P] { F f; f.v = new P; return f[0]; }
+process t82() -> Ptr[P] { F f; f.v = new P; for each (x in f) { return x; } return null; }
+process t83() -> P { Fi f; return f[0]; }
+process t84() -> N { N a; N b; a.p = new P; b.p = a.p; return b; }
+process t85() -> Ptr[N] { N a; link(&a, new N); return a.next; }
+process t86() -> String { List[String] l; l.push("a"); String all = ""; for each (s in l) { all += s; } return all + l.last(); }
+process main() { io.println("ok"); }

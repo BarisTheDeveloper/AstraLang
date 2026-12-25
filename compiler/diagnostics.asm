@@ -18,6 +18,8 @@ bits 64
 
 extern ExitProcess
 extern mod_show
+extern mod_shown
+extern mod_plain
 
 extern GetStdHandle
 extern WriteFile
@@ -29,6 +31,9 @@ global dg_tail_ptr
 global dg_tail_len
 global dg_last_line
 global diag_error
+global dg_ctx
+global dg_inst
+global dg_base
 global diag_error_at
 global diag_error_tok
 global diag_warn_tok
@@ -154,6 +159,8 @@ codetab:
         dq cs_ambig,    ct_ambig
         dd E_SWITCH,    1
         dq cs_switch,   ct_switch
+        dd E_GENERIC,   1
+        dq cs_generic,  ct_generic
         dd E_AGGVAL,    1
         dq cs_aggval,   ct_aggval
         dd E_FRAME,     1
@@ -164,7 +171,7 @@ codetab:
         dq cs_unused,   ct_unused
         dd W_NORETURN,  2
         dq cs_noreturn, ct_noreturn
-%define CODE_COUNT 42
+%define CODE_COUNT 43
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -204,6 +211,7 @@ cs_private:   db "E0128", 0
 cs_cycle:     db "E0129", 0
 cs_ambig:     db "E0130", 0
 cs_switch:    db "E0131", 0
+cs_generic:   db "E0132", 0
 cs_aggval:    db "E0202", 0
 cs_limit:     db "E0203", 0
 cs_unused:    db "W0001", 0
@@ -215,6 +223,7 @@ ct_private:   db "private declaration", 0
 ct_cycle:     db "circular import", 0
 ct_ambig:     db "ambiguous name", 0
 ct_switch:    db "switch and its cases do not fit", 0
+ct_generic:   db "generic and its types do not fit", 0
 ct_str:       db "unterminated literal", 0
 ct_comment:   db "unterminated block comment", 0
 ct_syntax:    db "syntax error", 0
@@ -251,6 +260,20 @@ ct_aggval:    db "unsupported: struct used by value", 0
 ct_limit:     db "compiler limit exceeded", 0
 ct_unused:    db "unused variable", 0
 ct_noreturn:  db "missing return", 0
+
+msg_in:       db " (in )"
+
+%define MAX_SAID   2048
+%define MAX_LABEL  8192
+section .bss
+align 8
+dg_inst:    resd 1                 ; an instance of a generic is being checked
+dg_base:    resd 1                 ; or a generic itself
+dg_name:    resq 1
+dg_nlen:    resq 1
+dg_nsaid:   resd 1
+dg_places:  resd 2 * MAX_SAID      ; line; column * 2 + 1 for an error
+dg_label:   resb MAX_LABEL
 
 section .text
 
@@ -760,6 +783,15 @@ diag_error_tok:
         sub     rsp, 96
         mov     [rbp-8], rcx
         mov     [rbp-16], edx
+        test    rcx, rcx
+        jz      .new
+        mov     edx, [rcx+TK_COL]
+        mov     ecx, [rcx+TK_LINE]
+        mov     r8d, 1
+        call    dg_said
+        test    eax, eax
+        jnz     .skip
+.new:
         mov     dword [dg_sev], 1
         call    sb_reset
         mov     ecx, [rbp-16]
@@ -805,6 +837,12 @@ diag_error:
         mov     [rbp-32], rax
         mov     eax, edx
         mov     [dg_last_line], eax
+        mov     ecx, edx
+        mov     edx, r8d
+        mov     r8d, 1
+        call    dg_said
+        test    eax, eax
+        jnz     .done
         mov     dword [dg_sev], 1
         call    sb_reset
         mov     ecx, [rbp-8]
@@ -828,6 +866,103 @@ diag_error_at:
         jmp     diag_error
 
 ; ---------------------------------------------------------------------------
+; dg_ctx(ecx = flags of a declaration, rdx = its name, r8 = length) -- the checker goes
+; over it. While that is an instance of a generic (dg_inst), what was said about the
+; generic itself or about an instance before it is not said again.
+; ---------------------------------------------------------------------------
+dg_ctx:
+        mov     eax, ecx
+        and     eax, FL_INST
+        mov     [dg_inst], eax
+        and     ecx, FL_GENERIC
+        mov     [dg_base], ecx
+        mov     [dg_name], rdx
+        mov     [dg_nlen], r8
+        ret
+
+; ---------------------------------------------------------------------------
+; dg_said(ecx = line, edx = col, r8d = 1 for an error) -> eax = 1: leave it out. Otherwise
+; the label gets the name of the instance: "(in max[Point])"
+; ---------------------------------------------------------------------------
+dg_said:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 64
+        mov     [rbp-8], rsi
+        mov     [rbp-16], rdi
+        shl     rdx, 1
+        or      edx, r8d                  ; column and what it was
+        mov     r9d, [dg_nsaid]
+        lea     r10, [dg_places]
+.one:
+        test    r9d, r9d
+        jz      .new
+        mov     eax, [r10+4]
+        cmp     [r10], ecx
+        jne     .next
+        xor     eax, edx
+        test    eax, -2
+        jnz     .next
+        test    r8d, r8d                  ; a warning does not stand for an error
+        jz      .hit
+        test    eax, eax
+        jz      .hit
+.next:
+        add     r10, 8
+        dec     r9d
+        jmp     .one
+.hit:
+        mov     eax, 1
+        cmp     dword [dg_inst], 0
+        jne     .out
+        jmp     .name
+.new:
+        cmp     dword [dg_nsaid], MAX_SAID
+        jae     .name
+        inc     dword [dg_nsaid]
+        mov     [r10], ecx
+        mov     [r10+4], edx
+.name:
+        xor     eax, eax
+        cmp     dword [dg_inst], 0
+        je      .out
+        lea     rdi, [dg_label]
+        mov     rcx, [dg_tail_ptr]
+        mov     rdx, [dg_tail_len]
+        call    .put
+        lea     rcx, [msg_in]
+        mov     edx, 5
+        call    .put
+        mov     rcx, [dg_name]
+        mov     rdx, [dg_nlen]
+        call    mod_plain
+        call    mod_shown
+        call    .put
+        lea     rcx, [msg_in+5]
+        mov     edx, 1
+        call    .put
+        lea     rcx, [dg_label]
+        mov     rdx, rdi
+        sub     rdx, rcx
+        call    diag_set_tail
+        xor     eax, eax
+.out:
+        mov     rsi, [rbp-8]
+        mov     rdi, [rbp-16]
+        leave
+        ret
+; (rcx = text, rdx = length) -> behind rdi
+.put:
+        lea     rax, [dg_label+MAX_LABEL]
+        sub     rax, rdi
+        cmp     rdx, rax
+        cmova   rdx, rax
+        mov     rsi, rcx
+        mov     rcx, rdx
+        rep     movsb
+        ret
+
+; ---------------------------------------------------------------------------
 ; diag_warn_at(ecx = code, edx = line, r8d = col, r9d = span)
 ; ---------------------------------------------------------------------------
 diag_warn_at:
@@ -841,6 +976,12 @@ diag_warn_at:
         mov     [rbp-24], rax
         mov     eax, r9d
         mov     [rbp-32], rax
+        mov     ecx, [rbp-16]
+        mov     edx, [rbp-24]
+        xor     r8d, r8d
+        call    dg_said
+        test    eax, eax
+        jnz     .done
         mov     dword [dg_sev], 2
         call    sb_reset
         mov     ecx, [rbp-8]

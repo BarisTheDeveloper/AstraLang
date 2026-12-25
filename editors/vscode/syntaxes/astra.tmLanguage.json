@@ -113,14 +113,14 @@
         {
           "comment": "a name in front of another name: the type of a declaration",
           "name": "entity.name.type.astra",
-          "match": "\\b[A-Za-z_]\\w*(?=(?:\\s*\\[[^\\[\\]]{0,60}\\]){0,4}\\s+[A-Za-z_]\\w*\\s*[=;,)])"
+          "match": "\\b[A-Za-z_]\\w*(?=(?:\\s*\\[(?:[^\\[\\]]|\\[[^\\[\\]]{0,60}\\]){0,60}\\]){0,4}\\s+[A-Za-z_]\\w*\\s*[=;,)])"
         }
       ]
     },
     "functions": {
       "patterns": [
         { "name": "support.function.io.astra", "match": "(?<=\\bio\\.)(?:println|print|eprintln|eprint)\\b" },
-        { "name": "entity.name.function.call.astra", "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()" }
+        { "name": "entity.name.function.call.astra", "match": "\\b[A-Za-z_]\\w*(?=(?:\\[[^()=;]{0,80}\\])?\\s*\\()" }
       ]
     },
     "names": {

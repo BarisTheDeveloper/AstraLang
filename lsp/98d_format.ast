@@ -57,9 +57,11 @@ process gap_comments(Int from, Int to) {
 }
 
 // Lex FT behind the tokens of the program in the tables, and forget the tokens again
+global Bool FMT_ENDED = false;      // a limit was reached
 process read_items() {
     NIT = 0;
     FMT_BAD = false;
+    FMT_ENDED = false;
     Int tokens = NTOK;
     Int texts = NSTRS;
     Int errors = NERR;
@@ -76,7 +78,7 @@ process read_items() {
     if (__catch() == 0) {
         lex_all();
         __uncatch();
-    } else { FMT_BAD = true; }
+    } else { FMT_BAD = true; FMT_ENDED = true; }
     if (NERR != 0 || LSTOP) { FMT_BAD = true; }
     Int behind = 0;
     if (__at(FT, 0) == 239 && __at(FT, 1) == 187 && __at(FT, 2) == 191) { behind = 3; }
@@ -237,6 +239,11 @@ process add_gap(Int from, Int to) {
 process format_text() {
     NGAPS = 0;
     read_items();
+    if (FMT_ENDED && NTOK != 0) {       // perhaps there was no room behind the program
+        reset_front_end();
+        DONE_GEN = 0;
+        read_items();
+    }
     if (FMT_BAD) { return; }
     String eol = "\n";
     Int first_end = line_end(FT, 0);

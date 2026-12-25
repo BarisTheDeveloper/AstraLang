@@ -1,0 +1,365 @@
+// --------------------------------------------------------------- generics ---
+// `struct List[T] { ... }` and `process max[T](T a, T b) -> T { ... }`. Where one is used
+// with types, `List[Int]`, its declaration is read once more with T standing for Int: that
+// is an ordinary struct or function with a name of its own, List#Int~ (NASM takes these
+// characters, a source cannot have them), and nothing behind the parser knows more.
+//
+// The declaration itself is read too, with T as the type of something already reported:
+// what is wrong whatever T is, is said once and also when nothing uses it. No code is made
+// of it. An error that only some types have carries the instance: "(in max[Point])".
+const Int MAX_GENERICS = 256;
+const Int MAX_INSTANCES = 512;
+const Int MAX_TYPE_ARGS = 4;
+const Int TOK_BOUND = 131072;           // N_CALL.c: the name is the one of an instance
+
+struct Generic { Int name; Int tok; Int mod; Int vis; Int np; Bool fn; }
+global Generic[256] GENS;
+global Int NGENS = 0;
+struct Instance { Int gen; Int name; Int[4] args; }
+global Instance[512] INSTS;
+global Int NINSTS = 0;
+
+global Int NGP = 0;                     // the names in brackets of the declaration being read
+global Int[4] GP_NAME;
+global Int[4] GP_TY;                    // and what they stand for
+global Bool GEN_BASE = false;           // it is read for itself
+global Bool IN_BASE = false;            // the checker is at a generic itself
+global Int INST_NAME = -1;              // or as this instance
+
+// the module of the name at position i of an instance's name, 0: the main file
+process owner_at(String s, Int i) -> Int {
+    Int n = __len(s);
+    Int depth = 0;
+    while (i < n) {
+        Int c = __at(s, i);
+        if (c == 35) { depth += 1; }
+        else if ((c == 126 || c == 63) && depth == 0) { return 0; }
+        else if (c == 126) { depth -= 1; }
+        else if (c == 64 && depth == 0) {
+            Int m = 0;
+            i += 1;
+            while (i < n && __at(s, i) >= 48 && __at(s, i) <= 57) { m = m * 10 + __at(s, i) - 48; i += 1; }
+            return m;
+        }
+        i += 1;
+    }
+    return 0;
+}
+
+// a name as the source would have it: List[Int], List[geo.Point]
+process shown_name(String s) -> String {
+    Int n = __len(s);
+    Bool plain = true;
+    for (Int i = 0; i < n; i++) { if (__at(s, i) == 35) { plain = false; } }
+    if (plain) { return s; }
+    __sb_reset(3);
+    for (Int i = 0; i < n; i++) {
+        Int c = __at(s, i);
+        if (c == 35 || c == 63) {
+            if (c == 35) { __sb_putc(3, 91); } else { __sb_puts(3, ", "); }
+            Int m = owner_at(s, i + 1);
+            if (m > 0 && m < NMODS) { __sb_puts(3, NAMES[MODS[m].ns]); __sb_putc(3, 46); }
+        }
+        else if (c == 126) { __sb_putc(3, 93); }
+        else if (c == 64) { while (__at(s, i + 1) >= 48 && __at(s, i + 1) <= 57) { i++; } }
+        else { __sb_putc(3, c); }
+    }
+    return __sb_str(3);
+}
+
+// the checker goes over something with the flags of a declaration
+process in_instance(Int flags, Int name) {
+    IN_INST = (flags & F_INST) != 0;
+    IN_BASE = (flags & F_GENERIC) != 0;
+    INST_SHOWN = name;
+}
+
+process generic_of(Int name, Bool fn) -> Int {
+    for (Int g = 0; g < NGENS; g++) { if (GENS[g].name == name && GENS[g].fn == fn) { return g; } }
+    return -1;
+}
+
+// token i is `struct` or `process`, with a name and a `[` behind it
+process declare_generic(Int i, Int vis) {
+    Bool fn = tk_kind(i) == K_process;
+    Int name = mangle(tk_val(i + 1));
+    if (generic_of(name, fn) >= 0) { return; }
+    if (NGENS >= MAX_GENERICS) { err_tok(203, i + 1, "more than 256 generic structs and functions"); summary(); __exit(1); }
+    GENS[NGENS].name = name;
+    GENS[NGENS].tok = i;
+    GENS[NGENS].mod = CUR_MOD;
+    GENS[NGENS].vis = vis;
+    GENS[NGENS].fn = fn;
+    Int np = 0;
+    Int t = i + 3;
+    while (tk_kind(t) == T_IDENT) { np += 1; t += 1; if (tk_kind(t) == T_COMMA) { t += 1; } }
+    GENS[NGENS].np = np;
+    NGENS += 1;
+}
+
+// does the current module see a generic called so?
+process sees_generic(Int name, Int qual, Bool fn) -> Bool {
+    if (qual < 0 && generic_of(mangled_in(name, CUR_MOD), fn) >= 0) { return true; }
+    for (Int i = MODS[CUR_MOD].imports; i != 0; i = IMPS[i].next) {
+        if (import_matches(i, qual) && generic_of(mangled_in(name, IMPS[i].mod), fn) >= 0) { return true; }
+    }
+    return false;
+}
+
+// Is token t a name with types in brackets, used as a value: 1 `max[Int](...)`,
+// 2 `List[Int].make(...)`? 0: no, it may be an element of an array
+process generic_at(Int t) -> Int {
+    if (tk_kind(t) != T_IDENT || tk_kind(t + 1) != T_LBRACK) { return 0; }
+    Int depth = 0;
+    Int i = t + 1;
+    while (true) {
+        Int k = tk_kind(i);
+        if (k == T_EOF || k == T_SEMI) { return 0; }
+        if (k == T_LBRACK) { depth += 1; }
+        if (k == T_RBRACK) { depth -= 1; if (depth == 0) { break; } }
+        i += 1;
+    }
+    if (tk_kind(i + 1) == T_LPAREN) { return 1; }
+    if (tk_kind(i + 1) == T_DOT) { return 2; }
+    return 0;
+}
+
+// `[T, U]` behind the name of the generic declared here
+process read_type_params() {
+    adv();
+    NGP = 0;
+    GEN_BASE = true;
+    while (true) {
+        if (cur() != T_IDENT) { perr(100, "expected an identifier"); break; }
+        for (Int i = 0; i < NGP; i++) {
+            if (GP_NAME[i] == tk_val(PPOS)) { err_tok(132, PPOS, "two types have this name"); break; }
+        }
+        if (NGP == MAX_TYPE_ARGS) { err_tok(132, PPOS, "a generic has at most 4 types"); }
+        if (NGP < MAX_TYPE_ARGS) {
+            GP_NAME[NGP] = tk_val(PPOS);
+            GP_TY[NGP] = TY_ERR;
+            NGP += 1;
+        }
+        adv();
+        if (!accept(T_COMMA)) { break; }
+    }
+    expect(T_RBRACK, "expected ']'");
+}
+process skip_type_params() {
+    if (cur() != T_LBRACK) { return; }
+    while (cur() != T_RBRACK && cur() != T_EOF) { adv(); }
+    adv();
+}
+process end_generic() {
+    NGP = 0;
+    GEN_BASE = false;
+}
+
+// what the name at the current token stands for, or -1
+process type_param() -> Int {
+    for (Int i = 0; i < NGP; i++) { if (GP_NAME[i] == tk_val(PPOS)) { return GP_TY[i]; } }
+    return -1;
+}
+
+// a type in the name of an instance
+process ty_key(Int t) -> String {
+    if (t == TY_INT) { return "Int"; }
+    if (t == TY_FLOAT) { return "Float"; }
+    if (t == TY_BOOL) { return "Bool"; }
+    if (t == TY_STRING) { return "String"; }
+    if (t == TY_CHAR) { return "Char"; }
+    Int k = TYS[t].kind;
+    if (k == TK_PTR) { return cat3("Ptr#", ty_key(TYS[t].elem), "~"); }
+    if (k == TK_ARRAY) {
+        Int base = t;
+        while (TYS[base].kind == TK_ARRAY) { base = TYS[base].elem; }
+        String s = ty_key(base);
+        for (Int a = t; TYS[a].kind == TK_ARRAY; a = TYS[a].elem) { s = cat2(s, cat3("#", int_text(TYS[a].len), "~")); }
+        return s;
+    }
+    return NAMES[STRUCTS[TYS[t].sid].name];
+}
+process int_text(Int v) -> String {
+    __sb_reset(3);
+    __sb_puti(3, v);
+    return __sb_str(3);
+}
+
+global Int[4] TA_TY;                    // the types read last
+// the types in brackets at the current token; false: one of them is not known, because of
+// an error or in the declaration of a generic
+process parse_type_args(Int np, Int name_tok) -> Bool {
+    Int[4] ty;
+    Int n = 0;
+    Bool known = true;
+    adv();
+    while (true) {
+        Int at = PPOS;
+        enter();
+        Int t = parse_type();
+        PNEST -= 1;
+        if (t == TY_UNK) { err_tok(111, at, unknown_text(UNKNOWN_NAME)); t = TY_ERR; }
+        if (t == TY_VOID || t == TY_ANY || t == TY_VOIDARR || t == TY_BADPTR) {
+            err_tok(132, at, "Void and AnyType cannot stand for a type");
+            t = TY_ERR;
+        }
+        if (t == TY_ERR) { known = false; }
+        if (n < MAX_TYPE_ARGS) { ty[n] = t; }
+        n += 1;
+        if (!accept(T_COMMA)) { break; }
+    }
+    expect(T_RBRACK, "expected ']'");
+    if (n != np && np > 0) { err_tok(132, name_tok, "the number of types is not the one of the declaration"); return false; }
+    for (Int i = 0; i < MAX_TYPE_ARGS; i++) { TA_TY[i] = ty[i]; }
+    return known;
+}
+
+// the name of generic g with the types in TA_TY
+process instance_name(Int g) -> Int {
+    String s = cat2(plain_name(GENS[g].name), "#");
+    for (Int i = 0; i < GENS[g].np && i < MAX_TYPE_ARGS; i++) {
+        if (i > 0) { s = cat2(s, "?"); }
+        s = cat2(s, ty_key(TA_TY[i]));
+    }
+    Int here = CUR_MOD;
+    CUR_MOD = GENS[g].mod;
+    Int name = mangle(intern(cat2(s, "~")));
+    CUR_MOD = here;
+    if (__len(NAMES[name]) > 1000) {
+        err_tok(203, PPOS - 1, "a generic and its types have a name of more than 1000 characters");
+        summary();
+        __exit(1);
+    }
+    return name;
+}
+
+// it is read when everything else has been
+process note_instance(Int g, Int name) {
+    for (Int i = 0; i < NINSTS; i++) { if (INSTS[i].name == name && INSTS[i].gen == g) { return; } }
+    if (NINSTS >= MAX_INSTANCES) {
+        err_tok(203, PPOS - 1, "generics are used with more than 512 different types");
+        summary();
+        __exit(1);
+    }
+    INSTS[NINSTS].gen = g;
+    INSTS[NINSTS].name = name;
+    for (Int i = 0; i < MAX_TYPE_ARGS; i++) { INSTS[NINSTS].args[i] = TA_TY[i]; }
+    NINSTS += 1;
+}
+
+// the type `List[Int]`; the current token is the name of struct s
+process generic_struct(Int s) -> Int {
+    Int tok = PPOS;
+    Int g = STRUCTS[s].gen - 1;
+    note_type(tok, s);
+    adv();
+    if (cur() != T_LBRACK) { err_tok(132, tok, "this struct needs its types in brackets"); return TY_ERR; }
+    if (!parse_type_args(GENS[g].np, tok)) {
+        if (GEN_BASE) { return STRUCTS[s].ty; }
+        return TY_ERR;
+    }
+    Int name = instance_name(g);
+    note_type_name(name);
+    Int own = struct_of_name(name);
+    if (own < 0) {
+        note_instance(g, name);
+        own = add_struct(name, STRUCTS[s].tok, TK_STRUCT);
+        STRUCTS[own].mod = STRUCTS[s].mod;
+        STRUCTS[own].vis = STRUCTS[s].vis;
+        STRUCTS[own].inst = true;
+    }
+    return STRUCTS[own].ty;
+}
+
+// `max[Int](a, b)`: the name has been seen by generic_at(); t: where it begins, with the module;
+// not known: that there is none has been said
+process parse_generic_call(Int t, Int qual, Bool known) -> Int {
+    Int tok = PPOS;
+    Int name = tk_val(tok);
+    Int g = -1;
+    if (!known) { name = -1; }
+    else if (NMODS > 1) { name = resolve_name(KD_GEN, ref(name, qual), loc_tokens(t, tok)); }
+    if (name >= 0) { g = generic_of(name, true); } else { name = BAD_NAME; }
+    Int np = 0;
+    if (g >= 0) { np = GENS[g].np; }
+    adv();
+    known = parse_type_args(np, tok);
+    Loc at = loc_tokens(t, PPOS - 1);
+    if (g >= 0 && known) {
+        name = instance_name(g);
+        note_instance(g, name);
+    } else if (!GEN_BASE) { name = BAD_NAME; }
+    Int n = node2(N_CALL, t, name, 0);
+    parse_args(n);
+    set_c(n, TOK_BOUND);
+    set_pos(n, at.line, at.col, at.span);
+    return n;
+}
+
+// `(a, b)`: the arguments and their number go into call n
+process parse_args(Int n) {
+    expect(T_LPAREN, "expected '('");
+    Int head = 0;
+    Int tail = 0;
+    Int count = 0;
+    while (cur() != T_RPAREN && cur() != T_EOF) {
+        Int arg = parse_expr();
+        if (arg == 0) { break; }
+        if (head == 0) { head = arg; } else { set_nx(tail, arg); }
+        tail = arg;
+        count += 1;
+        if (!accept(T_COMMA)) { break; }
+    }
+    expect(T_RPAREN, "expected ')'");
+    set_b(n, head);
+    set_d(n, count);
+}
+
+// `__words[T]()`: how many 8-byte words a T takes. For the standard library.
+process parse_words(Int t) -> Int {
+    Bool known = parse_type_args(1, t);
+    Int n = node2(N_INT, t, 1, 0);
+    if (known) { set_b(n, TA_TY[0]); set_c(n, TOK_BOUND); }
+    expect(T_LPAREN, "expected '('");
+    expect(T_RPAREN, "expected ')'");
+    return n;
+}
+
+// `List[Int]` or T in front of a dot; c: the struct or enum, -1: reported, -2: neither
+process parse_type_value(Int t) -> Int {
+    Int ty = parse_type();
+    Int n = node(N_TYPE, t);
+    Loc at = loc_tokens(t, PPOS - 1);
+    set_pos(n, at.line, at.col, at.span);
+    set_c(n, -1);
+    if (ty > TY_UNK) {
+        set_c(n, -2);
+        if (TYS[ty].kind == TK_STRUCT || TYS[ty].kind == TK_ENUM) { set_c(n, TYS[ty].sid); }
+    }
+    return n;
+}
+
+// the declarations of the instances; reading one can ask for more
+process parse_instances() {
+    for (Int i = 0; i < NINSTS && (NERR == 0 || RECOVER); i++) {
+        Int g = INSTS[i].gen;
+        CUR_MOD = GENS[g].mod;
+        PPOS = GENS[g].tok;
+        PNEST = 0;
+        NGP = GENS[g].np;
+        if (NGP > MAX_TYPE_ARGS) { NGP = MAX_TYPE_ARGS; }
+        for (Int k = 0; k < NGP; k++) {
+            GP_NAME[k] = tk_val(GENS[g].tok + 3 + 2 * k);
+            GP_TY[k] = INSTS[i].args[k];
+        }
+        INST_NAME = INSTS[i].name;
+        if (GENS[g].fn) {
+            Int n = parse_fn(0, 0);
+            if (n != 0) { set_d(n, nd(n) | GENS[g].vis); }
+            top_add(n);
+        } else { parse_struct(GENS[g].vis); }
+        INST_NAME = -1;
+        end_generic();
+        if (PFATAL) { return; }
+    }
+}

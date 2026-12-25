@@ -1,0 +1,91 @@
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_6.ast:33:9
+   |
+ 33 |     Box[Foo] b;
+   |         ^^^ unknown type name 'Foo'
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_6.ast:41:9
+   |
+ 41 |     Box[Void] b;
+   |         ^^^^ Void and AnyType cannot stand for a type
+error[E0121]: invalid allocation or pointee type
+  --> tests/diagnostics/generics_errors_6.ast:49:35
+   |
+ 49 |     Ptr[Box[Int]] b = new Box[Int][3];
+   |                                   ^ heap arrays are not supported; new allocates one value
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_6.ast:57:27
+   |
+ 57 |     Ptr[Box[Int]] b = new Box;
+   |                           ^^^ this struct needs its types in brackets
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_6.ast:65:5
+   |
+ 65 |     Pair[Int] a;
+   |     ^^^^ the number of types is not the one of the declaration
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_6.ast:73:5
+   |
+ 73 |     Pair[Int, Int, Int] a;
+   |     ^^^^ the number of types is not the one of the declaration
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:81:29
+   |
+ 81 |     io.println(__words[Int](1));
+   |                             ^ expected ')'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:81:30
+   |
+ 81 |     io.println(__words[Int](1));
+   |                              ^ expected ';'
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_6.ast:89:24
+   |
+ 89 |     io.println(__words[Foo]());
+   |                        ^^^ unknown type name 'Foo'
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_6.ast:97:16
+   |
+ 97 |     io.println(__words[Int, Int]());
+   |                ^^^^^^^ the number of types is not the one of the declaration
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:105:16
+   |
+ 105 |     let f = id[Int];
+   |                ^^^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:105:19
+   |
+ 105 |     let f = id[Int];
+   |                   ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:113:21
+   |
+ 113 |     for (Box[Int] b in bs2) { }
+   |                     ^^ expected ';'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:113:24
+   |
+ 113 |     for (Box[Int] b in bs2) { }
+   |                        ^^^ expected ';'
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_6.ast:121:5
+   |
+ 121 |     n.max[Int](1);
+   |     ^ there is no module with this name here; is a '#use' missing?
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:129:30
+   |
+ 129 |     io.println(max[Int](1, 2);
+   |                              ^ expected ')'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:137:20
+   |
+ 137 |     io.println(max[Int(1, 2));
+   |                    ^^^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_6.ast:137:23
+   |
+ 137 |     io.println(max[Int(1, 2));
+   |                       ^ expected an identifier
+error: could not compile 'tests/diagnostics/generics_errors_6.ast' due to 18 previous errors

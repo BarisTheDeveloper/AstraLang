@@ -150,7 +150,7 @@ max_blank_lines = 1       # 0 to 10
 ## Limits
 
 * The limits of the compiler hold: 250 modules, 262144 tokens and as many tree nodes,
-  64 structs, 2048 functions in one program.
+  1024 structs, 8192 functions in one program.
 * 4096 files can be known at once, 1000 of them with diagnostics.
 * `workspace/symbol` and rename look at 4096 files at most; a rename that would need
   more is refused.

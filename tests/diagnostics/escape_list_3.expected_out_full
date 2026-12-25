@@ -1,0 +1,76 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:36:112
+   |
+ 36 | process t30() -> List[List[Ptr[P]]] { List[List[Ptr[P]]] a; List[Ptr[P]] b; P p; b.push(&p); a.push(b); return a; }
+   |                                                                                                                ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:37:115
+   |
+ 37 | process t31() -> List[List[Ptr[P]]] { List[List[Ptr[P]]] a; List[Ptr[P]] b; a.push(b); P p; a[0].push(&p); return a; }
+   |                                                                                                                   ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:38:76
+   |
+ 38 | process t32() -> Ptr[P] { List[List[Ptr[P]]] a; P p; a[0].push(&p); return a[0][0]; }
+   |                                                                            ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:39:116
+   |
+ 39 | process t33() -> Ptr[P] { List[List[Ptr[P]]] a; P p; a[0].push(&p); for each (r in a) { for each (x in r) { return x; } } return null; }
+   |                                                                                                                    ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:40:96
+   |
+ 40 | process t34() -> List[Tree] { List[Tree] a; Tree t; Tree k; t.kids.push(&k); a.push(t); return a; }
+   |                                                                                                ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:41:51
+   |
+ 41 | process t35() -> Ptr[List[P]] { List[P] l; return &l; }
+   |                                                   ^^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:42:49
+   |
+ 42 | process t36() -> Ptr[Int] { List[Int] l; return &l.count; }
+   |                                                 ^^^^^^^^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:43:40
+   |
+ 43 | process t37() -> Ptr[P] { Fi f; return &f[0]; }
+   |                                        ^^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:44:40
+   |
+ 44 | process t38() -> Ptr[P] { Fi f; return f.at(0); }
+   |                                        ^^^^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:45:55
+   |
+ 45 | process t39() -> Ptr[P] { F f; P p; f[0] = &p; return f[0]; }
+   |                                                       ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:46:74
+   |
+ 46 | process t40() -> Ptr[P] { F f; P p; f.v = &p; for each (x in f) { return x; } return null; }
+   |                                                                          ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:47:60
+   |
+ 47 | process t41() -> Ptr[N] { N a; N b; link(&a, &b); return a.next; }
+   |                                                            ^^^^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:48:53
+   |
+ 48 | process t42() -> N { N a; N b; link(&a, &b); return a; }
+   |                                                     ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:49:70
+   |
+ 49 | process t43() -> Ptr[N] { Ptr[N] h = new N; N b; link(h, &b); return h; }
+   |                                                                      ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_3.ast:50:38
+   |
+ 50 | process t44(Ptr[N] h) { N b; link(h, &b); }
+   |                                      ^^ the address of a local would outlive it: the callee stores it through a pointer
+error: could not compile 'tests/diagnostics/escape_list_3.ast' due to 15 previous errors

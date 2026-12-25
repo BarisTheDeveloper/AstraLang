@@ -1,0 +1,141 @@
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/generics_errors_5.ast:62:25
+   |
+ 62 | struct R164[T] { T a; T a; }
+   |                         ^ a field with this name already exists
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/generics_errors_5.ast:66:31
+   |
+ 66 | struct R165[T] { T a; process a() { } }
+   |                               ^ a field with this name already exists
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:46:8
+   |
+ 46 | struct R155[T] { T a; R155[T] b; }
+   |        ^^^^ this struct would contain itself
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:50:8
+   |
+ 50 | struct R156[T] { T a; R156[T] b; } process c156() { R156[Int] a; }
+   |        ^^^^ this struct would contain itself
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:52:8
+   |
+ 52 | struct R160[T] { T a; Q160[T] b; } struct Q160[T] { T c; R160[T] d; }
+   |        ^^^^ this struct would contain itself
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:52:43
+   |
+ 52 | struct R160[T] { T a; Q160[T] b; } struct Q160[T] { T c; R160[T] d; }
+   |                                           ^^^^ this struct would contain itself
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:56:8
+   |
+ 56 | struct R161[T] { T a; Q161[T] b; } struct Q161[T] { T c; R161[T] d; } process c161() { R161[Int] a; }
+   |        ^^^^ this struct would contain itself
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:56:43
+   |
+ 56 | struct R161[T] { T a; Q161[T] b; } struct Q161[T] { T c; R161[T] d; } process c161() { R161[Int] a; }
+   |                                           ^^^^ this struct would contain itself
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:58:32
+   |
+ 58 | struct R162[T] { T a; } struct S162 { R162[S162] b; }
+   |                                ^^^^ this struct would contain itself
+error[E0118]: recursive struct type
+  --> tests/diagnostics/generics_errors_5.ast:58:8
+   |
+ 58 | struct R162[T] { T a; } struct S162 { R162[S162] b; }
+   |        ^^^^ this struct would contain itself (in R162[S162])
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_5.ast:70:47
+   |
+ 70 | struct R166[T] { T a; process f() { } process f() { } }
+   |                                               ^ a variable with this name already exists in this scope
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_5.ast:74:47
+   |
+ 74 | struct R167[T] { T a; process f() { } process f() { } } process c167() { R167[Int].f(); }
+   |                                               ^ a variable with this name already exists in this scope
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_5.ast:33:28
+   |
+ 33 |     io.println(max[Int[3]](1, 2));
+   |                            ^  expected Int[3], found Int
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_5.ast:33:31
+   |
+ 33 |     io.println(max[Int[3]](1, 2));
+   |                               ^  expected Int[3], found Int
+error[E0119]: operation not defined for this type
+  --> tests/diagnostics/generics_errors_5.ast:33:16
+   |
+ 33 |     io.println(max[Int[3]](1, 2));
+   |                ^^^^^^^^^^^ this value cannot be printed
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_5.ast:36:30
+   |
+ 36 | process bad145[T](T a) { Int a = 3; T b; T b; }
+   |                              ^ a variable with this name already exists in this scope
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_5.ast:36:44
+   |
+ 36 | process bad145[T](T a) { Int a = 3; T b; T b; }
+   |                                            ^ a variable with this name already exists in this scope
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_5.ast:36:39
+   |
+ 36 | process bad145[T](T a) { Int a = 3; T b; T b; }
+   |                                       ^ prefix the name with '_' if it is intentional
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_5.ast:40:30
+   |
+ 40 | process bad147[T](T a) { Foo x; Ptr[Foo] y; } process c147() { bad147[Int](3); }
+   |                              ^ unknown type name
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_5.ast:40:42
+   |
+ 40 | process bad147[T](T a) { Foo x; Ptr[Foo] y; } process c147() { bad147[Int](3); }
+   |                                          ^ unknown type name
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_5.ast:40:30
+   |
+ 40 | process bad147[T](T a) { Foo x; Ptr[Foo] y; } process c147() { bad147[Int](3); }
+   |                              ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_5.ast:40:42
+   |
+ 40 | process bad147[T](T a) { Foo x; Ptr[Foo] y; } process c147() { bad147[Int](3); }
+   |                                          ^ prefix the name with '_' if it is intentional
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_5.ast:44:38
+   |
+ 44 | process bad150[T](T a) { max[Int](1, "a"); } process c150() { bad150[Int](3); }
+   |                                      ^^^  expected Int, found String
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_5.ast:50:63
+   |
+ 50 | struct R156[T] { T a; R156[T] b; } process c156() { R156[Int] a; }
+   |                                                               ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_5.ast:56:98
+   |
+ 56 | struct R161[T] { T a; Q161[T] b; } struct Q161[T] { T c; R161[T] d; } process c161() { R161[Int] a; }
+   |                                                                                                  ^ prefix the name with '_' if it is intentional
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_5.ast:16:37
+   |
+ 16 | process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+   |                                     ^^^^^ operator > is not defined for Int[3] (in max[Int[3]])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_5.ast:42:35
+   |
+ 42 | process bad149[T](T a) { max[Int](a, a); } process c149() { bad149[Int](3); bad149[Float](3); }
+   |                                   ^  expected Int, found Float (in bad149[Float])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_5.ast:42:38
+   |
+ 42 | process bad149[T](T a) { max[Int](a, a); } process c149() { bad149[Int](3); bad149[Float](3); }
+   |                                      ^  expected Int, found Float (in bad149[Float])
+error: could not compile 'tests/diagnostics/generics_errors_5.ast' due to 23 previous errors

@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/index_method_errors_3.ast:13:31
+   |
+ 13 | process t27(Ptr[L] a) { &a[1] = null; }
+   |                               ^ left side of assignment is not assignable
+error[E0100]: syntax error
+  --> tests/diagnostics/index_method_errors_3.ast:13:39
+   |
+ 13 | process t27(Ptr[L] a) { &a[1] = null; }
+   |                                       ^ expected ';'
+error: could not compile 'tests/diagnostics/index_method_errors_3.ast' due to 2 previous errors

@@ -1,0 +1,86 @@
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/generics_errors_9.ast:30:32
+   |
+ 30 | struct R168[T] { T a; } struct R168 { Int b; }
+   |                                ^^^^ a struct with this name already exists
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/generics_errors_9.ast:34:31
+   |
+ 34 | struct R169 { Int b; } struct R169[T] { T a; }
+   |                               ^^^^ a struct with this name already exists
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/generics_errors_9.ast:38:32
+   |
+ 38 | struct R170[T] { T a; } struct R170[T] { T b; } process c170() { R170[Int] a; }
+   |                                ^^^^ a struct with this name already exists
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_9.ast:40:22
+   |
+ 40 | struct R172[T] { Foo a; } process c172() { R172[Int] a; }
+   |                      ^ unknown type name 'Foo'
+error[E0121]: invalid allocation or pointee type
+  --> tests/diagnostics/generics_errors_9.ast:42:23
+   |
+ 42 | struct R173[T] { Void a; T b; }
+   |                       ^ Void is not a value type
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/generics_errors_9.ast:52:12
+   |
+ 52 | global Int GI196 = max[Int](1, 2);
+   |            ^^^^^ a global initialiser must be a literal
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_9.ast:56:49
+   |
+ 56 | process f211[T](T a) -> T { return a; } process f211(Int a) -> Int { return a; }
+   |                                                 ^^^^ a variable with this name already exists in this scope
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_9.ast:60:50
+   |
+ 60 | process f212(Int a) -> Int { return a; } process f212[T](T a) -> T { return a; }
+   |                                                  ^^^^ a variable with this name already exists in this scope
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_9.ast:64:49
+   |
+ 64 | process f213[T](T a) -> T { return a; } process f213[U](U a) -> U { return a; } process c213() { f213[Int](3); }
+   |                                                 ^^^^ a variable with this name already exists in this scope
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_9.ast:66:49
+   |
+ 66 | process f214[T](T a) -> T { return a; } process f214[U, V](U a) -> U { return a; } process c214() { f214[Int](3); }
+   |                                                 ^^^^ a variable with this name already exists in this scope
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_9.ast:38:76
+   |
+ 38 | struct R170[T] { T a; } struct R170[T] { T b; } process c170() { R170[Int] a; }
+   |                                                                            ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_9.ast:40:54
+   |
+ 40 | struct R172[T] { Foo a; } process c172() { R172[Int] a; }
+   |                                                      ^ prefix the name with '_' if it is intentional
+error[E0112]: no such field or value
+  --> tests/diagnostics/generics_errors_9.ast:46:62
+   |
+ 46 | struct R182[T] { T a; process first(self) -> T { return self.b; } } process c182() { R182[Int] r; io.println(r.first()); }
+   |                                                              ^ this struct has no such field
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_9.ast:48:57
+   |
+ 48 | struct R183[T] { T a; process first(self) -> T { return first(self); } process make() -> R183[T] { R183[T] r; return r; } process other() -> R183[Int] { return R183[Int].make(); } } process c183() { R183[Float].other(); }
+   |                                                         ^^^^^ this needs its types in brackets
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_9.ast:28:36
+   |
+ 28 | process bad151[T](T a) { max[T](a, 1); } process c151() { bad151[Int](3); bad151[String]("a"); }
+   |                                    ^  expected String, found Int (in bad151[String])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_9.ast:16:37
+   |
+ 16 | process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+   |                                     ^^^^^ operator > is not defined for String (in max[String])
+error[E0120]: invalid address-of
+  --> tests/diagnostics/generics_errors_9.ast:50:63
+   |
+ 50 | struct R186[T] { T a; process p(self) -> Ptr[T] { T b; return &b; } } process c186() { R186[Int] r; r.p(); }
+   |                                                               ^^ the address of a local would outlive it: it is returned (in R186[Int].p)
+error: could not compile 'tests/diagnostics/generics_errors_9.ast' due to 15 previous errors

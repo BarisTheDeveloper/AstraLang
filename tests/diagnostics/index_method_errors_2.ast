@@ -1,0 +1,58 @@
+struct P { Int x; Int y; process sum(self) -> Int { return self.x + self.y; } }
+struct L { Int[3] v; Int n; process at(self, Int i) -> Ptr[Int] { return &self.v[i]; } process len(self) -> Int { return self.n; } process make() -> L { L l; l.n = 3; l.v = three(); return l; } }
+struct Names { String a; String b; process at(self, Int i) -> Ptr[String] { if (i == 0) { return &self.a; } return &self.b; } process len(self) -> Int { return 2; } }
+struct Pts { P a; P b; process len(self) -> Int { return 2; } process at(self, Int i) -> Ptr[P] { if (i == 0) { return &self.a; } return &self.b; } }
+struct NoLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } }
+struct BadAt { Int a; process at(self, Int i) -> Int { return self.a; } process len(self) -> Int { return 1; } }
+struct BadLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } process len(self, Int b) -> Int { return 1; } }
+struct NoSelf { Int a; process at(Int i, Int k) -> Ptr[Int] { return null; } process len() -> Int { return 1; } }
+struct Two { Int a; process at(self, Int i, Int k) -> Ptr[Int] { return &self.a; } process len(self) -> Int { return 1; } }
+process three() -> Int[3] { return [1, 2, 3]; }
+process f(Ptr[L] l) -> Int { l.v[0] += 1; return 1; }
+
+process t21(Ptr[L] a) { for each (String x in a) { } }
+process c21() {
+}
+
+process c24() -> Ptr[Int] { L xs; xs.n = 3; return &xs[1]; }
+
+process c25() -> Ptr[Int] { L xs; xs.n = 3; return xs.at(1); }
+
+process t29(Ptr[L] a) { a[1](); a[1].x; a[1].f(); }
+process c29() {
+}
+
+process t30(Ptr[L] a) { a[x] = 1; }
+process c30() {
+}
+
+process t31(Ptr[L] a) { b[1] = 1; }
+process c31() {
+}
+
+process t37(Ptr[L] a) { a[-1] = 1; a[true] = 2; a['c'] = 3; }
+process c37() {
+}
+
+process t39(Ptr[L] a) { for each (x in a) { let a = 3; io.println(a, x); break; } for each (x in a) { continue; } }
+process c39() {
+}
+
+process t40(Ptr[L] a) { for each (x, x in a) { } }
+process c40() {
+}
+
+process t41(Ptr[L] a) { for each (Foo x in a) { } }
+process c41() {
+}
+
+process t42(Ptr[L] a) { for each (x in a) Int y = 1; }
+process c42() {
+}
+
+process c46() { null[1]; for each (x in null) { } }
+
+process at48(Int i) -> Int { return i; } process len48() -> Int { return 1; } process c48() { at48[1]; for each (x in len48()) { } }
+
+process main() {
+}

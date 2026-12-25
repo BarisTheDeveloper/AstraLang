@@ -1,0 +1,66 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:28:29
+   |
+ 28 | process f249[T]() { Int b = "a"; } process c249() { f249[Int](); f249[Float](); }
+   |                             ^^^  expected Int, found String
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_15.ast:28:25
+   |
+ 28 | process f249[T]() { Int b = "a"; } process c249() { f249[Int](); f249[Float](); }
+   |                         ^ prefix the name with '_' if it is intentional
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:30:40
+   |
+ 30 | process f250[T]() { T b = "a"; Int c = "a"; } process c250() { f250[Int](); f250[Float](); }
+   |                                        ^^^  expected Int, found String
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_15.ast:30:23
+   |
+ 30 | process f250[T]() { T b = "a"; Int c = "a"; } process c250() { f250[Int](); f250[Float](); }
+   |                       ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_15.ast:30:36
+   |
+ 30 | process f250[T]() { T b = "a"; Int c = "a"; } process c250() { f250[Int](); f250[Float](); }
+   |                                    ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_15.ast:34:28
+   |
+ 34 | process f252[T](T a) { let b = [a, 1]; let c = [1, a]; } process c252() { f252[Int](4); f252[Float](4); f252[String]("a"); }
+   |                            ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_15.ast:34:44
+   |
+ 34 | process f252[T](T a) { let b = [a, 1]; let c = [1, a]; } process c252() { f252[Int](4); f252[Float](4); f252[String]("a"); }
+   |                                            ^ prefix the name with '_' if it is intentional
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:30:27
+   |
+ 30 | process f250[T]() { T b = "a"; Int c = "a"; } process c250() { f250[Int](); f250[Float](); }
+   |                           ^^^  expected Int, found String (in f250[Int])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:32:36
+   |
+ 32 | process f251[T](T a) { Int[3] b = [a, a, a]; T[3] c = [1, 2, 3]; io.println(b[0], c[0]); } process c251() { f251[Int](4); f251[Float](4); }
+   |                                    ^  expected Int, found Float (in f251[Float])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:32:39
+   |
+ 32 | process f251[T](T a) { Int[3] b = [a, a, a]; T[3] c = [1, 2, 3]; io.println(b[0], c[0]); } process c251() { f251[Int](4); f251[Float](4); }
+   |                                       ^  expected Int, found Float (in f251[Float])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:32:42
+   |
+ 32 | process f251[T](T a) { Int[3] b = [a, a, a]; T[3] c = [1, 2, 3]; io.println(b[0], c[0]); } process c251() { f251[Int](4); f251[Float](4); }
+   |                                          ^  expected Int, found Float (in f251[Float])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:34:36
+   |
+ 34 | process f252[T](T a) { let b = [a, 1]; let c = [1, a]; } process c252() { f252[Int](4); f252[Float](4); f252[String]("a"); }
+   |                                    ^  expected String, found Int (in f252[String])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_15.ast:34:52
+   |
+ 34 | process f252[T](T a) { let b = [a, 1]; let c = [1, a]; } process c252() { f252[Int](4); f252[Float](4); f252[String]("a"); }
+   |                                                    ^  expected Int, found String (in f252[String])
+error: could not compile 'tests/diagnostics/generics_errors_15.ast' due to 8 previous errors

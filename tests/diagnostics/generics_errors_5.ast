@@ -1,0 +1,77 @@
+enum Color { Red, Green }
+struct P { Int x; Int y;
+  process move(self, Int dx, Int dy) { self.x += dx; self.y += dy; }
+  process sum(self) -> Int { return self.x + self.y; }
+  process make(Int x, Int y) -> P { P p; p.x = x; p.y = y; return p; }
+  process show(self) -> String { return "(${self.x},${self.y})"; } }
+struct Box[T] { T v;
+  process set(self, T v) { self.v = v; }
+  process get(self) -> T { return self.v; }
+  process twice(self) -> T { return self.v + self.v; }
+  process make(T v) -> Box[T] { Box[T] b; b.v = v; return b; } }
+struct Pair[A, B] { A a; B b;
+  process swap(self) -> Pair[B, A] { return Pair[B, A].make(self.b, self.a); }
+  process make(A a, B b) -> Pair[A, B] { Pair[A, B] p; p.a = a; p.b = b; return p; } }
+struct Node[T] { T v; Ptr[Node[T]] next; }
+process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+process id[T](T a) -> T { return a; }
+process size[T]() -> Int { return __words[T](); }
+process first[T](T[3] a) -> T { return a[0]; }
+process sum3[T](T[3] a) -> T { T s = a[0]; s += a[1]; s += a[2]; return s; }
+process swap[T](Ptr[T] a, Ptr[T] b) { T c = *a; *a = *b; *b = c; }
+process push[T](Ptr[Ptr[Node[T]]] h, T v) { Ptr[Node[T]] n = new Node[T]; n.v = v; n.next = *h; *h = n; }
+process len[T](Ptr[Node[T]] n) -> Int { if (n == null) { return 0; } return 1 + len[T](n.next); }
+process fact[T](T n) -> T { if (n < 2) { return n; } return n * fact[T](n - 1); }
+process two[A, B](A a, B b) -> Pair[A, B] { return Pair[A, B].make(a, b); }
+process use(Ptr[P] p, Ptr[P] z, Ptr[Int] n) { }
+
+process c12() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    io.println(max[Int[3]](1, 2));
+}
+
+process bad145[T](T a) { Int a = 3; T b; T b; }
+process c145() {
+}
+
+process bad147[T](T a) { Foo x; Ptr[Foo] y; } process c147() { bad147[Int](3); }
+
+process bad149[T](T a) { max[Int](a, a); } process c149() { bad149[Int](3); bad149[Float](3); }
+
+process bad150[T](T a) { max[Int](1, "a"); } process c150() { bad150[Int](3); }
+
+struct R155[T] { T a; R155[T] b; }
+process c155() {
+}
+
+struct R156[T] { T a; R156[T] b; } process c156() { R156[Int] a; }
+
+struct R160[T] { T a; Q160[T] b; } struct Q160[T] { T c; R160[T] d; }
+process c160() {
+}
+
+struct R161[T] { T a; Q161[T] b; } struct Q161[T] { T c; R161[T] d; } process c161() { R161[Int] a; }
+
+struct R162[T] { T a; } struct S162 { R162[S162] b; }
+process c162() {
+}
+
+struct R164[T] { T a; T a; }
+process c164() {
+}
+
+struct R165[T] { T a; process a() { } }
+process c165() {
+}
+
+struct R166[T] { T a; process f() { } process f() { } }
+process c166() {
+}
+
+struct R167[T] { T a; process f() { } process f() { } } process c167() { R167[Int].f(); }
+
+process main() {
+}

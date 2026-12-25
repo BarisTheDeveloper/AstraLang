@@ -192,7 +192,7 @@ process name_units() {
             if (UNIT_ID[k] == UNIT_ID[m]) { stop("error: two modules have the same id: ", UNIT_NAME[m]); }
         }
     }
-    for (Int m = 1; m < NMODS; m++) { UNIT_IFACE[m] = interface_hash(m); }
+    for (Int m = 0; m < NMODS; m++) { UNIT_IFACE[m] = interface_hash(m); }
 }
 
 process object_path(String key) -> String { return cat3(OBJ_DIR, key, ".obj"); }

@@ -1,0 +1,6 @@
+error[E0001]: unexpected character
+  --> tests/diagnostics/generics_errors_8.ast:28:91
+   |
+ 28 | process bad137[T](T a) { io.println(a, "${a}", a + "x", "x" + a, a == a, a && a, a < 3, a ? 1 : 2); }
+   |                                                                                           ^
+error: could not compile 'tests/diagnostics/generics_errors_8.ast' due to 1 previous error

@@ -37,15 +37,15 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 | Calls nested in one expression | 64 | `E0203` | `limit_nesting` |
 | Temporaries per function (`TEMP_MAX`) | 444 pending operands (deeply nested calls, indexes, parenthesised operands). A left-deep chain needs O(1). | `E0203` with a span, exit 1; `check` reports it too | `generated limit tests` (`nest_ok`, `nest_over`) |
 | Loop nesting for `break`/`continue` labels | 256 entries (`cg_continuelab`) | not reachable: statement nesting caps loops near 100 (from code reading, *not probed*) | – |
-| String literals | 4096 | `E0203` | `limit_strings_4097` |
-| Functions | 2048 (the 2049th is `E0203`; `main` counts) | `E0203` | `limit_functions` |
+| String literals | 16384 | `E0203` | `limit_strings_16385` |
+| Functions | 8192 (the 8193rd is `E0203`; `main` counts) | `E0203` | `limit_functions` |
 | Globals | 1024 | `E0203` | `limit_globals` |
-| Structs and enums | 64 | `E0203` | `limit_structs` |
-| Struct fields and enum values in total | 1024 | `E0203` | `limit_fields`, `limit_enum_values` |
+| Structs and enums | 1024 | `E0203` | `limit_structs` |
+| Struct fields and enum values in total | 8192 | `E0203` | `limit_fields`, `limit_enum_values` |
 | Modules (files) of one program | 250, the main file included | `E0203` | `generated limit tests` (`modules_*`) |
 | Imports of one program | 4095 | `E0203` | `generated limit tests` (`imports_*`) |
-| Distinct type names | 64 | `E0203` | `limit_type_names` |
-| Type table (`TY_MAX`) | 256 types | `E0203` | `limit_type_table` |
+| Distinct type names | 1024 | `E0203` | `limit_type_names` |
+| Type table (`TY_MAX`) | 4096 types | `E0203` | `limit_type_table` |
 | Size of one type | 16 MiB (`TY_MAX_BYTES`) | `E0203` | `limit_array_size`, `limit_struct_size`, `limit_named_array_*` |
 | Array length | 1 .. 65536 literal | `E0114` | – |
 | Integer literal | at most `9223372036854775807`; `-9223372036854775808` accepted; `9223372036854775808` alone, after a binary `-`, or in `-( )` is rejected | `E0203` | `limit_int_literal_*` |

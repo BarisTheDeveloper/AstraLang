@@ -1,0 +1,141 @@
+enum Color { Red, Green }
+struct P { Int x; Int y;
+  process move(self, Int dx, Int dy) { self.x += dx; self.y += dy; }
+  process sum(self) -> Int { return self.x + self.y; }
+  process make(Int x, Int y) -> P { P p; p.x = x; p.y = y; return p; }
+  process show(self) -> String { return "(${self.x},${self.y})"; } }
+struct Box[T] { T v;
+  process set(self, T v) { self.v = v; }
+  process get(self) -> T { return self.v; }
+  process twice(self) -> T { return self.v + self.v; }
+  process make(T v) -> Box[T] { Box[T] b; b.v = v; return b; } }
+struct Pair[A, B] { A a; B b;
+  process swap(self) -> Pair[B, A] { return Pair[B, A].make(self.b, self.a); }
+  process make(A a, B b) -> Pair[A, B] { Pair[A, B] p; p.a = a; p.b = b; return p; } }
+struct Node[T] { T v; Ptr[Node[T]] next; }
+process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+process id[T](T a) -> T { return a; }
+process size[T]() -> Int { return __words[T](); }
+process first[T](T[3] a) -> T { return a[0]; }
+process sum3[T](T[3] a) -> T { T s = a[0]; s += a[1]; s += a[2]; return s; }
+process swap[T](Ptr[T] a, Ptr[T] b) { T c = *a; *a = *b; *b = c; }
+process push[T](Ptr[Ptr[Node[T]]] h, T v) { Ptr[Node[T]] n = new Node[T]; n.v = v; n.next = *h; *h = n; }
+process len[T](Ptr[Node[T]] n) -> Int { if (n == null) { return 0; } return 1 + len[T](n.next); }
+process fact[T](T n) -> T { if (n < 2) { return n; } return n * fact[T](n - 1); }
+process two[A, B](A a, B b) -> Pair[A, B] { return Pair[A, B].make(a, b); }
+process use(Ptr[P] p, Ptr[P] z, Ptr[Int] n) { }
+
+process c36() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    Box[Foo] b;
+}
+
+process c37() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    Box[Void] b;
+}
+
+process c47() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    Ptr[Box[Int]] b = new Box[Int][3];
+}
+
+process c48() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    Ptr[Box[Int]] b = new Box;
+}
+
+process c53() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    Pair[Int] a;
+}
+
+process c54() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    Pair[Int, Int, Int] a;
+}
+
+process c59() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    io.println(__words[Int](1));
+}
+
+process c60() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    io.println(__words[Foo]());
+}
+
+process c62() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    io.println(__words[Int, Int]());
+}
+
+process c69() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    let f = id[Int];
+}
+
+process c71() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    for (Box[Int] b in bs2) { }
+}
+
+process c85() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    n.max[Int](1);
+}
+
+process c95() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    io.println(max[Int](1, 2);
+}
+
+process c96() {
+    P p = P.make(1, 2);
+    P z;
+    Int n = 1;
+    use(&p, &z, &n);
+    io.println(max[Int(1, 2));
+}
+
+process main() {
+}

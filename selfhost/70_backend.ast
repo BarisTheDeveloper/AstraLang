@@ -446,9 +446,15 @@ process arg_reg(Int k) -> String {
     return "r9";
 }
 // what the function is called in the assembly; the runtime knows no modules
+// a function of the runtime, of which `__mem_new[Point]` is one use
+process runtime_name(Int name) -> String {
+    String s = plain_name(name);
+    for (Int i = 0; i < __len(s); i++) { if (__at(s, i) == 35) { return __sub(s, 0, i); } }
+    return s;
+}
 process fn_symbol(Int f) -> String {
     if (UNITS) { return unit_fn(f); }
-    if (FNS[f].ext != 0) { return plain_name(FNS[f].name); }
+    if (FNS[f].ext != 0) { return runtime_name(FNS[f].name); }
     return NAMES[FNS[f].name];
 }
 process call_inst(Int i) {
@@ -909,7 +915,7 @@ process emit_header() {
 // one comment per declaration of the main file with a visibility modifier (tools/test_selfhost_opt.sh
 // reads it)
 process emit_visibility(Int flags, String kind, Int name) {
-    if ((flags & (F_PUB | F_PRIV | F_PROT)) == 0 || __len(plain_name(name)) != __len(NAMES[name])) { return; }
+    if ((flags & (F_PUB | F_PRIV | F_PROT)) == 0 || __len(plain_name(name)) != __len(NAMES[name]) || shown_name(NAMES[name]) != NAMES[name]) { return; }
     out("; ");
     if ((flags & F_PUB) != 0) { out("pub "); }
     else if ((flags & F_PRIV) != 0) { out("priv "); }

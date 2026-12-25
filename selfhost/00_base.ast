@@ -84,6 +84,7 @@ process code_title(Int code) -> String {
     if (code == 129) { return "circular import"; }
     if (code == 130) { return "ambiguous name"; }
     if (code == 131) { return "switch and its cases do not fit"; }
+    if (code == 132) { return "generic and its types do not fit"; }
     if (code == 200) { return "unsupported: too many parameters"; }
     if (code == 201) { return "too many local bytes in one function"; }
     if (code == 202) { return "unsupported: struct used by value"; }
@@ -218,8 +219,32 @@ process emit(Int code, Loc at, String label) {
     io.print(__sb_str(1));
 }
 
+// While an instance of a generic is checked: what was said about the generic itself, or about
+// an instance before it, is not said again.
+global Bool IN_INST = false;
+global Int INST_SHOWN = 0;          // its name
+global Int[2048] SAID_LINE;
+global Int[2048] SAID_COL;
+global Bool[2048] SAID_ERR;
+global Int NSAID = 0;
+process said(Loc at, Bool err) -> Bool {
+    for (Int i = 0; i < NSAID; i++) {
+        // a warning does not stand for an error
+        if (SAID_LINE[i] == at.line && SAID_COL[i] == at.col && (SAID_ERR[i] || !err)) { return true; }
+    }
+    if (NSAID < 2048) {
+        SAID_LINE[NSAID] = at.line;
+        SAID_COL[NSAID] = at.col;
+        SAID_ERR[NSAID] = err;
+        NSAID += 1;
+    }
+    return false;
+}
+
 process err_span(Int code, Loc at, String label) {
     if (RECOVER) { return; }
+    if (said(at, true) && IN_INST) { return; }
+    if (IN_INST) { label = cat2(cat3(label, " (in ", shown_name(plain_name(INST_SHOWN))), ")"); }
     emit(code, at, label);
     NERR += 1;
     if (NERR >= 100) {
@@ -229,6 +254,8 @@ process err_span(Int code, Loc at, String label) {
 }
 
 process warn_span(Int code, Loc at, String label) {
+    if (said(at, false) && IN_INST) { return; }
+    if (IN_INST) { label = cat2(cat3(label, " (in ", shown_name(plain_name(INST_SHOWN))), ")"); }
     emit(-code, at, label);
     NWARN += 1;
 }

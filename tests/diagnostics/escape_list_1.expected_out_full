@@ -1,0 +1,91 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:36:66
+   |
+ 36 | process t0() -> Ptr[P] { List[Ptr[P]] l; P p; l.push(&p); return l.last(); }
+   |                                                                  ^^^^^^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:37:66
+   |
+ 37 | process t1() -> Ptr[P] { List[Ptr[P]] l; P p; l.push(&p); return l[0]; }
+   |                                                                  ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:38:86
+   |
+ 38 | process t2() -> Ptr[P] { List[Ptr[P]] l; P p; l.push(&p); for each (x in l) { return x; } return null; }
+   |                                                                                      ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:39:72
+   |
+ 39 | process t3() -> List[Ptr[P]] { List[Ptr[P]] l; P p; l.push(&p); return l; }
+   |                                                                        ^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:40:40
+   |
+ 40 | process t4(Ptr[List[Ptr[P]]] l) { P p; l.push(&p); }
+   |                                        ^ the address of a local would outlive it: the callee stores it through a pointer
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:40:47
+   |
+ 40 | process t4(Ptr[List[Ptr[P]]] l) { P p; l.push(&p); }
+   |                                               ^^ the address of a local would outlive it: the callee stores it through a pointer
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:41:47
+   |
+ 41 | process t5(Ptr[List[Ptr[P]]] l) { P p; l[0] = &p; }
+   |                                               ^^ the address of a local would outlive it: it is stored through a pointer into outside memory
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:42:50
+   |
+ 42 | process t6(Ptr[List[Ptr[P]]] l) { P p; (*l)[0] = &p; }
+   |                                                  ^^ the address of a local would outlive it: it is stored through a pointer into outside memory
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:43:30
+   |
+ 43 | process t7() { P p; GLI.push(&p); }
+   |                              ^^ the address of a local would outlive it: the callee stores it through a pointer
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:44:30
+   |
+ 44 | process t8() { P p; GLI[0] = &p; }
+   |                              ^^ the address of a local would outlive it: it is stored through a pointer into outside memory
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:45:55
+   |
+ 45 | process t9() { List[Ptr[P]] l; P p; l.push(&p); GLI = l; }
+   |                                                       ^ the address of a local would outlive it: it is stored in a global
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:46:59
+   |
+ 46 | process t10() { List[Ptr[P]] l; P p; l.push(&p); GLI.push(l[0]); }
+   |                                                           ^ the address of a local would outlive it: the callee stores it through a pointer
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:46:59
+   |
+ 46 | process t10() { List[Ptr[P]] l; P p; l.push(&p); GLI.push(l[0]); }
+   |                                                           ^ the address of a local would outlive it: the callee stores it through a pointer
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:47:54
+   |
+ 47 | process t11() { List[Ptr[P]] l; P p; l.push(&p); G = l.last(); }
+   |                                                      ^^^^^^ the address of a local would outlive it: it is stored in a global
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:48:56
+   |
+ 48 | process t12() { List[Ptr[P]] l; P p; l.push(&p); leakl(&l); }
+   |                                                        ^^ the address of a local would outlive it: the callee stores it in a global
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:49:45
+   |
+ 49 | process t13() { List[Ptr[P]] l; P p; l[0] = &p; leakl(&l); }
+   |                                             ^^ the address of a local would outlive it: it is stored through a pointer into outside memory
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:49:55
+   |
+ 49 | process t13() { List[Ptr[P]] l; P p; l[0] = &p; leakl(&l); }
+   |                                                       ^^ the address of a local would outlive it: the callee stores it in a global
+error[E0120]: invalid address-of
+  --> tests/diagnostics/escape_list_1.ast:50:43
+   |
+ 50 | process t14() { P p; Ptr[P] q = &p; leakc(&q); }
+   |                                           ^^ the address of a local would outlive it: the callee stores it in a global
+error: could not compile 'tests/diagnostics/escape_list_1.ast' due to 18 previous errors

@@ -28,6 +28,7 @@ ps_ntok:    dq 0
 ps_i:       dq 0
 ps_prog:    dq 0
 ps_errs:    dq 0
+ps_nsyntax: dq 0                       ; those of ps_err, which end the parser at 20
 ps_owner:   dq 0                    ; the name token of the struct a method belongs to
 ps_methods: dq 0                    ; the methods of the struct just read, for parse_program
 ps_mlast:   dq 0
@@ -53,10 +54,12 @@ t_expected_rparen: db "expected ')'", 0
 t_expected_lbrace: db "expected '{'", 0
 t_expected_lbracket: db "expected '['", 0
 t_expected_rbracket: db "expected ']'", 0
-t_many_names: db "more than 64 distinct type names", 0
-t_table_full: db "too many distinct types (the type table holds 256)", 0
+t_many_names: db "more than 1024 distinct type names", 0
+t_table_full: db "too many distinct types (the type table holds 4096)", 0
 t_type_big: db "a type cannot be larger than 16 MiB", 0
 t_array_len: db "array length must be an integer literal from 1 to 65536", 0
+t_array_gen: db "array length must be an integer literal from 1 to 65536, and what is in front is no generic", 0
+t_no_module: db "there is no module with this name here; is a '#use' missing?", 0
 t_empty_struct: db "a struct needs at least one field", 0
 t_expected_rbrace: db "expected '}'", 0
 t_expected_arrow: db "expected '->' and a return type", 0
@@ -94,6 +97,27 @@ global ps_names
 global ps_name_id
 global ast_all
 global ps_nest
+global ps_panic
+global ps_vis
+global ps_err
+global ps_expect
+global tail_cstr
+global parse_fn
+global parse_struct
+global parse_type_nested
+extern gn_flag
+extern gn_params
+extern gn_skip
+extern gn_end
+extern gn_param
+extern gn_find
+extern gn_struct
+extern gn_primary
+extern is_type_word
+global ps_path
+global t_no_module
+extern gn_next
+extern mod_own_name
 extern mod_qual_at
 extern mod_type_name
 extern mod_select
@@ -102,7 +126,7 @@ extern mod_mangle_decl
 global ps_nnames
 
 section .bss
-ps_names:   resb 64*16
+ps_names:   resb MAX_NAMES*16
 ps_nnames:  resd 1
 ast_all:    resq 1                     ; every node, the last one first (NA_ALL)
 ps_nest:    resd 1                     ; live parse recursion depth
@@ -258,6 +282,10 @@ ps_starts_decl:
         jne     .no
         xor     ecx, ecx
         call    mod_qual_at               ; `math.Point p`
+        test    eax, eax
+        jnz     .qualified
+        call    ps_path                   ; or a module that is not known
+.qualified:
         inc     eax
         mov     [rbp-8], eax              ; what follows the name
         lea     ecx, [rax-1]
@@ -281,6 +309,60 @@ ps_starts_decl:
 .no:
         xor     eax, eax
         leave
+        ret
+
+; ps_path() -> eax = the tokens before the last name in `a.b.c`, for a name whose module
+; is not known
+ps_path:
+        push    rbx
+        sub     rsp, 32
+        xor     ebx, ebx
+.one:
+        lea     ecx, [rbx+1]
+        call    ps_type_n
+        cmp     eax, TT_DOT
+        jne     .out
+        lea     ecx, [rbx+2]
+        call    ps_type_n
+        cmp     eax, TT_IDENT
+        jne     .out
+        add     ebx, 2
+        jmp     .one
+.out:
+        mov     eax, ebx
+        add     rsp, 32
+        pop     rbx
+        ret
+
+; ps_skip_brackets() -- past `[...]` with brackets in it, or to the end of the statement
+ps_skip_brackets:
+        push    rbx
+        sub     rsp, 32
+        xor     ebx, ebx                  ; depth
+.one:
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .out
+        cmp     eax, TT_SEMI
+        je      .out
+        cmp     eax, TT_LBRACE
+        je      .out
+        cmp     eax, TT_RBRACE
+        je      .out
+        cmp     eax, TT_LBRACKET
+        jne     .not_open
+        inc     ebx
+.not_open:
+        cmp     eax, TT_RBRACKET
+        jne     .next
+        dec     ebx
+.next:
+        call    ps_adv
+        test    ebx, ebx
+        jg      .one
+.out:
+        add     rsp, 32
+        pop     rbx
         ret
 
 ; ---------------------------------------------------------------------------
@@ -398,7 +480,8 @@ ps_err:
         mov     edx, [rbp-8]
         call    diag_error_tok
         inc     qword [ps_errs]
-        cmp     qword [ps_errs], 20
+        inc     qword [ps_nsyntax]
+        cmp     qword [ps_nsyntax], 20
         jb      .under_limit
         ; stop parsing after 20 errors: say so, report nothing further (the
         ; unwinding parser would otherwise add errors past the limit), jump to EOF
@@ -685,6 +768,28 @@ parse_base_type:
         mov     [rbp-16], eax
         jmp     .done
 .named:
+        mov     rcx, [rbp-8]
+        call    gn_param                     ; `T` of a generic
+        mov     [rbp-16], eax
+        cmp     eax, -1
+        jne     .prim_take
+        xor     ecx, ecx
+        call    mod_qual_at
+        test    eax, eax
+        jnz     .module
+        call    ps_path
+        test    eax, eax
+        jz      .module
+        mov     [rbp-24], eax
+        mov     ecx, E_TYPE_NAME
+        lea     rdx, [rel t_no_module]
+        call    ps_err
+        mov     eax, [rbp-24]
+        inc     eax
+        add     [ps_i], rax
+        mov     dword [rbp-16], TY_ERROR
+        jmp     .done
+.module:
         call    mod_type_name
         cmp     rax, -1
         jne     .resolved
@@ -692,7 +797,20 @@ parse_base_type:
         call    ps_adv
         jmp     .done
 .resolved:
+        mov     [rbp-32], rax
+        mov     [rbp-40], rdx
         mov     rcx, rax
+        xor     r8d, r8d
+        call    gn_find
+        cmp     eax, -1
+        je      .not_generic
+        mov     ecx, eax
+        call    gn_struct
+        mov     [rbp-16], eax
+        jmp     .done
+.not_generic:
+        mov     rcx, [rbp-32]
+        mov     rdx, [rbp-40]
         call    ps_name_id                   ; eax = name id, -1 when full
         cmp     eax, -1
         jne     .name_ok
@@ -739,10 +857,12 @@ parse_type_at:
         call    ps_type
         cmp     eax, TT_LBRACKET
         jne     .build
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_INTLIT
+        jne     .no_length
         call    ps_adv
         call    ps_cur
-        cmp     dword [rax+TK_TYPE], TT_INTLIT
-        jne     .suffix_bad
         mov     rcx, [rax+TK_VAL]
         mov     [rbp-24], ecx
         cmp     rcx, 1
@@ -768,7 +888,31 @@ parse_type_at:
         mov     [rbp-64+rax*4], ecx
         inc     dword [rbp-28]
         jmp     .suffix_loop
+.no_length:
+        cmp     dword [rbp-16], TY_ERROR      ; it follows from an error in the name
+        je      .skip
+        call    ps_adv
+        call    ps_type
+        lea     rdx, [rel t_array_gen]
+        cmp     eax, TT_IDENT
+        je      .say
+        mov     ecx, eax
+        call    is_type_word
+        lea     rdx, [rel t_array_gen]
+        test    eax, eax
+        jnz     .say
+        lea     rdx, [rel t_array_len]
+.say:
+        mov     ecx, E_INDEX
+        call    ps_err
+        dec     qword [ps_i]
+        mov     dword [rbp-16], TY_ERROR
+.skip:
+        call    ps_skip_brackets
+        jmp     .suffix_loop
 .build:
+        cmp     dword [rbp-16], TY_ERROR
+        je      .ok
         cmp     dword [rbp-28], 0
         je      .ok
         dec     dword [rbp-28]
@@ -871,7 +1015,7 @@ ps_name_id:
         jmp     .loop
 .add:
         mov     eax, [ps_nnames]
-        cmp     eax, 64
+        cmp     eax, MAX_NAMES
         jae     .full
         mov     rdx, rax
         shl     rdx, 4
@@ -901,6 +1045,7 @@ parse_program:
         mov     [rbp-24], r13
         mov     qword [ps_i], 0
         mov     qword [ps_errs], 0
+        mov     qword [ps_nsyntax], 0
         mov     qword [ps_err_at], 0
         mov     dword [ps_panic], 0
         mov     dword [ps_nest], 0
@@ -913,6 +1058,7 @@ parse_program:
         mov     [rbp-32], rax
         xor     r12, r12                  ; head
         xor     r13, r13                  ; tail
+        mov     dword [rbp-72], 0         ; at the instances of generics?
         cmp     dword [mod_n], 0
         je      .loop                     ; a test set up ps_tok itself
         call    mod_scan_structs
@@ -962,12 +1108,24 @@ parse_program:
 .module_done:
         cmp     dword [ps_fatal], 0
         jne     .done
+        cmp     dword [rbp-72], 0
+        jne     .instance
         mov     ecx, [mod_cur]
         inc     ecx
         cmp     ecx, [mod_n]
-        jae     .done
+        jae     .instances
         call    mod_select
         jmp     .loop
+.instances:
+        mov     dword [rbp-72], 1
+.instance:
+        call    gn_next
+        test    rax, rax
+        jz      .done
+        mov     qword [rbp-40], -1
+        cmp     rax, -1
+        je      .instance
+        jmp     .have_node
 .done:
         mov     rax, [rbp-32]
         mov     [rax+NA_A], r12
@@ -1076,10 +1234,17 @@ parse_decl:
         jmp     .out
 .fn:
         call    parse_fn
+.read:
+        mov     [rbp-32], rax
+        call    gn_end
+        mov     rax, [rbp-32]
         jmp     .out
 .test_fn:
         call    ps_adv
         call    parse_fn
+        mov     [rbp-32], rax
+        call    gn_end
+        mov     rax, [rbp-32]
         test    rax, rax
         jz      .out
         or      dword [rax+NA_E], FL_TEST
@@ -1122,7 +1287,7 @@ parse_decl:
         jmp     .unimpl
 .struct_decl:
         call    parse_struct
-        jmp     .out
+        jmp     .read
 .enum_decl:
         call    parse_enum
         jmp     .out
@@ -1282,6 +1447,12 @@ parse_struct:
         jne     .bad
         mov     [rbp-32], rax                ; name token
         call    ps_adv
+        call    ps_type
+        cmp     eax, TT_LBRACKET
+        jne     .named
+        xor     ecx, ecx
+        call    gn_params
+.named:
         mov     ecx, TT_LBRACE
         lea     rdx, [rel t_expected_lbrace]
         call    ps_expect
@@ -1409,6 +1580,8 @@ parse_struct:
         mov     [rax+NA_SPAN], edx
         mov     rdx, [rbp-80]
         mov     [rax+NA_C], rdx
+        mov     ecx, [gn_flag]
+        or      [rax+NA_FLAGS], ecx
         mov     rax, [rbp-56]
         leave
         ret
@@ -1622,6 +1795,17 @@ parse_fn:
         xor     eax, eax
         jmp     .out
 .params:
+        call    ps_type
+        cmp     eax, TT_LBRACKET
+        jne     .plain
+        cmp     qword [ps_owner], 0
+        je      .generic
+        call    gn_skip
+        jmp     .plain
+.generic:
+        mov     ecx, 1
+        call    gn_params
+.plain:
         ; optional generic parameter list: type(T, U)
         call    ps_type
         cmp     eax, TT_TYPE
@@ -1670,20 +1854,20 @@ parse_fn:
         mov     edx, [rax+TK_LEN]
         mov     [r12+NA_LEN], edx
         mov     dword [r12+NA_FLAGS], FL_PARAM
-        mov     rax, [ps_i]
-        mov     [rbp-80], rax
-        mov     rax, [ps_owner]           ; read its name as a type
-        sub     rax, [ps_tok]
-        xor     edx, edx
-        mov     ecx, TK_SIZE
-        div     rcx
-        mov     [ps_i], rax
-        call    parse_base_type
+        mov     rax, [ps_owner]
+        mov     rcx, [rax+TK_PTR]
+        mov     edx, [rax+TK_LEN]
+        call    mod_own_name
+        mov     rcx, rax
+        call    ps_name_id
+        cmp     eax, -1
+        je      .self_typed               ; reported where the struct is used
+        mov     ecx, eax
+        call    ty_named
+.self_typed:
         mov     ecx, eax
         call    ty_ptr
         mov     [r12+NA_TTYPE], eax
-        mov     rax, [rbp-80]
-        mov     [ps_i], rax
         mov     dword [ps_method], 1
         mov     rax, [rbp-32]
         or      dword [rax+NA_FLAGS], FL_SELF
@@ -1800,6 +1984,11 @@ parse_fn:
         xor     eax, eax
 .out:
         mov     dword [ps_method], 0
+        test    rax, rax
+        jz      .no_node
+        mov     ecx, [gn_flag]
+        or      [rax+NA_FLAGS], ecx
+.no_node:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         mov     r13, [rbp-24]
@@ -3427,6 +3616,10 @@ parse_primary:
         call    ps_adv
         jmp     .ret
 .ident:
+        call    gn_primary                ; `max[Int](...)`
+        mov     [rbp-16], rax
+        test    rax, rax
+        jnz     .ret
         mov     ecx, N_IDENT
         call    ast_new
         mov     [rbp-16], rax

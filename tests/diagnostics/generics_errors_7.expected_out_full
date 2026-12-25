@@ -1,0 +1,91 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:33:9
+   |
+ 33 |     Box[Int b;
+   |         ^^^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:42:1
+   |
+ 42 | }
+   | ^ expected ';'
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_7.ast:49:14
+   |
+ 49 |     let q2 = two[Int](1, 2);
+   |              ^^^ the number of types is not the one of the declaration
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_7.ast:52:19
+   |
+ 52 | process bad118[T, T](T a) -> T { return a; }
+   |                   ^ two types have this name
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_7.ast:56:28
+   |
+ 56 | process bad119[A, B, C, D, E](A a) -> A { return a; }
+   |                            ^ a generic has at most 4 types
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:60:16
+   |
+ 60 | process bad121[](Int a) -> Int { return a; }
+   |                ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:64:16
+   |
+ 64 | process bad122[3](Int a) -> Int { return a; }
+   |                ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:64:45
+   |
+ 64 | process bad122[3](Int a) -> Int { return a; }
+   |                                             ^ expected ')'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:68:16
+   |
+ 68 | process bad123[Int](Int a) -> Int { return a; }
+   |                ^^^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:68:19
+   |
+ 68 | process bad123[Int](Int a) -> Int { return a; }
+   |                   ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:68:47
+   |
+ 68 | process bad123[Int](Int a) -> Int { return a; }
+   |                                               ^ expected ')'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:72:17
+   |
+ 72 | process bad124[T(T a) -> T { return a; }
+   |                 ^ expected ']'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:76:49
+   |
+ 76 | process bad142[T](T a) { let b = null; let c = []; T d = null; T e = [1, 2]; T f = Color.Red; T g = "x"; T h = 'c'; T i = 1.5; T j = true; T k = P.make(1, 2); }
+   |                                                 ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:80:26
+   |
+ 80 | process bad146[T](T a) { process x() { } }
+   |                          ^^^^^^^ a function, struct or enum cannot stand inside a function; is a '}' missing?
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_7.ast:84:55
+   |
+ 84 | process bad148[T](T a) { max[T](a, a); max(a, a); max[Foo](a, a); max[T, T](a, a); max[T](a); }
+   |                                                       ^^^ unknown type name 'Foo'
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_7.ast:84:67
+   |
+ 84 | process bad148[T](T a) { max[T](a, a); max(a, a); max[Foo](a, a); max[T, T](a, a); max[T](a); }
+   |                                                                   ^^^ the number of types is not the one of the declaration
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_7.ast:89:1
+   |
+ 89 | process c171() {
+   | ^^^^^^^ a struct needs at least one field
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_7.ast:92:32
+   |
+ 92 | struct R178[T] { T a; process m[U](self, U b) { } }
+   |                                ^ only a struct or a function outside of one can have types in brackets
+error: could not compile 'tests/diagnostics/generics_errors_7.ast' due to 18 previous errors

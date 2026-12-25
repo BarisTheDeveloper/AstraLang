@@ -1,0 +1,44 @@
+struct P { Int x; Int y; process sum(self) -> Int { return self.x + self.y; } }
+struct L { Int[3] v; Int n; process at(self, Int i) -> Ptr[Int] { return &self.v[i]; } process len(self) -> Int { return self.n; } process make() -> L { L l; l.n = 3; l.v = three(); return l; } }
+struct Names { String a; String b; process at(self, Int i) -> Ptr[String] { if (i == 0) { return &self.a; } return &self.b; } process len(self) -> Int { return 2; } }
+struct Pts { P a; P b; process len(self) -> Int { return 2; } process at(self, Int i) -> Ptr[P] { if (i == 0) { return &self.a; } return &self.b; } }
+struct NoLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } }
+struct BadAt { Int a; process at(self, Int i) -> Int { return self.a; } process len(self) -> Int { return 1; } }
+struct BadLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } process len(self, Int b) -> Int { return 1; } }
+struct NoSelf { Int a; process at(Int i, Int k) -> Ptr[Int] { return null; } process len() -> Int { return 1; } }
+struct Two { Int a; process at(self, Int i, Int k) -> Ptr[Int] { return &self.a; } process len(self) -> Int { return 1; } }
+process three() -> Int[3] { return [1, 2, 3]; }
+process f(Ptr[L] l) -> Int { l.v[0] += 1; return 1; }
+
+process c1() { L xs; xs.n = 3; xs["a"] = 1; }
+
+process c2() { L xs; xs.n = 3; xs[1] = "a"; }
+
+process c3() { L xs; xs.n = 3; xs[1.5]; }
+
+process c4() { Ptr[Int] p; p[1]; }
+
+process c5() { P p; p[1]; }
+
+process c6() { P p; for each (x in p) { } }
+
+process c7() { NoLen p; for each (x in p) { } p[1] = 1; }
+
+process c8() { BadAt p; p[1] = 1; }
+
+process c9() { BadLen p; p[1] = 1; for each (x in p) { } }
+
+process c10() { NoSelf p; p[1] = 1; }
+
+process c11() { Two p; p[1] = 1; }
+
+global L G15; process c15() { G15[1] = 2; for each (x, i in G15) { G15[i]++; } io.println(G15[1], G15[i]); }
+
+const L CL16; process c16() { io.println(CL16[1]); }
+
+process t19(Ptr[Ptr[L]] a) -> Int { return a[0][1]; }
+process c19() {
+}
+
+process main() {
+}

@@ -213,6 +213,11 @@
 %define FL_METHOD       262144 ; N_FN: declared in a struct. N_CALL: made from `a.f(b)`, its
                                ; first argument, the address of a, has been checked
 %define FL_SELF         524288 ; N_FN: its first parameter is `self`
+%define FL_GENERIC      1048576 ; N_FN, N_STRUCT: of a generic, read for itself: there is no code
+%define FL_INST         2097152 ; the same: of a generic with its types
+%define FL_CHECKED      8388608 ; N_FN: an instance is only checked when something calls it (FL_USED)
+%define FL_BOUND        4194304 ; N_IDENT: the name of an instance or of a method, not to be
+                               ; looked up. N_INTLIT: `__words[T]()`, NA_B = T
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0
@@ -230,8 +235,8 @@
 %define TY_PTR          12
 %define TY_NAMED        13
 %define TY_ENUM         14   ; only in the front end: sm_erase makes Int of it
-%define TY_MAX          256         ; types the front end may create
-%define TY_CAP          1024        ; table size; lowering adds pointer types
+%define TY_MAX          4096        ; types the front end may create
+%define TY_CAP          8192        ; table size; lowering adds pointer types
 ; largest type in bytes; a bigger one is stored as TY_MAX_BYTES+8 so that every
 ; later size check can still see that it was too big
 %define IDENT_MAX      1000        ; longest identifier, in bytes
@@ -283,6 +288,7 @@
 %define E_PRIVATE       128  ; E0128 (a private declaration of another module)
 %define E_CYCLE         129  ; E0129 (circular import)
 %define E_AMBIG         130  ; E0130 (two imports have the name)
+%define E_GENERIC       132  ; E0132 (a generic and its types do not fit)
 %define E_SWITCH        131  ; E0131 (a switch and its cases do not fit)
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
@@ -348,11 +354,15 @@ extern b2_space
 
 ; ------------------------------------------------------------ modules ----
 ; module.asm: a line number carries its module above bit MOD_SHIFT
+%define MAX_NAMES       1024 ; names of types
 %define MOD_SHIFT       24
 %define MOD_MAX         250
 %define MAX_PARAMS      16   ; parameters of a function; the first four arrive in registers
-%define MOD_FN_SIZE     128  ; records of the tables in sema.asm, and where
+%define MOD_FN_SIZE     136  ; records of the tables in sema.asm, and where
 %define MOD_GLOB_SIZE   48   ; their node is
+%define MOD_GEN_SIZE    72   ; the same in generic.asm
+%define MOD_GEN_FN      64
+%define KD_GEN          3    ; resolve(): a generic function
 %define MOD_FN_NPARAM   28
 %define MOD_FN_NODE     16
 %define MOD_GLOB_NODE   24

@@ -1,0 +1,4 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/limit_strings_16385.ast:16387:9
+   |
+ 16387 |     s = "s16384";

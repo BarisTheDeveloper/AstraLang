@@ -19,8 +19,8 @@ const Int INL_BYTES = 256;
 const Int INL_BUDGET = 600;         // nodes inlined into one function
 const Int INL_MAXDEPTH = 4;
 
-global Int[2048] INLK;              // function -> INL_*, 0: not looked at
-global Int[2048] INLCOST;
+global Int[8192] INLK;              // function -> INL_*, 0: not looked at
+global Int[8192] INLCOST;
 global Int INS_F = 0;               // the scan: function, and what was seen
 global Int INS_BYTES = 0;
 global Bool INS_SELF = false;
@@ -83,7 +83,7 @@ process ins_scan(Int f) -> Int {
     return ins_node(nc(FNS[f].node));
 }
 
-global Int[2048] INLCALLS;          // function -> calls of it in the program (in the unit, see 75_units.ast)
+global Int[8192] INLCALLS;          // function -> calls of it in the program (in the unit, see 75_units.ast)
 global Bool INL_COUNTED = false;
 process count_calls() {
     INL_COUNTED = true;

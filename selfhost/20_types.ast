@@ -19,19 +19,20 @@ const Int TK_ENUM = 4;                  // sid is its entry in STRUCTS; an Int f
 const Int MAX_TYPE_BYTES = 16777216;
 
 struct Ty { Int kind; Int elem; Int len; Int sid; Int size; }
-global Ty[1024] TYS;
+global Ty[8192] TYS;
 const Int TY_VOIDARR = 10;        // Void[n]: parsed, rejected by the checker
 const Int TY_BADPTR = 11;         // Ptr[Void] or Ptr[AnyType]: likewise
 global Int NTYS = 12;
 
 // also the enums: their fields are the values, with the number in `off`, and textfn is
-// the name of the function that gives the text of one
-struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; Int vis; Int mod; Int textfn; }
-global St[256] STRUCTS;
+// the name of the function that gives the text of one. gen: 1 + its entry in GENS when it is a
+// generic, inst: it is one with its types
+struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; Int vis; Int mod; Int textfn; Int gen; Bool inst; }
+global St[1024] STRUCTS;
 global Int NSTRUCTS = 0;
 
 struct Fl { Int name; Int ty; Int off; Int tok; Int dup; }
-global Fl[4096] FIELDS;
+global Fl[16384] FIELDS;
 global Int NFIELDS = 0;
 
 process ty_kind(Int t) -> Int { return TYS[t].kind; }
@@ -51,7 +52,7 @@ process types_init() {
 }
 
 process ty_new(Int kind, Int elem, Int len) -> Int {
-    if (NTYS >= 1024) { fatal("too many distinct types (capacity 1024)"); }
+    if (NTYS >= 8192) { fatal("too many distinct types (capacity 8192)"); }
     TYS[NTYS].kind = kind;
     TYS[NTYS].elem = elem;
     TYS[NTYS].len = len;
@@ -116,7 +117,7 @@ process ty_puts(Int h, Int t) {
     else if (TYS[t].kind == TK_STRUCT || TYS[t].kind == TK_ENUM) {
         Int s = TYS[t].sid;
         if (STRUCTS[s].mod != 0) { __sb_puts(h, NAMES[MODS[STRUCTS[s].mod].ns]); __sb_putc(h, 46); }
-        __sb_puts(h, plain_name(STRUCTS[s].name));
+        __sb_puts(h, shown_name(plain_name(STRUCTS[s].name)));
     }
     else if (TYS[t].kind == TK_PTR) {
         __sb_puts(h, "Ptr[");

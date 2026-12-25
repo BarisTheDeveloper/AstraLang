@@ -1,0 +1,91 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/index_method_errors_1.ast:13:35
+   |
+ 13 | process c1() { L xs; xs.n = 3; xs["a"] = 1; }
+   |                                   ^^^  expected Int, found String
+error[E0101]: type mismatch
+  --> tests/diagnostics/index_method_errors_1.ast:15:40
+   |
+ 15 | process c2() { L xs; xs.n = 3; xs[1] = "a"; }
+   |                                        ^^^  expected Int, found String
+error[E0101]: type mismatch
+  --> tests/diagnostics/index_method_errors_1.ast:17:35
+   |
+ 17 | process c3() { L xs; xs.n = 3; xs[1.5]; }
+   |                                   ^^^  expected Int, found Float
+error[E0123]: unsupported pointer operation
+  --> tests/diagnostics/index_method_errors_1.ast:19:28
+   |
+ 19 | process c4() { Ptr[Int] p; p[1]; }
+   |                            ^ a pointer cannot be indexed; use *p
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_1.ast:21:21
+   |
+ 21 | process c5() { P p; p[1]; }
+   |                     ^ indexing needs an array
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_1.ast:23:36
+   |
+ 23 | process c6() { P p; for each (x in p) { } }
+   |                                    ^ for each needs an array or a String
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_1.ast:23:31
+   |
+ 23 | process c6() { P p; for each (x in p) { } }
+   |                               ^ prefix the name with '_' if it is intentional
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_1.ast:25:40
+   |
+ 25 | process c7() { NoLen p; for each (x in p) { } p[1] = 1; }
+   |                                        ^ for each needs an array or a String
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_1.ast:25:35
+   |
+ 25 | process c7() { NoLen p; for each (x in p) { } p[1] = 1; }
+   |                                   ^ prefix the name with '_' if it is intentional
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_1.ast:27:25
+   |
+ 27 | process c8() { BadAt p; p[1] = 1; }
+   |                         ^ indexing needs an array
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_1.ast:29:51
+   |
+ 29 | process c9() { BadLen p; p[1] = 1; for each (x in p) { } }
+   |                                                   ^ for each needs an array or a String
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_1.ast:29:46
+   |
+ 29 | process c9() { BadLen p; p[1] = 1; for each (x in p) { } }
+   |                                              ^ prefix the name with '_' if it is intentional
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_1.ast:31:27
+   |
+ 31 | process c10() { NoSelf p; p[1] = 1; }
+   |                           ^ indexing needs an array
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_1.ast:33:24
+   |
+ 33 | process c11() { Two p; p[1] = 1; }
+   |                        ^ indexing needs an array
+error[E0102]: undefined variable
+  --> tests/diagnostics/index_method_errors_1.ast:35:103
+   |
+ 35 | global L G15; process c15() { G15[1] = 2; for each (x, i in G15) { G15[i]++; } io.println(G15[1], G15[i]); }
+   |                                                                                                       ^ not found in this scope
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_1.ast:35:53
+   |
+ 35 | global L G15; process c15() { G15[1] = 2; for each (x, i in G15) { G15[i]++; } io.println(G15[1], G15[i]); }
+   |                                                     ^ prefix the name with '_' if it is intentional
+error[E0104]: assignment to a constant
+  --> tests/diagnostics/index_method_errors_1.ast:37:42
+   |
+ 37 | const L CL16; process c16() { io.println(CL16[1]); }
+   |                                          ^ a method may change its struct, so it needs a variable
+error[E0123]: unsupported pointer operation
+  --> tests/diagnostics/index_method_errors_1.ast:39:44
+   |
+ 39 | process t19(Ptr[Ptr[L]] a) -> Int { return a[0][1]; }
+   |                                            ^ a pointer cannot be indexed; use *p
+error: could not compile 'tests/diagnostics/index_method_errors_1.ast' due to 14 previous errors

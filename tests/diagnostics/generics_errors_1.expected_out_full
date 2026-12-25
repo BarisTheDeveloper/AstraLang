@@ -1,0 +1,91 @@
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_1.ast:41:16
+   |
+ 41 |     io.println(max(1, 2));
+   |                ^^^ this needs its types in brackets
+error[E0109]: wrong number of arguments
+  --> tests/diagnostics/generics_errors_1.ast:49:16
+   |
+ 49 |     io.println(max[Int](1));
+   |                ^^^^^^^^ argument count does not match the declaration
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_1.ast:57:28
+   |
+ 57 |     io.println(max[Int](1, 2.5));
+   |                            ^^^  expected Int, found Float
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_1.ast:73:27
+   |
+ 73 |     let b = Box[Int].make(5.5); io.println(b.v);
+   |                           ^^^  expected Int, found Float
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_1.ast:81:22
+   |
+ 81 |     let b = Box[Int].nope(5);
+   |                      ^^^^ this struct has no method with that name
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_1.ast:81:9
+   |
+ 81 |     let b = Box[Int].nope(5);
+   |         ^ prefix the name with '_' if it is intentional
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_1.ast:89:22
+   |
+ 89 |     let b = Box[Int].get();
+   |                      ^^^ a method with 'self' is called on a value, not on the struct
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_1.ast:89:9
+   |
+ 89 |     let b = Box[Int].get();
+   |         ^ prefix the name with '_' if it is intentional
+error[E0112]: no such field or value
+  --> tests/diagnostics/generics_errors_1.ast:97:22
+   |
+ 97 |     let b = Box[Int].v;
+   |                      ^ only an enum has values, and this is a struct
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_1.ast:97:9
+   |
+ 97 |     let b = Box[Int].v;
+   |         ^ prefix the name with '_' if it is intentional
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_1.ast:105:23
+   |
+ 105 |     Box[Int] b; b.set("a");
+   |                       ^^^  expected Int, found String
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_1.ast:113:19
+   |
+ 113 |     Box[Int] b; b.nope();
+   |                   ^^^^ this struct has no method with that name
+error[E0112]: no such field or value
+  --> tests/diagnostics/generics_errors_1.ast:121:19
+   |
+ 121 |     Box[Int] b; b.nope = 3;
+   |                   ^^^^ this struct has no such field
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_1.ast:129:32
+   |
+ 129 |     Box[Int] b; Box[Float] c = b;
+   |                                ^  expected Box[Float], found Box[Int]
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_1.ast:129:28
+   |
+ 129 |     Box[Int] b; Box[Float] c = b;
+   |                            ^ prefix the name with '_' if it is intentional
+error[E0119]: operation not defined for this type
+  --> tests/diagnostics/generics_errors_1.ast:137:28
+   |
+ 137 |     Box[Int] b; io.println(b);
+   |                            ^ this value cannot be printed
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_1.ast:16:37
+   |
+ 16 | process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+   |                                     ^^^^^ this operator is not defined for this type (in max[Char])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_1.ast:10:42
+   |
+ 10 |   process twice(self) -> T { return self.v + self.v; }
+   |                                          ^^^^^^^^^^ operator + is not defined for P (in Box[P].twice)
+error: could not compile 'tests/diagnostics/generics_errors_1.ast' due to 14 previous errors

@@ -7,7 +7,7 @@
 %define IR_INC
 
 ; ----------------------------------------------------------------- limits ---
-%define IR_MAX_FUNCS    2048
+%define IR_MAX_FUNCS    8192
 %define IR_MAX_GLOBALS  1024
 %define IR_MAX_CONSTS   524288
 %define IR_MAX_LOCALS   524288

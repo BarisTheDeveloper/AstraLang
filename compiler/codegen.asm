@@ -20,7 +20,7 @@
 default rel
 bits 64
 %include "astra.inc"
-extern mod_plain
+extern mod_runtime
 
 global cg_errs
 global codegen_run
@@ -28,7 +28,7 @@ global codegen_run
 ; 8-byte temporaries live below the sema-sized locals (cg_framel); the frame
 ; size is only known after the body, so it is emitted as an equ
 %define TEMP_MAX    444
-%define STR_CAP     4096                  ; string literals (sema STR_MAX)
+%define STR_CAP     16384                 ; string literals (sema STR_MAX)
 
 section .data
 align 8
@@ -1854,7 +1854,7 @@ cg_expr:
         mov     rax, [rax+MOD_FN_NODE]
         test    dword [rax+NA_FLAGS], FL_EXTERN
         jz      .callee
-        call    mod_plain                 ; the runtime has one, for every module
+        call    mod_runtime               ; the runtime has one, for every module
 .callee:
         call    b2_puts
         call    EN
@@ -2768,7 +2768,7 @@ emit_fn:
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_A]
         mov     edx, [rax+NA_LEN]
-        call    mod_plain
+        call    mod_runtime
         call    b2_puts
         call    EN
         mov     rbx, [rbp-8]

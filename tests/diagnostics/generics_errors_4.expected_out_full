@@ -1,0 +1,86 @@
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_4.ast:33:16
+   |
+ 33 |     io.println(max[Int, Int](1, 2));
+   |                ^^^ the number of types is not the one of the declaration
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:41:20
+   |
+ 41 |     io.println(max[](1, 2));
+   |                    ^ expected a type name
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_4.ast:49:20
+   |
+ 49 |     io.println(max[Foo](1, 2));
+   |                    ^^^ unknown type name 'Foo'
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_4.ast:57:20
+   |
+ 57 |     io.println(max[Void](1, 2));
+   |                    ^^^^ Void and AnyType cannot stand for a type
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_4.ast:65:20
+   |
+ 65 |     io.println(max[AnyType](1, 2));
+   |                    ^^^^^^^ Void and AnyType cannot stand for a type
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_4.ast:73:20
+   |
+ 73 |     io.println(max[Ptr[Void]](1, 2));
+   |                    ^^^ Void and AnyType cannot stand for a type
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_4.ast:81:20
+   |
+ 81 |     io.println(max[Ptr[Foo]](1, 2));
+   |                    ^^^ unknown type name 'Foo'
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_4.ast:89:20
+   |
+ 89 |     io.println(max[Foo[3]](1, 2));
+   |                    ^^^ unknown type name 'Foo'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:97:9
+   |
+ 97 |     max[Int];
+   |         ^^^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:97:12
+   |
+ 97 |     max[Int];
+   |            ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:105:9
+   |
+ 105 |     max[Int] = 3;
+   |         ^^^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:105:12
+   |
+ 105 |     max[Int] = 3;
+   |            ^ expected an identifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:113:17
+   |
+ 113 |     let b = Box[Int];
+   |                 ^^^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:113:20
+   |
+ 113 |     let b = Box[Int];
+   |                    ^ expected an identifier
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_4.ast:121:5
+   |
+ 121 |     Box b;
+   |     ^^^ this struct needs its types in brackets
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_4.ast:129:9
+   |
+ 129 |     Box[] b;
+   |         ^ expected a type name
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_4.ast:137:5
+   |
+ 137 |     Box[Int, Int] b;
+   |     ^^^ the number of types is not the one of the declaration
+error: could not compile 'tests/diagnostics/generics_errors_4.ast' due to 17 previous errors

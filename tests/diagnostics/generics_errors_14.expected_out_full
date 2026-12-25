@@ -1,0 +1,101 @@
+error[E0200]: unsupported: too many parameters
+  --> tests/diagnostics/generics_errors_14.ast:42:9
+   |
+ 42 | process f231[A](A a1, A a2, A a3, A a4, A a5, A a6, A a7, A a8, A a9, A a10, A a11, A a12, A a13, A a14, A a15, A a16, A a17) -> A { return a16; }
+   |         ^^^^ a function has at most 16 parameters
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/generics_errors_14.ast:28:24
+   |
+ 28 | process f215[T](T a, T a) { }
+   |                        ^ a variable with this name already exists in this scope
+error[E0102]: undefined variable
+  --> tests/diagnostics/generics_errors_14.ast:34:52
+   |
+ 34 | process f221[T](T a) -> String { switch (a) { case Red: return "r"; default: return "o"; } } process c221() { io.println(f221[Color](Color.Red)); }
+   |                                                    ^^^ not found in this scope
+error[E0102]: undefined variable
+  --> tests/diagnostics/generics_errors_14.ast:36:52
+   |
+ 36 | process f222[T](T a) -> String { switch (a) { case Red: return "r"; default: return "o"; } } process c222() { io.println(f222[Int](3)); }
+   |                                                    ^^^ not found in this scope
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_14.ast:48:36
+   |
+ 48 | process f239[T](T a) { Box[T] c; c.nope(); c.w = 3; c.set(a, a); c.set(3); c.v = "a"; }
+   |                                    ^^^^ this struct has no method with that name
+error[E0112]: no such field or value
+  --> tests/diagnostics/generics_errors_14.ast:48:46
+   |
+ 48 | process f239[T](T a) { Box[T] c; c.nope(); c.w = 3; c.set(a, a); c.set(3); c.v = "a"; }
+   |                                              ^ this struct has no such field
+error[E0109]: wrong number of arguments
+  --> tests/diagnostics/generics_errors_14.ast:48:53
+   |
+ 48 | process f239[T](T a) { Box[T] c; c.nope(); c.w = 3; c.set(a, a); c.set(3); c.v = "a"; }
+   |                                                     ^^^^^ argument count does not match the declaration
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_14.ast:52:38
+   |
+ 52 | process f240[T](T a) { Box[Int] c; c.nope(); c.w = 3; c.set("a"); c.v = "a"; } process c240() { f240[Int](3); }
+   |                                      ^^^^ this struct has no method with that name
+error[E0112]: no such field or value
+  --> tests/diagnostics/generics_errors_14.ast:52:48
+   |
+ 52 | process f240[T](T a) { Box[Int] c; c.nope(); c.w = 3; c.set("a"); c.v = "a"; } process c240() { f240[Int](3); }
+   |                                                ^ this struct has no such field
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_14.ast:52:61
+   |
+ 52 | process f240[T](T a) { Box[Int] c; c.nope(); c.w = 3; c.set("a"); c.v = "a"; } process c240() { f240[Int](3); }
+   |                                                             ^^^  expected Int, found String
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_14.ast:52:73
+   |
+ 52 | process f240[T](T a) { Box[Int] c; c.nope(); c.w = 3; c.set("a"); c.v = "a"; } process c240() { f240[Int](3); }
+   |                                                                         ^^^  expected Int, found String
+error[E0115]: pointer type mismatch
+  --> tests/diagnostics/generics_errors_14.ast:54:134
+   |
+ 54 | process f241[T](Ptr[Box[T]] a) -> T { return a.get(); } process c241() { Box[Int] b; b.v = 3; io.println(f241[Int](&b)); f241[Float](&b); }
+   |                                                                                                                                      ^^  expected Ptr[Box[Float]], found Ptr[Box[Int]]
+error[E0114]: invalid index expression
+  --> tests/diagnostics/generics_errors_14.ast:56:41
+   |
+ 56 | process f242[T](Int[3] a) -> T { return a[7]; }
+   |                                         ^ index out of bounds
+error[E0108]: return type mismatch
+  --> tests/diagnostics/generics_errors_14.ast:60:29
+   |
+ 60 | process f244[T](T a) -> T { return; }
+   |                             ^^^^^^ returned value does not match the declared return type
+error[E0109]: wrong number of arguments
+  --> tests/diagnostics/generics_errors_14.ast:32:24
+   |
+ 32 | process f218[T](T a) { T.make(); } process c218() { f218[P](P.make(1, 2)); }
+   |                        ^^^^^^ argument count does not match the declaration (in f218[P])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_14.ast:38:44
+   |
+ 38 | process f225[T](T a, T b) -> Bool { return a == b; } process c225() { P a; f225[P](a, a); }
+   |                                            ^^^^^^ operator == is not defined for P (in f225[P])
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/generics_errors_14.ast:40:31
+   |
+ 40 | process f227[T](T a) -> T { T b = a; b = b; return b; } process c227() { io.println(f227[P](P.make(3, 4)).show(), f227[Int[2]]([1, 2])[1], f227[Box[Float]](Box[Float].make(2.5)).v); }
+   |                               ^ an array can only be initialised from a function call or a list of values (in f227[Int[2]])
+error[E0119]: operation not defined for this type
+  --> tests/diagnostics/generics_errors_14.ast:40:38
+   |
+ 40 | process f227[T](T a) -> T { T b = a; b = b; return b; } process c227() { io.println(f227[P](P.make(3, 4)).show(), f227[Int[2]]([1, 2])[1], f227[Box[Float]](Box[Float].make(2.5)).v); }
+   |                                      ^^^^^ a whole array can only be assigned from a function call or a list of values (in f227[Int[2]])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_14.ast:46:45
+   |
+ 46 | process f233[T](T a) { String s = "x"; s += a; s += "y"; io.println(s); } process c233() { f233[Int](3); f233[Float](1.5); f233[String]("q"); f233[Color](Color.Green); f233[P](P.make(1, 2)); }
+   |                                             ^  expected String, found P (in f233[P])
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_14.ast:64:40
+   |
+ 64 | process f245[T](T a) { io.println("${a.show()}"); } process c245() { f245[P](P.make(1, 2)); f245[Int](3); }
+   |                                        ^^^^ only a struct has methods (in f245[Int])
+error: could not compile 'tests/diagnostics/generics_errors_14.ast' due to 20 previous errors

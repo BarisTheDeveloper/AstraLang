@@ -89,17 +89,17 @@ runs long_function 17997
   echo '    io.println(s);'; echo '}'; } > $W/many_locals.ast
 runs many_locals 4498500
 
-# 64 structs is the documented limit of both compilers
+# 1024 structs is the documented limit of both compilers
 structs() {     # structs COUNT
     for ((i = 0; i < $1; i++)); do echo "struct S$i { Int a; Int[$((i % 5 + 1))] b; Float c; }"; done
     echo 'process main() {'; echo '    Int s = 0;'
     for ((i = 0; i < $1; i++)); do echo "    S$i x$i; x$i.a = $i; x$i.b[$((i % 5))] = 1; s += x$i.a + x$i.b[$((i % 5))];"; done
     echo '    io.println(s);'; echo '}'
 }
-structs 64 > $W/many_structs.ast
-runs many_structs 2080
-structs 65 > $W/structs_65.ast
-refused structs_65
+structs 1024 > $W/many_structs.ast
+runs many_structs 524800
+structs 1025 > $W/structs_1025.ast
+refused structs_1025
 
 { echo 'global Int[65536] g;'
   echo 'process main() {'

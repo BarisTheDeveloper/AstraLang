@@ -5,7 +5,7 @@
 cd "$(dirname "$0")/.."
 set -e
 mkdir -p build/self build/lsp
-front="00_base 08_files 10_lexer 20_types 25_modules 30_parser 40_sema 45_escape
+front="00_base 08_files 10_lexer 20_types 25_modules 30_parser 32_generics 40_sema 45_escape
        82_toml 89_sha256 90_deps 91_archive 92_resolve"
 files="selfhost/00_base.ast lsp/05_host.ast"
 for f in $front; do [ "$f" = 00_base ] || files="$files selfhost/$f.ast"; done

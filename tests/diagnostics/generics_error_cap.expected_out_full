@@ -1,0 +1,112 @@
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_error_cap.ast:4:5
+   |
+ 4 |     Box a;
+   |     ^^^ this struct needs its types in brackets
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_error_cap.ast:5:5
+   |
+ 5 |     Box[Int, Int] b;
+   |     ^^^ the number of types is not the one of the declaration
+error[E0114]: invalid index expression
+  --> tests/diagnostics/generics_error_cap.ast:6:10
+   |
+ 6 |     Nope[Int] c;
+   |          ^^^ array length must be an integer literal from 1 to 65536, and what is in front is no generic
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:7:14
+   |
+ 7 |     Int x0 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:8:14
+   |
+ 8 |     Int x1 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:9:14
+   |
+ 9 |     Int x2 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:10:14
+   |
+ 10 |     Int x3 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:11:14
+   |
+ 11 |     Int x4 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:12:14
+   |
+ 12 |     Int x5 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:13:14
+   |
+ 13 |     Int x6 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:14:14
+   |
+ 14 |     Int x7 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:15:14
+   |
+ 15 |     Int x8 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:16:14
+   |
+ 16 |     Int x9 = ;
+   |              ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:17:15
+   |
+ 17 |     Int x10 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:18:15
+   |
+ 18 |     Int x11 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:19:15
+   |
+ 19 |     Int x12 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:20:15
+   |
+ 20 |     Int x13 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:21:15
+   |
+ 21 |     Int x14 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:22:15
+   |
+ 22 |     Int x15 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:23:15
+   |
+ 23 |     Int x16 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:24:15
+   |
+ 24 |     Int x17 = ;
+   |               ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_error_cap.ast:25:15
+   |
+ 25 |     Int x18 = ;
+   |               ^ expected an expression
+note: parsing stopped after 20 syntax errors; fix these and compile again
+error: could not compile 'tests/diagnostics/generics_error_cap.ast' due to 22 previous errors

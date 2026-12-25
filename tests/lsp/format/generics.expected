@@ -1,0 +1,10 @@
+struct Pair[A, B] { A a; B b; process swap(self) -> Pair[B, A] { return Pair[B, A].make(self.b, self.a); }
+    process make(A a, B b) -> Pair[A, B] { Pair[A, B] p; p.a = a; p.b = b; return p; } }
+process larger[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+process __mem_new[T](Int words) -> Ptr[T];
+process main() {
+    Pair[Int, String] p = Pair[Int, String].make(1, "a");
+    Ptr[Pair[Int, Int]] q = new Pair[Int, Int];
+    io.println(larger[Int](1, 2), p.swap().b, q.a);
+    Bool[3] xs; xs[0] = larger[Float](1.5, 2) == 1.5 == true;
+}

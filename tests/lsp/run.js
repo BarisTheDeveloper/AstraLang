@@ -1024,7 +1024,7 @@ tests.format = async () => {
 };
 // the tokens and comments of a text, one per line
 function tokens(text) {
-  const re = /"(?:\\.|\$(?!\{)|[^"\\\n$])*(?:"|\$\{)|'(?:\\.|[^'\\\n])*'|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[\w.]+|<<=|>>=|\+\+|--|&&|\|\||->|<<|>>|[-+*\/%&|^<>=!]=|\S/g;
+  const re = /"(?:\\.|\$(?!\{)|[^"\\\n$])*(?:"|\$\{)|'(?:\\.|[^'\\\n])*'|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[\w.]+|<<=|>>=|\+\+|--|&&|\|\||->|<<|>>|[-+*\/&|^<>=!]=|\S/g;      // there is no `%=`
   const behind = /\}(?:\\.|\$(?!\{)|[^"\\\n$])*(?:"|\$\{)/y;      // `} text"` and `} text ${` behind a value
   const open = [];                                              // per `${`: the braces open in it
   const out = [];

@@ -1,0 +1,86 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:41:28
+   |
+ 41 |     Box[Int] b; io.println(b == b);
+   |                            ^^^^^^ operator == is not defined for Box[Int]
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:49:44
+   |
+ 49 |     Pair[Int, Int] a; Pair[Int, Float] b = a;
+   |                                            ^  expected Pair[Int, Float], found Pair[Int, Int]
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_2.ast:49:40
+   |
+ 49 |     Pair[Int, Int] a; Pair[Int, Float] b = a;
+   |                                        ^ prefix the name with '_' if it is intentional
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_2.ast:57:16
+   |
+ 57 |     io.println(__words());
+   |                ^^^^^^^ not found in this scope
+error[E0119]: operation not defined for this type
+  --> tests/diagnostics/generics_errors_2.ast:65:19
+   |
+ 65 |     io.println("${id[P](p)}");
+   |                   ^^^^^ this value cannot be printed
+error[E0107]: type error in condition
+  --> tests/diagnostics/generics_errors_2.ast:73:9
+   |
+ 73 |     if (id[Int](1)) { io.println("y"); }
+   |         ^^^^^^^ conditions must be Bool
+error[E0115]: pointer type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:89:13
+   |
+ 89 |     swap[P](&n, &p);
+   |             ^^  expected Ptr[P], found Ptr[Int]
+error[E0104]: assignment to a constant
+  --> tests/diagnostics/generics_errors_2.ast:97:44
+   |
+ 97 |     const Box[Int] B = Box[Int].make(3); B.set(4);
+   |                                            ^^^ a method may change its struct, so it needs a variable
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:105:30
+   |
+ 105 |     let q2 = two[Int, Float](1.5, 2.5);
+   |                              ^^^  expected Int, found Float
+warning[W0001]: unused variable
+  --> tests/diagnostics/generics_errors_2.ast:105:9
+   |
+ 105 |     let q2 = two[Int, Float](1.5, 2.5);
+   |         ^^ prefix the name with '_' if it is intentional
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:16:37
+   |
+ 16 | process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+   |                                     ^^^^^ operator > is not defined for String (in max[String])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:20:44
+   |
+ 20 | process sum3[T](T[3] a) -> T { T s = a[0]; s += a[1]; s += a[2]; return s; }
+   |                                            ^^^^^^ this operator is not defined for this type (in sum3[Bool])
+error[E0101]: type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:20:55
+   |
+ 20 | process sum3[T](T[3] a) -> T { T s = a[0]; s += a[1]; s += a[2]; return s; }
+   |                                                       ^^^^^^ this operator is not defined for this type (in sum3[Bool])
+error[E0103]: undefined function
+  --> tests/diagnostics/generics_errors_2.ast:108:42
+   |
+ 108 | process bad103[T](T a) -> Int { return a.nope(); } process c103() { P a; io.println(bad103[P](a)); }
+   |                                          ^^^^ this struct has no method with that name (in bad103[P])
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/generics_errors_2.ast:110:42
+   |
+ 110 | process bad106[T](T a) -> Int { return a.x; } process c106() { bad106[Int](3); }
+   |                                          ^ field access needs a struct value (in bad106[Int])
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/generics_errors_2.ast:112:42
+   |
+ 112 | process bad107[T](T a) -> Int { return a.x; } process c107() { bad107[Int](3); bad107[Float](3); bad107[P](P.make(1, 2)); }
+   |                                          ^ field access needs a struct value (in bad107[Int])
+error[E0108]: return type mismatch
+  --> tests/diagnostics/generics_errors_2.ast:114:38
+   |
+ 114 | process bad109[T](T a) -> T { return 3; } process c109() { io.println(bad109[Int](3)); io.println(bad109[String]("a")); io.println(bad109[Bool](true)); }
+   |                                      ^ returned value does not match the declared return type (in bad109[String])
+error: could not compile 'tests/diagnostics/generics_errors_2.ast' due to 15 previous errors

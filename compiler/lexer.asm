@@ -958,8 +958,6 @@ lex_all:
         je      .op_colon
         cmp     al, '.'
         je      .op_dot
-        cmp     al, '?'
-        je      .op_question
         cmp     al, '['
         je      .op_lbracket
         cmp     al, ']'
@@ -1160,9 +1158,6 @@ lex_all:
         jmp     .op_finish
 .op_dot:
         mov     ecx, TT_DOT
-        jmp     .op_finish
-.op_question:
-        mov     ecx, TT_QUESTION
         jmp     .op_finish
 .op_lbracket:
         mov     ecx, TT_LBRACKET

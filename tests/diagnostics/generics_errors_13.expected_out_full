@@ -1,0 +1,81 @@
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_13.ast:28:28
+   |
+ 28 | struct R { Int a; process m[U](self, U b) { } }
+   |                            ^ only a struct or a function outside of one can have types in brackets
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_13.ast:32:39
+   |
+ 32 | struct R187[T] { T a; process p(self, R187 o) { } }
+   |                                       ^^^^ this struct needs its types in brackets
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_13.ast:36:38
+   |
+ 36 | struct R189[T] { T a; } process f189(R189 r) { }
+   |                                      ^^^^ this struct needs its types in brackets
+error[E0132]: generic and its types do not fit
+  --> tests/diagnostics/generics_errors_13.ast:40:8
+   |
+ 40 | global Box GB195;
+   |        ^^^ this struct needs its types in brackets
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:44:10
+   |
+ 44 | enum E201[T] { A, B }
+   |          ^ expected '{'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:45:1
+   |
+ 45 | process c201() {
+   | ^^^^^^^ an enum needs at least one value
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:48:5
+   |
+ 48 | pub pub process f205[T](T a) -> T { return a; }
+   |     ^^^ a declaration takes only one visibility modifier
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:52:26
+   |
+ 52 | process f207[T](T a) -> T;
+   |                          ^ expected '{'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:56:52
+   |
+ 56 | process f235[T](T a) { T b = a; b += a; b -= a; b %= a; b++; b--; b <<= 1; io.println(b); } process c235() { f235[Int](3); f235[String]("1.5"); }
+   |                                                    ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:56:57
+   |
+ 56 | process f235[T](T a) { T b = a; b += a; b -= a; b %= a; b++; b--; b <<= 1; io.println(b); } process c235() { f235[Int](3); f235[String]("1.5"); }
+   |                                                         ^ expected ';'
+error[E0114]: invalid index expression
+  --> tests/diagnostics/generics_errors_13.ast:58:29
+   |
+ 58 | process f236[T](T a) { List[T] b; }
+   |                             ^ array length must be an integer literal from 1 to 65536, and what is in front is no generic
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_13.ast:62:28
+   |
+ 62 | process f237[T](T a) { Box[U] b; Box[T] c; c.v = a; Box[Box[T]] d; d.v = c; io.println(d.v.v); }
+   |                            ^ unknown type name 'U'
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_13.ast:66:113
+   |
+ 66 | struct A[T] { T v; process f(self) { } } process c247() { A[Int] a; a.f(); A[Int].f(); A[Int].f(&a); A.f(&a); A[Foo].f(); A[T].f(); }
+   |                                                                                                                 ^^^ unknown type name 'Foo'
+error[E0111]: unknown type name
+  --> tests/diagnostics/generics_errors_13.ast:66:125
+   |
+ 66 | struct A[T] { T v; process f(self) { } } process c247() { A[Int] a; a.f(); A[Int].f(); A[Int].f(&a); A.f(&a); A[Foo].f(); A[T].f(); }
+   |                                                                                                                             ^ unknown type name 'T'
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:68:37
+   |
+ 68 | process f253[T](T a) { __words[T]() = 3; __words[T]()++; &__words[T](); }
+   |                                     ^ left side of assignment is not assignable
+error[E0100]: syntax error
+  --> tests/diagnostics/generics_errors_13.ast:68:42
+   |
+ 68 | process f253[T](T a) { __words[T]() = 3; __words[T]()++; &__words[T](); }
+   |                                          ^^^^^^^ expected ';'
+error: could not compile 'tests/diagnostics/generics_errors_13.ast' due to 16 previous errors

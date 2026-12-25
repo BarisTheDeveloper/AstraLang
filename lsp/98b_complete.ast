@@ -61,8 +61,8 @@ process item_of(Int s, Int group) {
     else if (k == SY_STRUCT && is_enum_struct(sy_index(s))) { kind = CK_ENUM; __sb_puts(B_LIST, "enum in "); __sb_puts(B_LIST, module_name(tk_mod(decl_token(s)))); }
     else if (k == SY_STRUCT) { kind = CK_STRUCT; __sb_puts(B_LIST, "struct in "); __sb_puts(B_LIST, module_name(tk_mod(decl_token(s)))); }
     else if (is_value(s)) { kind = CK_VALUE; put_declaration(B_LIST, s); }
-    else if (k == SY_FIELD) { kind = CK_FIELD; put_type(B_LIST, FIELDS[sy_index(s)].ty); }
-    else if (k == SY_LOCAL) { put_type(B_LIST, local_type(sy_index(s))); }
+    else if (k == SY_FIELD) { kind = CK_FIELD; put_type_of(B_LIST, s); }
+    else if (k == SY_LOCAL) { put_type_of(B_LIST, s); }
     else { put_type(B_LIST, GLOBALS[sy_index(s)].ty); }
     if (is_const(s)) { kind = CK_CONSTANT; }
     item(name, kind | group << 8, __sb_str(B_LIST), doc_of(s));
@@ -73,11 +73,11 @@ process is_public_symbol(Int s) -> Bool { return (visibility(s) & F_PUB) != 0; }
 // what module m declares; for another module only what is public
 process module_items(Int m, Bool own, Bool types_only, Int group) {
     for (Int s = 0; s < NSTRUCTS; s++) {
-        if (STRUCTS[s].mod == m && (own || is_public_symbol(sy(SY_STRUCT, s)))) { item_of(sy(SY_STRUCT, s), group); }
+        if (STRUCTS[s].mod == m && !STRUCTS[s].inst && (own || is_public_symbol(sy(SY_STRUCT, s)))) { item_of(sy(SY_STRUCT, s), group); }
     }
     if (types_only) { return; }
     for (Int f = 0; f < NFNS; f++) {
-        if (tk_mod(ntk(FNS[f].node)) == m && !is_made_fn(f) && !is_method(f) && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
+        if (tk_mod(ntk(FNS[f].node)) == m && !is_made_fn(f) && !is_instance(f) && !is_method(f) && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
     }
     for (Int g = 0; g < NGLOBALS; g++) {
         if (tk_mod(ntk(GLOBALS[g].node)) == m && (own || is_public_symbol(sy(SY_VAR, g)))) { item_of(sy(SY_VAR, g), group); }
@@ -193,9 +193,7 @@ process chain_type(Int t, Int depth) -> Int {
         if (f == 0) { f = function_named(e); }
         if (sy_kind(f) != SY_FN) { return 0; }
         ty = nty(FNS[sy_index(f)].node);
-        while (indexed > 0 && ty > 0 && TYS[ty].kind == TK_ARRAY) { ty = TYS[ty].elem; indexed -= 1; }
-        if (indexed > 0) { return 0; }
-        return ty;
+        return element_type(ty, indexed);
     }
     if (tk_kind(e) != T_IDENT) { return 0; }
     if (e > 0 && tk_kind(e - 1) == T_DOT) {
@@ -211,8 +209,20 @@ process chain_type(Int t, Int depth) -> Int {
         }
         for (Int v = 0; v < NLV; v++) { if (LV[v].name == tk_val(e) && is_visible_local(v, e)) { ty = LV[v].ty; } }
     }
-    while (indexed > 0 && ty > 0 && TYS[ty].kind == TK_ARRAY) { ty = TYS[ty].elem; indexed -= 1; }
-    if (indexed > 0) { return 0; }
+    return element_type(ty, indexed);
+}
+
+// the type of an element after so many indexes, 0: there is none
+process element_type(Int ty, Int indexed) -> Int {
+    while (indexed > 0) {
+        if (ty <= 0) { return 0; }
+        Int f = -1;
+        if (TYS[ty].kind != TK_ARRAY) { f = at_method(ty, false); }
+        if (TYS[ty].kind == TK_ARRAY) { ty = TYS[ty].elem; }
+        else if (f >= 0) { ty = TYS[nty(FNS[f].node)].elem; }
+        else { return 0; }
+        indexed -= 1;
+    }
     return ty;
 }
 
@@ -220,7 +230,8 @@ process is_visible_local(Int v, Int t) -> Bool { return LV[v].from <= t && t < L
 
 // the struct whose member is behind the dot at token `dot`, -1: none
 process struct_before(Int m, Int dot) -> Int {
-    Int s = type_at(m, dot - 1);
+    Int s = type_at(m, before_types(dot - 1));
+    if (s >= 0 && tk_kind(dot - 1) == T_RBRACK && STRUCTS[s].gen == 0) { s = -1; }
     if (s >= 0 && !is_enum_struct(s) && !names_variable(m, dot - 1)) { return s; }
     return struct_behind(type_before(dot));
 }
@@ -293,6 +304,11 @@ process member_items(Int m, Int dot) {
     Int t = dot - 1;
     Int first = MODS[m].first;
     if (t < first) { return; }              // nothing is in front of the dot
+    Int generic = before_types(t);          // List[Int].
+    if (generic != t && generic >= first) {
+        Int e = type_at(m, generic);
+        if (e >= 0 && STRUCTS[e].gen != 0) { method_items(m, e, false); return; }
+    }
     Bool dotted = t > first && tk_kind(t - 1) == T_DOT;
     if (tk_kind(t) == T_IDENT && (!dotted || (t > first + 1 && token_text(t - 2) == "std"))) {
         String name = token_text(t);

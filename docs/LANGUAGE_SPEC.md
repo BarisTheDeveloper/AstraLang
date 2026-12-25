@@ -209,7 +209,8 @@ process main() -> Void {
 * `T` may be a primitive, struct, array or pointer type, not `Void` or
   `AnyType`. Pointee types match exactly; `null` converts to any `Ptr[T]`.
 * Pointers support `=`, `==`, `!=`, `===`, `!==` and being passed to and
-  returned from functions. No arithmetic, ordering, indexing or printing.
+  returned from functions. No arithmetic, ordering or printing; an index only for a
+  pointer to a struct that can be indexed (section 3e).
 * A dot goes through one pointer: `n.next.value` is `(*(*n).next).value`.
 * `&` takes a variable, field, element or `*p`; not a temporary or anything
   rooted in a `const`. `return &local` and `global = &local` are rejected.
@@ -252,6 +253,78 @@ Int n = c;                                      // 7
 * A variable that was never assigned has the number 0. If the enum has no value with that
   number, its text is the number.
 * A value is a literal: it can initialise a global and stand in a list for one.
+
+## 3e. Generics: types in brackets
+
+A struct or a function can leave types open and get them where it is used:
+
+```astra
+struct Pair[A, B] {
+    A first;
+    B second;
+
+    process make(A a, B b) -> Pair[A, B] {
+        Pair[A, B] p;
+        p.first = a;
+        p.second = b;
+        return p;
+    }
+    process swap(self) -> Pair[B, A] { return Pair[B, A].make(self.second, self.first); }
+}
+
+process larger[T](T a, T b) -> T {
+    if (a > b) { return a; }
+    return b;
+}
+
+Pair[Int, String] p = Pair[Int, String].make(1, "one");
+io.println(p.swap().first, larger[Float](1.5, 2.5));    // one 2.5
+```
+
+* The names in brackets, up to 4, stand for types everywhere in the declaration, and nowhere
+  else. They hide a struct of the same name. What the types are is always written at the use:
+  `larger[Int](1, 2)`; they are not guessed from the arguments (`E0132`).
+* Any type may be given: `Pair[Int[3], Ptr[Point]]`, `Box[Box[Int]]`. `Void` and `AnyType` may not.
+* `Pair[Int, String]` is a struct like any other, with fields, methods, copies and a place in
+  arrays and other structs. The same types give the same struct, others a different one.
+* For every use with other types a copy is compiled in which the names are those types, so a
+  generic costs nothing when the program runs.
+* A mistake that does not depend on the types is reported even if nothing uses the generic. What
+  depends on them, `a > b` for a `T`, is checked for each use, and the message says for which:
+  `operator > is not defined for Point (in larger[Point])`. A method is only checked for the
+  types with which something calls it: `List[Point]` is fine as long as nobody sorts it.
+* `T.make()` calls a function of the struct that stands for `T`. Together with `pub` that is how an
+  order or another behaviour is handed over; see `sort_by` in `STDLIB.md`. A generic may call
+  every method of the types it was given, also one without `pub` in another module.
+* A generic of another module is used as everything else: `geo.Box[Int]`, with `pub`.
+* Methods have no types of their own, enums cannot be generic, and neither can `main`
+  (`E0132`). A generic whose types grow without end (`f[T]` that calls `f[Box[T]]`) is stopped
+  with `E0203`: a program has at most 256 generics and 512 different uses of them, and
+  the name of one, all its types written out, has at most 1000 characters.
+
+### Structs that behave like an array
+
+A struct with the method `at(self, Int i) -> Ptr[T]` can be indexed: `x[i]` stands for
+`*x.at(i)`, so it can be read, assigned (`x[i] += 1;`), and have its address taken. With
+`len(self) -> Int` as well, `for each` goes through it. `List[T]` of the standard library is
+made with nothing else:
+
+```astra
+struct Row {
+    Int[3] cells;
+    process at(self, Int i) -> Ptr[Int] { return &self.cells[i]; }
+    process len(self) -> Int { return 3; }
+}
+
+Row r;
+r[1] = 5;
+for each (v, i in r) { io.println(i, v); }
+```
+
+* This holds for a pointer to such a struct, too: `p[1]` with a `Ptr[Row] p`.
+* `len` is asked again before every round, so elements that the loop adds are visited. The
+  variable of the loop is a copy of the element.
+* The methods must be visible where the brackets are used: `pub` for another module.
 
 ---
 
@@ -339,7 +412,8 @@ if (cond) { ... } else if (other) { ... } else { ... }
 return value;
 ```
 
-`for each` goes through the values of an array, or the `Char`s of a `String`:
+`for each` goes through the values of an array, the `Char`s of a `String`, or a struct with
+the methods `at` and `len`, such as `List[T]` (section 3e):
 
 ```astra
 for each (x in xs) { io.println(x); }           // the type of x is that of the values
@@ -354,7 +428,7 @@ for each (c, i in "abc") { io.println(i, c); }  // i is the position, an Int fro
   `grid[j]` or `(*p).items`, that decides which array is meant; its values are read
   round by round, so a round sees what an earlier one wrote into the array. The value of
   a call, a list `[a, b]` and a `String` are kept as they were.
-* Anything but an array or a `String` behind `in` is `E0113`.
+* Anything else behind `in` is `E0113`.
 * `in` is no keyword: it can still be the name of a variable. There are no ranges
   (`0..3`); that is `for (Int i = 0; i < 3; i++)`.
 
@@ -660,7 +734,7 @@ is refused. `build`, `run` and `check` warn about unknown `--flags`; see
 
 Rejected with `E0300` (never silently accepted):
 
-classes, generics (`type(T)`), `AnyType`, namespaces, module
+classes, `type(T)` (generics have brackets: section 3e), `AnyType`, namespaces, module
 blocks, macros, `async`/`await`, `unsafe`, `asm`
 blocks, function type declarations, operator overloading.
 

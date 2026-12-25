@@ -83,8 +83,10 @@ async function main() {
     const want = show(expected.get(f)).sort();
     const have = show(got).sort();
     total += want.length;
-    if (expected.get(f).one_more && have.length === want.length + 1) {
-      have.splice(have.findIndex((h) => !want.includes(h)), 1);
+    if (expected.get(f).one_more) {
+      // the first error the compiler did not come to, and the warnings before it
+      const more = have.filter((h) => !want.includes(h));
+      if (more.filter((h) => / E\d+ /.test(h)).length === 1) { for (const h of more) { have.splice(have.indexOf(h), 1); } }
     }
     if (JSON.stringify(want) !== JSON.stringify(have)) {
       bad++;

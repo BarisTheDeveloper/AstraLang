@@ -15,10 +15,10 @@ global String UNIT_FULL;            // full path of the source, for a debugger
 global String[250] UNIT_NAME;       // module -> its path within the project
 global String[250] UNIT_ID;
 global String[250] UNIT_IFACE;      // hash of what importers can depend on
-global String[2048] FN_SYMBOL;
-global Bool[2048] FN_USED;          // named by this unit's code
+global String[8192] FN_SYMBOL;
+global Bool[8192] FN_USED;          // named by this unit's code
 global Bool[1024] GL_USED;
-global Int[2048] USED_FNS;          // in order of the first use
+global Int[8192] USED_FNS;          // in order of the first use
 global Int NUSED_FNS = 0;
 global Int[1024] USED_GLS;
 global Int NUSED_GLS = 0;
@@ -30,8 +30,25 @@ process module_of(Int n) -> Int { return nline(n) >> 32; }
 process in_unit(Int n) -> Bool { return !UNITS || module_of(n) == UNIT; }
 
 process unit_symbol(Int name, Int m) -> String {
-    if (m == 0) { return NAMES[name]; }
-    return cat3(plain_name(name), "@", UNIT_ID[m]);
+    String s = unit_types(plain_name(name));
+    if (m == 0) { return s; }
+    return cat3(s, "@", UNIT_ID[m]);
+}
+// in `List#Point@3~` the 3 depends on the other modules
+process unit_types(String s) -> String {
+    Int n = __len(s);
+    Int from = 0;
+    String all = "";
+    for (Int i = 0; i < n; i++) {
+        if (__at(s, i) != 64) { continue; }
+        Int m = 0;
+        Int k = i + 1;
+        while (__at(s, k) >= 48 && __at(s, k) <= 57) { m = m * 10 + __at(s, k) - 48; k += 1; }
+        all = cat3(all, __sub(s, from, i + 1 - from), UNIT_ID[m]);
+        from = k;
+    }
+    if (from == 0) { return s; }
+    return cat2(all, __sub(s, from, n - from));
 }
 
 process unit_fn(Int f) -> String {
@@ -40,7 +57,7 @@ process unit_fn(Int f) -> String {
         USED_FNS[NUSED_FNS] = f;
         NUSED_FNS += 1;
         if (__len(FN_SYMBOL[f]) == 0) {
-            if (FNS[f].ext != 0) { FN_SYMBOL[f] = plain_name(FNS[f].name); }
+            if (FNS[f].ext != 0) { FN_SYMBOL[f] = runtime_name(FNS[f].name); }
             else { FN_SYMBOL[f] = unit_symbol(FNS[f].name, module_of(FNS[f].node)); }
         }
     }
@@ -168,7 +185,8 @@ process interface_hash(Int m) -> String {
             Int name = tk_val(t);
             if (depth > 0) { name = method_name(NAMES[owner], name); }
             name = mangled_in(name, m);
-            if (name >= 0 && NAME_FN[name] != 0 && !inline_candidate(NAME_FN[name] - 1)) { skip = 1; }
+            // the code of a generic is made for whoever uses it
+            if (name >= 0 && NAME_FN[name] != 0 && (nd(FNS[NAME_FN[name] - 1].node) & F_GENERIC) == 0 && !inline_candidate(NAME_FN[name] - 1)) { skip = 1; }
         }
         hash_byte(k);
         hash_text(token_text(t));
@@ -186,10 +204,28 @@ process see_imports(Int m) {
     }
 }
 
+process see_type(Int t) {
+    while (t > TY_ANY && (TYS[t].kind == TK_PTR || TYS[t].kind == TK_ARRAY)) { t = TYS[t].elem; }
+    if (t <= TY_ANY || (TYS[t].kind != TK_STRUCT && TYS[t].kind != TK_ENUM)) { return; }
+    Int k = STRUCTS[TYS[t].sid].mod;
+    if (!UNIT_SEEN[k]) { UNIT_SEEN[k] = true; see_imports(k); }
+    // List[Point] is of the module of List, and needs Point
+    for (Int i = 0; i < NINSTS; i++) {
+        if (INSTS[i].name != STRUCTS[TYS[t].sid].name) { continue; }
+        for (Int a = 0; a < MAX_TYPE_ARGS; a++) { see_type(INSTS[i].args[a]); }
+    }
+}
+
 // everything the object of module m depends on; `setup` is what holds for all
 process unit_key(Int m, String setup) -> String {
     for (Int k = 0; k < NMODS; k++) { UNIT_SEEN[k] = false; }
     see_imports(m);
+    // and those of the types that generics of this module are used with
+    for (Int i = 0; i < NINSTS; i++) {
+        if (GENS[INSTS[i].gen].mod != m) { continue; }
+        for (Int a = 0; a < MAX_TYPE_ARGS; a++) { see_type(INSTS[i].args[a]); }
+    }
+    UNIT_SEEN[m] = false;
     // imports in an order that does not depend on the rest of the program
     Int[250] order;
     Int n = 0;
@@ -216,7 +252,7 @@ process unit_key(Int m, String setup) -> String {
     }
     // functions and variables that nothing uses are left out of the object
     for (Int f = 0; f < NFNS; f++) {
-        if (NEEDED[f] && module_of(FNS[f].node) == m) { hash_text(plain_name(FNS[f].name)); }
+        if (NEEDED[f] && module_of(FNS[f].node) == m) { hash_text(unit_types(plain_name(FNS[f].name))); }
     }
     for (Int g = 0; g < NGLOBALS; g++) {
         if (VAR_NEEDED[g] && module_of(GLOBALS[g].node) == m) { hash_text(plain_name(GLOBALS[g].name)); }

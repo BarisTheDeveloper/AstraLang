@@ -1,0 +1,6 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/generics_errors_12.ast:28:18
+   |
+ 28 | struct R177[T] { T[60000] a; } process c177() { Ptr[R177[Int[60]]] a = null; }
+   |                  ^ a type cannot be larger than 16 MiB
+error: could not compile 'tests/diagnostics/generics_errors_12.ast' due to 1 previous error

@@ -57,15 +57,15 @@ process reset_front_end() {
     Ty no_type;
     for (Int i = 12; i < NTYS; i++) { TYS[i] = no_type; }
     St no_struct;
-    for (Int i = 0; i < 256; i++) { STRUCTS[i] = no_struct; }
+    for (Int i = 0; i < 1024; i++) { STRUCTS[i] = no_struct; }
     Fl no_field;
-    for (Int i = 0; i < 4096; i++) { FIELDS[i] = no_field; FUNK[i] = 0; }
+    for (Int i = 0; i < 16384; i++) { FIELDS[i] = no_field; FUNK[i] = 0; }
     Mod no_module;
     for (Int i = 0; i <= NMODS && i < MAX_MODS; i++) { MODS[i] = no_module; }
     Imp no_import;
     for (Int i = 0; i <= NIMPS && i < 4096; i++) { IMPS[i] = no_import; }
     Fn no_function;
-    for (Int i = 0; i < 2048; i++) { FNS[i] = no_function; FN_ASKED[i] = false; FN_SUM[i] = 0; FN_SUM2[i] = 0; FN_NVAR[i] = 0; }
+    for (Int i = 0; i < 8192; i++) { FNS[i] = no_function; FN_CALLED[i] = false; FN_CHECKED[i] = false; FN_ASKED[i] = false; FN_SUM[i] = 0; FN_SUM2[i] = 0; FN_SUM3[i] = 0; FN_NVAR[i] = 0; }
     Gl no_global;
     for (Int i = 0; i <= NGLOBALS && i < 1024; i++) { GLOBALS[i] = no_global; }
     NERR = 0; NWARN = 0; SRC = ""; SRC_MOD = 0; NLINES = 0;
@@ -73,7 +73,8 @@ process reset_front_end() {
     NTYS = 12; NSTRUCTS = 0; NFIELDS = 0;
     NMODS = 0; CUR_MOD = 0; NIMPS = 1; IMPORT_PKG = false; QUAL_LEN = 0; NO_NAME = 0; BAD_NAME = 0;
     NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PERR_AT = -1; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
-    LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 2048;
+    NGENS = 0; NINSTS = 0; NGP = 0; GEN_BASE = false; IN_BASE = false; INST_NAME = -1; IN_INST = false; INST_SHOWN = 0; NSAID = 0;
+    LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 8192;
     for (Int i = 0; i < 9; i++) { TEXT_FN[i] = 0; }
     NEACH = 0; IN_CASE = false; NCASE_SEEN = 0;
     NFNS = 0; NGLOBALS = 0; NVARS = 0; NSCOPE = 0; NKEPT = 0; CUR_RET = 0; LOOP_DEPTH = 0; FRAME_BYTES = 0;
@@ -159,11 +160,17 @@ process module_at(String path) -> Int {
 process is_made_fn(Int f) -> Bool {
     return is_text_fn(f) || tk_kind(ntk(FNS[f].node) - 1) == K_enum;
 }
+// a generic with the types of one use; its tokens are those of the generic
+process is_instance(Int f) -> Bool { return (nd(FNS[f].node) & F_INST) != 0; }
 // the methods of struct s are the functions between its braces
-process is_method(Int f) -> Bool { return tk_kind(ntk(FNS[f].node)) == T_IDENT && plain_name(FNS[f].name) != NAMES[tk_val(ntk(FNS[f].node))]; }
+process is_method(Int f) -> Bool {
+    Int g = sym_of(ntk(FNS[f].node));
+    if (is_instance(f) && sy_kind(g) == SY_FN) { f = sy_index(g); }        // its generic
+    return tk_kind(ntk(FNS[f].node)) == T_IDENT && plain_name(FNS[f].name) != NAMES[tk_val(ntk(FNS[f].node))];
+}
 process is_method_of(Int f, Int s) -> Bool {
     Int t = ntk(FNS[f].node);
-    return !is_made_fn(f) && is_method(f) && t > STRUCTS[s].tok && t < struct_end(s);
+    return !is_instance(f) && !is_made_fn(f) && is_method(f) && t > STRUCTS[s].tok && t < struct_end(s);
 }
 process owner_of(Int f) -> Int {
     for (Int s = 0; s < NSTRUCTS; s++) { if (!is_enum_struct(s) && is_method_of(f, s)) { return s; } }
@@ -201,14 +208,13 @@ process is_in_enum(Int f) -> Bool {
 
 // -------------------------------------------------- what every token names ---
 process index_program() {
-    for (Int s = 0; s < NSTRUCTS; s++) { set_sym(STRUCTS[s].tok, sy(SY_STRUCT, s)); }
-    for (Int f = 0; f < NFIELDS; f++) { set_sym(FIELDS[f].tok, sy(SY_FIELD, f)); }
+    // of a generic and its instances, which have the same tokens, the first one is the generic
+    for (Int s = NSTRUCTS - 1; s >= 0; s--) { set_sym(STRUCTS[s].tok, sy(SY_STRUCT, s)); }
+    for (Int f = NFIELDS - 1; f >= 0; f--) { set_sym(FIELDS[f].tok, sy(SY_FIELD, f)); }
     for (Int g = 0; g < NGLOBALS; g++) { set_sym(ntk(GLOBALS[g].node), sy(SY_VAR, g)); }
-    for (Int f = 0; f < NFNS; f++) {
-        if (is_made_fn(f)) { continue; }
-        set_sym(ntk(FNS[f].node), sy(SY_FN, f));
-        index_function(f);
-    }
+    for (Int f = NFNS - 1; f >= 0; f--) { if (!is_made_fn(f)) { set_sym(ntk(FNS[f].node), sy(SY_FN, f)); } }
+    for (Int t = 0; t < NTOK; t++) { if (sym_of(t) != 0) { name_sym(t, sym_of(t)); } }
+    for (Int f = 0; f < NFNS; f++) { if (!is_made_fn(f) && !is_instance(f)) { index_function(f); } }
     // `math` in math.abs, `std` and `math` in std.math.abs
     for (Int t = 2; t < NTOK; t++) {
         Int s = sym_of(t);
@@ -216,6 +222,16 @@ process index_program() {
         if ((k != SY_FN && k != SY_VAR && k != SY_STRUCT) || tk_kind(t - 1) != T_DOT || tk_kind(t - 2) != T_IDENT) { continue; }
         if (sym_of(t - 2) == 0 || sy_kind(sym_of(t - 2)) == SY_MODULE) { set_sym(t - 2, sy(SY_MODULE, tk_mod(decl_token(s)))); }
     }
+}
+
+// token t names s; `push` of List[Int] is that of List[T]
+process name_sym(Int t, Int s) {
+    Int k = sy_kind(s);
+    if (k == SY_FN || k == SY_STRUCT || k == SY_FIELD) {
+        Int d = decl_token(s);
+        if (d >= 0 && sy_kind(sym_of(d)) == k) { s = sym_of(d); }
+    }
+    set_sym(t, s);
 }
 
 process add_local(Int n, Int from, Int to) {
@@ -277,7 +293,7 @@ process index_node(Int n, Int to) {
     } else if (k == N_CALL) {
         Int f = nc(n);
         // what was not checked has no function there
-        if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_made_fn(f) && !is_method(f)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
+        if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_made_fn(f) && !is_method(f)) { name_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
         index_list(nb(n), to);
     } else if (k == N_METHOD) {         // one that is not known
         index_node(na(n), to);
@@ -297,8 +313,8 @@ process index_node(Int n, Int to) {
         index_node(na(n), to);
         Int f = nc(n);
         Int bt = nty(na(n));
-        if (bt > 0 && TYS[bt].kind == TK_STRUCT && f < 4096 && FIELDS[f].name == nb(n) && f >= STRUCTS[TYS[bt].sid].first
-            && f < STRUCTS[TYS[bt].sid].first + STRUCTS[TYS[bt].sid].count) { set_sym(ntk(n), sy(SY_FIELD, f)); }
+        if (bt > 0 && TYS[bt].kind == TK_STRUCT && f < NFIELDS && FIELDS[f].name == nb(n) && f >= STRUCTS[TYS[bt].sid].first
+            && f < STRUCTS[TYS[bt].sid].first + STRUCTS[TYS[bt].sid].count) { name_sym(ntk(n), sy(SY_FIELD, f)); }
     } else if (k == N_BINARY || k == N_INDEX || k == N_ASSIGN || k == N_WHILE) {
         index_node(na(n), to);
         index_node(nb(n), to);

@@ -1,0 +1,69 @@
+enum Color { Red, Green }
+struct P { Int x; Int y;
+  process move(self, Int dx, Int dy) { self.x += dx; self.y += dy; }
+  process sum(self) -> Int { return self.x + self.y; }
+  process make(Int x, Int y) -> P { P p; p.x = x; p.y = y; return p; }
+  process show(self) -> String { return "(${self.x},${self.y})"; } }
+struct Box[T] { T v;
+  process set(self, T v) { self.v = v; }
+  process get(self) -> T { return self.v; }
+  process twice(self) -> T { return self.v + self.v; }
+  process make(T v) -> Box[T] { Box[T] b; b.v = v; return b; } }
+struct Pair[A, B] { A a; B b;
+  process swap(self) -> Pair[B, A] { return Pair[B, A].make(self.b, self.a); }
+  process make(A a, B b) -> Pair[A, B] { Pair[A, B] p; p.a = a; p.b = b; return p; } }
+struct Node[T] { T v; Ptr[Node[T]] next; }
+process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
+process id[T](T a) -> T { return a; }
+process size[T]() -> Int { return __words[T](); }
+process first[T](T[3] a) -> T { return a[0]; }
+process sum3[T](T[3] a) -> T { T s = a[0]; s += a[1]; s += a[2]; return s; }
+process swap[T](Ptr[T] a, Ptr[T] b) { T c = *a; *a = *b; *b = c; }
+process push[T](Ptr[Ptr[Node[T]]] h, T v) { Ptr[Node[T]] n = new Node[T]; n.v = v; n.next = *h; *h = n; }
+process len[T](Ptr[Node[T]] n) -> Int { if (n == null) { return 0; } return 1 + len[T](n.next); }
+process fact[T](T n) -> T { if (n < 2) { return n; } return n * fact[T](n - 1); }
+process two[A, B](A a, B b) -> Pair[A, B] { return Pair[A, B].make(a, b); }
+process use(Ptr[P] p, Ptr[P] z, Ptr[Int] n) { }
+
+process bad151[T](T a) { max[T](a, 1); } process c151() { bad151[Int](3); bad151[String]("a"); }
+
+struct R168[T] { T a; } struct R168 { Int b; }
+process c168() {
+}
+
+struct R169 { Int b; } struct R169[T] { T a; }
+process c169() {
+}
+
+struct R170[T] { T a; } struct R170[T] { T b; } process c170() { R170[Int] a; }
+
+struct R172[T] { Foo a; } process c172() { R172[Int] a; }
+
+struct R173[T] { Void a; T b; }
+process c173() {
+}
+
+struct R182[T] { T a; process first(self) -> T { return self.b; } } process c182() { R182[Int] r; io.println(r.first()); }
+
+struct R183[T] { T a; process first(self) -> T { return first(self); } process make() -> R183[T] { R183[T] r; return r; } process other() -> R183[Int] { return R183[Int].make(); } } process c183() { R183[Float].other(); }
+
+struct R186[T] { T a; process p(self) -> Ptr[T] { T b; return &b; } } process c186() { R186[Int] r; r.p(); }
+
+global Int GI196 = max[Int](1, 2);
+process c196() {
+}
+
+process f211[T](T a) -> T { return a; } process f211(Int a) -> Int { return a; }
+process c211() {
+}
+
+process f212(Int a) -> Int { return a; } process f212[T](T a) -> T { return a; }
+process c212() {
+}
+
+process f213[T](T a) -> T { return a; } process f213[U](U a) -> U { return a; } process c213() { f213[Int](3); }
+
+process f214[T](T a) -> T { return a; } process f214[U, V](U a) -> U { return a; } process c214() { f214[Int](3); }
+
+process main() {
+}

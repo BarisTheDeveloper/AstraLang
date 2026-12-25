@@ -1,0 +1,18 @@
+struct P { Int x; Int y; process sum(self) -> Int { return self.x + self.y; } }
+struct L { Int[3] v; Int n; process at(self, Int i) -> Ptr[Int] { return &self.v[i]; } process len(self) -> Int { return self.n; } process make() -> L { L l; l.n = 3; l.v = three(); return l; } }
+struct Names { String a; String b; process at(self, Int i) -> Ptr[String] { if (i == 0) { return &self.a; } return &self.b; } process len(self) -> Int { return 2; } }
+struct Pts { P a; P b; process len(self) -> Int { return 2; } process at(self, Int i) -> Ptr[P] { if (i == 0) { return &self.a; } return &self.b; } }
+struct NoLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } }
+struct BadAt { Int a; process at(self, Int i) -> Int { return self.a; } process len(self) -> Int { return 1; } }
+struct BadLen { Int a; process at(self, Int i) -> Ptr[Int] { return &self.a; } process len(self, Int b) -> Int { return 1; } }
+struct NoSelf { Int a; process at(Int i, Int k) -> Ptr[Int] { return null; } process len() -> Int { return 1; } }
+struct Two { Int a; process at(self, Int i, Int k) -> Ptr[Int] { return &self.a; } process len(self) -> Int { return 1; } }
+process three() -> Int[3] { return [1, 2, 3]; }
+process f(Ptr[L] l) -> Int { l.v[0] += 1; return 1; }
+
+process t27(Ptr[L] a) { &a[1] = null; }
+process c27() {
+}
+
+process main() {
+}

@@ -301,12 +301,14 @@ process mangled_in(Int name, Int m) -> Int {
     return MNAMES[MANGLED[slot] - 1].name;
 }
 
-// a name as the source has it
+// a name without its module
 process plain_name(Int name) -> String {
     String s = NAMES[name];
     Int n = __len(s);
     for (Int i = n - 1; i > 0 && i > n - 5; i--) {
-        if (__at(s, i) == 64) { return __sub(s, 0, i); }
+        Int c = __at(s, i);
+        if (c == 64) { return __sub(s, 0, i); }
+        if (c < 48 || c > 57) { return s; }
     }
     return s;
 }
@@ -315,6 +317,7 @@ process plain_name(Int name) -> String {
 const Int KD_FN = 0;
 const Int KD_VAR = 1;
 const Int KD_TYPE = 2;
+const Int KD_GEN = 3;                // a generic function
 const Int Q_STD = 65536;            // a qualifier is a name, plus this for std.name
 const Int UNKNOWN = -1;             // nothing has that name
 const Int REPORTED = -2;            // there was an error
@@ -323,16 +326,19 @@ process is_declared(Int kind, Int name) -> Bool {
     if (name < 0) { return false; }
     if (kind == KD_FN) { return NAME_FN[name] != 0; }
     if (kind == KD_VAR) { return NAME_GL[name] != 0; }
+    if (kind == KD_GEN) { return generic_of(name, true) >= 0; }
     return struct_of_name(name) >= 0;
 }
 process is_public(Int kind, Int name) -> Bool {
     if (kind == KD_FN) { return (nd(FNS[NAME_FN[name] - 1].node) & F_PUB) != 0; }
     if (kind == KD_VAR) { return (nd(GLOBALS[NAME_GL[name] - 1].node) & F_PUB) != 0; }
+    if (kind == KD_GEN) { return (GENS[generic_of(name, true)].vis & F_PUB) != 0; }
     return (STRUCTS[struct_of_name(name)].vis & F_PUB) != 0;
 }
 process declared_line(Int kind, Int name) -> Int {
     if (kind == KD_FN) { return nline(FNS[NAME_FN[name] - 1].node); }
     if (kind == KD_VAR) { return nline(GLOBALS[NAME_GL[name] - 1].node); }
+    if (kind == KD_GEN) { return tk_line(GENS[generic_of(name, true)].tok + 1); }
     return tk_line(STRUCTS[struct_of_name(name)].tok);
 }
 
@@ -562,6 +568,7 @@ process bind_name(Int n) {
             set_resolved(n, resolve_name(KD_VAR, ref(na(n), -1), loc(nline(n), ncol(n), nsp(n))));
         }
     } else if (k == N_CALL) {
+        if (nc(n) == TOK_BOUND) { bind_names(nb(n)); return; }
         if (nc(n) > 0 && on_variable(n)) { bind_name(n); return; }
         if (na(n) >= 0) {
             set_resolved(n, resolve_name(KD_FN, ref(na(n), nc(n) - 1), loc(nline(n), ncol(n), nsp(n))));
@@ -592,12 +599,12 @@ process bind_name(Int n) {
 
 // a public declaration of an imported module that needs a private struct
 process check_exposed(Int ty, Int vis, Loc at) {
-    if (CUR_MOD == 0 || (vis & F_PUB) == 0) { return; }
+    if (CUR_MOD == 0 || (vis & F_PUB) == 0 || IN_INST) { return; }
     while (ty > 0 && (TYS[ty].kind == TK_PTR || TYS[ty].kind == TK_ARRAY)) { ty = TYS[ty].elem; }
     if (ty <= 0 || (TYS[ty].kind != TK_STRUCT && TYS[ty].kind != TK_ENUM)) { return; }
     Int s = TYS[ty].sid;
     if ((STRUCTS[s].vis & F_PUB) != 0) { return; }
-    label_name(plain_name(STRUCTS[s].name));
+    label_name(shown_name(plain_name(STRUCTS[s].name)));
     String what = "a public declaration uses the private struct ";
     if (is_enum(ty)) { what = "a public declaration uses the private enum "; }
     err_span(128, at, cat2(what, __sb_str(4)));
@@ -606,8 +613,8 @@ process check_exposed(Int ty, Int vis, Loc at) {
 // -------------------------------------------------------- what is needed ---
 // The main file is compiled whole; of an imported module only the functions
 // something needed calls, and the variables and texts they use.
-global Bool[2048] NEEDED;
-global Bool[2048] FN_ASKED;         // the checker put in a call of it (the text of an enum)
+global Bool[8192] NEEDED;
+global Bool[8192] FN_ASKED;         // the checker put in a call of it (the text of an enum)
 global Bool[1024] VAR_NEEDED;
 global Bool[32768] STR_NEEDED;      // by first literal with that text
 process need_texts(Int ini) {
@@ -615,9 +622,10 @@ process need_texts(Int ini) {
     if (nk(ini) == N_ARRAY) { for (Int v = nb(ini); v != 0; v = nx(v)) { need_texts(v); } }
 }
 process find_needed() {
-    Int[2048] queue;
+    Int[8192] queue;
     Int n = 0;
     for (Int f = 0; f < NFNS; f++) {
+        if (!FN_CHECKED[f] || (nd(FNS[f].node) & F_GENERIC) != 0) { continue; }
         if (nline(FNS[f].node) >> 32 == 0 || FN_ASKED[f]) {
             NEEDED[f] = true;
             queue[n] = f;
@@ -630,6 +638,8 @@ process find_needed() {
             if (nk(at) == N_VAR && nd(at) == 1) { VAR_NEEDED[nc(at)] = true; }
             if (nk(at) == N_STR) { STR_NEEDED[STRID[na(at)]] = true; }
             if (nk(at) != N_CALL || nc(at) < 0 || NEEDED[nc(at)]) { continue; }
+            // the checker made this call, in a generic itself
+            if ((nd(FNS[nc(at)].node) & F_GENERIC) != 0) { continue; }
             NEEDED[nc(at)] = true;
             queue[n] = nc(at);
             n += 1;

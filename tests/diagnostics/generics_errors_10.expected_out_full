@@ -1,0 +1,6 @@
+error[E0203]: compiler limit exceeded
+  --> tests/diagnostics/generics_errors_10.ast:28:84
+   |
+ 28 | process rec153[T](Int n) -> Int { if (n == 0) { return 0; } return 1 + rec153[Box[T]](n - 1); } process c153() { io.println(rec153[Int](3)); }
+   |                                                                                    ^ generics are used with more than 512 different types
+error: could not compile 'tests/diagnostics/generics_errors_10.ast' due to 1 previous error

@@ -1,0 +1,136 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/index_method_errors_2.ast:13:42
+   |
+ 13 | process t21(Ptr[L] a) { for each (String x in a) { } }
+   |                                          ^  expected String, found Int
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:13:42
+   |
+ 13 | process t21(Ptr[L] a) { for each (String x in a) { } }
+   |                                          ^ prefix the name with '_' if it is intentional
+error[E0103]: undefined function
+  --> tests/diagnostics/index_method_errors_2.ast:21:25
+   |
+ 21 | process t29(Ptr[L] a) { a[1](); a[1].x; a[1].f(); }
+   |                         ^ only a function name or io.print can be called
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_2.ast:21:38
+   |
+ 21 | process t29(Ptr[L] a) { a[1](); a[1].x; a[1].f(); }
+   |                                      ^ field access needs a struct value
+error[E0103]: undefined function
+  --> tests/diagnostics/index_method_errors_2.ast:21:46
+   |
+ 21 | process t29(Ptr[L] a) { a[1](); a[1].x; a[1].f(); }
+   |                                              ^ only a struct has methods
+error[E0102]: undefined variable
+  --> tests/diagnostics/index_method_errors_2.ast:25:27
+   |
+ 25 | process t30(Ptr[L] a) { a[x] = 1; }
+   |                           ^ not found in this scope
+error[E0102]: undefined variable
+  --> tests/diagnostics/index_method_errors_2.ast:29:25
+   |
+ 29 | process t31(Ptr[L] a) { b[1] = 1; }
+   |                         ^ not found in this scope
+error[E0101]: type mismatch
+  --> tests/diagnostics/index_method_errors_2.ast:33:38
+   |
+ 33 | process t37(Ptr[L] a) { a[-1] = 1; a[true] = 2; a['c'] = 3; }
+   |                                      ^^^^  expected Int, found Bool
+error[E0101]: type mismatch
+  --> tests/diagnostics/index_method_errors_2.ast:33:51
+   |
+ 33 | process t37(Ptr[L] a) { a[-1] = 1; a[true] = 2; a['c'] = 3; }
+   |                                                   ^^^  expected Int, found Char
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/index_method_errors_2.ast:37:49
+   |
+ 37 | process t39(Ptr[L] a) { for each (x in a) { let a = 3; io.println(a, x); break; } for each (x in a) { continue; } }
+   |                                                 ^ a variable with this name already exists in this scope
+error[E0119]: operation not defined for this type
+  --> tests/diagnostics/index_method_errors_2.ast:37:67
+   |
+ 37 | process t39(Ptr[L] a) { for each (x in a) { let a = 3; io.println(a, x); break; } for each (x in a) { continue; } }
+   |                                                                   ^ this value cannot be printed
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:37:93
+   |
+ 37 | process t39(Ptr[L] a) { for each (x in a) { let a = 3; io.println(a, x); break; } for each (x in a) { continue; } }
+   |                                                                                             ^ prefix the name with '_' if it is intentional
+error[E0105]: duplicate declaration
+  --> tests/diagnostics/index_method_errors_2.ast:41:38
+   |
+ 41 | process t40(Ptr[L] a) { for each (x, x in a) { } }
+   |                                      ^ a variable with this name already exists in this scope
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:41:35
+   |
+ 41 | process t40(Ptr[L] a) { for each (x, x in a) { } }
+   |                                   ^ prefix the name with '_' if it is intentional
+error[E0111]: unknown type name
+  --> tests/diagnostics/index_method_errors_2.ast:45:39
+   |
+ 45 | process t41(Ptr[L] a) { for each (Foo x in a) { } }
+   |                                       ^ unknown type name
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:45:39
+   |
+ 45 | process t41(Ptr[L] a) { for each (Foo x in a) { } }
+   |                                       ^ prefix the name with '_' if it is intentional
+error[E0100]: syntax error
+  --> tests/diagnostics/index_method_errors_2.ast:49:47
+   |
+ 49 | process t42(Ptr[L] a) { for each (x in a) Int y = 1; }
+   |                                               ^ a declaration needs a { } block here
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:49:35
+   |
+ 49 | process t42(Ptr[L] a) { for each (x in a) Int y = 1; }
+   |                                   ^ prefix the name with '_' if it is intentional
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:49:47
+   |
+ 49 | process t42(Ptr[L] a) { for each (x in a) Int y = 1; }
+   |                                               ^ prefix the name with '_' if it is intentional
+error[E0122]: invalid use of null
+  --> tests/diagnostics/index_method_errors_2.ast:53:17
+   |
+ 53 | process c46() { null[1]; for each (x in null) { } }
+   |                 ^ null is only usable where a pointer is expected
+error[E0122]: invalid use of null
+  --> tests/diagnostics/index_method_errors_2.ast:53:41
+   |
+ 53 | process c46() { null[1]; for each (x in null) { } }
+   |                                         ^^^^ null is only usable where a pointer is expected
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:53:36
+   |
+ 53 | process c46() { null[1]; for each (x in null) { } }
+   |                                    ^ prefix the name with '_' if it is intentional
+error[E0102]: undefined variable
+  --> tests/diagnostics/index_method_errors_2.ast:55:95
+   |
+ 55 | process at48(Int i) -> Int { return i; } process len48() -> Int { return 1; } process c48() { at48[1]; for each (x in len48()) { } }
+   |                                                                                               ^^^^ not found in this scope
+error[E0113]: wrong kind of value for field or index access
+  --> tests/diagnostics/index_method_errors_2.ast:55:119
+   |
+ 55 | process at48(Int i) -> Int { return i; } process len48() -> Int { return 1; } process c48() { at48[1]; for each (x in len48()) { } }
+   |                                                                                                                       ^^^^^ for each needs an array or a String
+warning[W0001]: unused variable
+  --> tests/diagnostics/index_method_errors_2.ast:55:114
+   |
+ 55 | process at48(Int i) -> Int { return i; } process len48() -> Int { return 1; } process c48() { at48[1]; for each (x in len48()) { } }
+   |                                                                                                                  ^ prefix the name with '_' if it is intentional
+error[E0120]: invalid address-of
+  --> tests/diagnostics/index_method_errors_2.ast:17:52
+   |
+ 17 | process c24() -> Ptr[Int] { L xs; xs.n = 3; return &xs[1]; }
+   |                                                    ^^ the address of a local would outlive it: it is returned
+error[E0120]: invalid address-of
+  --> tests/diagnostics/index_method_errors_2.ast:19:52
+   |
+ 19 | process c25() -> Ptr[Int] { L xs; xs.n = 3; return xs.at(1); }
+   |                                                    ^^^^^ the address of a local would outlive it: it is returned
+error: could not compile 'tests/diagnostics/index_method_errors_2.ast' due to 19 previous errors

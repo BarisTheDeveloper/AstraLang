@@ -346,6 +346,11 @@ ty_is_agg:
 ; ty_ptr(ecx = elem) -> eax = pointer type index
 ; ---------------------------------------------------------------------------
 ty_ptr:
+        mov     eax, ecx
+        cmp     ecx, TY_ERROR             ; of something already reported
+        jne     .go
+        ret
+.go:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
@@ -369,6 +374,11 @@ ty_ptr:
 ; ty_array(ecx = elem, edx = len) -> eax = array type index
 ; ---------------------------------------------------------------------------
 ty_array:
+        mov     eax, ecx
+        cmp     ecx, TY_ERROR
+        jne     .go
+        ret
+.go:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
