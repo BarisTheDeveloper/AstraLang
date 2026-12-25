@@ -1,0 +1,13 @@
+struct P { Int x; }
+process f(Int a) -> Ptr[Int] {
+    P p;
+    p.x = a;
+    return &p.x;
+}
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() {
+    Ptr[Int] p = f(6);
+    wipe(3);
+    io.println(*p);
+}

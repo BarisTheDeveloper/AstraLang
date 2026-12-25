@@ -1,6 +1,0 @@
-process f() -> Ptr[Int] {
-    Int x = 1;
-    return &x;
-}
-process main() {
-}
