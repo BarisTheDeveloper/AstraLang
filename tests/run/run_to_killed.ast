@@ -24,8 +24,11 @@ process main() -> Int {
     if (__argc() > 1) {
         return __run_to(__concat(__argv(2), " leaf"), "build/run_to_killed/out", "build/run_to_killed/err", 60000);
     }
-    // a name of its own, because it is killed by name; the leaf has the old name
-    String name = __concat("rtk", __concat(convert.int_to_string(__ticks() % 100000000), ".exe"));
+    // a name of its own, because it is killed by name; the leaf has the old name. The time
+    // alone is not enough: the same test can run in another folder at the same moment
+    Int id = __ticks();
+    for each (c in __self()) { id = (id * 31 + convert.char_to_int(c)) % 1000000007; }
+    String name = __concat("rtk", __concat(convert.int_to_string(id), ".exe"));
     String exe = __concat("build\\run_to_killed\\", name);
     fs.make_directory("build"); fs.make_directory("build/run_to_killed"); fs.remove_file(held);
     io.println(fs.write_file(exe, fs.read_file(__self())));
