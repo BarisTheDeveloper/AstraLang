@@ -1021,8 +1021,13 @@ manifest_add:
         cmp     byte [rcx+rdx-1], 13      ; CRLF checkout of the manifest
         jne     .keep
         dec     rdx
+        jz      .next
 .keep:
-        call    manifest_line
+        ; a list of ours has no line twice; comparing each with all made a build in a
+        ; folder with thousands of outputs take seconds
+        call    sb_puts
+        lea     rcx, [rel NL]
+        call    sb_cstr
 .next:
         mov     rax, [rbp-24]
         inc     rax
