@@ -191,6 +191,8 @@ lsp/                    language server and formatter, in Astra, on the front en
 editors/vscode/         the VS Code extension: plain JavaScript, no packages
 std/<name>/mod.ast      the standard library, in Astra; every function is in docs/STDLIB.md
 runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic
+runtime/unicode.asm     writing UTF-8 to a console, and the manifest that makes the A functions
+                        of Windows take UTF-8; part of the runtime and of the seed
 tests/run_tests.sh      runner (see below)
 docs/                   spec, architecture, memory model, roadmap, stage logs
   FUNCTION_ABI.md       calling convention, frame layout, registers
@@ -261,7 +263,8 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   Known limitations are classified in `docs/ABI_HARDENING.md`.
 * Same-named sources share `build\<name>.exe`; `build` refuses while the
   first source exists (`build\<name>.owner`). Unknown `--flags` on `build`,
-  `run`, `check` only warn. File names must fit the ANSI code page.
+  `run`, `check` only warn. NASM opens only names of the ANSI code page: the
+  `.asm` and `.obj` of any other name are called `a__a__~<hash>` (`mid_base`, `ascii_name`).
 
 ## Test runner contract
 

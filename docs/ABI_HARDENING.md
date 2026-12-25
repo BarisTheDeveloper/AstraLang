@@ -138,7 +138,8 @@ planned work; they are the reason Astra cannot be called memory safe.
 * **Leak detection and double-free detection across table forgetting** without
   keeping every freed address forever (unbounded table).
 
-Also unsupported: non-ASCII file names (ANSI Win32 APIs).
+Non-ASCII file names are supported since Windows 10 1903 (`runtime/unicode.asm`,
+`BUILDING.md`); full paths stay limited to 259 characters.
 
 ## 4. What would change a classification
 

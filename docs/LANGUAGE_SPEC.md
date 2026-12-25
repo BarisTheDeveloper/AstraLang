@@ -360,7 +360,7 @@ process main() -> Void {
   arguments in `rcx, rdx, r8, r9`, float-class arguments in `xmm0..xmm3`
   (counted per class, not by position), return value in
   `rax` (integer class) or `xmm0` (float class).
-* `test process` is parsed and marked, but no test runner exists yet.
+* `test process` is a test: `astra test` runs it (`STAGE12.md`), a program never does.
 
 ---
 
@@ -725,8 +725,7 @@ Projects (`astra.toml`) and `--file` are described in `STAGE12.md`, packages in
 (for the same name in two directories, the second is refused while the first
 source exists). A base name over 200
 bytes, a path over 1000 bytes or more than 64 arguments after the program name
-is exit 2. Paths with spaces work; a file name the ANSI code page cannot hold
-is refused. `build`, `run` and `check` warn about unknown `--flags`; see
+is exit 2. Paths with spaces work, and so does any character in a name. `build`, `run` and `check` warn about unknown `--flags`; see
 `BUILDING.md`.
 
 ---

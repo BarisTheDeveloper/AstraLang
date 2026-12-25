@@ -310,7 +310,7 @@ For comparison, the whole program as one assembly file (`astrac build p.ast`):
 * Warnings switch the quick "Up to date" check off.
 * `astra test` runs one test after the other.
 * `--output` in a folder that is missing with its parent is an error.
-* Paths are limited to 259 characters and the ANSI code page, as before; at most
+* Paths are limited to 259 characters, as before; at most
   64 arguments, those after `--` included.
 * Two builds of different projects with the same `--output` are not kept apart.
 

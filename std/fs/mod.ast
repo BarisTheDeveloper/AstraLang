@@ -1,4 +1,4 @@
-// std.fs: files and directories. Paths are bytes in the ANSI code page, as on
+// std.fs: files and directories. Paths are UTF-8, as they are on
 // the command line; both / and \ separate folders. Nothing here stops the
 // program: a function that fails says so in its result.
 //

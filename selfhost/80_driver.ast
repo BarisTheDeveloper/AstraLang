@@ -149,11 +149,11 @@ process compile_exe() -> String {
     String base = base_of(FILE);
     __mkdir("build");
     String stem = cat2("build\\", base);
-    String asm_path = cat2(stem, ".asm");
+    String asm_path = cat3("build\\", ascii_name(base), ".asm");
+    String obj = cat3("build\\", ascii_name(base), ".obj");
     free_name(asm_path);            // if not, the write or NASM reports it
-    free_name(cat2(stem, ".obj"));
+    free_name(obj);
     if (!__write(asm_path, __sb_str(2))) { die("error: cannot write ", asm_path); }
-    String obj = cat2(stem, ".obj");
     String exe = cat2(stem, ".exe");
     assemble(asm_path, obj);
     link_exe(obj, exe);

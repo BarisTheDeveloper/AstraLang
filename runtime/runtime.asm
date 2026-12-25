@@ -19,6 +19,8 @@
 default rel
 bits 64
 
+%include "unicode.asm"
+
 global astra_entry
 global astra_print_str
 global astra_print_int
@@ -96,7 +98,6 @@ c_1e_minus4:  dq 1.0e-4
 c_round6:     dq 0.0000005
 
 section .bss
-rt_stdout:    resq 1
 rt_stderr:    resq 1
 rt_target:    resq 1                    ; 1 = stdout, 2 = stderr
 rt_itoa_buf:  resb 32
@@ -112,15 +113,12 @@ rt_hbytes:    resq 1                    ; live bytes, at most HEAP_CAP
 section .text
 
 ; ---------------------------------------------------------------------------
-; astra_rt_init -- cache the stdout handle.
+; astra_rt_init -- cache the stderr handle, for the overflow handler.
 ; ---------------------------------------------------------------------------
 astra_rt_init:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
-        mov     rcx, -11                  ; STD_OUTPUT_HANDLE
-        call    GetStdHandle
-        mov     [rt_stdout], rax
         mov     rcx, -12                  ; STD_ERROR_HANDLE
         call    GetStdHandle
         mov     [rt_stderr], rax
@@ -218,31 +216,11 @@ astra_print_str:
         ja      .to_builder
         cmp     qword [hs_capture], 0
         jne     .captured
-        cmp     qword [rt_target], 2
-        je      .to_err
-        cmp     qword [rt_stdout], 0
-        jne     .use_out
-        mov     rcx, -11
-        call    GetStdHandle
-        mov     [rt_stdout], rax
-.use_out:
-        mov     rax, [rt_stdout]
-        jmp     .have
-.to_err:
-        cmp     qword [rt_stderr], 0
-        jne     .use_err
-        mov     rcx, -12
-        call    GetStdHandle
-        mov     [rt_stderr], rax
-.use_err:
-        mov     rax, [rt_stderr]
-.have:
-        mov     rcx, rax
+        mov     ecx, [rt_target]
+        dec     ecx
         mov     rdx, [rbp-8]
         mov     r8,  [rbp-16]
-        lea     r9,  [rbp-24]
-        mov     qword [rsp+32], 0
-        call    WriteFile
+        call    uc_write
 .done:
         leave
         ret
@@ -952,8 +930,10 @@ extern SetCurrentDirectoryA
 extern GetTickCount64
 extern PeekNamedPipe
 extern GetFileAttributesExA
-extern MultiByteToWideChar
 extern WideCharToMultiByte
+extern ReadConsoleW
+extern GetACP
+extern GetLocaleInfoW
 
 global astra_fn___argc
 global astra_fn___argv
@@ -1023,6 +1003,7 @@ global astra_fn___stdin_read
 global astra_fn___send
 global astra_fn___stamp
 global astra_fn___recode
+global astra_fn___ansi_page
 global astra_fn___prog_start
 global astra_fn___prog_wait
 global astra_fn___prog_code
@@ -1062,6 +1043,8 @@ hs_prog_last:   resq 1
 hs_in_pos:      resd 1                  ; buffered standard input
 hs_in_len:      resd 1
 hs_in_buf:      resb HS_INBUF
+hs_in_half:     resd 1
+hs_in_wide:     resw HS_INBUF / 3
 
 section .text
 
@@ -1933,6 +1916,7 @@ astra_fn___stdin_read:
         mov     r12, rax
         xor     edi, edi                ; read
         mov     eax, [hs_in_pos]
+.refilled:
         lea     rdx, [hs_in_buf]
 .held:
         cmp     rdi, rbx
@@ -1951,7 +1935,19 @@ astra_fn___stdin_read:
         jae     .done
         mov     ecx, -10
         call    GetStdHandle
+        mov     [rbp-48], rax
         mov     rcx, rax
+        lea     rdx, [rbp-40]
+        call    GetConsoleMode
+        test    eax, eax
+        jz      .bytes
+        call    hs_fill
+        test    eax, eax
+        jz      .done
+        xor     eax, eax
+        jmp     .refilled
+.bytes:
+        mov     rcx, [rbp-48]
         lea     rdx, [r12+rdi+8]
         mov     r8, rbx
         sub     r8, rdi
@@ -1985,46 +1981,14 @@ astra_fn___stdin_read:
         ret
 
 astra_fn___send:                        ; (s) -> Bool: written to standard output, also under __capture
-        push    rbp
-        mov     rbp, rsp
-        push    rbx
-        push    rsi
-        sub     rsp, 64
-        test    rcx, rcx
-        jz      .good
-        mov     rbx, [rcx]
-        lea     rsi, [rcx+8]
-.next:
-        test    rbx, rbx
-        jz      .good
-        mov     ecx, -11
-        call    GetStdHandle
-        mov     rcx, rax
-        mov     rdx, rsi
-        mov     r8, rbx
-        mov     eax, 0x100000
-        cmp     r8, rax
-        cmova   r8, rax
-        lea     r9, [rbp-24]
-        mov     dword [r9], 0
-        mov     qword [rsp+32], 0
-        call    WriteFile
-        test    eax, eax
-        jz      .bad
-        mov     eax, [rbp-24]
-        add     rsi, rax
-        sub     rbx, rax
-        jmp     .next
-.good:
         mov     eax, 1
-        jmp     .out
-.bad:
-        xor     eax, eax
+        test    rcx, rcx
+        jz      .out
+        mov     r8, [rcx]
+        lea     rdx, [rcx+8]
+        xor     ecx, ecx
+        jmp     uc_write
 .out:
-        add     rsp, 64
-        pop     rsi
-        pop     rbx
-        pop     rbp
         ret
 
 ; (path) -> a number that changes when the file is written (from its time and size),
@@ -2049,6 +2013,19 @@ astra_fn___stamp:
         leave
         ret
 
+; () -> the ANSI code page of Windows: what a program without a manifest opens files with
+astra_fn___ansi_page:
+        sub     rsp, 56
+        mov     dword [rsp+40], 0
+        mov     ecx, 0x800              ; LOCALE_SYSTEM_DEFAULT
+        mov     edx, 0x20001004         ; its ANSI code page, as a number
+        lea     r8, [rsp+40]
+        mov     r9d, 2
+        call    GetLocaleInfoW
+        mov     eax, [rsp+40]
+        add     rsp, 56
+        ret
+
 ; (s, code page, code page) -> s in the second one (0: that of file names here,
 ; 65001: UTF-8); __ok is false when it has something the other lacks
 astra_fn___recode:
@@ -2070,6 +2047,13 @@ astra_fn___recode:
         mov     [rbp-40], rdx
         mov     r12, r8
         mov     qword [hs_ok], 0
+        call    GetACP
+        cmp     dword [rbp-40], 0       ; 0 is the one of file names
+        jne     .from
+        mov     [rbp-40], eax
+.from:
+        test    r12d, r12d
+        cmovz   r12d, eax
         mov     rcx, [rbx]
         add     rcx, rcx
         call    hs_new                  ; UTF-16 is at most twice as long
@@ -3202,6 +3186,98 @@ astra_fn___spaced:                      ; (a, b) -> a, a space, b: for io.printl
         ret
 
 ; one line of standard input without its line end; __ok is false at the end
+; hs_fill() -> eax = bytes of standard input now in hs_in_buf, 0 at its end. A console
+; gives UTF-16, whatever its own code page is.
+hs_fill:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        sub     rsp, 80
+        mov     dword [hs_in_pos], 0
+        mov     dword [hs_in_len], 0
+        mov     ecx, -10                ; STD_INPUT_HANDLE
+        call    GetStdHandle
+        mov     rbx, rax
+        mov     rcx, rax
+        lea     rdx, [rbp-24]
+        call    GetConsoleMode
+        test    eax, eax
+        jnz     .console
+        mov     rcx, rbx
+        lea     rdx, [hs_in_buf]
+        mov     r8d, HS_INBUF
+        lea     r9, [hs_in_len]
+        mov     qword [rsp+32], 0
+        call    ReadFile
+        test    eax, eax
+        jz      .end
+        mov     eax, [hs_in_len]
+        jmp     .out
+.console:
+        mov     esi, [hs_in_half]       ; the first half of a character, from last time
+        lea     rdx, [hs_in_wide]
+        lea     rdx, [rdx+rsi*2]
+        mov     rcx, rbx
+        mov     r8d, HS_INBUF / 3 - 1   ; at most three bytes each
+        lea     r9, [rbp-24]
+        mov     dword [r9], 0
+        mov     qword [rsp+32], 0
+        call    ReadConsoleW
+        test    eax, eax
+        jz      .end
+        mov     eax, [rbp-24]
+        test    eax, eax
+        jz      .end
+        lea     rdx, [hs_in_wide]
+        cmp     word [rdx+rsi*2], 26    ; Ctrl+Z in front of a line ends the input
+        je      .end
+        add     esi, eax
+        mov     dword [hs_in_half], 0
+        movzx   ebx, word [rdx+rsi*2-2]
+        mov     eax, ebx
+        and     eax, 0xFC00
+        cmp     eax, 0xD800
+        jne     .convert
+        dec     esi
+        mov     dword [hs_in_half], 1
+.convert:
+        test    esi, esi
+        jz      .kept
+        mov     ecx, 65001
+        xor     edx, edx
+        lea     r8, [hs_in_wide]
+        mov     r9d, esi
+        lea     rax, [hs_in_buf]
+        mov     [rsp+32], rax
+        mov     dword [rsp+40], HS_INBUF
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        call    WideCharToMultiByte
+        mov     [hs_in_len], eax
+.kept:
+        cmp     dword [hs_in_half], 0
+        je      .got
+        lea     rdx, [hs_in_wide]
+        mov     [rdx], bx
+.got:
+        mov     eax, [hs_in_len]
+        test    eax, eax
+        jnz     .out
+        mov     ecx, -10
+        call    GetStdHandle
+        mov     rbx, rax
+        jmp     .console                ; only half a character so far
+.end:
+        mov     dword [hs_in_half], 0
+        xor     eax, eax
+.out:
+        add     rsp, 80
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
 astra_fn___read_line:                   ; () -> String
         push    rbp
         mov     rbp, rsp
@@ -3214,20 +3290,9 @@ astra_fn___read_line:                   ; () -> String
         mov     eax, [hs_in_pos]
         cmp     eax, [hs_in_len]
         jb      .have
-        mov     dword [hs_in_pos], 0
-        mov     dword [hs_in_len], 0
-        mov     ecx, -10                ; STD_INPUT_HANDLE
-        call    GetStdHandle
-        mov     rcx, rax
-        lea     rdx, [hs_in_buf]
-        mov     r8d, HS_INBUF
-        lea     r9, [hs_in_len]
-        mov     qword [rsp+32], 0
-        call    ReadFile
+        call    hs_fill
         test    eax, eax
         jz      .end                    ; a closed pipe ends the input too
-        cmp     dword [hs_in_len], 0
-        je      .end
         jmp     .next
 .have:
         inc     dword [hs_in_pos]

@@ -42,6 +42,10 @@ process __setenv(String name, String value);
 process __attributes(String path) -> Int;
 process __unprotect(String path);
 process __write_limit(Int bytes);
+process __cwd() -> String;
+process __recode(String s, Int from, Int to) -> String;
+process __ansi_page() -> Int;
+process __chdir(String path) -> Bool;
 
 // ------------------------------------------------------------ diagnostics ---
 global String FILE;

@@ -13,7 +13,6 @@ process __stdin_wait(Int milliseconds) -> Bool;
 process __stdin_read(Int n) -> String;
 process __send(String s) -> Bool;
 process __stamp(String path) -> Int;
-process __recode(String s, Int from, Int to) -> String;
 process __read_line() -> String;
 
 global Bool RECOVER = false;        // go on after errors, to understand unfinished code

@@ -12,8 +12,7 @@ extern mod_load_program
 
 %define IR_DEBUG_TEXT_MAX 524288 ; IR text above this is assembled without -g
 extern ExitProcess
-extern GetStdHandle
-extern WriteFile
+extern uc_write
 extern GetFullPathNameA
 extern CloseHandle
 extern GetFileAttributesA
@@ -38,6 +37,7 @@ section .data
 align 8
 fname_buf:      times 1024 db 0
 out_base:       times 256 db 0
+mid_base:       times 256 db 0         ; the same for the .asm and .obj: ASCII only
 exe_path:       times 512 db 0
 owner_path:     times 256 db 0          ; build\<base>.owner
 owner_full:     times OWNER_MAX db 0    ; full path of the source being built
@@ -527,7 +527,66 @@ find_default_source:
         ret
 
 ; ---------------------------------------------------------------------------
-; derive_base(rcx = path, rdx = len) -- fills out_base
+; derive_mid() -- mid_base from out_base. NASM opens only names of the ANSI code page, so
+; a name outside ASCII becomes its first letters, `~` and a hash
+; ---------------------------------------------------------------------------
+derive_mid:
+        lea     rcx, [rel out_base]
+        lea     rdx, [rel mid_base]
+        xor     r8d, r8d
+        xor     r9d, r9d                  ; bits of all the bytes
+.copy:
+        mov     al, [rcx+r8]
+        mov     [rdx+r8], al
+        or      r9b, al
+        inc     r8d
+        test    al, al
+        jnz     .copy
+        test    r9b, r9b
+        jns     .done
+        mov     r10, 0xCBF29CE484222325   ; FNV-1a
+        mov     r11, 0x100000001B3
+        xor     r8d, r8d
+.hash:
+        movzx   eax, byte [rcx+r8]
+        test    al, al
+        jz      .hashed
+        xor     r10, rax
+        imul    r10, r11
+        cmp     r8d, 40
+        jae     .next
+        test    al, al
+        jns     .next
+        mov     byte [rdx+r8], '_'
+.next:
+        inc     r8d
+        jmp     .hash
+.hashed:
+        mov     eax, 40
+        cmp     r8d, eax
+        cmova   r8d, eax
+        add     rdx, r8
+        mov     byte [rdx], '~'
+        mov     ecx, 16
+.digit:
+        rol     r10, 4
+        mov     eax, r10d
+        and     eax, 15
+        add     al, '0'
+        cmp     al, '9'
+        jbe     .put
+        add     al, 'a'-'9'-1
+.put:
+        inc     rdx
+        mov     [rdx], al
+        dec     ecx
+        jnz     .digit
+        mov     byte [rdx+1], 0
+.done:
+        ret
+
+; ---------------------------------------------------------------------------
+; derive_base(rcx = path, rdx = len) -- fills out_base and mid_base
 ; ---------------------------------------------------------------------------
 derive_base:
         push    rbp
@@ -581,6 +640,7 @@ derive_base:
         jmp     .cl
 .cld:
         mov     byte [rdi+r10], 0
+        call    derive_mid
         leave
         ret
 .not_ast:
@@ -656,7 +716,7 @@ path_build_asm:
         call    sb_cstr
         lea     rcx, [rel p_slash]
         call    sb_cstr
-        lea     rcx, [rel out_base]
+        lea     rcx, [rel mid_base]
         call    sb_cstr
         lea     rcx, [rel c_asm]
         call    sb_cstr
@@ -675,10 +735,42 @@ path_build_asm_b2:
         call    b2_cstr
         lea     rcx, [rel p_slash]
         call    b2_cstr
-        lea     rcx, [rel out_base]
+        lea     rcx, [rel mid_base]
         call    b2_cstr
         lea     rcx, [rel c_asm]
         call    b2_cstr
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; folder_is_ascii() -> eax = 1 when the full path of build\ is
+; ---------------------------------------------------------------------------
+folder_is_ascii:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 32 + OWNER_MAX
+        lea     rcx, [rel p_build]
+        mov     edx, OWNER_MAX
+        lea     r8, [rsp+32]
+        xor     r9d, r9d
+        call    GetFullPathNameA
+        test    eax, eax
+        jz      .no
+        cmp     eax, OWNER_MAX
+        jae     .no
+        lea     rcx, [rsp+32]
+.byte:
+        mov     al, [rcx]
+        test    al, al
+        js      .no
+        inc     rcx
+        test    al, al
+        jnz     .byte
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
         leave
         ret
 
@@ -710,6 +802,11 @@ nasm_cmd:
         ; map back to: big IR output is assembled without debug information
         cmp     qword [ir_text_len], IR_DEBUG_TEXT_MAX
         ja      .release
+        ; with -g NASM opens the file once more, by its full path, and cannot when a folder
+        ; has a name outside the ANSI code page
+        call    folder_is_ascii
+        test    eax, eax
+        jz      .release
         lea     rcx, [rel c_nasm_g]
         call    sb_cstr
         jmp     .paths
@@ -724,7 +821,7 @@ nasm_cmd:
         call    sb_cstr
         lea     rcx, [rel p_slash]
         call    sb_cstr
-        lea     rcx, [rel out_base]
+        lea     rcx, [rel mid_base]
         call    sb_cstr
         lea     rcx, [rel c_obj]
         call    sb_cstr
@@ -811,7 +908,7 @@ link_cmd:
         call    sb_cstr
         lea     rcx, [rel p_slash]
         call    sb_cstr
-        lea     rcx, [rel out_base]
+        lea     rcx, [rel mid_base]
         call    sb_cstr
         lea     rcx, [rel c_obj]
         call    sb_cstr
@@ -974,7 +1071,12 @@ manifest_output:
         call    b2_cstr
         lea     rcx, [rel p_slash]
         call    b2_cstr
+        lea     rcx, [rel mid_base]
+        lea     rax, [rel c_exe]
+        cmp     [rbp-8], rax
+        jne     .base
         lea     rcx, [rel out_base]
+.base:
         call    b2_cstr
         mov     rcx, [rbp-8]
         call    b2_cstr
@@ -1921,14 +2023,10 @@ warn_flag:
         call    sb_puts
         lea     rcx, [rel msg_warn_flag2]
         call    sb_cstr
-        mov     rcx, -12                  ; STD_ERROR_HANDLE
-        call    GetStdHandle
-        mov     rcx, rax
+        mov     ecx, 1                    ; standard error
         mov     rdx, [sb_ptr]
         mov     r8, [sb_len]
-        lea     r9, [rbp-16]
-        mov     qword [rsp+32], 0
-        call    WriteFile                 ; a closed stderr only loses the warning
+        call    uc_write                  ; a closed stderr only loses the warning
         leave
         ret
 

@@ -207,19 +207,39 @@ process cached(String key) -> Bool {
 
 const Int LINES_MAX = 524288;       // NASM takes minutes for line tables of more text than this
 
+// can NASM open that path?
+process nasm_opens(String path) -> Bool {
+    if (is_ascii(path)) { return true; }
+    __recode(path, 65001, __ansi_page());
+    return __ok();
+}
+
 process assemble_unit(String key) -> String {
     String asm_path = cat3(TMP_DIR, key, ".asm");
     String obj = cat3(TMP_DIR, key, ".obj");
     if (!__write(asm_path, __sb_str(2))) { stop("error: cannot write ", asm_path); }
-    Bool lines = LINE_INFO && __sb_len(2) <= LINES_MAX;
+    // it also reads the source for them, all by full paths
+    Bool lines = LINE_INFO && __sb_len(2) <= LINES_MAX && nasm_opens(UNIT_FULL) && nasm_opens(__canon(asm_path));
     __sb_reset(6);
     quoted(6, CF_NASM);
     if (lines) { __sb_puts(6, " -g -F cv8"); }
     __sb_puts(6, " -O1 -f win64 -o ");
-    quoted(6, obj);
-    __sb_putc(6, 32);
-    quoted(6, asm_path);
-    if (__run(__sb_str(6)) != 0) { stop("error: NASM failed on ", asm_path); }
+    Bool inside = !nasm_opens(TMP_DIR);         // then it runs in there
+    String here = "";
+    if (inside) {
+        here = __cwd();
+        if (!__chdir(TMP_DIR)) { stop("error: cannot open ", TMP_DIR); }
+        quoted(6, cat2(key, ".obj"));
+        __sb_putc(6, 32);
+        quoted(6, cat2(key, ".asm"));
+    } else {
+        quoted(6, obj);
+        __sb_putc(6, 32);
+        quoted(6, asm_path);
+    }
+    Int code = __run(__sb_str(6));
+    if (inside && !__chdir(here)) { stop("error: cannot open ", here); }
+    if (code != 0) { stop("error: NASM failed on ", asm_path); }
     __remove(asm_path);
     return obj;
 }
@@ -258,6 +278,9 @@ process link_program(collections.StringList objects) {
     String base = base_of(OUTPUT);
     // the objects may be too many for a command line
     __sb_reset(6);
+    __sb_putc(6, 239);              // the linker reads it as UTF-8 because of this mark
+    __sb_putc(6, 187);
+    __sb_putc(6, 191);
     for (Int i = 0; i < objects.count; i++) {
         quoted(6, collections.string_list_get(&objects, i));
         __sb_putc(6, 10);

@@ -162,8 +162,7 @@ changes what is reported for programs that are rejected anyway.
   the same base name can both be imported, but what both make public can then not
   be used.
 * Struct fields have no visibility.
-* The end of an import path must be `.ast` in small letters. Paths are bytes in
-  the ANSI code page. Two hard links to a file are two modules.
+* The end of an import path must be `.ast` in small letters. Two hard links to a file are two modules.
 * The library: see the notes in `docs/STDLIB.md`. `Float` output is not exact.
 
 ## Deferred

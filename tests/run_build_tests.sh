@@ -260,6 +260,24 @@ other/build/astra.exe build p > out 2>&1 < /dev/null; rc=$?; t without_astrac 3 
 other/build/astra.exe build one.ast > out 2>&1 < /dev/null; rc=$?; t without_astrac_old_form 0
 
 fi
+# folders and files outside the ANSI code page, which NASM cannot open
+if unit; then
+U="d$(printf '\305\237\360\237\230\200')"
+G="$(printf '\304\237')"
+project "$U"; mkdir "$U/src/$G"; sed 's/leaf.ast/..\/leaf.ast/' "$U/src/mid.ast" > "$U/src/$G/mid.ast"; rm "$U/src/mid.ast"
+sed -i "s/mid.ast/$G\/mid.ast/" "$U/src/main.ast"
+r build "$U"; t any_folder 0 "Built"; compiled any_folder_compiles 0+5
+r build "$U"; t any_folder_again 0 "Up to date"
+same any_folder_same "$U"
+r build "$U" --release; t any_folder_release 0
+same any_folder_release_same "$U" --release
+(cd "$U/src" && "$A" run > "$W/out" 2>&1 < /dev/null); rc=$?; t any_folder_inside 0
+mkdir -p "$U/c/build/self"; cp -r "$TOP/std" "$TOP/runtime" "$TOP/toolchain.conf" "$U/c/"
+cp "$A" "$U/c/build/astra.exe"; cp "$SELF" "$U/c/build/self/astrac.exe"
+"$U/c/build/astra.exe" run "$U" > "$W/out" 2>&1 < /dev/null; rc=$?; t any_folder_compiler 0
+"$U/c/build/astra.exe" run one.ast > "$W/out" 2>&1 < /dev/null; rc=$?; t any_folder_compiler_file 0 "one"
+r clean "$U"; t any_folder_clean 0; gone any_folder_cleaned "$U/build/debug/app.exe"
+fi
 # warnings come back each time, also when nothing changed
 if unit; then
 project p; printf 'process main() {\n    Int unused = 1;\n    io.println("w");\n}\n' > p/src/main.ast

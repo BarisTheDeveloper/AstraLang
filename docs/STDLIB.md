@@ -26,9 +26,9 @@ folders above it. Every function below has a test in `tests/std/`, and
 
 ## Conventions
 
-* **One type, one name.** The language has no overloading and no generic types.
-  Where two types need the same operation there are two names (`max`, `maxf`;
-  `int_list_push`, `string_list_push`), and only the element types listed exist.
+* **One type, one name.** The language has no overloading: where two types need the
+  same operation there are two names (`max`, `maxf`). `collections.List[T]`, `Queue[T]`
+  and `Map[T]` are for any type; `IntList`, `StringList` and the others are older and stay.
 * **Failure is in the result.** What can go wrong outside the program (a missing
   file, text that is no number) gives `false`, a fallback that the caller names,
   or an empty `String` plus a function to ask. There is no error type.
@@ -339,7 +339,7 @@ if (fs.is_open(f)) {
 }
 ```
 
-Paths are bytes in the ANSI code page, relative to the current folder; `/` and
+Paths are UTF-8, relative to the current folder; `/` and
 `\` both work. At most 64 files are open at a time. `write` holds nothing back.
 A closed `File`, or a copy of one, is refused by every function and never means
 a file opened later; files still open at the end are closed by Windows. A file

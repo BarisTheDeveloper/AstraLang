@@ -781,8 +781,8 @@ want="$(printf '%s\n' '1:1 identifier x' '1:3 integer literal 12' '1:6 float lit
 verdict token_names $ok
 
 
-# (h) a file name the ANSI code page cannot hold is refused, never best-fitted
-# to another file. s.ast is valid; its look-alike has an error.
+# (h) a file name the ANSI code page cannot hold means that file, never one it is
+# best-fitted to. s.ast is valid; its look-alike has an error.
 fresh non_ansi
 printf 'process main() -> Void { io.println("plain"); }\n' > "$FD/s.ast"
 sc="$(printf '\305\237')"                     # U+015F, best-fits to "s" in CP1252
@@ -791,14 +791,28 @@ printf 'process main() -> Void { nope(); }\n' > "$FD/$sc.ast"
 printf 'process main() -> Void { nope(); }\n' > "$FD/$smile.ast"
 ok=0
 for mode in check build run; do
-  fcli $mode "$sc.ast"
-  # exit 1: the code page holds the name and the right file was diagnosed
-  [ "$FRC" -eq 2 ] || [ "$FRC" -eq 1 ] || ok=1
-  printf '%s\n' "$FOUT" | grep -qE 'ok: s\.ast|built |plain' && ok=1
-  fcli $mode "$smile.ast"; fwant 2 "code page" || ok=1
+  for n in "$sc" "$smile"; do
+    fcli $mode "$n.ast"; fwant 1 "undefined function" || ok=1
+    printf '%s\n' "$FOUT" | grep -qF -- "--> $n.ast:1:" || ok=1
+    printf '%s\n' "$FOUT" | grep -qE 'ok: s\.ast|built |plain' && ok=1
+  done
 done
-[ ! -e "$FD/build" ] || ok=1
+[ ! -e "$FD/build/s.exe" ] && [ ! -e "$FD/build/$sc.exe" ] && [ ! -e "$FD/build/$smile.exe" ] || ok=1
 verdict name_not_in_code_page $ok
+fresh any_name
+ok=0
+mkdir "$FD/$sc$smile"
+for n in "$sc" "$smile" "a$sc"; do cp "$FD/p.ast" "$FD/$sc$smile/$n.ast"; done
+printf 'process main() -> Void { io.println("another"); }\n' > "$FD/$sc$smile/b$sc.ast"
+for n in "$sc" "$smile" "a$sc"; do
+  fcli run "$sc$smile/$n.ast"; fwant 0 fresh || ok=1
+  [ -f "$FD/build/$n.exe" ] || ok=1
+done
+fcli run "$sc$smile/b$sc.ast"; fwant 0 another || ok=1
+fcli run "$sc$smile/a$sc.ast"; fwant 0 fresh || ok=1
+fcli clean; fwant 0 || ok=1
+[ -z "$(ls "$FD/build" | grep -E '\.(exe|asm|obj)$')" ] || ok=1
+verdict any_name $ok
 fresh ansi_name
 acute="$(printf '\303\251')"                  # U+00E9, part of CP1252 and CP1254
 cp "$FD/p.ast" "$FD/$acute.ast"
@@ -1040,6 +1054,18 @@ verdict lexer_errors_in_one_literal $ok
 echo "== standard input =="
 FOUT="$(bash tools/test_std_io.sh "$ASTRA")"; FRC=$?
 verdict std_io_input $FRC
+# text outside ASCII in a console, whatever its code page
+"$ASTRA" build tests/std/input/console_text.ast > /dev/null 2>&1
+W="$(pwd -W)"; rm -f build/cli_screen.txt build/cli_screen2.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/console.ps1 "$W/build/cli_screen.txt" \
+  "$(printf 'Bar\304\261\305\237 \360\237\230\200 \303\251\342\202\254||^|')" "$W/build/console_text.exe" < /dev/null > /dev/null 2>&1
+FOUT="$(diff <(tr -d '\r' < tests/std/input/console_text.screen) build/cli_screen.txt 2>&1)"; FRC=$?
+verdict console_text $FRC
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/console.ps1 "$W/build/cli_screen2.txt" \
+  "" "$W/build/astra.exe" "check no_$(printf '\305\237').ast" < /dev/null > /dev/null 2>&1
+FOUT="$(cat build/cli_screen2.txt 2>&1)"
+[ "$FOUT" = "error: cannot read source file: no_$(printf '\305\237').ast" ]; FRC=$?
+verdict console_message $FRC
 FOUT="$("$ASTRA" run tests/std/input/std_sys_many.ast 2>&1 | tail -n +2 | tr -d '\r' | tr '\n' ' ')"
 [ "$FOUT" = "256 false 256 5 -1 5 " ]; FRC=$?
 verdict std_sys_many $FRC

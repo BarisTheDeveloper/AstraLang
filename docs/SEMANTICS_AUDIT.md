@@ -111,13 +111,13 @@ today. If folding is ever added it must reuse the rules below.
 | Output base name | `derive_base` truncates to 200 and always removes the last 4 bytes, so distinct names can map to one `.exe`, and a name without `.ast` loses characters | Safely rejected (was SM); fixed in `7685929`: only `.ast` is stripped, `build`/`run` require it, a base name over 200 bytes is exit 2 |
 | `copy_cstr` clamps a path to 1000 bytes | silent (the OS refuses such paths first) | Safely rejected (was BUG); fixed in `7685929`: a path over 1000 bytes is exit 2 |
 | File name with a space | `check` works, `build` fails because `nasm`/`link` paths are not quoted | Correctly implemented (was BUG); fixed in `7685929` |
-| Non-ASCII file name | ANSI APIs only, name mangled, clean "cannot read source file" | Unsupported by current architecture |
+| Non-ASCII file name | ANSI APIs only, name mangled, clean "cannot read source file" | Correctly implemented (was unsupported); fixed after Stage 15 |
 | Unknown `--flags` | silently ignored | Known and permitted |
 | Astra programs have no `argv` | no runtime argument API exists | Unsupported by current architecture |
 | Parser error cap | at 20 errors the parser jumps to end of input, summary says 22, no notice that parsing stopped | Safely rejected (was BUG); fixed in `7685929`: prints "parsing stopped after 20 syntax errors" |
 | Sema and lexer errors | uncapped (tested to 200); a limit error such as `E0203` string-literal limit hides the others | Known and permitted |
 | Rendering: 100000-character line, 5000-character identifier, CRLF | truncated at about 405 characters, no overflow | Correctly implemented |
-| Tabs in a source line | caret line pads with spaces, so carets drift | Known and permitted |
+| Tabs in a source line | caret line pads with spaces, so carets drift | Correctly implemented (was known and permitted): the caret line repeats the tabs |
 
 ## Unresolved items
 
@@ -130,10 +130,10 @@ current list is in `ARCHITECTURE_REVIEW_STAGE3_9.md`.
 | Integer overflow wraps | Known and permitted (the defined rule) |
 | Unknown `--flags` ignored | Known and permitted |
 | The same file name in different directories writes the same `build\<name>.exe` | Known and permitted |
-| Non-ASCII file names (ANSI Win32 APIs) | Unsupported by current architecture |
+| Non-ASCII file names (ANSI Win32 APIs) | Correctly implemented since Stage 15 (a manifest makes them UTF-8) |
 | No program arguments (`argv`) for Astra programs | Unsupported by current architecture |
 | Compiler arena of 128 MiB | Safely rejected |
-| Tab characters shift the caret | Known and permitted |
+| Tab characters shift the caret | Correctly implemented (`tests/diagnostics/tab_caret.ast`) |
 | Sema and lexer errors are uncapped; a limit error hides later ones | Known and permitted |
 | Build commands over 8190 bytes (message exists in `mem.asm`) | Not yet investigated |
 | Non-ASCII bytes in source beyond the lexer tests | Not yet investigated |

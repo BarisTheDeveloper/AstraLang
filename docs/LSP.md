@@ -154,5 +154,4 @@ max_blank_lines = 1       # 0 to 10
 * 4096 files can be known at once, 1000 of them with diagnostics.
 * `workspace/symbol` and rename look at 4096 files at most; a rename that would need
   more is refused.
-* A file named outside the ANSI code page of Windows cannot be read, as in the compiler.
 * No code actions, folding, call hierarchy, inlay hints or `semanticTokens/range`.

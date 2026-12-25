@@ -99,11 +99,15 @@ What follows is about the form `astra build file.ast`.
 * `--debug`, `--release` and `--ultra` conflict with each other (exit 2);
   repeating one is allowed. `check`, `tokens`, `clean`, `explain`, `version`
   and `help` take no mode flag.
-* `build`, `run` and `check` warn about an unknown `--` flag and carry on. The
+* `build`, `run` and `check` warn about an unknown `--` flag and carry on.
   The warning never changes the exit status. The
   other commands refuse it. Extra file arguments and single-dash flags are
   refused (exit 2).
-* A file name the ANSI code page cannot represent is refused (exit 2).
+* File and folder names may have any character (Windows 10 1903 or later; on an older
+  Windows a name that the ANSI code page cannot represent is refused, exit 2). NASM
+  itself opens only names of that code page, so the `.asm` and `.obj` of `ağaç.ast`
+  have another name, `a__a__~<hash>`; the executable is `build\ağaç.exe`. In a folder that
+  NASM cannot open, code is assembled without line numbers for a debugger.
 * The output is `build\<name>.exe`, relative to the current directory.
   `build\<name>.owner` records the source; building a different source of the
   same name is refused (exit 2) while the first one still exists.

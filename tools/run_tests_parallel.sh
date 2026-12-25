@@ -17,7 +17,7 @@ JOBS=${1:-$(nproc)}
 [[ $JOBS =~ ^[1-9][0-9]*$ ]] || { echo "usage: bash tools/run_tests_parallel.sh [JOBS]"; exit 2; }
 P=build/par
 [ -x build/astra.exe ] || { echo "build/astra.exe missing -- run tools/build_compiler.sh"; exit 1; }
-stale=$(find compiler runtime/runtime.asm \( -name '*.asm' -o -name '*.inc' \) -newer build/astra.exe | head -1)
+stale=$(find compiler runtime \( -name '*.asm' -o -name '*.inc' \) -newer build/astra.exe | head -1)
 [ -z "$stale" ] || { echo "build/astra.exe is older than $stale -- run tools/build_compiler.sh"; exit 1; }
 mkdir build/.par-lock 2>/dev/null || { echo "another parallel run holds build/.par-lock (remove it if none is running)"; exit 1; }
 trap 'rmdir build/.par-lock' EXIT

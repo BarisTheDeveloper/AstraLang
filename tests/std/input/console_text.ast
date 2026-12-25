@@ -1,0 +1,17 @@
+// what a console shows and gives; tests/console.ps1 types and looks
+#use std.string
+#use std.io
+#use std.sys
+process main() {
+    io.println("şğıİ çöü € 日本 ñ");
+    for each (c in "aşb€c") { io.print(c); }        // one byte at a time
+    io.println("");
+    String long = "";
+    for (Int i = 0; i < 500; i++) { long += "ş"; }  // more than is converted at once
+    io.println("x${long}y");
+    std.io.eprintln("hata: ığ");
+    String name = std.io.read_line();
+    io.println("${name}|", string.length(name));
+    io.println("[${std.io.read_line()}]");
+    io.println("[${std.io.read_line()}]");          // Ctrl+Z: the end
+}

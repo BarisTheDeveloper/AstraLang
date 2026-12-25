@@ -21,8 +21,8 @@ extern mod_show
 extern mod_shown
 extern mod_plain
 
-extern GetStdHandle
-extern WriteFile
+%include "../runtime/unicode.asm"
+global uc_write
 
 global dg_count
 global dg_warncount
@@ -57,7 +57,6 @@ dg_tail_ptr:    dq 0
 dg_tail_len:    dq 0
 dg_last_line:   dd 0
 dg_sev:         dd 1
-dg_stdout:      dq 0
 
 section .rdata
 msg_error:      db "error[", 0
@@ -301,18 +300,10 @@ out:
         mov     [rbp-16], rdx
         test    rdx, rdx
         jz      .done
-        cmp     qword [dg_stdout], 0
-        jne     .have
-        mov     rcx, -11
-        call    GetStdHandle
-        mov     [dg_stdout], rax
-.have:
-        mov     rcx, [dg_stdout]
+        xor     ecx, ecx
         mov     rdx, [rbp-8]
         mov     r8, [rbp-16]
-        lea     r9, [rbp-24]
-        mov     qword [rsp+32], 0
-        call    WriteFile
+        call    uc_write
 .done:
         leave
         ret
