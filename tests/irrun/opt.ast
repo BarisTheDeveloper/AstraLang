@@ -1,3 +1,4 @@
+#use std.math
 global Int zero = 0;
 global Int counter = 0;
 
@@ -23,8 +24,8 @@ process main() {
     io.println(counter);
     Int e = 5 % 2;
     io.println(e);
-    io.println(-(-9223372036854775807 - 1));
-    io.println(9223372036854775807 + 1);
+    io.println(math.wrapping_sub(0, -9223372036854775807 - 1));
+    io.println(math.wrapping_add(9223372036854775807, 1));
     Int unused = 10 / zero;
     io.println("not reached");
 }

@@ -1,4 +1,4 @@
-
+#use std.math
 global Int gmin = -9223372036854775807;
 global Int gmax = 9223372036854775807;
 
@@ -9,11 +9,11 @@ process main() {
     Int min = id(gmin) - 1;
     io.println(max);
     io.println(min);
-    io.println(max + 1);
-    io.println(min - 1);
-    io.println(max * 2);
-    io.println(-min);
-    io.println(min / id(-1));
+    io.println(math.wrapping_add(max, 1));
+    io.println(math.wrapping_sub(min, 1));
+    io.println(math.wrapping_mul(max, 2));
+    io.println(math.wrapping_sub(0, min));
+    io.println(math.wrapping_mul(min, id(-1)));
     io.println(min % id(-1));
     io.println(id(-7) / id(2));
     io.println(id(-7) % id(2));
