@@ -631,14 +631,17 @@ process check_expr_in(Int n) -> Int {
         if (bt == TY_ERR) { return TY_ERR; }
         if (is_ptr(bt)) { err_node(123, n, "a pointer cannot be indexed; use *p"); return TY_ERR; }
         if (TYS[bt].kind != TK_ARRAY) { err_node(113, n, "indexing needs an array"); return TY_ERR; }
-        if (it != TY_INT && it != TY_ERR) { err_node(114, nb(n), "the index must be an Int"); }
+        require_place(na(n));
+        Bool wrong = it != TY_INT;
+        if (wrong && it != TY_ERR) { err_node(114, nb(n), "the index must be an Int"); }
         Int i = nb(n);
         Bool lit = false;
         Int v = 0;
         if (nk(i) == N_INT) { lit = true; v = na(i); }
         else if (nk(i) == N_UNARY && nc(i) == T_MINUS && nk(na(i)) == N_INT) { lit = true; v = -na(na(i)); }
-        if (lit && (v < 0 || v >= TYS[bt].len)) { err_node(114, n, "index out of bounds"); }
-        require_place(na(n));
+        if (lit && (v < 0 || v >= TYS[bt].len)) { err_node(114, n, "index out of bounds"); wrong = true; }
+        // one mistake, one error; while the program is being typed the type still helps
+        if (wrong && !RECOVER) { return TY_ERR; }
         return TYS[bt].elem;
     }
     if (k == N_FIELD) {

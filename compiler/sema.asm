@@ -7393,9 +7393,9 @@ check_lvalue:
         mov     rcx, [rbp-24]
         call    sm_place_root
         cmp     dword [rax+NA_KIND], N_CALL
-        je      .not_place
+        je      .no_address
         cmp     dword [rax+NA_KIND], N_ARRAY
-        je      .not_place
+        je      .no_address
         mov     eax, ebx
         jmp     .out
 .deref:
@@ -7436,6 +7436,12 @@ check_lvalue:
         mov     ecx, eax
         call    dg_ice_node
 .not_place:
+        ; what is wrong inside it comes first, and what it names is used
+        mov     rcx, [rbp-24]
+        call    check_expr
+        cmp     eax, TY_ERROR
+        je      .out
+.no_address:
         lea     rcx, [rel t_not_lvalue]
         call    tail_str
         mov     rcx, [rbp-24]
