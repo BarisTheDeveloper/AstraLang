@@ -216,7 +216,7 @@ process main() -> Int {
     NFNS = 2;
     FNS[1].ret = TY_INT;
     FNS[1].np = 1;
-    FNS[1].p0 = TY_INT;
+    FNS[1].params[0] = TY_INT;
 
     vt_start(TY_VOID);
     Int c = emit_inst(OP_CALL, TY_INT);
@@ -266,7 +266,7 @@ process main() -> Int {
 
     FNS[1].ret = TY_VOID;
     FNS[1].np = 1;
-    FNS[1].p0 = arr;
+    FNS[1].params[0] = arr;
     vt_start(TY_VOID);
     c = emit_inst(OP_CALL, TY_VOID);
     set_ia(c, 1);
