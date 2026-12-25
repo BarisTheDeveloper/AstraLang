@@ -1,5 +1,0 @@
-error[E0100]: syntax error
-  --> tests/diagnostics/switch_statement_first.ast:5:18
-   |
- 5 |     switch (n) { n = 2; }
-   |                  ^ expected 'case', 'default' or '}'

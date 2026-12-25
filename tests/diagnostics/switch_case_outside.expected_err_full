@@ -1,5 +1,0 @@
-error[E0100]: syntax error
-  --> tests/diagnostics/switch_case_outside.ast:5:5
-   |
- 5 |     case 1: n = 2;
-   |     ^^^^ expected an expression

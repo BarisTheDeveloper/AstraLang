@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/enum_other_enum.ast:6:9
+   |
+ 6 |     c = Other.Red;
+   |         ^^^^^^^^^  expected Color, found Other
+error: could not compile 'tests/diagnostics/enum_other_enum.ast' due to 1 previous error

@@ -1,5 +1,0 @@
-error[E0102]: undefined variable
-  --> tests/diagnostics/switch_uninitialised_name.ast:5:13
-   |
- 5 |     switch (nothing) { case 1: n = nowhere; }
-   |             ^^^^^^^ not found in this scope

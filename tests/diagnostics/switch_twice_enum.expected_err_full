@@ -1,5 +1,0 @@
-error[E0131]: switch and its cases do not fit
-  --> tests/diagnostics/switch_twice_enum.ast:7:14
-   |
- 7 |         case Color.Red: n = 3;
-   |              ^^^^^^^^^ there is a case for this value already

@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/switch_wrong_type.ast:5:23
+   |
+ 5 |     switch (n) { case "a": n = 2; }
+   |                       ^^^  expected Int, found String
+error: could not compile 'tests/diagnostics/switch_wrong_type.ast' due to 1 previous error

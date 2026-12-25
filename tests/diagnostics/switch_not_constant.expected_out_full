@@ -1,0 +1,6 @@
+error[E0131]: switch and its cases do not fit
+  --> tests/diagnostics/switch_not_constant.ast:5:23
+   |
+ 5 |     switch (n) { case n: n = 2; }
+   |                       ^ a case needs a literal, a constant or a value of an enum
+error: could not compile 'tests/diagnostics/switch_not_constant.ast' due to 1 previous error

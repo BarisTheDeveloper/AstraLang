@@ -1,5 +1,0 @@
-error[E0101]: type mismatch
-  --> tests/diagnostics/enum_increment.ast:5:8
-   |
- 5 |     c++;
-   |        ^  expected Color, found Color

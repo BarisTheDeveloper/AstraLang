@@ -1,5 +1,0 @@
-error[E0114]: invalid index expression
-  --> tests/diagnostics/enum_index_outside.ast:6:9
-   |
- 6 |     n = xs[Color.Blue];
-   |         ^ index out of bounds

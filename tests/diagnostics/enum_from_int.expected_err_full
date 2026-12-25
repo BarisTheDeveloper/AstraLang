@@ -1,5 +1,0 @@
-error[E0101]: type mismatch
-  --> tests/diagnostics/enum_from_int.ast:5:9
-   |
- 5 |     c = 1;
-   |         ^  expected Color, found Int

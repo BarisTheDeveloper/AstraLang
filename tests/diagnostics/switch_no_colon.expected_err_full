@@ -1,5 +1,0 @@
-error[E0100]: syntax error
-  --> tests/diagnostics/switch_no_colon.ast:5:25
-   |
- 5 |     switch (n) { case 1 n = 2; }
-   |                         ^ expected ':'

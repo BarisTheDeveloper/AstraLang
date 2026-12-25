@@ -1,0 +1,6 @@
+error[E0112]: no such field or value
+  --> tests/diagnostics/enum_no_value.ast:5:15
+   |
+ 5 |     c = Color.Pink;
+   |               ^^^^ this enum has no such value
+error: could not compile 'tests/diagnostics/enum_no_value.ast' due to 1 previous error

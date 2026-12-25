@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/enum_number_not_literal.ast:2:14
+   |
+ 2 | enum E { A = K }
+   |              ^ expected an integer
+error[E0100]: syntax error
+  --> tests/diagnostics/enum_number_not_literal.ast:3:1
+   |
+ 3 | process main() { }
+   | ^^^^^^^ an enum needs at least one value
+error: could not compile 'tests/diagnostics/enum_number_not_literal.ast' due to 2 previous errors

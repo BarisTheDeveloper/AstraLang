@@ -1,0 +1,11 @@
+error[E0102]: undefined variable
+  --> tests/diagnostics/switch_uninitialised_name.ast:5:13
+   |
+ 5 |     switch (nothing) { case 1: n = nowhere; }
+   |             ^^^^^^^ not found in this scope
+error[E0102]: undefined variable
+  --> tests/diagnostics/switch_uninitialised_name.ast:5:36
+   |
+ 5 |     switch (nothing) { case 1: n = nowhere; }
+   |                                    ^^^^^^^ not found in this scope
+error: could not compile 'tests/diagnostics/switch_uninitialised_name.ast' due to 2 previous errors

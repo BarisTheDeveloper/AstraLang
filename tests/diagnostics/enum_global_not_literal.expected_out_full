@@ -1,0 +1,6 @@
+error[E0300]: not implemented in this build
+  --> tests/diagnostics/enum_global_not_literal.ast:2:14
+   |
+ 2 | global Color START = nothing;
+   |              ^^^^^ a global initialiser must be a literal
+error: could not compile 'tests/diagnostics/enum_global_not_literal.ast' due to 1 previous error

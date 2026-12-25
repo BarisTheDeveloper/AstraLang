@@ -1,5 +1,0 @@
-error[E0131]: switch and its cases do not fit
-  --> tests/diagnostics/switch_float.ast:5:13
-   |
- 5 |     switch (1.5) { default: n = 2; }
-   |             ^^^ a switch needs an Int, a Char, a String or a value of an enum

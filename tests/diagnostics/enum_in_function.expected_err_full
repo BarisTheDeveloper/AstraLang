@@ -1,5 +1,0 @@
-error[E0100]: syntax error
-  --> tests/diagnostics/enum_in_function.ast:2:5
-   |
- 2 |     enum E { A }
-   |     ^^^^ expected an expression

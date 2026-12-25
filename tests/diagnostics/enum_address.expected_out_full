@@ -1,0 +1,6 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/enum_address.ast:5:20
+   |
+ 5 |     Ptr[Color] p = &Color.Red;
+   |                    ^^^^^^^^^^ only a variable, field, element or *p has an address
+error: could not compile 'tests/diagnostics/enum_address.ast' due to 1 previous error

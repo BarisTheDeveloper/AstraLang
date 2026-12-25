@@ -1,0 +1,6 @@
+error[E0110]: break/continue outside of a loop
+  --> tests/diagnostics/switch_continue.ast:5:26
+   |
+ 5 |     switch (n) { case 1: continue; }
+   |                          ^^^^^^^^ move it inside a while or for loop
+error: could not compile 'tests/diagnostics/switch_continue.ast' due to 1 previous error

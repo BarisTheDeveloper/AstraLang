@@ -1,0 +1,6 @@
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/enum_duplicate_type.ast:2:6
+   |
+ 2 | enum E { A }
+   |      ^ a type with this name already exists
+error: could not compile 'tests/diagnostics/enum_duplicate_type.ast' due to 1 previous error

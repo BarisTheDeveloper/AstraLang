@@ -1,5 +1,0 @@
-error[E0100]: syntax error
-  --> tests/diagnostics/enum_assign_value.ast:5:5
-   |
- 5 |     Color.Red = c;
-   |     ^^^^^^^^^ this expression cannot be assigned

@@ -1,0 +1,6 @@
+error[E0131]: switch and its cases do not fit
+  --> tests/diagnostics/switch_twice_text.ast:5:47
+   |
+ 5 |     switch ("a") { case "a", "b": n = 2; case "b": n = 3; }
+   |                                               ^^^ there is a case for this value already
+error: could not compile 'tests/diagnostics/switch_twice_text.ast' due to 1 previous error

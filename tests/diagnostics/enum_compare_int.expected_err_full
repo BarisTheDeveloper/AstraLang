@@ -1,5 +1,0 @@
-error[E0101]: type mismatch
-  --> tests/diagnostics/enum_compare_int.ast:5:9
-   |
- 5 |     if (c == 0) { n = 2; }
-   |         ^^^^^^  expected Color, found Int

@@ -1,5 +1,0 @@
-error[E0100]: syntax error
-  --> tests/diagnostics/enum_empty.ast:2:1
-   |
- 2 | process main() { }
-   | ^^^^^^^ an enum needs at least one value
