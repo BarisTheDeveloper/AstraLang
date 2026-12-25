@@ -1,0 +1,11 @@
+error[E0121]: invalid allocation or pointee type
+  --> tests/diagnostics/void_global_use.ast:1:12
+   |
+ 1 | const Void K = 5;
+   |            ^ Void is not a value type
+error[E0121]: invalid allocation or pointee type
+  --> tests/diagnostics/void_global_use.ast:2:18
+   |
+ 2 | global Ptr[Void] at;
+   |                  ^^ a pointer cannot point to Void or AnyType
+error: could not compile 'tests/diagnostics/void_global_use.ast' due to 2 previous errors

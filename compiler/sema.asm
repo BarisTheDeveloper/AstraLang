@@ -2764,6 +2764,9 @@ sm_check_global:
         cmp     eax, TY_ERROR
         je      .done
         jmp     .has_type
+.void:
+        mov     dword [r12+NA_TTYPE], TY_ERROR    ; one mistake, one error
+        jmp     .done
 .let_type:
         mov     eax, [rbx+NA_TTYPE]
         mov     [r12+NA_TTYPE], eax
@@ -2791,7 +2794,7 @@ sm_check_global:
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_value_type
         test    eax, eax
-        jnz     .done
+        jnz     .void
         mov     ecx, [r12+NA_TTYPE]
         call    ty_kind
         cmp     eax, TY_ANY
@@ -6573,6 +6576,8 @@ sm_deref:
         jne     .not_ptr
         mov     ecx, [rbp-12]
         call    ty_elem
+        cmp     eax, TY_VOID              ; the declaration was reported
+        je      .err
         mov     rcx, [rbp-8]
         mov     [rcx+NA_TTYPE], eax
         leave

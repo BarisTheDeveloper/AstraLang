@@ -1,0 +1,7 @@
+const Void K = 5;
+global Ptr[Void] at;
+process main() {
+    io.println(K);
+    Int x = K;
+    io.println(*at, x);
+}

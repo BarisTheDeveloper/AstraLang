@@ -1361,7 +1361,7 @@ process declare_global(Int n) {
     if (bad_type(nty(n), n)) { GLOBALS[g].ty = TY_ERR; }
     GLOBALS[g].isconst = nd(n) & F_CONST;
     GLOBALS[g].node = n;
-    if (nty(n) == TY_VOID) { err_node(121, n, "Void is not a value type"); GLOBALS[g].ty = TY_INT; }
+    if (nty(n) == TY_VOID) { err_node(121, n, "Void is not a value type"); GLOBALS[g].ty = TY_ERR; }
     ty_layout(GLOBALS[g].ty);
     check_exposed(nty(n), nd(n), loc(nline(n), ncol(n), nsp(n)));
     if (nb(n) != 0 && !((nd(n) & F_LET) != 0 && nty(n) == TY_ERR)) { GLOBALS[g].ini = global_init(g, nb(n)); }
