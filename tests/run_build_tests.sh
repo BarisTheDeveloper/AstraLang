@@ -278,6 +278,22 @@ cp "$A" "$U/c/build/astra.exe"; cp "$SELF" "$U/c/build/self/astrac.exe"
 "$U/c/build/astra.exe" run one.ast > "$W/out" 2>&1 < /dev/null; rc=$?; t any_folder_compiler_file 0 "one"
 r clean "$U"; t any_folder_clean 0; gone any_folder_cleaned "$U/build/debug/app.exe"
 fi
+# whether a function keeps the pointer it gets decides where the variable of its caller lives:
+# a change to its body alone compiles the caller again
+if unit; then
+rm -rf kp; mkdir -p kp/src
+printf '[package]\nname = "app"\n' > kp/astra.toml
+printf '#use std.io\n#use "store.ast"\nprocess set(Int n) { store.put(&n); }\nprocess wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = i; } return a[n]; }\nprocess main() -> Int { set(41); wipe(3); io.println(store.get()); return 0; }\n' > kp/src/main.ast
+printf 'global Int v;\npub process put(Ptr[Int] p) {\n    v = *p;\n}\npub process get() -> Int {\n    return v;\n}\n' > kp/src/store.ast
+for o in "" --release; do
+  k=keeps${o#--}
+  sed -i 's/^global .*/global Int v;/; s/v = .*/v = *p;/; s/return .*/return v;/' kp/src/store.ast
+  r run kp $o --no-cache; t $k/copies 0 41; r build kp $o; t $k/built 0
+  sed -i 's/^global .*/global Ptr[Int] v;/; s/v = .*/v = p;/; s/return .*/return *v;/' kp/src/store.ast
+  r build kp $o; t $k/changed 0; compiled $k/caller_too 1+2; same $k/same kp $o
+  r run kp $o; t $k/runs 0 41
+done
+fi
 # warnings come back each time, also when nothing changed
 if unit; then
 project p; printf 'process main() {\n    Int unused = 1;\n    io.println("w");\n}\n' > p/src/main.ast

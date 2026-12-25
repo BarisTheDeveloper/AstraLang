@@ -1,0 +1,10 @@
+struct H { Ptr[Int] p; }
+struct O { Ptr[H] in; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+global Ptr[H] gh = null;
+process e(Ptr[H] h, Int n) -> Ptr[H] { if (n > 0) { return o(h, n - 1); } return h; }
+process o(Ptr[H] h, Int n) -> Ptr[H] { if (n > 0) { return e(h, n - 1); } return h; }
+process f() -> Ptr[H] { Int x = 1; Ptr[H] h = new H; Ptr[H] t = e(h, 4); (*t).p = &x; return h; }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { Ptr[H] h = f(); wipe(3); io.println(*h.p); }

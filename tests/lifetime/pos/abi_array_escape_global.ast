@@ -1,0 +1,6 @@
+global Ptr[Int][2] g;
+process same(Ptr[Int][2] a) -> Ptr[Int][2] { return a; }
+process f() -> Void { Int x = 1; Ptr[Int][2] a; a[0] = &x; g = same(a); }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { f(); wipe(3); io.println(*g[0], g[1] == null); }

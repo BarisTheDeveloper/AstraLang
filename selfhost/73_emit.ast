@@ -702,7 +702,7 @@ process emit_fast(Int b, Int at) {
         else if (op == OP_ZERO) { zero_block(i); }
         else if (op == OP_NEW) {
             num_line("    mov ecx, ", TYS[TYS[ty].elem].size, "");
-            line("    call astra_halloc");
+            if (known_fit(i)) { line("    call astra_hvar"); } else { line("    call astra_halloc"); }
             finish("rax");
         } else if (op == OP_DELETE) {
             load("rcx", a);

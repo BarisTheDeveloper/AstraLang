@@ -1,9 +1,0 @@
-struct N { Ptr[Int] p; Ptr[N] next; }
-global Ptr[Int] G = null;
-global Ptr[N] GN = null;
-process pick(Int a, Int b, Int c, Int d, Int e, Ptr[Int] f) -> Ptr[Int] { if (a + b + c + d + e > 0) { return f; } return null; }
-process bad() -> Ptr[Int] {
-    Int x = 1;
-    return pick(1, 2, 3, 4, 5, &x);
-}
-process main() { io.println(*bad()); }

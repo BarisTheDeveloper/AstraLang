@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_n16_branch_global.ast:2:45
-   |
- 2 | process f(Bool c) { Int x = 1; if (c) { g = &x; } }

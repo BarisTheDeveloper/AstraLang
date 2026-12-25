@@ -198,29 +198,21 @@ the program with `astra: stack overflow` and exit code 101 (see Frame).
 
 An aggregate parameter's copy belongs to the callee for the duration of the
 call. It may change it; the caller's original is unaffected. The address of a
-parameter, like that of any local, is invalid after the function returns.
+parameter, like that of any local, can be kept after the function returns.
 
 Pointers are copied as 8-byte values, including pointers inside aggregates.
 Copying is shallow. Passing or returning a pointer transfers no ownership;
 `delete` remains the programmer's job.
 
-### Escape rule (`E0120`)
+### Variables on the heap
 
-A value that may hold a local's address cannot be returned, stored in a global,
-or stored through a pointer into memory that outlives the frame (a pointer
-parameter or global pointer). Passing such a value to a parameter the callee
-stores in a global or through another parameter is rejected at the call, using
-per-function summaries computed over the whole program (recursion included).
-The check is flow-insensitive and per variable; by-value parameters count as
-locals. Full model: `LIFETIME_ANALYSIS.md`.
-
-It rejects some safe code: marks are never cleared, so
-`h.p = &x; h.p = null; return h;` is an error. Not detected: use of a pointer
-after its block ends.
+A local whose address may still be in use after its block, its round of a loop or the function
+is not in the frame: its slot holds a pointer to it, made by `astra_hvar` where it is declared.
+A parameter is copied there first. Which ones these are: `LIFETIME_ANALYSIS.md`.
 
 Block scopes release their frame slots at the end, except a block in which the
-address of a local is taken (or that nests one): it keeps its slots, so a stale
-pointer to such a local never aliases another variable.
+address of a local is taken (or that nests one): it keeps its slots, so a
+pointer to such a local that is used later in the function never aliases another variable.
 
 ## Errors and limits
 

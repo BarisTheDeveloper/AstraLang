@@ -94,16 +94,14 @@ types over 16 MiB are errors, as are more than 256 functions or globals, calls
 nested more than 64 deep and expressions that need too many temporaries. A declaration cannot be the unbraced body of
 `if`, `while` or `for` (its storage would be skipped, leaving garbage).
 
-## What is NOT safe
+## What can go wrong
 
-This is not memory safety. These are the programmer's responsibility:
+A pointer is null, or it points to a variable or an object of its type. Null and an object that
+was deleted stop the program with a message. A variable lives for as long as something points to
+it (`LIFETIME_ANALYSIS.md`), there is no arithmetic on pointers and no conversion between them, and
+memory is zeroed before it is used. So no way is known to read or write memory of something
+else, except through functions whose names begin with `__`, which the standard library is made
+of. That is a result of tests, not of a proof.
 
-* **Dangling stack pointers.** `E0120` rejects a value that may hold a local's
-  address when it is returned, stored in a global, stored through a pointer
-  into outside memory, or handed to a callee that stores it there
-  (`LIFETIME_ANALYSIS.md`). It is conservative, flow-insensitive and per
-  variable, so it also rejects some safe code. Not detected: use of a pointer
-  after its block ends (the slot stays unshared when the block's address is
-  taken, but the pointer is still stale).
 * **First member.** `delete &(*p).first` is `delete p`.
 * The runtime is single-threaded.

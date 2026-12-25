@@ -1,3 +1,0 @@
-struct H { Ptr[Int] p; Int n; }
-process f() -> H { Int x = 1; H h; h.p = &x; return h; }
-process main() { }

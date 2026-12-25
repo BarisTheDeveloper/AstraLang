@@ -1,3 +1,0 @@
-global Ptr[Int] g;
-process f() { for (Int i = 0; i < 3; i += 1) { Int y = i; g = &y; } }
-process main() { }

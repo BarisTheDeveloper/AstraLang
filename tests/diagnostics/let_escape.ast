@@ -1,4 +1,0 @@
-process f() -> Ptr[Int] { let a = 1; let p = &a; return p; }
-process main() {
-    io.println(*f());
-}

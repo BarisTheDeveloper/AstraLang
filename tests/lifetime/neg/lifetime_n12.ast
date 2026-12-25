@@ -1,4 +1,0 @@
-global Ptr[Int] g;
-process save(Ptr[Int] p) { g = p; }
-process f() { Int x = 1; save(&x); }
-process main() { }

@@ -1,0 +1,16 @@
+struct Point {
+    Int x;
+    Int y;
+    process move(self, Int dx) { self.x += dx; }
+    process sum(self) -> Int { return self.x + self.y; }
+    process make(Int x) -> Point {
+        Point p;
+        p.x = x;
+        return p;
+    }
+    process at(self) -> Ptr[Point] { return &self; }
+}
+global Ptr[Point] KEEP;
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { KEEP = Point.make(1).at(); wipe(3); KEEP.move(2); io.println(KEEP.sum()); }

@@ -1,0 +1,69 @@
+struct P { Int x; Int y; }
+process __mem_new[T](Int words) -> Ptr[T];
+process __mem_at[T](Ptr[T] p, Int i) -> Ptr[T];
+struct List[T] {
+    Ptr[T] items; Int count; Int room;
+    process len(self) -> Int { return self.count; }
+    process at(self, Int i) -> Ptr[T] { return __mem_at[T](self.items, i * __words[T]()); }
+    process last(self) -> T { return self[self.count - 1]; }
+    process push(self, T v) {
+        if (self.count == self.room) {
+            Int room = self.room * 2; if (room < 8) { room = 8; }
+            Ptr[T] more = __mem_new[T](room * __words[T]());
+            for (Int i = 0; i < self.count; i++) { *__mem_at[T](more, i * __words[T]()) = self[i]; }
+            delete self.items;
+            self.items = more; self.room = room;
+        }
+        self.count += 1;
+        self[self.count - 1] = v;
+    }
+}
+struct Tree { Int v; List[Ptr[Tree]] kids; }
+struct F { Ptr[P] v; process at(self, Int i) -> Ptr[Ptr[P]] { return &self.v; } process len(self) -> Int { return 1; } }
+struct Fi { P v; process at(self, Int i) -> Ptr[P] { return &self.v; } process len(self) -> Int { return 1; } }
+struct N { Ptr[N] next; Ptr[P] p; Int v; }
+process id(Ptr[P] p) -> Ptr[P] { return p; }
+process getp(Ptr[Ptr[P]] p) -> Ptr[P] { return *p; }
+process box(Ptr[P] p) -> Ptr[Ptr[P]] { Ptr[Ptr[P]] b = new Ptr[P]; *b = p; return b; }
+process set(Ptr[Ptr[P]] d, Ptr[P] s) { *d = s; }
+process copy(Ptr[Ptr[P]] d, Ptr[Ptr[P]] s) { *d = *s; }
+process addall(Ptr[List[Ptr[P]]] d, Ptr[List[Ptr[P]]] s) { for each (x in s) { d.push(x); } }
+process link(Ptr[N] a, Ptr[N] b) { a.next = b; }
+process swap(Ptr[Ptr[P]] a, Ptr[Ptr[P]] b) { let t = *a; *a = *b; *b = t; }
+process leak1(Ptr[P] p) { G = p; } process leakc(Ptr[Ptr[P]] p) { G = *p; } process leakl(Ptr[List[Ptr[P]]] l) { G = l.last(); }
+process replace(Ptr[List[Ptr[P]]] l, Ptr[P] v) -> Ptr[P] { let old = l[0]; l[0] = v; return old; }
+global Ptr[P] G; global List[Ptr[P]] GLI;
+process t30() -> List[List[Ptr[P]]] { List[List[Ptr[P]]] a; List[Ptr[P]] b; P p; p.x = 30; b.push(&p); a.push(b); return a; }
+process t31() -> List[List[Ptr[P]]] { List[List[Ptr[P]]] a; List[Ptr[P]] b; a.push(b); P p; p.x = 31; a[0].push(&p); return a; }
+process t32() -> Ptr[P] { List[List[Ptr[P]]] a; P p; p.x = 32; List[Ptr[P]] e; a.push(e); a[0].push(&p); return a[0][0]; }
+process t33() -> Ptr[P] { List[List[Ptr[P]]] a; P p; p.x = 33; List[Ptr[P]] e; a.push(e); a[0].push(&p); for each (r in a) { for each (x in r) { return x; } } return null; }
+process t34() -> List[Tree] { List[Tree] a; Tree t; Tree k; k.v = 34; t.kids.push(&k); a.push(t); return a; }
+process t35() -> Ptr[List[P]] { List[P] l; P e; e.x = 35; l.push(e); return &l; }
+process t36() -> Ptr[Int] { List[Int] l; l.push(5); l.push(6); return &l.count; }
+process t37() -> Ptr[P] { Fi f; f.v.x = 37; return &f[0]; }
+process t38() -> Ptr[P] { Fi f; f.v.x = 38; return f.at(0); }
+process t39() -> Ptr[P] { F f; P p; p.x = 39; f[0] = &p; return f[0]; }
+process t40() -> Ptr[P] { F f; P p; p.x = 40; f.v = &p; for each (x in f) { return x; } return null; }
+process t41() -> Ptr[N] { N a; N b; b.v = 41; link(&a, &b); return a.next; }
+process t42() -> N { N a; N b; b.v = 42; link(&a, &b); return a; }
+process t43() -> Ptr[N] { Ptr[N] h = new N; N b; b.v = 43; link(h, &b); return h; }
+process t44(Ptr[N] h) { N b; b.v = 44; link(h, &b); }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() {
+    { let a = t30(); wipe(3); io.println(a[0][0].x, a.len(), a[0].len()); }
+    { let a = t31(); wipe(3); io.println(a[0][0].x, a.len(), a[0].len()); }
+    { let p = t32(); wipe(3); io.println(p.x); }
+    { let p = t33(); wipe(3); io.println(p.x); }
+    { let a = t34(); wipe(3); io.println(a[0].kids[0].v); }
+    { let l = t35(); wipe(3); io.println(l[0].x, l.len()); }
+    { let c = t36(); wipe(3); io.println(*c); }
+    { let p = t37(); wipe(3); io.println(p.x); }
+    { let p = t38(); wipe(3); io.println(p.x); }
+    { let p = t39(); wipe(3); io.println(p.x); }
+    { let p = t40(); wipe(3); io.println(p.x); }
+    { let n = t41(); wipe(3); io.println(n.v); }
+    { let n = t42(); wipe(3); io.println(n.next.v); }
+    { let n = t43(); wipe(3); io.println(n.next.v); }
+    { N n; t44(&n); wipe(3); io.println(n.next.v); }
+}

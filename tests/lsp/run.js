@@ -254,7 +254,7 @@ tests.diagnostics = async () => session([W], async (c) => {
     arguments: ['process f(Int a) -> Int { return a; } process main() { f(1, 2); }', 'E0109'],
     unknown_type: ['process main() { Foo _a; }', 'E0111'],
     field: ['struct P { Int x; } process main() { P p; p.y = 1; }', 'E0112'],
-    escape: ['process f() -> Ptr[Int] { Int a; return &a; } process main() { f(); }', 'E0120'],
+    address: ['process f() -> Ptr[Int] { return &3; } process main() { f(); }', 'E0120'],
     module: ['#use "none.ast"\nprocess main() { }', 'E0127'],
     std_module: ['#use std.nothing\nprocess main() { }', 'E0127'],
     package_without_project: ['#use json\nprocess main() { }', 'E0127'],

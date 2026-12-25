@@ -1,0 +1,57 @@
+// every kind of variable can be one whose address is kept
+enum Color { Red, Green, Blue }
+struct P { Int x; Float y; process sum(self) -> Float { return self.y + 1; } }
+struct Keep { Ptr[Float] f; Ptr[Bool] b; Ptr[Char] c; Ptr[String] s; Ptr[Color] e; Ptr[P] p; Ptr[Int[3]] a; Ptr[Ptr[Int]] q; Ptr[Int[2][2]] m; }
+global Keep K;
+global Int G = 9;
+
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+
+process locals(Int n) {
+    Float f = n;
+    f += 1;
+    Bool b = n > 2;
+    Char c = 'a';
+    String s = "n is ${n}";
+    Color e = Color.Blue;
+    P p;
+    p.x = n;
+    p.y = n;
+    Int[3] a = [n, n + 1, n + 2];
+    Ptr[Int] q = &G;
+    Int[2][2] m = [[1, 2], [3, n]];
+    K.f = &f; K.b = &b; K.c = &c; K.s = &s; K.e = &e; K.p = &p; K.a = &a; K.q = &q; K.m = &m;
+    f *= 2;
+    c = 'z';
+    s += "!";
+    p.x++;
+    a[1] -= 10;
+    m[1][0] = m[1][1] + a[1];
+    switch (e) { case Blue: e = Color.Green; default: b = !b; }
+    if (b && f > 1) { io.println(f, b, c, s, p.x, p.sum(), a[1], *q, m[1][0]); }
+}
+
+// more than four of them, and small ones and ones that are passed by address among them
+process params(Int i, Float f, P p, Bool b, Char c, String s, Int[3] a, Color e, Ptr[Int] q) {
+    K.f = &f; K.b = &b; K.c = &c; K.s = &s; K.e = &e; K.p = &p; K.a = &a; K.q = &q;
+    f += i;
+    p.y = f;
+    a[0] = a[2];
+    b = !b;
+}
+
+process show() {
+    wipe(3);
+    io.println(*K.f, *K.b, *K.c, *K.s, *K.e == Color.Green, K.p.x, K.p.y, (*K.a)[0], (*K.a)[1], (*K.a)[2], **K.q, (*K.m)[1][0]);
+}
+
+process main() {
+    locals(5);
+    show();
+    P p;
+    p.x = 70;
+    Int[3] a = [7, 8, 9];
+    params(1, 2, p, true, 'k', "text", a, Color.Green, &G);
+    show();
+    io.println(p.x, p.y, a[0]);
+}

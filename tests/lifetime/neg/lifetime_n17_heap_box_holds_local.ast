@@ -1,2 +1,0 @@
-process f() -> Ptr[Ptr[Int]] { Int x = 1; Ptr[Ptr[Int]] box = new Ptr[Int]; *box = &x; return box; }
-process main() { }

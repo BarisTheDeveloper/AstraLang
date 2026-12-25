@@ -1,2 +1,0 @@
-process f() -> Ptr[Int][2] { Int x = 1; Ptr[Int][2] a; a[1] = &x; return a; }
-process main() { Ptr[Int][2] a = f(); io.println(*a[1]); }

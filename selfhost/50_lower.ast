@@ -189,9 +189,12 @@ process zero_const(Int ty) -> Int {
     return new_const(ty, 0);
 }
 
+global Bool[65536] ON_HEAP;         // the local holds the address of its variable, a heap object
+
 process new_local(Int ty) -> Int {
     if (NLOCAL >= 65536) { fatal_node("too many locals and temporaries in one function (capacity 65536)"); }
     LOCTY[NLOCAL] = ty;
+    ON_HEAP[NLOCAL] = false;
     Int size = (TYS[ty].size + 7) / 8 * 8;
     if (size < 8) { size = 8; }
     TOP += size;
@@ -210,9 +213,28 @@ process operand_type(Int v) -> Int {
     return GLOBALS[oidx(v)].ty;
 }
 
-process load_place(Int place, Int ty) -> Int { return emit1(OP_LOAD, ty, place); }
-process store_place(Int place, Int v) { emit2(OP_STORE, TY_VOID, place, v); }
-process addr_of(Int place, Int ty) -> Int { return emit1(OP_ADDR, ty_make(TK_PTR, ty, 0), place); }
+process on_heap(Int place) -> Bool { return okind(place) == OK_LOCAL && ON_HEAP[oidx(place)]; }
+process load_place(Int place, Int ty) -> Int {
+    if (on_heap(place)) { return emit1(OP_LDIND, ty, addr_of(place, ty)); }
+    return emit1(OP_LOAD, ty, place);
+}
+process store_place(Int place, Int v) {
+    if (on_heap(place)) { emit2(OP_STIND, TY_VOID, emit1(OP_LOAD, LOCTY[oidx(place)], place), v); return; }
+    emit2(OP_STORE, TY_VOID, place, v);
+}
+process addr_of(Int place, Int ty) -> Int {
+    if (on_heap(place)) { return emit1(OP_LOAD, LOCTY[oidx(place)], place); }
+    return emit1(OP_ADDR, ty_make(TK_PTR, ty, 0), place);
+}
+// memory of its own for a variable, all zero; unlike what `new` gives it cannot be deleted
+process heap_place(Int ty) -> Int { return fits_int(operand(OK_VALUE, emit_inst(OP_NEW, ty_make(TK_PTR, ty, 0)))); }
+process heap_local(Int ty) -> Int {
+    Int at = heap_place(ty);
+    Int l = new_local(ty_make(TK_PTR, ty, 0));
+    store_place(operand(OK_LOCAL, l), at);
+    ON_HEAP[l] = true;
+    return l;
+}
 process emit_copy(Int dst, Int src) { emit2(OP_COPY, TY_VOID, dst, src); }
 
 // the local or global a variable node (N_VAR or N_VARDECL) names
@@ -352,7 +374,13 @@ process lower_expr(Int n) -> Int {
         if (is_agg(nty(n))) { return lower_place(n); }
         return emit1(OP_LDIND, nty(n), lower_place(n));
     }
-    if (k == N_ADDR) { return lower_place(na(n)); }
+    if (k == N_ADDR) {
+        Int at = lower_place(na(n));
+        if ((nd(n) & F_HEAP) == 0) { return at; }
+        Int own = heap_place(nty(na(n)));
+        emit_copy(own, at);
+        return own;
+    }
     if (k == N_NEW) { return operand(OK_VALUE, emit_inst(OP_NEW, nty(n))); }
     if (k == N_CALL) { return lower_call(n); }
     if (k == N_ARRAY) { return lower_array(n); }
@@ -761,6 +789,17 @@ process lower_list(Int n) {
 process lower_decl(Int n) {
     Int ty = nty(n);
     Int ini = nb(n);
+    if ((nd(n) & F_HEAP) != 0) {
+        Int v = 0;
+        if (ini != 0 && is_agg(ty)) { v = lower_place(ini); }
+        else if (ini != 0) { v = lower_expr(ini); }
+        Int l = heap_local(ty);
+        VMAP[VM_BASE + nc(n)] = l;
+        Int place = operand(OK_LOCAL, l);
+        if (ini == 0) { return; }
+        if (is_agg(ty)) { emit_copy(addr_of(place, ty), v); } else { store_place(place, v); }
+        return;
+    }
     if (!is_agg(ty)) {
         Int v = 0;
         if (ini != 0) { v = lower_expr(ini); }
@@ -993,6 +1032,16 @@ process lower_fn(Int f) {
             TAIL_HEAD = new_block();
             set_target(ref, TAIL_HEAD);
         }
+    }
+    for (Int q = nb(n); q != 0; q = nx(q)) {
+        if ((nd(q) & F_HEAP) == 0) { continue; }
+        Int ty = nty(q);
+        Int from = operand(OK_LOCAL, VMAP[nc(q)]);
+        Int l = heap_local(ty);
+        Int place = operand(OK_LOCAL, l);
+        if (is_agg(ty)) { emit_copy(addr_of(place, ty), addr_of(from, ty)); }
+        else { store_place(place, load_place(from, ty)); }
+        VMAP[nc(q)] = l;
     }
     lower_body(nc(n));
     if (!OPEN) { return; }

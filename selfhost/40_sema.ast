@@ -1709,5 +1709,5 @@ process analyze() {
         for (Int at = FNS[f].node + 1; at < parsed && nk(at) != N_FN; at++) { set_k(at, N_NULL); }
     }
     IN_INST = false;
-    escape_all();
+    if (NERR == 0) { escape_all(); }
 }

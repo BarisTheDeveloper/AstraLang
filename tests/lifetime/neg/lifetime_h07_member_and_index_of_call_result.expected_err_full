@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_h07_member_and_index_of_call_result.ast:5:92
-   |
- 5 | process f() -> Ptr[H] { Int x = 4242; Ptr[H] h = new H; (*wrap(h).items[1]).p = &x; return h; }

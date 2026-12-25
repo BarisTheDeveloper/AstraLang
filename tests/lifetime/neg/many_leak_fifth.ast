@@ -1,8 +1,0 @@
-struct N { Ptr[Int] p; Ptr[N] next; }
-global Ptr[Int] G = null;
-global Ptr[N] GN = null;
-process keep(Int a, Int b, Int c, Int d, Ptr[Int] e) { G = e; if (a + b + c + d > 0) { } }
-process main() {
-    Int x = 1;
-    keep(1, 2, 3, 4, &x);
-}

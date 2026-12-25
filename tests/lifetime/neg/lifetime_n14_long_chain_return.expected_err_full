@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_n14_long_chain_return.ast:5:12
-   |
- 5 |     return d;

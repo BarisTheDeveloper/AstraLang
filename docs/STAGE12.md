@@ -174,7 +174,9 @@ An object is found by its key, a hash of everything it depends on:
   of the source, which is written into the object);
 * the module's path within the project and its text;
 * for every module it imports, directly or not, the path and the **interface hash**;
-* which of its functions and globals the program needs (the others are left out).
+* which of its functions and globals the program needs (the others are left out);
+* which variables of these functions are on the heap (`LIFETIME_ANALYSIS.md`): that depends on
+  what the functions they call do with a pointer.
 
 The interface hash covers the tokens of a module without the bodies of functions
 that are only ever called. When optimizing, bodies small enough to be inlined count.

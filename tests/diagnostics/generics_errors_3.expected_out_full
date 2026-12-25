@@ -113,14 +113,4 @@ error[E0101]: type mismatch
    |
  70 | process bad143[T](T a) { T d = 1; } process c143() { bad143[Int](1); bad143[Float](1); bad143[String]("a"); bad143[P](P.make(1, 2)); }
    |                                ^  expected String, found Int (in bad143[String])
-error[E0120]: invalid address-of
-  --> tests/diagnostics/generics_errors_3.ast:52:43
-   |
- 52 | process bad130[T](T a) -> Ptr[T] { return &a; } process c130() { Int a = 3; io.println(*bad130[Int](a)); }
-   |                                           ^^ the address of a local would outlive it: it is returned (in bad130[Int])
-error[E0120]: invalid address-of
-  --> tests/diagnostics/generics_errors_3.ast:54:43
-   |
- 54 | process bad131[T](T a) -> Ptr[T] { return &a; } process c131() { Int a = 3; io.println(*bad131[Int](a)); io.println(*bad131[Float](a)); }
-   |                                           ^^ the address of a local would outlive it: it is returned (in bad131[Int])
-error: could not compile 'tests/diagnostics/generics_errors_3.ast' due to 15 previous errors
+error: could not compile 'tests/diagnostics/generics_errors_3.ast' due to 13 previous errors

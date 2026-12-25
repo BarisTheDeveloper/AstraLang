@@ -1,5 +1,5 @@
 // `id(a).in` is not a place, so that assignment is one error and stores
-// nowhere: it must not link `a` with `n` and make the store in f an E0120.
+// nowhere, and the rest of the function is checked as if it were not there.
 struct H { Ptr[Int] p; }
 struct O { Ptr[H] in; }
 process id(Ptr[O] x) -> O { return *x; }

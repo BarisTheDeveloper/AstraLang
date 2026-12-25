@@ -1,3 +1,0 @@
-process id(Ptr[Int][2] a) -> Ptr[Int][2] { return a; }
-process f() -> Ptr[Int][2] { Int x = 1; Ptr[Int][2] a; a[0] = &x; Ptr[Int][2] b = id(a); return b; }
-process main() { Ptr[Int][2] a = f(); io.println(*a[0]); }

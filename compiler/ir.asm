@@ -307,7 +307,8 @@ ir_block_new:
 .full:
         FAIL    IRE_LIMIT_BLOCKS
 
-; ir_exact() -- the newest instruction, an add, sub or mul, cannot overflow. Keeps rax.
+; ir_exact() -- the newest instruction, an add, sub or mul, cannot overflow; or a
+; `new`, for a variable (astra_hvar). Keeps rax.
 ir_exact:
         mov     edx, [ir_cur_ins]
         shl     rdx, 5

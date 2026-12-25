@@ -1,2 +1,0 @@
-process f(Int[2] a) -> Ptr[Int] { return &a[0]; }
-process main() { }

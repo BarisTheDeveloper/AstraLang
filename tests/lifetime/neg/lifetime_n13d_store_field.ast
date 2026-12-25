@@ -1,4 +1,0 @@
-struct H { Ptr[Int] p; }
-process fill(Ptr[H] h, Ptr[Int] v) { (*h).p = v; }
-process f() -> H { Int x = 1; H h; fill(&h, &x); return h; }
-process main() { }

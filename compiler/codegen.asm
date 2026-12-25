@@ -68,7 +68,7 @@ hdr2:       db "global astra_main", 10
             db "extern astra_div_zero", 10, "extern astra_overflow", 10
             db "extern astra_shift_range", 10
             db "extern astra_dead", 10, "extern astra_shadow", 10
-            db "extern astra_halloc", 10
+            db "extern astra_halloc", 10, "extern astra_hvar", 10
             db "extern astra_hfree", 10
             db "extern astra_chkstk", 10
             db "extern astra_bounds_fail", 10, 10, 0
@@ -967,6 +967,11 @@ cg_expr:
         call    EI
         call    EN
         lea     rcx, [rel t_call_halloc]
+        mov     rax, [rbp-32]
+        test    dword [rax+NA_FLAGS], FL_HEAP
+        jz      .new_plain
+        lea     rcx, [rel t_call_hvar]
+.new_plain:
         call    E
         jmp     .done
 ; ---- address-of: the address of the operand is the value --------------------
@@ -2039,6 +2044,7 @@ t_jg:       db "    jg .L", 0
 t_call_dead: db "    call astra_dead", 10, 0
 t_mov_rcx_imm: db "    mov rcx, ", 0
 t_call_halloc: db "    call astra_halloc", 10, 0
+t_call_hvar: db "    call astra_hvar", 10, 0
 t_hfree:     db "    mov rcx, rax", 10, "    call astra_hfree", 10, 0
 t_set_err:   db "    mov ecx, 2", 10, "    call astra_set_target", 10, 0
 t_ld_rax_ptr: db "    mov rax, [rax]", 10, 0

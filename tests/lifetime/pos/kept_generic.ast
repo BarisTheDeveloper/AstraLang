@@ -1,0 +1,28 @@
+// in instances of generics, in methods and through the method `at` that makes `xs[i]` work
+struct L { Int[3] v; process at(self, Int i) -> Ptr[Int] { return &self.v[i]; } process len(self) -> Int { return 3; } }
+struct R[T] {
+    T a;
+    process other(self) -> Ptr[T] { T b = self.a; return &b; }
+    process own(self) -> Ptr[T] { return &self.a; }
+}
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process copy[T](T a) -> Ptr[T] { return &a; }
+process index() -> Ptr[Int] { L xs; xs[1] = 21; return &xs[1]; }
+process method() -> Ptr[Int] { L xs; xs[1] = 22; return xs.at(1); }
+
+process main() {
+    Int a = 3;
+    let i = copy[Int](a);
+    let f = copy[Float](a);
+    let s = copy[String]("three");
+    a = 4;
+    let x = index();
+    let y = method();
+    R[Int] r;
+    r.a = 5;
+    let o = r.other();
+    let w = r.own();
+    r.a = 6;
+    wipe(3);
+    io.println(*i, *f, *s, a, *x, *y, *o, *w);
+}

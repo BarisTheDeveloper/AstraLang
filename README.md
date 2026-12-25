@@ -39,8 +39,9 @@ Working today:
   inside structs, bounds checked at compile time and at run time
 * **functions** take and return structs and arrays by value, and pointers
   (`docs/FUNCTION_ABI.md`); `Bool` and `Char` support `==` and `!=`
-* **pointers**: `Ptr[T]`, `null`, `&`, `*`, `new T`, `delete p;` (not memory
-  safe; see `docs/POINTER_DESIGN.md`)
+* **pointers**: `Ptr[T]`, `null`, `&`, `*`, `new T`, `delete p;`. Memory is
+  freed by itself, `return &x` is fine, null and use after `delete` stop the program
+  (`docs/POINTER_DESIGN.md`)
 * `io.print` / `io.println` / `io.eprint` / `io.eprintln`
 * integer `/` and `%` by zero, and out-of-bounds indexes, exit 101 with a
   message on stderr
@@ -143,11 +144,11 @@ Details and troubleshooting: `docs/BUILDING.md`.
 | `docs/FUNCTION_ABI.md` | calling convention, aggregates by value, frame layout, registers |
 | `docs/ABI_HARDENING.md` | compiler limits and a classification of every known limitation |
 | `docs/SEMANTICS_AUDIT.md` | edge-case behaviour: findings, fixes and what is unresolved |
-| `docs/LIFETIME_ANALYSIS.md` | the `E0120` pointer-escape analysis and its limits |
+| `docs/LIFETIME_ANALYSIS.md` | pointers to local variables: which variables live on the heap |
 | `docs/STAGE8_SELF_HOSTING.md` | the compiler written in Astra: bootstrap, design, limits |
 | `docs/STAGE8_1_HARDENING.md` | its verification, stress and differential tests, performance |
 | `docs/MEMORY_MODEL.md` | stack/global layout, what allocation exists |
-| `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what is unsafe |
+| `docs/POINTER_DESIGN.md` | pointer and heap semantics, and what can go wrong |
 | `docs/STDLIB.md` | the standard library: every module and function |
 | `docs/STAGE11.md` | the module system: design, rules, limits, tests |
 | `docs/STANDARD_LIBRARY.md` | what generated code calls in the runtime |

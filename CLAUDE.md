@@ -32,7 +32,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 |---|---|
 | Branch | `stage3-wip` |
 | Tests | **7554/7554** expected (about 25 minutes; needs Node.js; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies on all threads in about 6 minutes, with `2` behind it on two) |
-| Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
+| Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 16 params), if/while/for/break/continue,
@@ -43,10 +43,9 @@ bounds checked), `Ptr[T]`/`null`/`&`/`*`/`new`/`delete`
 language.
 
 Functions pass and return structs and arrays by value (`docs/FUNCTION_ABI.md`;
-caller copies, result address in `r10`). Escape rule `E0120` is a conservative, flow-insensitive lifetime analysis
-(`docs/LIFETIME_ANALYSIS.md`): it rejects returning, storing in a global or
-storing through outside pointers a possible local address, with function
-summaries. It is not memory safety.
+caller copies, result address in `r10`). A local whose address may outlive it (`return &x`) lives
+on the heap (`docs/LIFETIME_ANALYSIS.md`): in the seed `sm_heap_fn` rewrites the tree, in the
+self-hosted compiler places go through a pointer (`ON_HEAP`). Both must decide alike.
 
 **Stage 7**: the IR backend (`irlower` -> `irverify` -> `iropt` -> `irgen`,
 `irframe` for frame layout) is the default for `build|run|check`; `--ast` selects
@@ -199,7 +198,7 @@ tests/run_tests.sh      runner (see below)
 docs/                   spec, architecture, memory model, roadmap, stage logs
   FUNCTION_ABI.md       calling convention, frame layout, registers
   SEMANTICS_AUDIT.md    edge-case semantics: findings, fixes, unresolved items
-  LIFETIME_ANALYSIS.md  the E0120 pointer-escape analysis and its limits
+  LIFETIME_ANALYSIS.md  which local variables live on the heap, and why
   ABI_HARDENING.md      compiler limits; every known limitation, classified
 ```
 
@@ -253,10 +252,8 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   the runtime or a code generator run fixtures with `ASTRA_HEAP_EVERY=1`. A checked pointer
   is good only until the next call or `delete` (`may_delete` in `selfhost/63_cse.ast`,
   `d_stamp` in `compiler/iropt.asm`).
-* `E0120` is conservative: it rejects some safe code (marks are per variable and
-  never cleared, aliases are grouped and never split, a value read through a
-  parameter carries its mark) and does not detect use of a pointer after its
-  block ends. See `docs/LIFETIME_ANALYSIS.md`.
+* A node of the tree of the seed can have two parents (`s += t` on a String shares its target): a
+  pass that rewrites nodes has to mark what it has done.
 * Call blocks (aggregate copies and results) are released at the end of their
   statement, so only the call sites of one statement add up against the 32 MiB
   frame limit.
@@ -264,7 +261,7 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   generated function must never be a Win64 callback. `cld` is now the first
   instruction of both entry points and nothing executes `std`.
 * **P2**: a block whose locals have their address taken keeps its frame slots
-  (so a stale pointer never aliases another variable); such arrays in sibling
+  (a pointer to one may be used until the function ends); such arrays in sibling
   blocks add up against the 32 MiB limit. Other blocks reuse slots.
 * Stack overflow (64 MiB stack) prints `astra: stack overflow` and exits 101.
   Deep recursion is otherwise unchecked: a one-parameter function worked

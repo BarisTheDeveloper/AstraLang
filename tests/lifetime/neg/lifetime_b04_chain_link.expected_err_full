@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_b04_chain_link.ast:15:12
-   |
- 15 |     return h;

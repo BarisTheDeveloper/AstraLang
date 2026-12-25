@@ -1,0 +1,43 @@
+// the variable of a `for` is one variable for all rounds, one declared in the loop is a new one in each
+global Ptr[Int] first; global Ptr[Int] last; global Ptr[Int][4] all;
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process one() {
+    for (Int i = 0; i < 4; i++) {
+        if (i == 0) { first = &i; }
+        if (i == 2) { continue; }
+        last = &i;
+    }
+}
+process each_round() {
+    for (Int i = 0; i < 4; i++) {
+        Int x;                          // 0 in every round
+        x += i * 10;
+        all[i] = &x;
+        x++;
+    }
+}
+process nested() -> Int {
+    Int sum = 0;
+    for (Int i = 0; i < 3; i++) {
+        for (Int j = i; j < 3; j++) { all[j] = &j; if (j == 1) { break; } }
+        sum += *all[i];
+    }
+    return sum;
+}
+process stepped() -> Ptr[Int] {
+    Int n = 0;
+    for (Ptr[Int] p = &n; *p < 5; *p += 2) { last = p; }
+    return last;
+}
+process main() {
+    one();
+    wipe(3);
+    io.println(*first, *last, first == last);
+    each_round();
+    wipe(3);
+    io.println(*all[0], *all[1], *all[2], *all[3]);
+    io.println(nested());
+    let p = stepped();
+    wipe(3);
+    io.println(*p, p == last);
+}

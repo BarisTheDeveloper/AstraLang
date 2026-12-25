@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_b17_param_shared_with_local.ast:6:102
-   |
- 6 | process f(Ptr[O] o) -> Void { Int y = 1; Ptr[O] l = new O; share(o, l); Ptr[H] t = (*l).in; (*t).p = &y; }

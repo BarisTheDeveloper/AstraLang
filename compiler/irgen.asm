@@ -73,7 +73,7 @@ t_head:
         db "extern astra_print_float", 10, "extern astra_print_nl", 10
         db "extern astra_str_eq", 10, "extern astra_set_target", 10
         db "extern astra_overflow", 10, "extern astra_div_zero", 10, "extern astra_shift_range", 10
-        db "extern astra_dead", 10, "extern astra_shadow", 10, "extern astra_halloc", 10
+        db "extern astra_dead", 10, "extern astra_shadow", 10, "extern astra_halloc", 10, "extern astra_hvar", 10
         db "extern astra_hfree", 10, "extern astra_chkstk", 10
         db "extern astra_bounds_fail", 10, 10
         db "section .rdata", 10
@@ -226,6 +226,7 @@ t_copy:     db "    mov ecx, ", 1, 10, "    rep movsb", 10, 0
 t_copyq:    db "    mov rcx, [rsi+", 1, "]", 10, "    mov [rdi+", 1, "], rcx", 10, 0
 t_zero:     db "    xor eax, eax", 10, "    mov ecx, ", 1, 10, "    rep stosb", 10, 0
 t_new:      db "    mov ecx, ", 1, 10, "    call astra_halloc", 10, 0
+t_hvar:     db "    mov ecx, ", 1, 10, "    call astra_hvar", 10, 0
 t_delete:   db "    call astra_hfree", 10, 0
 t_target:   db "    mov ecx, ", 1, 10, "    call astra_set_target", 10, 0
 t_pint:     db "    call astra_print_int", 10, 0
@@ -1737,6 +1738,12 @@ gen:
         mov     ecx, eax
         call    ty_size
         mov     L1, rax
+        mov     rax, IP
+        test    dword [rax+IRI_FLAGS], IRIF_EXACT
+        jz      .new_plain
+        OUT     t_hvar, L1
+        jmp     .store
+.new_plain:
         OUT     t_new, L1
         jmp     .store
 .delete:

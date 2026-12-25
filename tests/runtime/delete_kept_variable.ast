@@ -1,0 +1,8 @@
+// a variable cannot be deleted, wherever it is
+process keep() -> Ptr[Int] { Int x = 5; return &x; }
+process main() {
+    Ptr[Int] p = keep();
+    io.println(*p);
+    delete p;
+    io.println("not reached");
+}

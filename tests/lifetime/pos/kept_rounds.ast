@@ -1,0 +1,45 @@
+// each round of a loop has variables of its own, so pointers from different rounds are
+// to different variables, whether or not they leave the function
+#use std.collections
+struct Node { Int v; Ptr[Node] next; }
+process in_array() {
+    Ptr[Int][4] all;
+    for (Int i = 0; i < 4; i++) { Int x = i * 10; all[i] = &x; x += 1; }
+    for (Int i = 0; i < 4; i++) { io.print(*all[i], ""); }
+    io.println("");
+}
+process chain(Int n) -> Int {
+    Ptr[Node] head = null;
+    Int i = 0;
+    while (i < n) { Node x; x.v = i; x.next = head; head = &x; i++; }
+    Int s = 0;
+    while (head != null) { s = s * 3 + head.v; head = head.next; }
+    return s;
+}
+process nested() {
+    Ptr[Int] last = null; Ptr[Int] first = null;
+    for (Int i = 0; i < 3; i++) {
+        Int outer = i;
+        for (Int j = 0; j < 3; j++) { Int x = i * 3 + j; if (x == 4) { first = &x; } last = &x; outer += x; }
+        if (i == 0) { io.println(outer); }
+    }
+    io.println(*first, *last);
+}
+process header() {
+    Ptr[Int] p = null;
+    for (Int i = 0; i < 5; i++) { if (i == 2) { p = &i; } }      // the counter is one variable
+    io.println(*p);
+}
+process in_list() {
+    collections.List[Ptr[Int]] xs;
+    for each (x in [5, 6, 7]) { xs.push(&x); }
+    Int s = 0;
+    for each (p in xs) { *p += 1; s = s * 10 + *p; }
+    io.println(s);
+}
+process hop() {
+    Ptr[Int] far = null;
+    for (Int i = 0; i < 3; i++) { Int x = i + 60; Ptr[Int] near = &x; Ptr[Int] mid = near; if (i == 1) { far = mid; } }
+    io.println(*far);
+}
+process main() { in_array(); io.println(chain(6)); nested(); header(); in_list(); hop(); }

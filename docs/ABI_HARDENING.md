@@ -7,8 +7,7 @@ important, what they do **not** guarantee. Every statement was checked either
 against the source or with an executable probe; anything not checked is marked
 *not verified*.
 
-**Astra is not memory safe, and this file does not claim it is.** Stage 3 is
-not complete.
+Whether Astra is memory safe has been tested, not proved: `POINTER_DESIGN.md`, "What can go wrong".
 
 ## 1. Invariants now established
 
@@ -74,10 +73,6 @@ exit code 101. No undefined behaviour follows.
 * `Void` or `AnyType` as a field, global, parameter, return, array element or
   pointee (`E0121` / `E0300`); `Void` locals are a syntax error. A struct that
   contains itself, also through an array (`E0118`).
-* Returning, or storing in a global or through an outside pointer, a value that
-  may hold the address of a local (`E0120`; conservative, `LIFETIME_ANALYSIS.md`).
-  It also rejects some safe programs (marks are per variable and never
-  cleared).
 * Integer overflow, division or modulo by zero, array index out of bounds, null
   dereference, use after `delete`, double delete, invalid delete (stack, global, interior or
   never-allocated address), out of memory, stack overflow: message on stderr,
@@ -111,14 +106,12 @@ The program is accepted and runs; the result may be wrong or undefined.
 
 ### 3.4 Impossible to detect with the current architecture
 
-These need information the compiler and runtime do not keep. They are not
-planned work; they are the reason Astra is not completely memory safe.
+* **Misuse of the functions whose names begin with `__`.** The standard library is made of them;
+  `__mem_at(p, i)` is an address without a check. A program that declares one itself is on its own.
 
-* **Out-of-bounds through a pointer.** `&a[i]` yields a plain address; the
-  bounds of `a` are not carried with it.
-* **Precise lifetime of local addresses.** `E0120` is flow-insensitive and per
-  variable; deciding whether a pointer outlives its block exactly needs a
-  flow-sensitive points-to analysis over an IR, and there is no IR.
+The two that used to stand here are gone. A pointer is to one variable, field or element, whose
+index was checked when its address was taken, and there is no arithmetic on it. A variable whose
+address is kept lives for as long as it is needed (`LIFETIME_ANALYSIS.md`).
 
 Non-ASCII file names are supported since Windows 10 1903 (`runtime/unicode.asm`,
 `BUILDING.md`); full paths may have more than 259 characters.

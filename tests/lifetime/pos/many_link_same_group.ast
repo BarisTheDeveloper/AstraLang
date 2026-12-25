@@ -1,0 +1,15 @@
+struct N { Ptr[Int] p; Ptr[N] next; }
+global Ptr[Int] G = null;
+global Ptr[N] GN = null;
+process link(Ptr[N] a, Int i, Int j, Int k, Ptr[N] b) { (*a).next = b; if (i + j + k > 0) { } }
+process bad() -> Ptr[N] {
+    Int x = 1;
+    Ptr[N] a = new N;
+    Ptr[N] b = new N;
+    link(a, 1, 2, 3, b);
+    (*b).p = &x;
+    return a;
+}
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { Ptr[N] n = bad(); wipe(3); io.println(*(*(*n).next).p); }

@@ -1,0 +1,12 @@
+struct N { Ptr[Int] p; Ptr[N] next; }
+global Ptr[Int] G = null;
+global Ptr[N] GN = null;
+process keep(Int a, Int b, Int c, Int d, Ptr[Int] e) { G = e; if (a + b + c + d > 0) { } }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() {
+    Int x = 1;
+    keep(1, 2, 3, 4, &x);
+    wipe(3);
+    io.println(*G);
+}

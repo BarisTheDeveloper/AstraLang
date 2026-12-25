@@ -1,2 +1,0 @@
-process f(Ptr[Ptr[Ptr[Int]]] a) { Int x = 1; **a = &x; }
-process main() { }

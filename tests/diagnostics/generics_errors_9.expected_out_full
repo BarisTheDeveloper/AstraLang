@@ -78,9 +78,4 @@ error[E0101]: type mismatch
    |
  16 | process max[T](T a, T b) -> T { if (a > b) { return a; } return b; }
    |                                     ^^^^^ operator > is not defined for String (in max[String])
-error[E0120]: invalid address-of
-  --> tests/diagnostics/generics_errors_9.ast:50:63
-   |
- 50 | struct R186[T] { T a; process p(self) -> Ptr[T] { T b; return &b; } } process c186() { R186[Int] r; r.p(); }
-   |                                                               ^^ the address of a local would outlive it: it is returned (in R186[Int].p)
-error: could not compile 'tests/diagnostics/generics_errors_9.ast' due to 15 previous errors
+error: could not compile 'tests/diagnostics/generics_errors_9.ast' due to 14 previous errors

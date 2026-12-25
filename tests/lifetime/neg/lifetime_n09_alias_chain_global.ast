@@ -1,3 +1,0 @@
-global Ptr[Int] g;
-process f() { Int x = 1; Ptr[Int] a = &x; Ptr[Int] b = a; g = b; }
-process main() { }

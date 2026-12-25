@@ -1,0 +1,17 @@
+struct H { Ptr[Int] p; }
+struct O { Ptr[H] in; }
+struct N { Ptr[N] next; Ptr[Int] p; }
+global Ptr[H] gh = null;
+global O go;
+process wrap(Ptr[H] h) -> O { O o; o.in = h; return o; }
+process leak() -> Ptr[H] {
+    Int x = 111;
+    Ptr[H] h = new H;
+    O w = wrap(h);
+    Ptr[H] t = w.in;
+    (*t).p = &x;
+    return h;
+}
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { Ptr[H] r = leak(); wipe(3); io.println(*r.p); }

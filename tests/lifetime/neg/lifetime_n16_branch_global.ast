@@ -1,3 +1,0 @@
-global Ptr[Int] g;
-process f(Bool c) { Int x = 1; if (c) { g = &x; } }
-process main() { }

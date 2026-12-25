@@ -1,5 +1,0 @@
-struct H { Ptr[Int] p; Int n; }
-process id(Ptr[H] p) -> Ptr[H] { return p; }
-process st(Ptr[H] h, Ptr[Int] s) { (*h).p = s; }
-process f() -> Ptr[H] { Int x = 4242; Ptr[H] h = new H; st(id(h), &x); return h; }
-process main() { Ptr[H] _h = f(); }

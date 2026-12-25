@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_n12d_mutual_recursion.ast:4:31
-   |
- 4 | process f() { Int x = 1; ping(&x, 4); }

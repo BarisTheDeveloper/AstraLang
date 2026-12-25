@@ -51,6 +51,8 @@ const Int F_EACH = 512;                 // N_VARDECL: made by `for each`; names 
                                         // bound, and it may be a copy of an array
 const Int F_FOUND = 1024;               // the same: its values have been looked at
 
+const Int F_HEAP = 16384;               // N_VARDECL: the variable is on the heap. N_ADDR: so is the
+                                        // copy of a call's result it points to (45_escape.ast)
 const Int F_GENERIC = 4096;             // N_FN: of a generic, read for itself: there is no code
 const Int F_INST = 8192;                // N_FN: of a generic with its types
 const Int F_SELF = 2048;                // N_FN: its first parameter is `self`

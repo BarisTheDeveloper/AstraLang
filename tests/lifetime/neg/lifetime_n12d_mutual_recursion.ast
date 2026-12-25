@@ -1,5 +1,0 @@
-global Ptr[Int] g;
-process ping(Ptr[Int] p, Int n) { if (n > 0) { pong(p, n - 1); } }
-process pong(Ptr[Int] p, Int n) { if (n > 0) { ping(p, n - 1); } else { g = p; } }
-process f() { Int x = 1; ping(&x, 4); }
-process main() { }

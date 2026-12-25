@@ -1,3 +1,0 @@
-process put(Ptr[Ptr[Int]] dst, Ptr[Int] src) { *dst = src; }
-process f() -> Ptr[Int] { Int x = 1; Ptr[Int] q; put(&q, &x); return q; }
-process main() { }

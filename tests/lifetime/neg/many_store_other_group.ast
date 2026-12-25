@@ -1,9 +1,0 @@
-struct N { Ptr[Int] p; Ptr[N] next; }
-global Ptr[Int] G = null;
-global Ptr[N] GN = null;
-process put(Int a, Int b, Int c, Int d, Ptr[N] to, Int e, Int f, Ptr[Int] v) { (*to).p = v; if (a + b + c + d + e + f > 0) { } }
-process bad(Ptr[N] out) {
-    Int x = 1;
-    put(1, 2, 3, 4, out, 5, 6, &x);
-}
-process main() { N n; bad(&n); }

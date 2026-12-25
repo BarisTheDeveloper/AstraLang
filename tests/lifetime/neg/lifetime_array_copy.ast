@@ -1,4 +1,0 @@
-// the marks of an array go with its copies
-process f() -> Ptr[Int][2] { Int x = 1; Ptr[Int][2] a = [&x, null]; Ptr[Int][2] b = a; return b; }
-process g() -> Ptr[Int][2] { Int x = 1; Ptr[Int][2] a = [&x, null]; Ptr[Int][2] b; Ptr[Int][2] c; c = b = a; return c; }
-process main() { let _p = f(); let _q = g(); }

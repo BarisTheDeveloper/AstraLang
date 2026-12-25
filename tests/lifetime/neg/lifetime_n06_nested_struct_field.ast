@@ -1,4 +1,0 @@
-struct In { Ptr[Int] p; }
-struct Out { In i; Int n; }
-process f() -> Out { Int x = 1; Out o; o.i.p = &x; return o; }
-process main() { }

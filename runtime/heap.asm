@@ -45,6 +45,7 @@ extern __ImageBase
 
 global astra_shadow
 global astra_halloc
+global astra_hvar
 global astra_hfree
 global astra_dead
 
@@ -675,6 +676,18 @@ hp_new:
 astra_halloc:
         mov     edx, HS_OBJECT
         jmp     hp_new
+
+; ---------------------------------------------------------------------------
+; astra_hvar(rcx = bytes) -> rax = zeroed memory for a variable whose address outlives its
+; block. It is not the start of the object, so `delete &x` is still an invalid delete.
+; ---------------------------------------------------------------------------
+astra_hvar:
+        sub     rsp, 40
+        add     rcx, 16
+        call    astra_halloc
+        add     rax, 16
+        add     rsp, 40
+        ret
 
 ; ---------------------------------------------------------------------------
 ; hp_block(rax = address - hp_base, below the used part) -> rax = the shadow of the block

@@ -1,0 +1,37 @@
+// the address of a variable outlives it: the variable is kept
+struct P { Int a; Int b; process me(self) -> Ptr[P] { return &self; } process part(self) -> Ptr[Int] { return &self.b; } }
+struct H { Ptr[Int] p; Int n; }
+global Ptr[Int] gp;
+process one() -> Ptr[Int] { Int x = 7; x += 1; return &x; }
+process param(Int x) -> Ptr[Int] { x *= 2; return &x; }
+process whole(P p) -> Ptr[P] { p.a += 1; return &p; }
+process field() -> Ptr[Int] { P p; p.b = 9; return &p.b; }
+process element() -> Ptr[Int] { Int[5] a = [1, 2, 3, 4, 5]; Int i = 3; return &a[i]; }
+process holder() -> H { Int x = 11; H h; h.p = &x; h.n = 1; x += 1; return h; }
+process to_global() { Int x = 13; gp = &x; }
+process keep(Ptr[Ptr[Int]] to, Ptr[Int] what) { *to = what; }
+process stored() -> Ptr[Int] { Int x = 15; Ptr[Int] p = null; keep(&p, &x); return p; }
+process same(Ptr[Int] p) -> Ptr[Int] { return p; }
+process again(Ptr[Int] p, Int n) -> Ptr[Int] { if (n == 0) { return p; } return again(p, n - 1); }
+process through() -> Ptr[Int] { Int x = 17; return again(same(&x), 5); }
+process make(Int a) -> P { P p; p.a = a; p.b = a + 1; return p; }
+process text() -> Ptr[String] { String s = "kept"; s = s + "!"; return &s; }
+process twice() -> Ptr[Ptr[Int]] { Int x = 21; Ptr[Int] p = &x; return &p; }
+process fl() -> Ptr[Float] { Float f = 1.5; f *= 2.0; return &f; }
+process empty() -> Ptr[P] { P p; return &p; }
+process used(Int n) -> Int { Int[64] fill; for (Int i = 0; i < 64; i++) { fill[i] = n + i; } return fill[63]; }
+
+process main() {
+    Ptr[Int] a = one(); Ptr[Int] b = one(); used(1);
+    *a += 100;
+    io.println(*a, *b);
+    P v = make(3);
+    Ptr[Int] c = param(21); Ptr[P] d = whole(v); Ptr[Int] e = field(); Ptr[Int] f = element();
+    H h = holder(); to_global(); Ptr[Int] g = stored(); Ptr[Int] k = through();
+    used(2);
+    io.println(*c, d.a, d.b, v.a, *e, *f, *h.p, *gp, *g, *k);
+    Ptr[P] t = make(30).me(); Ptr[Int] u = make(40).part(); used(3);
+    io.println(t.a, t.b, *u, make(50).me().b);
+    Ptr[String] s = text(); Ptr[Ptr[Int]] w = twice(); Ptr[Float] x = fl(); Ptr[P] y = empty(); used(4);
+    io.println(*s, **w, *x, y.a, y.b);
+}

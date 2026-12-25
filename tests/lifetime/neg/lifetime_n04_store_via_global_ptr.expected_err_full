@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_n04_store_via_global_ptr.ast:3:33
-   |
- 3 | process f() { Int x = 1; *gpp = &x; }

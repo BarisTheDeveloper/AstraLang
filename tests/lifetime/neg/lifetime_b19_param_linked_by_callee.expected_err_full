@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_b19_param_linked_by_callee.ast:6:81
-   |
- 6 | process f(Ptr[O] o) -> Void { Int y = 1; Ptr[H] n = new H; link(o, n); (*n).p = &y; }

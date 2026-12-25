@@ -683,7 +683,7 @@ process emit_body(Int b) {
             line("    rep stosb");
         } else if (op == OP_NEW) {
             num_line("    mov ecx, ", TYS[TYS[ty].elem].size, "");
-            line("    call astra_halloc");
+            if (known_fit(i)) { line("    call astra_hvar"); } else { line("    call astra_halloc"); }
             result(i, -1);
         } else if (op == OP_DELETE) {
             load("rcx", a);
@@ -921,6 +921,7 @@ process emit_header() {
     line("extern astra_dead");
     line("extern astra_shadow");
     line("extern astra_halloc");
+    line("extern astra_hvar");
     line("extern astra_hfree");
     line("extern astra_chkstk");
     line("extern astra_bounds_fail");
@@ -1077,6 +1078,7 @@ process emit_entry() {
 
 process compile_fn(Int f) {
     lower_fn(f);
+    for (Int l = 0; l < NLOCAL; l++) { ON_HEAP[l] = false; }     // from here on, a pointer like any other
     verify_or_die("after lowering");
     for (Int i = 0; i < NINST; i++) { USES[i >> 16][i & 65535] = 0; }
     if (OPTIMIZE) {

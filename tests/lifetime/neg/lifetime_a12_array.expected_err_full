@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_a12_array.ast:13:12
-   |
- 13 |     return h;

@@ -123,14 +123,4 @@ warning[W0001]: unused variable
    |
  55 | process at48(Int i) -> Int { return i; } process len48() -> Int { return 1; } process c48() { at48[1]; for each (x in len48()) { } }
    |                                                                                                                  ^ prefix the name with '_' if it is intentional
-error[E0120]: invalid address-of
-  --> tests/diagnostics/index_method_errors_2.ast:17:52
-   |
- 17 | process c24() -> Ptr[Int] { L xs; xs.n = 3; return &xs[1]; }
-   |                                                    ^^ the address of a local would outlive it: it is returned
-error[E0120]: invalid address-of
-  --> tests/diagnostics/index_method_errors_2.ast:19:52
-   |
- 19 | process c25() -> Ptr[Int] { L xs; xs.n = 3; return xs.at(1); }
-   |                                                    ^^^^^ the address of a local would outlive it: it is returned
-error: could not compile 'tests/diagnostics/index_method_errors_2.ast' due to 19 previous errors
+error: could not compile 'tests/diagnostics/index_method_errors_2.ast' due to 17 previous errors

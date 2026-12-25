@@ -1,0 +1,10 @@
+global Ptr[Int] KEEP;
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() {
+    Int n = 1;
+    Ptr[Int][2] ps = [&n, null];
+    for each (p in ps) { KEEP = p; }
+    wipe(3);
+    io.println(KEEP == null);
+}

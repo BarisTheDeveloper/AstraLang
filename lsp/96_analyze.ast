@@ -64,7 +64,7 @@ process reset_front_end() {
     Imp no_import;
     for (Int i = 0; i <= NIMPS && i < 4096; i++) { IMPS[i] = no_import; }
     Fn no_function;
-    for (Int i = 0; i < 8192; i++) { FNS[i] = no_function; FN_CALLED[i] = false; FN_CHECKED[i] = false; FN_ASKED[i] = false; FN_SUM[i] = 0; FN_SUM2[i] = 0; FN_SUM3[i] = 0; FN_NVAR[i] = 0; }
+    for (Int i = 0; i < 8192; i++) { FNS[i] = no_function; FN_CALLED[i] = false; FN_CHECKED[i] = false; FN_ASKED[i] = false; FN_NVAR[i] = 0; }
     Gl no_global;
     for (Int i = 0; i <= NGLOBALS && i < 1024; i++) { GLOBALS[i] = no_global; }
     NERR = 0; NWARN = 0; SRC = ""; SRC_MOD = 0; NLINES = 0;
@@ -78,7 +78,7 @@ process reset_front_end() {
     NEACH = 0; IN_CASE = false; NCASE_SEEN = 0;
     NFNS = 0; NGLOBALS = 0; NVARS = 0; NSCOPE = 0; NKEPT = 0; CUR_RET = 0; LOOP_DEPTH = 0; FRAME_BYTES = 0;
     MAIN_FN = -1; CALL_DEPTH = 0; NLITS = 0; TOO_DEEP = false;
-    CUR_F = 0; CUR_NVAR = 0; TAINT_CHANGED = false; SUM_CHANGED = false; REPORT = false; RET_HAS_PTR = false; ALIAS_GLB = false;
+    ESC_CHANGED = false; ESC_FN = 0;
     NLV = 0;
 }
 

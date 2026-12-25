@@ -1,4 +1,0 @@
-global Ptr[Int][2] g;
-process same(Ptr[Int][2] a) -> Ptr[Int][2] { return a; }
-process f() -> Void { Int x = 1; Ptr[Int][2] a; a[0] = &x; g = same(a); }
-process main() { f(); }

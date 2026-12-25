@@ -1,0 +1,12 @@
+// 8 GB of variables whose address was kept for a while: the memory is used again
+struct Big { Int[1000] v; Ptr[Big] before; }
+global Ptr[Big] K;
+process make(Int n) -> Ptr[Big] { Big b; b.v[n % 1000] = n; b.before = K; return &b; }
+process main() {
+    Int sum = 0;
+    for (Int i = 0; i < 1000000; i++) {
+        K = make(i);
+        if (K.before != null) { sum += K.before.v[(i - 1) % 1000]; K.before.before = null; }
+    }
+    io.println(sum, K.v[999]);
+}

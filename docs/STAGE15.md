@@ -124,9 +124,8 @@ a function of module m or a method of a variable m. The variables in scope are k
 `sm_has_method`, `on_variable` decide it by the type of the variable.
 
 The lifetime analysis (`docs/LIFETIME_ANALYSIS.md`) sees `&a` handed to a function, as if it
-were written, and `&` of the result of a call counts as the address of a local. It does
-not tell the address of `a` from what a method reads through it, so for a local `a` a method
-that returns a pointer out of it cannot be returned further (`E0120`).
+were written. If the method keeps it, `a` lives on the heap, and so does the result of a call
+that such a method is called on.
 
 For incremental builds the body of a method is left out of the interface of its module, like
 that of a function, unless it may be copied into its callers.

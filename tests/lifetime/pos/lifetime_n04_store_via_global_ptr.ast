@@ -1,0 +1,6 @@
+global Ptr[Int] gp;
+global Ptr[Ptr[Int]] gpp;
+process f() { Int x = 1; *gpp = &x; }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { gpp = &gp; f(); wipe(3); io.println(*gp); }

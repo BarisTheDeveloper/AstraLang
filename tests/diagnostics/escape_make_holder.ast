@@ -1,4 +1,0 @@
-struct H { Ptr[Int] p; Int n; }
-process make_holder(Ptr[Int] p) -> H { H h; h.p = p; return h; }
-process f() -> H { Int x = 1; return make_holder(&x); }
-process main() { }

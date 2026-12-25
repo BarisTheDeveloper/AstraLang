@@ -212,6 +212,8 @@
 %define FL_ENUM         131072 ; N_STRUCT: an enum; its N_FIELDs have the number in NA_D
 %define FL_METHOD       262144 ; N_FN: declared in a struct. N_CALL: made from `a.f(b)`, its
                                ; first argument, the address of a, has been checked
+%define FL_HEAP         16777216 ; N_VARDECL: the variable is on the heap. N_ADDR: so is the copy of a
+                                 ; call's result it points to. N_NEW: made for one of these (sm_heap_fn)
 %define FL_SELF         524288 ; N_FN: its first parameter is `self`
 %define FL_GENERIC      1048576 ; N_FN, N_STRUCT: of a generic, read for itself: there is no code
 %define FL_INST         2097152 ; the same: of a generic with its types
@@ -248,7 +250,8 @@
 ;   [rbp-L-8*(i+1)]    temporary i
 ;   [rsp .. rsp+31]    shadow space; rsp = rbp - align16(L + 8*temps + 32)
 %define FRAME_LOCAL_MAX 0x2000008   ; 32 MiB of locals + the 8-byte r10 save (E0201)
-%define MAX_VARS        8192        ; variables per function (taint bitmap, E0201)
+%define MAX_VARS        8192        ; variables per function (E0201)
+%define MAX_VIDS        8208        ; and the parameters that are moved to the heap
 
 ; ------------------------------------------------------- error codes ------
 %define E_CHAR          1    ; E0001

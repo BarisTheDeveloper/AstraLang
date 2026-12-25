@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_b21_struct_read_out.ast:5:88
-   |
- 5 | process f() -> Ptr[Int] { Int x = 1; Ptr[H] h = new H; (*h).p = &x; H v = *h; return v.p; }

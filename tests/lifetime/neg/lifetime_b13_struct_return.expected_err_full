@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_b13_struct_return.ast:13:12
-   |
- 13 |     return h;

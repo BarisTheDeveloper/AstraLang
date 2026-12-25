@@ -213,21 +213,22 @@ process main() -> Void {
   pointer to a struct that can be indexed (section 3e).
 * A dot goes through one pointer: `n.next.value` is `(*(*n).next).value`.
 * `&` takes a variable, field, element or `*p`; not a temporary or anything
-  rooted in a `const`. `return &local` and `global = &local` are rejected.
+  rooted in a `const` (`E0120`). The address of a local variable or parameter may be returned
+  and stored anywhere: the variable lives for as long as something points to it
+  (`LIFETIME_ANALYSIS.md`). A variable declared in a loop is a new one in every round.
 * Dereferencing null stops the program: `astra: null pointer dereference`.
 * `new T` takes a primitive, pointer or struct type (no `new T[n]`). It is
   zeroed and never null; running out of memory stops the program with
   `astra: out of memory`. An object that nothing points to any more is freed by itself.
 * `delete p;` ends the object now; it is never needed. Using it afterwards, through any
   pointer, stops the program: `astra: use after delete`. It ignores null. A second delete stops with `astra: double delete`,
-  a stack, global or non-zero-offset interior address with
+  the address of a variable or a non-zero-offset interior address with
   `astra: invalid delete`. The address of a first field or element is the
   block's start and frees the whole block.
 * All these runtime errors go to stderr with exit code 101.
 * A top-level pointer variable needs `global`.
 
-**This is not memory safety.** Use after `delete`, reused addresses and
-dangling pointers to locals are not detected. See `POINTER_DESIGN.md`.
+What can still go wrong with a pointer: `POINTER_DESIGN.md`.
 
 ## 3d. Enums
 
@@ -353,9 +354,7 @@ process main() -> Void {
   each one when the argument is evaluated, so the callee changing its parameter
   never affects the caller, and `f(x, change_x())` sees the old `x`. An aggregate
   result is written to caller storage whose address is passed in `r10`.
-  Array types must match exactly, length included. Returning a value that may
-  hold the address of a local is `E0120`, as is storing it in a global or
-  through a pointer into outside memory (`LIFETIME_ANALYSIS.md`). `main` takes no parameters and returns
+  Array types must match exactly, length included. `main` takes no parameters and returns
   a scalar. Details and limits: `FUNCTION_ABI.md`.
 * Calls use an internal convention close to Microsoft x64: integer-class
   arguments in `rcx, rdx, r8, r9`, float-class arguments in `xmm0..xmm3`
@@ -672,7 +671,7 @@ Codes implemented:
 | `E0117` | duplicate struct or field name |
 | `E0118` | recursive struct type |
 | `E0119` | operation not defined for this type |
-| `E0120` | invalid address-of, or a possible local address that is returned, stored in a global or through a pointer into outside memory |
+| `E0120` | invalid address-of: of something that is not a variable, field, element or `*p`, or of a constant |
 | `E0121` | invalid allocation or pointee type |
 | `E0122` | invalid use of `null` |
 | `E0123` | unsupported pointer operation |

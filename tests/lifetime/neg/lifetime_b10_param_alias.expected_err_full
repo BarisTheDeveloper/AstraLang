@@ -1,4 +1,0 @@
-warning[W0001]: unused variable
-  --> tests/lifetime/neg/lifetime_b10_param_alias.ast:8:9
-   |
- 8 |     Int x = 111;

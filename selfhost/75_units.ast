@@ -252,7 +252,7 @@ process unit_key(Int m, String setup) -> String {
     }
     // functions and variables that nothing uses are left out of the object
     for (Int f = 0; f < NFNS; f++) {
-        if (NEEDED[f] && module_of(FNS[f].node) == m) { hash_text(unit_types(plain_name(FNS[f].name))); }
+        if (NEEDED[f] && module_of(FNS[f].node) == m) { hash_text(unit_types(plain_name(FNS[f].name))); hash_text(text_of(FN_BOXES[f])); }
     }
     for (Int g = 0; g < NGLOBALS; g++) {
         if (VAR_NEEDED[g] && module_of(GLOBALS[g].node) == m) { hash_text(plain_name(GLOBALS[g].name)); }

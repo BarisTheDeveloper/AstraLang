@@ -1,0 +1,14 @@
+global Ptr[Ptr[Int]] gpp;
+global Ptr[Int] slot;
+process put(Ptr[Ptr[Ptr[Int]]] b) { *b = gpp; }
+process get(Ptr[Ptr[Ptr[Int]]] b) -> Ptr[Ptr[Int]] { return *b; }
+process setup() {
+    Int x = 42;
+    Ptr[Ptr[Ptr[Int]]] box = new Ptr[Ptr[Int]];
+    put(box);
+    Ptr[Ptr[Int]] t = get(box);
+    *t = &x;
+}
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { gpp = &slot; setup(); wipe(3); io.println(*slot, **gpp); }

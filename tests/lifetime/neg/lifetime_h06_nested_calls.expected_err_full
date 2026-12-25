@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_h06_nested_calls.ast:4:90
-   |
- 4 | process f() -> Ptr[H] { Int x = 4242; Ptr[H] h = new H; (*id(pick(2, h))).p = &x; return h; }

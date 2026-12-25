@@ -1,7 +1,0 @@
-global Ptr[Int] g;
-process save(Ptr[Int] p) { g = p; }
-process w1(Ptr[Int] a, Int n) { save(a); }
-process w2(Int n, Ptr[Int] b) { w1(b, n); }
-process w3(Ptr[Int] c) { w2(1, c); }
-process f() { Int x = 1; w3(&x); }
-process main() { }

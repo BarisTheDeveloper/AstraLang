@@ -1,34 +1,27 @@
-// ------------------------------------------------------- lifetime analysis ---
-// E0120: the address of a local must not outlive its frame. The model is the
-// seed compiler's (docs/LIFETIME_ANALYSIS.md): one mark word per variable,
-// alias classes, and per-function summaries computed to a fixed point.
-const Int TM_LOCAL = 1;             // may hold, or lead to, a local's address
-const Int TM_OUT = 2;               // may point outside the frame
-const Int TM_ADDR = 4;              // a pointer-bearing local whose address is taken
-const Int TM_GLB = 8;               // OUT because it came from a global
-const Int TM_P0 = 16;               // 16, 32, 64, 128: holds the value of a parameter of group i
-const Int TM_HELD = 256;            // the class was put in global memory
-const Int TM_C0 = 512;              // bits 9-12: holds something read through that parameter
-const Int TM_D0 = 8192;             // bits 13-16: leads to memory that holds the value of that parameter
-const Int TM_VALUE = 130811;        // every bit but ADDRTAKEN and HELD
-
-global Int[8192] TAINT;
-global Int[8192] ALIAS;
-global Int[8192] ALIAS_CLS;
-global Int[8192] FN_SUM;            // bits 0-3 leak, 4-7 links in a group, 8-23 store out, 24-29 links
-global Int[8192] FN_SUM2;           // bits 0-3 result, 4 global, 8-11 global into param, 12-15 the result was
-                                    // read through the parameter, 16-19 it leads to its value
-global Int[8192] FN_SUM3;           // what was read through i: bits 0-15 stored through j, 16-19 leaked
-global Int[8192] KEPT;              // variable of a `for each` -> the `&place` it was made of, or 0
-// parameter i and i + 4 are one group and share their bits
+// ------------------------------------------------- where variables live -----
+// A variable is on the stack, and gone when its block or its function ends. One whose
+// address may still be in use after that gets memory of its own from the heap, which the
+// collector takes back (docs/LIFETIME_ANALYSIS.md). It does when `&x`, or a pointer that
+// may be `&x`,
+//     * is returned, or stored in a global or through a pointer,
+//     * is passed for a parameter that the callee does one of these with,
+//     * gets into a variable of an outer loop: every round has an x of its own.
+// So does the result of a call that a method is called on, if the method keeps `self`.
+// Nothing is assumed about memory: what is stored through a pointer is kept. So what is
+// read through one is never the address of something on the stack.
+// The seed does the same (sm_escape_all in compiler/sema.asm).
 global Int[8192] FN_NVAR;
-global Int CUR_F = 0;
-global Int CUR_NVAR = 0;
-global Bool TAINT_CHANGED = false;
-global Bool SUM_CHANGED = false;
-global Bool REPORT = false;
-global Bool RET_HAS_PTR = false;
-global Bool ALIAS_GLB = false;
+global Int[8192] FN_KEEP;           // bit i: the function keeps the pointers in parameter i
+global Int[8192] FN_BOXES;          // hash of what of the function is on the heap
+global Bool[8192] V_KEPT;           // variable: the pointers in it are kept somewhere
+global Int[8192] V_DEPTH;           // the number of loops it is declared in
+global Int[8192] V_LEVEL;           // the same of the outermost variable they may get into
+global Int[8192] V_DECL;            // its N_VARDECL
+global Bool ESC_CHANGED = false;
+global Int ESC_FN = 0;
+
+const Int TO_KEEP = -1;             // where a value goes: a variable, or one of these
+const Int TO_USE = -2;              // it is only used
 
 process has_ptr(Int t, Int depth) -> Bool {
     if (depth > 64) { return false; }
@@ -43,494 +36,154 @@ process has_ptr(Int t, Int depth) -> Bool {
     return false;
 }
 
-process sum_or(Int bits) {
-    Int v = FN_SUM[CUR_F] | bits;
-    if (v != FN_SUM[CUR_F]) { FN_SUM[CUR_F] = v; SUM_CHANGED = true; }
-}
-process sum2_or(Int bits) {
-    Int v = FN_SUM2[CUR_F] | bits;
-    if (v != FN_SUM2[CUR_F]) { FN_SUM2[CUR_F] = v; SUM_CHANGED = true; }
-}
-
-process sum3_or(Int bits) {
-    Int v = FN_SUM3[CUR_F] | bits;
-    if (v != FN_SUM3[CUR_F]) { FN_SUM3[CUR_F] = v; SUM_CHANGED = true; }
-}
-
-// the groups of the parameters in marks, in whatever way
-process params_in(Int m) -> Int { return (m >> 4 | m >> 9 | m >> 13) & 15; }
-// the marks of something that leads to a value with the marks m
-process led(Int m) -> Int { return m | (m >> 4 & 15) << 13; }
-// the marks of what is read through a pointer with the marks m
-process loaded(Int m) -> Int {
-    Int d = m >> 13 & 15;
-    return m & (TM_LOCAL | TM_OUT | TM_GLB) | ((m >> 4 | m >> 9) & 15) << 9 | d << 4 | d << 13;
-}
-
-process taint_or(Int v, Int bits) {
-    Int m = TAINT[v] | bits;
-    if (m != TAINT[v]) { TAINT[v] = m; TAINT_CHANGED = true; }
-}
-
-process esc_report(Int n, String why) {
-    if (!REPORT) { return; }
-    __sb_reset(4);
-    __sb_puts(4, "the address of a local would outlive it");
-    __sb_puts(4, why);
-    err_node(120, n, __sb_str(4));
-}
-
-// the variable or `*p` a place lives in, seeing through `*&x`
-process taint_root(Int n) -> Int {
+// the variable, the `*p` or the temporary a place is in, seeing through `*&x`
+process place_home(Int n) -> Int {
     while (true) {
         while (nk(n) == N_INDEX || nk(n) == N_FIELD) { n = na(n); }
-        if (nk(n) != N_DEREF || nk(na(n)) != N_ADDR) { break; }
+        if (nk(n) != N_DEREF || nk(na(n)) != N_ADDR) { return n; }
         n = na(na(n));
     }
     return n;
 }
 
-// the marks of what is read through a pointer after one step or any number of them;
-// m: those after one
-process reached(Int m) -> Int {
-    m |= loaded(m);
-    return m | loaded(m);
+process to_heap(Int n, Int mark) {
+    if ((nd(n) & F_HEAP) != 0) { return; }
+    set_d(n, nd(n) | F_HEAP);
+    FN_BOXES[ESC_FN] = FN_BOXES[ESC_FN] + mark * mark % 1000003 * 7 + 1;       // in any order
+    ESC_CHANGED = true;
 }
 
-// Two sets of marks at once, because either may need the other for every argument of a call,
-// and calls can be nested deeply: bits 0-31 those of the value of an expression, 32-63 those
-// of what is read through the pointer it gives, or through one in its value.
-process marks_of(Int n) -> Int {
-    if (n == 0) { return 0; }
-    Int k = nk(n);
-    if (k == N_ASSIGN) { return marks_of(nb(n)); }
-    Int all = 0;
-    if (k == N_ADDR) {
-        if (nty(n) == TY_ERR) { return 0; }
-        Int r = taint_root(na(n));
-        if (nk(r) == N_DEREF) { return marks_of(na(r)); }
-        all = TM_LOCAL;                                 // also of a value a call gave back
-        if (nk(r) == N_VAR && nd(r) == 1) { all = TM_OUT | TM_GLB; }
-        return all | taint_of(r) << 32;
+// the pointers in variable v get to `to`
+process var_flows(Int v, Int to) {
+    if (to == TO_USE) { return; }
+    if (to == TO_KEEP || V_KEPT[to]) {
+        if (!V_KEPT[v]) { V_KEPT[v] = true; ESC_CHANGED = true; }
+        return;
     }
-    if (!has_ptr(nty(n), 0)) { return 0; }
-    if (k == N_VAR) {
-        if (nd(n) == 1) { all = TM_OUT | TM_GLB; } else { all = TAINT[nc(n)] & TM_VALUE; }
-        if (nd(n) == 0 && KEPT[nc(n)] != 0) { return all | load_of(KEPT[nc(n)]) << 32; }
-    }
-    else if (k == N_FIELD || k == N_INDEX) { all = taint_of(na(n)); }
-    else if (k == N_DEREF) { all = load_of(na(n)); }
-    else if (k == N_ARRAY || (k == N_CALL && nc(n) < 0)) {
-        // a call without a function record: the value may carry whatever an argument does
-        for (Int a = nb(n); a != 0; a = nx(a)) { all |= taint_of(a); }
-    }
-    else if (k == N_CALL) {
-        Int sum = FN_SUM2[nc(n)];
-        Int through = 0;
-        if ((sum & 16) != 0) { all = TM_OUT | TM_GLB; through = all; }
-        Int i = 0;
-        for (Int a = nb(n); a != 0; a = nx(a)) {
-            if ((sum >> i & 69633) != 0) {              // bits 0, 12 and 16
-                Int marks = marks_of(a);
-                Int value = marks & 4294967295;
-                Int far = reached(marks >> 32);
-                if ((sum >> i & 1) != 0) { all |= value; through |= marks >> 32; }
-                if ((sum >> (i + 12) & 1) != 0) { all |= far; through |= far; }
-                if ((sum >> (i + 16) & 1) != 0) { all |= led(value); through |= value | far; }
-            }
-            i = i + 1 & 3;
-        }
-        return all | through << 32;
-    }
-    return all | loaded(all) << 32;
+    if (V_LEVEL[to] < V_LEVEL[v]) { V_LEVEL[v] = V_LEVEL[to]; ESC_CHANGED = true; }
 }
 
-process taint_of(Int n) -> Int { return marks_of(n) & 4294967295; }
-process load_of(Int n) -> Int { return marks_of(n) >> 32; }
-process reach_of(Int n) -> Int { return reached(load_of(n)); }
-
-process alias_find(Int v) -> Int {
-    while (ALIAS[v] != v) {
-        ALIAS[v] = ALIAS[ALIAS[v]];
-        v = ALIAS[v];
-    }
-    return v;
-}
-
-process alias_union(Int a, Int b) {
-    Int ra = alias_find(a);
-    Int rb = alias_find(b);
-    if (ra == rb) { return; }
-    ALIAS[rb] = ra;
-    ALIAS_CLS[ra] |= ALIAS_CLS[rb];
-    TAINT_CHANGED = true;
-}
-
-process alias_owe(Int v, Int marks) { ALIAS_CLS[alias_find(v)] |= marks; }
-
-process alias_spread() {
-    for (Int v = 0; v < CUR_NVAR; v++) {
-        Int owed = ALIAS_CLS[alias_find(v)];
-        if (owed != 0) { taint_or(v, owed); }
-    }
-}
-
-// the marks of the whole class of v (-1: none)
-process alias_marks(Int v) -> Int {
-    if (v < 0) { return 0; }
-    Int root = alias_find(v);
-    Int marks = 0;
-    for (Int i = 0; i < CUR_NVAR; i++) {
-        if (alias_find(i) == root) { marks |= TAINT[i]; }
-    }
-    return marks;
-}
-
-// the local variables an expression's value may be read from: all joined with
-// v; returns a member of the class, or -1
-process alias_roots(Int n, Int v) -> Int {
-    while (n != 0) {
+// the pointers in the value of n get to `to`
+process flows(Int n, Int to) {
+    while (n != 0 && has_ptr(nty(n), 0)) {
         Int k = nk(n);
-        if (k == N_FIELD || k == N_INDEX || k == N_DEREF || k == N_ADDR) { n = na(n); }
-        else if (k == N_ASSIGN) {
-            v = alias_roots(na(n), v);
-            n = nb(n);
-        } else if (k == N_ARRAY) {
-            for (Int a = nb(n); a != 0; a = nx(a)) { v = alias_roots(a, v); }
-            return v;
-        } else if (k == N_CALL) {
-            Int sum = 15;               // no function record: any of them
-            if (nc(n) >= 0) { sum = FN_SUM2[nc(n)]; sum = sum | sum >> 12 | sum >> 16; }
-            Int a = nb(n);
-            Int i = 0;
-            while (a != 0) {
-                if ((sum >> (i & 3) & 1) != 0) { v = alias_roots(a, v); }
-                a = nx(a);
-                i += 1;
+        if (k == N_VAR) {
+            if (nd(n) == 0) { var_flows(nc(n), to); }
+            return;
+        }
+        if (k == N_ARRAY) {
+            for (Int a = nb(n); a != 0; a = nx(a)) { flows(a, to); }
+            return;
+        }
+        if (k == N_ASSIGN) { n = nb(n); }
+        else if (k == N_FIELD || k == N_INDEX) { n = na(n); }
+        else if (k == N_DEREF && nk(na(n)) == N_ADDR) { n = na(na(n)); }
+        else if (k == N_ADDR) {
+            Int at = place_home(na(n));
+            if (nk(at) == N_DEREF) { n = na(at); continue; }
+            if (nk(at) != N_VAR) {
+                flows(at, TO_KEEP);
+                if (to != TO_USE) { to_heap(n, ntk(n) - ntk(FNS[ESC_FN].node) + 8192); }
+                return;
             }
-            return v;
-        } else if (k == N_VAR) {
-            if (nd(n) == 1) { ALIAS_GLB = true; return v; }
-            if (v < 0) { return nc(n); }
-            alias_union(v, nc(n));
-            return v;
-        } else {
-            return v;
+            if (nd(at) == 1) { return; }
+            Int v = nc(at);
+            var_flows(v, TO_KEEP);              // whoever has the address can read what is in it
+            if (to == TO_KEEP || (to >= 0 && (V_KEPT[to] || V_LEVEL[to] < V_DEPTH[v]))) { to_heap(V_DECL[v], v); }
+            return;
         }
-    }
-    return v;
+        else { return; }        // new, null, read through a pointer, or a call: what goes
+    }                           // into its result has been kept
 }
 
-process pair_bits(Int p) -> Int {
-    if (p == 0) { return 3; }
-    if (p == 1) { return 5; }
-    if (p == 2) { return 9; }
-    if (p == 3) { return 6; }
-    if (p == 4) { return 10; }
-    return 12;
-}
-
-// parameters in one class may now reach a common object
-process alias_params(Int v) {
-    Int params = params_in(alias_marks(v));
-    for (Int p = 0; p < 6; p++) {
-        Int bits = pair_bits(p);
-        if ((params & bits) == bits) { sum_or(1 << (p + 24)); }
-    }
-    // two of one group cannot be told from one: assume two
-    if (FNS[CUR_F].np > 4) { sum_or(params << 4); }
-}
-
-process alias_assign(Int n) {
-    if (!has_ptr(nty(nb(n)), 0)) { return; }
-    Int place = taint_root(na(n));
-    Bool through = nk(place) != N_VAR;
-    if (through) { place = na(place); }
-    ALIAS_GLB = false;
-    Int v = alias_roots(place, -1);
-    Bool in_global = ALIAS_GLB;
-    v = alias_roots(nb(n), v);
-    if (v < 0) { return; }
-    if (through) {
-        if ((taint_of(place) & TM_GLB) != 0) { in_global = true; }
-        alias_params(v);
-    }
-    if (in_global) { taint_or(v, TM_HELD); }
-}
-
-// parameters whose class has something in global memory
-process alias_held(Int p) {
-    Int i = 0;
-    while (p != 0) {
-        if (has_ptr(nty(p), 0) && (alias_marks(nc(p)) & TM_HELD) != 0) { sum2_or(1 << ((i & 3) + 8)); }
-        p = nx(p);
-        i += 1;
-    }
-}
-
-// what a callee may have linked: one class for both arguments
-process alias_args(Int a, Int b) {
-    if (a == 0 || b == 0) { return; }
-    ALIAS_GLB = false;
-    Int v = alias_roots(a, -1);
-    v = alias_roots(b, v);
-    if (v < 0) { return; }
-    alias_params(v);
-    if (ALIAS_GLB) { taint_or(v, TM_HELD); }
-}
-
-process taint_handle(Int p, Int marks) {
-    Int v = alias_roots(p, -1);
-    if (v >= 0) { alias_owe(v, led(marks)); }
-}
-
-// a value with these marks is put in a global
-process taint_leak(Int marks) {
-    sum_or((marks >> 4 | marks >> 13) & 15);
-    sum3_or((marks >> 9 & 15) << 16);
-}
-
-// is p the address of a local, and not only something that may be one?
-process is_exact(Int p) -> Bool {
-    if (nk(p) == N_VAR && nd(p) == 0 && KEPT[nc(p)] != 0) { p = KEPT[nc(p)]; }
-    if (nk(p) != N_ADDR) { return false; }
-    Int r = taint_root(na(p));
-    return nk(r) == N_VAR && nd(r) == 0;
-}
-
-// a store of a value with `marks` through the pointer p; report at n
-process taint_store(Int n, Int p, Int marks, String why) {
-    Int pm = taint_of(p);
-    Int into = params_in(pm);
-    if ((pm & TM_GLB) != 0) { taint_leak(marks); }
-    for (Int m = 0; m < 4; m++) {
-        if (((marks >> 4 | marks >> 13) >> m & 1) != 0) { sum_or(into << (m * 4 + 8)); }
-        if ((marks >> (m + 9) & 1) != 0) { sum3_or(into << (m * 4)); }
-    }
-    if ((marks & TM_GLB) != 0) { sum2_or(into << 8); }
-    if ((marks & TM_LOCAL) != 0) {
-        Bool escapes = (pm & TM_OUT) != 0;
-        if (!escapes && (pm & TM_LOCAL) == 0) {
-            // a heap object: outside memory may reach it through a shared one
-            escapes = (alias_marks(alias_roots(p, -1)) & (TM_OUT | TM_HELD)) != 0;
-        }
-        if (escapes) { esc_report(n, why); return; }
-    }
-    if ((pm & TM_LOCAL) != 0 && !is_exact(p)) {
-        for (Int v = 0; v < CUR_NVAR; v++) {
-            if ((TAINT[v] & TM_ADDR) != 0) { alias_owe(v, led(marks)); }
-        }
-    }
-    taint_handle(p, marks);
-}
-
-// apply the callee's summary to the arguments of a call: a bit of it counts for
-// every argument of the group
-process taint_call(Int n) {
-    Int stores = FN_SUM2[nc(n)] & 3840;
-    Int sum = FN_SUM[nc(n)];
-    Int reads = FN_SUM3[nc(n)];
-    if (sum == 0 && stores == 0 && reads == 0) { return; }
-    Int[16] args;
-    Int[16] marks;
-    Int count = 0;
-    for (Int a = nb(n); a != 0 && count < MAX_PARAMS; a = nx(a)) { count += 1; }
-    Int a = nb(n);
-    for (Int i = 0; i < count; i++) {
-        // one without a pointer is left out where it may share its group with one that has some
-        if (count <= 4 || (has_ptr(nty(a), 0) && nk(a) != N_NULL)) {
-            args[i] = a;
-            marks[i] = taint_of(a);
-        }
-        a = nx(a);
-    }
-    for (Int p = 0; p < 6; p++) {
-        if ((sum >> (p + 24) & 1) == 0) { continue; }
-        Int bits = pair_bits(p);
-        Int lo = -1;
-        Int hi = 0;
-        for (Int i = 0; i < 4; i++) {
-            if ((bits >> i & 1) != 0) {
-                if (lo < 0) { lo = i; }
-                hi = i;
-            }
-        }
-        for (Int i = lo; i < count; i += 4) {
-            for (Int j = hi; j < count; j += 4) { alias_args(args[i], args[j]); }
-        }
-    }
-    for (Int i = 0; i < count; i++) {
-        if ((sum >> ((i & 3) + 4) & 1) == 0) { continue; }
-        for (Int j = i + 4; j < count; j += 4) { alias_args(args[i], args[j]); }
-    }
-    for (Int i = 0; i < count; i++) {
-        Int m = 0;
-        if ((sum >> (i & 3) & 1) != 0) { m = marks[i]; }
-        else if ((reads >> ((i & 3) + 16) & 1) == 0) { continue; }
-        if (args[i] == 0) { continue; }
-        if ((reads >> ((i & 3) + 16) & 1) != 0) { m |= reach_of(args[i]); }
-        Int v = alias_roots(args[i], -1);       // kept in a global by the callee
-        if (v >= 0) { taint_or(v, TM_HELD); }
-        taint_leak(m);
-        if ((m & TM_LOCAL) != 0) { esc_report(args[i], ": the callee stores it in a global"); }
-    }
-    for (Int i = 0; i < count; i++) {
-        for (Int j = 0; j < count; j++) {
-            Int bit = (i & 3) * 4 + (j & 3);
-            Int m = 0;
-            if ((sum >> (bit + 8) & 1) != 0) { m = marks[i]; }
-            else if ((reads >> bit & 1) == 0) { continue; }
-            alias_args(args[i], args[j]);
-            if (args[i] == 0 || args[j] == 0) { continue; }
-            if ((reads >> bit & 1) != 0) { m |= reach_of(args[i]); }
-            if (m != 0) { taint_store(args[i], args[j], m, ": the callee stores it through a pointer"); }
-        }
-    }
-    for (Int j = 0; j < count; j++) {
-        if ((stores >> ((j & 3) + 8) & 1) != 0 && args[j] != 0) {
-            taint_store(args[j], args[j], TM_OUT | TM_GLB, ": the callee stores it through a pointer");
-        }
-    }
-}
-
-process taint_list(Int n) {
+process esc_list(Int n, Int depth) {
     while (n != 0) {
-        taint_walk(n);
+        esc_walk(n, depth);
         n = nx(n);
     }
 }
 
-// visit everything under n, apply each store, check the sinks
-process taint_walk(Int n) {
+// everything under n, which is in that many loops
+process esc_walk(Int n, Int depth) {
     if (n == 0) { return; }
     Int k = nk(n);
-    if (k == N_BLOCK) { taint_list(na(n)); return; }
-    if (k == N_ARRAY) { taint_list(nb(n)); return; }
+    if (k == N_BLOCK) { esc_list(na(n), depth); return; }
+    if (k == N_ARRAY) { esc_list(nb(n), depth); return; }
     if (k == N_CALL) {
-        taint_list(nb(n));
-        if (nc(n) >= 0) { taint_call(n); }
+        esc_list(nb(n), depth);
+        Int kept = -1;
+        if (nc(n) >= 0) { kept = FN_KEEP[nc(n)]; }
+        for (Int a = nb(n); a != 0; a = nx(a)) {
+            if ((kept & 1) != 0) { flows(a, TO_KEEP); } else { flows(a, TO_USE); }
+            kept = kept >> 1;
+        }
         return;
     }
     if (k == N_VARDECL) {
-        taint_walk(nb(n));
-        if (has_ptr(nty(n), 0)) { alias_roots(nb(n), nc(n)); }
-        if ((nd(n) & F_EACH) != 0 && nk(nb(n)) == N_ADDR) { KEPT[nc(n)] = nb(n); }
-        Int m = taint_of(nb(n));
-        if (m != 0) { taint_or(nc(n), m); }
+        Int v = nc(n);
+        if (V_DECL[v] == 0) { V_DECL[v] = n; V_DEPTH[v] = depth; V_LEVEL[v] = depth; }
+        esc_walk(nb(n), depth);
+        flows(nb(n), v);
         return;
     }
-    if (k == N_RETURN) {
-        taint_walk(na(n));
-        if (!RET_HAS_PTR) { return; }
-        Int m = taint_of(na(n));
-        Int sum = m >> 4 & 15 | (m >> 9 & 15) << 12 | (m >> 13 & 15) << 16;
-        if ((m & TM_GLB) != 0) { sum |= 16; }
-        // others of its class are not the value, but may reach it or be reached
-        Int cls = alias_marks(alias_roots(na(n), -1));
-        sum |= params_in(cls) << 12;
-        if ((cls & (TM_GLB | TM_HELD)) != 0) { sum |= 16; }
-        sum2_or(sum);
-        if ((m & TM_LOCAL) != 0) { esc_report(na(n), ": it is returned"); }
-        return;
-    }
-    if (k == N_ADDR) {
-        taint_walk(na(n));
-        if (nty(n) == TY_ERR) { return; }
-        Int r = taint_root(na(n));
-        if (nk(r) == N_VAR && nd(r) == 0 && has_ptr(nty(r), 0)) { taint_or(nc(r), TM_ADDR); }
-        return;
-    }
+    if (k == N_RETURN) { esc_walk(na(n), depth); flows(na(n), TO_KEEP); return; }
     if (k == N_ASSIGN) {
-        taint_walk(na(n));
-        taint_walk(nb(n));
-        if (nc(n) != T_ASSIGN) { return; }
-        // a target that is not a place (already reported) stores nowhere
-        Int root = nk(taint_root(na(n)));
-        if (root != N_VAR && root != N_DEREF) { return; }
-        alias_assign(n);
-        Int m = taint_of(nb(n));
-        if (m == 0) { return; }
-        Int r = taint_root(na(n));
-        if (nk(r) != N_VAR) { taint_store(nb(n), na(r), m, ": it is stored through a pointer into outside memory"); }
-        else if (nd(r) == 0) { taint_or(nc(r), m); }
-        else {
-            taint_leak(m);
-            if ((m & TM_LOCAL) != 0) { esc_report(nb(n), ": it is stored in a global"); }
-        }
+        esc_walk(na(n), depth);
+        esc_walk(nb(n), depth);
+        Int at = place_home(na(n));
+        if (nk(at) == N_VAR && nd(at) == 0) { flows(nb(n), nc(at)); } else { flows(nb(n), TO_KEEP); }
         return;
     }
-    if (k == N_EXPR || k == N_DELETE || k == N_UNARY || k == N_INCDEC || k == N_FIELD
-        || k == N_DEREF || k == N_PRINT || k == N_ITOF) { taint_walk(na(n)); return; }
-    if (k == N_BINARY || k == N_INDEX || k == N_WHILE) {
-        taint_walk(nb(n));
-        taint_walk(na(n));
-        return;
-    }
-    if (k == N_IF) { taint_walk(nc(n)); taint_walk(nb(n)); taint_walk(na(n)); return; }
+    if (k == N_WHILE) { esc_walk(na(n), depth + 1); esc_walk(nb(n), depth + 1); return; }
     if (k == N_FOR) {
-        taint_walk(nd(n));
-        taint_walk(nc(n));
-        taint_walk(nb(n));
-        taint_walk(na(n));
+        esc_walk(na(n), depth);
+        esc_walk(nb(n), depth + 1);
+        esc_walk(nc(n), depth + 1);
+        esc_walk(nd(n), depth + 1);
+        return;
     }
+    if (k == N_IF) { esc_walk(na(n), depth); esc_walk(nb(n), depth); esc_walk(nc(n), depth); return; }
+    if (k == N_BINARY || k == N_INDEX) { esc_walk(na(n), depth); esc_walk(nb(n), depth); return; }
+    if (k == N_EXPR || k == N_DELETE || k == N_UNARY || k == N_INCDEC || k == N_FIELD || k == N_ADDR
+        || k == N_DEREF || k == N_PRINT || k == N_ITOF) { esc_walk(na(n), depth); }
 }
 
-process escape_fn(Int f, Bool report) {
-    if (!FN_CHECKED[f] || (nd(FNS[f].node) & F_GENERIC) != 0) { return; }
-    in_instance(nd(FNS[f].node), FNS[f].name);
-    CUR_F = f;
-    CUR_NVAR = FN_NVAR[f];
-    for (Int v = 0; v < CUR_NVAR; v++) {
-        TAINT[v] = 0;
-        ALIAS[v] = v;
-        ALIAS_CLS[v] = 0;
-        KEPT[v] = 0;
-    }
+process escape_fn(Int f) -> Bool {
     Int n = FNS[f].node;
-    Int p = nb(n);
-    Int bit = TM_P0;
-    while (p != 0) {
-        if (has_ptr(nty(p), 0)) {
-            taint_or(nc(p), TM_OUT | bit);
+    Int keep = 0;
+    ESC_FN = f;
+    if (FNS[f].ext != 0) {
+        // what a function of the runtime gives back may be, or lie in, what it was given
+        if (has_ptr(nty(n), 0)) { keep = -1; }
+    } else {
+        for (Int v = 0; v < FN_NVAR[f]; v++) { V_KEPT[v] = false; V_DECL[v] = 0; }
+        esc_list(nb(n), 0);
+        ESC_CHANGED = true;
+        while (ESC_CHANGED) {
+            ESC_CHANGED = false;
+            esc_walk(nc(n), 0);
         }
-        bit <<= 1;
-        if (bit == TM_P0 << 4) { bit = TM_P0; }     // the fifth shares the bit of the first
-        p = nx(p);
+        Int bit = 1;
+        for (Int p = nb(n); p != 0; p = nx(p)) {
+            if (V_KEPT[nc(p)]) { keep |= bit; }
+            bit <<= 1;
+        }
     }
-    RET_HAS_PTR = has_ptr(nty(n), 0);
-    REPORT = false;
-    TAINT_CHANGED = true;
-    while (TAINT_CHANGED) {
-        TAINT_CHANGED = false;
-        taint_walk(nc(n));
-        alias_spread();
-    }
-    alias_held(nb(n));
-    if (report) {
-        REPORT = true;
-        taint_walk(nc(n));
-        REPORT = false;
-    }
+    if (keep == FN_KEEP[f]) { return false; }
+    FN_KEEP[f] = keep;
+    return true;
 }
 
-// what a function of the runtime gives back may be, or lie in, what it was given
-process escape_runtime(Int f) {
-    Int n = FNS[f].node;
-    if (FNS[f].ext == 0 || !has_ptr(nty(n), 0)) { return; }
-    Int i = 0;
-    for (Int p = nb(n); p != 0; p = nx(p)) {
-        if (has_ptr(nty(p), 0)) { FN_SUM2[f] |= 1 << i; }
-        i = i + 1 & 3;
-    }
-}
-
+// Only for a program without errors. A function that calls one that keeps a parameter may
+// keep one itself, so all of them until nothing changes: it only ever gets more.
 process escape_all() {
-    for (Int f = 0; f < NFNS; f++) { escape_runtime(f); }
-    SUM_CHANGED = true;
-    while (SUM_CHANGED) {
-        SUM_CHANGED = false;
-        for (Int f = 0; f < NFNS; f++) { if (NAME_FN[FNS[f].name] == f + 1) { escape_fn(f, false); } }
+    for (Int f = 0; f < NFNS; f++) { FN_KEEP[f] = 0; FN_BOXES[f] = 0; }
+    Bool more = true;
+    while (more) {
+        more = false;
+        for (Int f = 0; f < NFNS; f++) {
+            if (!FN_CHECKED[f] || (nd(FNS[f].node) & F_GENERIC) != 0) { continue; }
+            if (escape_fn(f)) { more = true; }
+        }
     }
-    for (Int f = 0; f < NFNS; f++) { if (NAME_FN[FNS[f].name] == f + 1) { escape_fn(f, true); } }
-    IN_INST = false;
 }

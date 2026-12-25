@@ -1,0 +1,5 @@
+global Ptr[Int] g;
+process f(Bool c) { Int x = 1; if (c) { g = &x; } }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { f(false); io.println(g == null); f(true); wipe(3); io.println(*g); }

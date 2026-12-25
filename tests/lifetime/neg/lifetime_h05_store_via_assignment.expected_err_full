@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_h05_store_via_assignment.ast:3:100
-   |
- 3 | process f() -> Ptr[H] { Int x = 4242; Ptr[H] h = new H; Ptr[H] t = null; (*(t = h)).p = &x; return h; }

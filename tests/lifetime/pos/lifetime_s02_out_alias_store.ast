@@ -1,0 +1,4 @@
+process f(Ptr[Ptr[Int]] pp) { Int x = 1; Ptr[Ptr[Int]] q = pp; *q = &x; }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { Ptr[Int] p = null; f(&p); wipe(3); io.println(*p); }

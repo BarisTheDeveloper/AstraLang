@@ -1,4 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/lifetime/neg/lifetime_n07_array_elem_via_ref_param.ast:1:56
-   |
- 1 | process f(Ptr[Ptr[Int][2]] pa) { Int x = 1; (*pa)[0] = &x; }

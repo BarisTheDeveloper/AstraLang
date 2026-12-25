@@ -1,4 +1,0 @@
-global Ptr[Int] gp;
-global Ptr[Ptr[Int]] gpp;
-process f() { Int x = 1; *gpp = &x; }
-process main() { gpp = &gp; f(); }

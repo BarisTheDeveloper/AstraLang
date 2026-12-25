@@ -316,7 +316,7 @@ var_place:
         test    dword [rcx+NA_FLAGS], FL_GLOBAL
         jnz     .global
         mov     eax, [rcx+NA_VID]
-        cmp     eax, MAX_VARS
+        cmp     eax, MAX_VIDS
         jae     .internal
         lea     rdx, [vmap]
         mov     edx, [rdx+rax*4]
@@ -755,9 +755,15 @@ lower_expr:
 
 .new:                                   ; a zeroed block
         mov     r8, rcx
+        mov     [rbp-16], r8
         mov     ecx, IROP_NEW
         mov     edx, [r8+NA_TTYPE]
         call    emit
+        mov     r8, [rbp-16]
+        test    dword [r8+NA_FLAGS], FL_HEAP
+        jz      .new_made
+        call    ir_exact                ; marks it as one for a variable
+.new_made:
         mov     edx, eax
         mov     rax, IRK_VALUE << 32
         or      rax, rdx

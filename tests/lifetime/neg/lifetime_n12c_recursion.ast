@@ -1,4 +1,0 @@
-global Ptr[Int] g;
-process rec(Ptr[Int] p, Int n) { if (n > 0) { rec(p, n - 1); } else { g = p; } }
-process f() { Int x = 1; rec(&x, 3); }
-process main() { }

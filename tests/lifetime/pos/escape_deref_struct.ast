@@ -1,0 +1,5 @@
+struct H { Ptr[Int] p; }
+process f() -> H { Int x = 1; H h; h.p = &x; Ptr[H] ph = &h; return *ph; }
+// writes over what a function left behind on the stack
+process wipe(Int n) -> Int { Int[256] a; for (Int i = 0; i < 256; i++) { a[i] = -7 - n; } return a[n]; }
+process main() { H h = f(); wipe(3); io.println(*h.p); }

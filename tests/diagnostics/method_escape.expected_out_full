@@ -1,6 +1,0 @@
-error[E0120]: invalid address-of
-  --> tests/diagnostics/method_escape.ast:15:12
-   |
- 15 |     return p.at();
-   |            ^^^^ the address of a local would outlive it: it is returned
-error: could not compile 'tests/diagnostics/method_escape.ast' due to 1 previous error

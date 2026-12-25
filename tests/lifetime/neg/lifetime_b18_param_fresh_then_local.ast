@@ -1,6 +1,0 @@
-struct H { Ptr[Int] p; }
-struct O { Ptr[H] in; }
-struct N { Ptr[N] next; Ptr[Int] p; }
-global Ptr[H] gh = null;
-process f(Ptr[O] o) -> Void { Int y = 1; Ptr[H] n = new H; (*o).in = n; (*n).p = &y; }
-process main() -> Void { io.println("ran"); }

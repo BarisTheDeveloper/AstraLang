@@ -1,4 +1,0 @@
-struct H { Ptr[Int] p; Int n; }
-global H g;
-process f() { Int x = 1; H h; h.p = &x; g = h; }
-process main() { }

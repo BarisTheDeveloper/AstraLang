@@ -63,7 +63,7 @@ loop_depth:     resd 1          ; loops around the current statement
 loop_cond:      resd 1          ; `continue` target, -1 when it is patched later
 loop_breaks:    resd 1          ; pending `break` targets, -1 = none
 loop_conts:     resd 1          ; pending `continue` targets, -1 = none
-vmap:           resd MAX_VARS   ; NA_VID -> IR local index + 1, 0 = not mapped
+vmap:           resd MAX_VIDS   ; NA_VID -> IR local index + 1, 0 = not mapped
 
 section .text
 
@@ -436,7 +436,7 @@ lower_stmt:
 bind_decl:
         mov     rcx, [rbp-8]
         mov     eax, [rcx+NA_VID]
-        cmp     eax, MAX_VARS
+        cmp     eax, MAX_VIDS
         jae     .bad
         mov     edx, [rbp-24]
         inc     edx
@@ -934,7 +934,7 @@ lower_fn:
 
         lea     rdi, [vmap]             ; rdi is restored by irl_lower
         xor     eax, eax
-        mov     ecx, MAX_VARS
+        mov     ecx, MAX_VIDS
         rep     stosd
 
         mov     rcx, F_NODE
@@ -948,7 +948,7 @@ lower_fn:
         test    rcx, rcx
         jz      .params_done
         mov     eax, [rcx+NA_VID]       ; parameter n is local n
-        cmp     eax, MAX_VARS
+        cmp     eax, MAX_VIDS
         jae     .internal
         mov     edx, F_PNUM
         inc     edx
