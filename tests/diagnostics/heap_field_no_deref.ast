@@ -1,5 +1,0 @@
-struct P { Int x; }
-process main() {
-    Ptr[P] p = new P;
-    p.x = 1;
-}

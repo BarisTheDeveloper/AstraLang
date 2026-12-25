@@ -1,0 +1,7 @@
+// a field through a pointer needs no (*p) since methods came (docs/STAGE15.md, section 8)
+struct P { Int x; }
+process main() {
+    Ptr[P] p = new P;
+    p.x = 1;
+    io.println(p.x, (*p).x);
+}

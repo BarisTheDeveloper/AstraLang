@@ -1143,7 +1143,12 @@ process parse_method(Int s, Int t, Int vis) -> Int {
         else { mine = visibility_of(cur()); }
         adv();
     }
-    if (cur() != K_process) { perr(100, "in a struct only a method can have a visibility modifier"); return -1; }
+    if (cur() != K_process) {
+        PPOS -= 1;
+        perr(100, "in a struct only a method can have a visibility modifier");
+        PPOS += 1;
+        return -1;
+    }
     Int n = parse_fn(t, STRUCTS[s].ty);
     // nobody else can have a value of a private struct
     if (n != 0 && (mine != F_PUB || (vis & F_PUB) != 0)) { set_d(n, nd(n) | mine); }

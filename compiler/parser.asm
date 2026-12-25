@@ -1308,9 +1308,11 @@ parse_struct:
         je      .method
         cmp     dword [rbp-92], 0
         je      .field
+        dec     qword [ps_i]                 ; at the modifier
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_vis_field]
         call    ps_err
+        inc     qword [ps_i]
         call    ps_type
         cmp     eax, TT_RBRACE
         je      .fields_done
