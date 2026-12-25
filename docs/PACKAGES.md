@@ -276,6 +276,5 @@ settings, `url.*.insteadOf` and proxies included.
 * GitHub only; Git has to be installed. A package is a whole repository, not a folder
   in it.
 * One version of a package per program. 199 packages, 250 modules, packages included.
-* Paths of 259 characters in all, as elsewhere in Astra.
 * Downloads happen one after the other.
 * The lock file belongs to a project; those inside dependencies are not used.

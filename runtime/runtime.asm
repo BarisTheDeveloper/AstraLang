@@ -919,8 +919,8 @@ extern QueryInformationJobObject
 extern GetFinalPathNameByHandleA
 extern SetFilePointer
 extern RemoveDirectoryA
-extern FindFirstFileA
-extern FindNextFileA
+extern FindFirstFileW
+extern FindNextFileW
 extern FindClose
 extern TerminateProcess
 extern GetCurrentProcessId
@@ -930,7 +930,6 @@ extern SetCurrentDirectoryA
 extern GetTickCount64
 extern PeekNamedPipe
 extern GetFileAttributesExA
-extern WideCharToMultiByte
 extern ReadConsoleW
 extern GetACP
 extern GetLocaleInfoW
@@ -1044,6 +1043,8 @@ hs_in_pos:      resd 1                  ; buffered standard input
 hs_in_len:      resd 1
 hs_in_buf:      resb HS_INBUF
 hs_in_half:     resd 1
+hs_long:        resb UC_PATH_MAX        ; a path from Windows
+hs_wide:        resw UC_PATH_MAX/3 + 1
 hs_in_wide:     resw HS_INBUF / 3
 
 section .text
@@ -1103,6 +1104,83 @@ hs_cstr:
         call    hs_make
         add     rax, 8
         leave
+        ret
+
+; hs_path(rcx = String or null) -> rax = the same, a path to give to Windows
+hs_path:
+        sub     rsp, 40
+        call    hs_cstr
+        mov     rcx, rax
+        add     rsp, 40
+        jmp     uc_path
+
+; hs_command(rcx = String) -> rax = a NUL-terminated command line; rdx = 0, or the program
+; when its full path is too long for a command line: CreateProcess takes it by itself
+hs_command:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        sub     rsp, 32
+        call    hs_cstr
+        mov     rbx, rax
+        mov     rsi, rax                ; the name of the program: rsi .. rdi
+        mov     dl, ' '
+        cmp     byte [rsi], '"'
+        jne     .find
+        inc     rsi
+        mov     dl, '"'
+.find:
+        mov     rdi, rsi
+        xor     ecx, ecx                ; 1: it has a folder in it, so it is not looked for
+.next:
+        mov     al, [rdi]
+        test    al, al
+        jz      .end
+        cmp     al, dl
+        je      .end
+        inc     rdi
+        cmp     al, '\'
+        je      .folder
+        cmp     al, '/'
+        jne     .next
+.folder:
+        mov     ecx, 1
+        jmp     .next
+.end:
+        xor     edx, edx
+        test    ecx, ecx
+        jz      .out
+        mov     r12b, [rdi]
+        mov     byte [rdi], 0
+        mov     rcx, rsi
+        call    uc_path
+        mov     [rdi], r12b
+        xor     edx, edx
+        cmp     rax, rsi
+        je      .out
+        mov     rdx, rax                ; `.exe` belongs to it, whether written or not
+        mov     rcx, rax
+.length:
+        inc     rcx
+        cmp     byte [rcx], 0
+        jne     .length
+        mov     eax, [rcx-4]
+        or      eax, 0x20202000
+        cmp     eax, '.exe'
+        je      .out
+        mov     dword [rcx], '.exe'
+        mov     byte [rcx+4], 0
+.out:
+        mov     rax, rbx
+        add     rsp, 32
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
         ret
 
 ; split the command line as Windows programs do: spaces separate, double quotes group;
@@ -1271,7 +1349,7 @@ astra_fn___read:                        ; (path) -> String
         mov     [rbp-8], rbx
         mov     [rbp-16], rsi
         mov     qword [hs_ok], 0
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         mov     edx, 0x80000000         ; GENERIC_READ
         mov     r8d, 1                  ; share read
@@ -1328,7 +1406,7 @@ astra_fn___write:                       ; (path, data) -> Bool
         mov     [rbp-8], rbx
         mov     [rbp-16], rdx
         mov     qword [hs_ok], 0
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         mov     edx, 0x40000000         ; GENERIC_WRITE
         xor     r8d, r8d
@@ -1607,8 +1685,9 @@ astra_fn___run:                         ; (command line) -> exit code, -1: not s
         mov     [rbp-8], rbx
         mov     [rbp-16], rsi
         mov     [rbp-24], rdi
-        call    hs_cstr
+        call    hs_command
         mov     rbx, rax
+        mov     r10, rdx
         lea     rdi, [rbp-160]          ; STARTUPINFOA (104 bytes)
         xor     eax, eax
         mov     ecx, 13
@@ -1617,7 +1696,7 @@ astra_fn___run:                         ; (command line) -> exit code, -1: not s
         lea     rdi, [rbp-192]          ; PROCESS_INFORMATION (24 bytes)
         mov     ecx, 3
         rep     stosq
-        xor     ecx, ecx
+        mov     rcx, r10
         mov     rdx, rbx                ; CreateProcessA may edit its copy
         xor     r8d, r8d
         xor     r9d, r9d
@@ -1997,7 +2076,7 @@ astra_fn___stamp:
         push    rbp
         mov     rbp, rsp
         sub     rsp, 80
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         xor     edx, edx                ; GetFileExInfoStandard
         lea     r8, [rbp-40]
@@ -2118,13 +2197,22 @@ astra_fn___recode:
 astra_fn___self:                        ; () -> path of this executable
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 1088
+        sub     rsp, 32
         xor     ecx, ecx
-        lea     rdx, [rbp-1040]
-        mov     r8d, 1024
+        lea     rdx, [hs_long]
+        mov     r8d, UC_PATH_MAX
         call    GetModuleFileNameA
-        lea     rcx, [rbp-1040]
+        lea     rcx, [hs_long]
         mov     edx, eax
+        cmp     word [rcx], '\\'        ; a program that was started with the long form
+        jne     .short
+        cmp     word [rcx+2], '?\'
+        jne     .short
+        cmp     word [rcx+4], 'UN'      ; \\?\UNC\server stays
+        je      .short
+        add     rcx, 4
+        sub     edx, 4
+.short:
         call    hs_make
         leave
         ret
@@ -2133,7 +2221,7 @@ astra_fn___mkdir:                       ; (path) -> Bool: the directory is there
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
-        call    hs_cstr
+        call    hs_path
         mov     [rbp-8], rax
         mov     rcx, rax
         xor     edx, edx
@@ -2155,7 +2243,7 @@ astra_fn___remove:                      ; (path) -> Bool: no such file remains
         push    rbp
         mov     rbp, rsp
         sub     rsp, 48
-        call    hs_cstr
+        call    hs_path
         mov     [rbp-8], rax
         mov     rcx, rax
         call    DeleteFileA
@@ -2262,9 +2350,9 @@ hs_spawn:
         mov     [rsp+40], rax
         mov     [rsp+64], rdx
         mov     rcx, [rbp-24]
-        call    hs_cstr
+        call    hs_command
+        mov     rcx, rdx
         mov     rdx, rax                ; CreateProcessA may edit its copy
-        xor     ecx, ecx
         xor     r8d, r8d
         xor     r9d, r9d
         mov     qword [rsp+32], 1
@@ -2419,7 +2507,7 @@ astra_fn___run_to:
         sub     rsp, 72
         mov     [rsp+32], rax
         mov     [rsp+56], rdx
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         mov     rdx, [rsp+56]
         mov     r8d, 1                  ; others may read
@@ -2560,7 +2648,7 @@ astra_fn___prog_start:
         ret
 .file:                                  ; rcx = name -> a new file for writing
         sub     rsp, 72
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         mov     edx, 0x40000000
         mov     r8d, 1                  ; others may read
@@ -2695,15 +2783,11 @@ astra_fn___cpus:                        ; () -> threads that can run at the same
 astra_fn___cwd:                         ; () -> the current folder
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 1072
-        mov     ecx, 1024
-        lea     rdx, [rbp-1024]
+        sub     rsp, 32
+        mov     ecx, UC_PATH_MAX
+        lea     rdx, [hs_long]
         call    GetCurrentDirectoryA
-        cmp     eax, 1024
-        jb      .fits
-        xor     eax, eax
-.fits:
-        lea     rcx, [rbp-1024]
+        lea     rcx, [hs_long]
         mov     edx, eax
         call    hs_make
         leave
@@ -2725,10 +2809,10 @@ astra_fn___rename:                      ; (from, to) -> Bool: replaces `to` in o
         mov     rbp, rsp
         sub     rsp, 48
         mov     [rbp-8], rdx
-        call    hs_cstr
+        call    hs_path
         mov     [rbp-16], rax
         mov     rcx, [rbp-8]
-        call    hs_cstr
+        call    hs_path
         mov     rcx, [rbp-16]
         mov     rdx, rax
         mov     r8d, 3                  ; REPLACE_EXISTING, COPY_ALLOWED: also to another drive
@@ -2746,7 +2830,7 @@ astra_fn___lock:
         mov     rbp, rsp
         sub     rsp, 80
         mov     [rbp-16], rdx
-        call    hs_cstr
+        call    hs_path
         mov     [rbp-8], rax
 .try:
         mov     rcx, [rbp-8]
@@ -2806,7 +2890,7 @@ astra_fn___unlock:
 astra_fn___list:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 432
+        sub     rsp, 704
         mov     [rbp-8], rbx
         mov     [rbp-16], rsi
         mov     rdx, rcx
@@ -2825,18 +2909,40 @@ astra_fn___list:
         mov     ecx, HS_FMT
         call    astra_fn___sb_str
         mov     rcx, rax
-        call    hs_cstr
+        call    hs_path
         mov     rsi, rax
         mov     ecx, HS_FMT
         call    astra_fn___sb_reset
-        mov     rcx, rsi
-        lea     rdx, [rbp-384]          ; WIN32_FIND_DATAA (320 bytes)
-        call    FindFirstFileA
+        ; the W functions, because the A ones have room for 259 bytes of a name only
+        xor     ecx, ecx
+        xor     edx, edx
+        mov     r8, rsi
+        mov     r9d, -1
+        lea     rax, [hs_wide]
+        mov     [rsp+32], rax
+        mov     dword [rsp+40], UC_PATH_MAX/3
+        call    MultiByteToWideChar
+        test    eax, eax
+        jz      .end
+        lea     rcx, [hs_wide]
+        lea     rdx, [rbp-624]          ; WIN32_FIND_DATAW (592 bytes)
+        call    FindFirstFileW
         cmp     rax, -1
         je      .end
         mov     rbx, rax
 .entry:
-        lea     rsi, [rbp-384+44]       ; cFileName
+        xor     ecx, ecx
+        xor     edx, edx
+        lea     r8, [rbp-624+44]        ; cFileName
+        mov     r9d, -1
+        lea     rsi, [hs_long]
+        mov     [rsp+32], rsi
+        mov     dword [rsp+40], UC_PATH_MAX
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        call    WideCharToMultiByte
+        test    eax, eax
+        jz      .next
         cmp     word [rsi], '.'
         je      .next
         cmp     word [rsi], '..'
@@ -2852,7 +2958,7 @@ astra_fn___list:
         inc     rsi
         jmp     .name
 .ended:
-        test    byte [rbp-384], 0x10    ; FILE_ATTRIBUTE_DIRECTORY
+        test    byte [rbp-624], 0x10    ; FILE_ATTRIBUTE_DIRECTORY
         jz      .file
         mov     ecx, HS_FMT
         mov     edx, 92
@@ -2863,8 +2969,8 @@ astra_fn___list:
         call    astra_fn___sb_putc
 .next:
         mov     rcx, rbx
-        lea     rdx, [rbp-384]
-        call    FindNextFileA
+        lea     rdx, [rbp-624]
+        call    FindNextFileW
         test    eax, eax
         jnz     .entry
         mov     rcx, rbx
@@ -2933,7 +3039,7 @@ astra_fn___setenv:                      ; (name, value) for the programs started
 
 astra_fn___attributes:                  ; (path) -> the Windows file attributes or -1
         sub     rsp, 40
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         call    GetFileAttributesA
         movsxd  rax, eax
@@ -2942,7 +3048,7 @@ astra_fn___attributes:                  ; (path) -> the Windows file attributes 
 
 astra_fn___unprotect:                   ; (path) a read-only file can be deleted after this
         sub     rsp, 40
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         mov     edx, 0x80
         call    SetFileAttributesA
@@ -2970,7 +3076,7 @@ astra_fn___sleep:                       ; (milliseconds)
 
 astra_fn___exists:                      ; (path) -> Bool
         sub     rsp, 40
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         call    GetFileAttributesA
         cmp     eax, -1
@@ -2987,7 +3093,7 @@ astra_fn___exists:                      ; (path) -> Bool
 astra_fn___canon:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 1104
+        sub     rsp, 80
         mov     [rbp-8], rbx
         mov     qword [hs_ok], 0
         mov     ebx, 0x80               ; without FILE_FLAG_BACKUP_SEMANTICS: files only
@@ -3000,7 +3106,7 @@ astra_fn___canon:
         jne     .file
         mov     ebx, 0x02000080
 .file:
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         xor     edx, edx                ; no access needed to ask for the name
         mov     r8d, 7                  ; share everything
@@ -3013,8 +3119,8 @@ astra_fn___canon:
         je      .fail
         mov     rbx, rax
         mov     rcx, rax
-        lea     rdx, [rbp-1040]
-        mov     r8d, 1024
+        lea     rdx, [hs_long]
+        mov     r8d, UC_PATH_MAX
         xor     r9d, r9d
         call    GetFinalPathNameByHandleA
         mov     [rbp-16], eax
@@ -3023,10 +3129,10 @@ astra_fn___canon:
         mov     edx, [rbp-16]
         test    edx, edx
         jz      .fail
-        cmp     edx, 1024
+        cmp     edx, UC_PATH_MAX
         jae     .fail
         mov     qword [hs_ok], 1
-        lea     rcx, [rbp-1040]
+        lea     rcx, [hs_long]
         call    hs_make
         jmp     .out
 .fail:
@@ -3348,7 +3454,7 @@ astra_fn___open:                        ; (path, 0 read | 1 replace | 2 append) 
         cmp     qword [rbp-16], 2
         ja      .fail
         mov     rcx, [rbp-24]
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         mov     edx, 0x80000000         ; GENERIC_READ, OPEN_EXISTING, share read
         mov     r8d, 1
@@ -3502,7 +3608,7 @@ astra_fn___close:                       ; (number) -> Bool: it was open
 
 astra_fn___is_dir:                      ; (path) -> Bool
         sub     rsp, 40
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         call    GetFileAttributesA
         xor     ecx, ecx
@@ -3515,7 +3621,7 @@ astra_fn___is_dir:                      ; (path) -> Bool
 
 astra_fn___rmdir:                       ; (path) -> Bool: an empty directory was removed
         sub     rsp, 40
-        call    hs_cstr
+        call    hs_path
         mov     rcx, rax
         call    RemoveDirectoryA
         test    eax, eax

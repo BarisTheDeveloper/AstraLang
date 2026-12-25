@@ -1,0 +1,53 @@
+// paths far beyond the 259 characters of the old Windows functions, and names
+// outside ASCII that have more bytes than that
+#use std.fs
+#use std.sys
+#use std.string
+
+process __list(String path) -> String;
+process __canon(String path) -> String;
+process __rename(String from, String to) -> Bool;
+process __stamp(String path) -> Int;
+
+const PART = "/ğ_folder_with_a_long_name_0123456789_0123456789_0123456789_";
+
+process main() {
+    if (sys.argument_count() > 1) {             // the copy that lies deep in the folders
+        io.println("deep", sys.argument(0), sys.argument(1), string.length(sys.program_path()) > 500);
+        return;
+    }
+    String root = "build/fs_long";
+    fs.make_directory("build"); fs.make_directory(root);
+    String d = root;
+    for (Int i = 0; i < 8; i++) { d += PART + i; if (!fs.make_directory(d)) { io.println("no folder", i); } }
+    io.println(string.length(d) > 500, fs.is_directory(d), fs.exists(d + "/no"));
+
+    String f = d + "/a.txt";
+    io.println(fs.write_file(f, "one\n"), fs.append_file(f, "two\n"), fs.read_file(f));
+    fs.File file = fs.open_append(f);
+    io.println(fs.write(file, "three"), fs.close(&file));
+    file = fs.open_read(f);
+    while (!fs.at_end(&file)) { io.println(fs.read_line(&file)); }
+    fs.close(&file);
+    io.println(__stamp(f) != 0, __rename(f, d + "/b.txt"), fs.exists(f), fs.exists(d + "/b.txt"));
+    io.println(string.ends_with(__canon(d + "/b.txt"), "7\\b.txt"), __list(d) == "b.txt\n");
+
+    String wide = "";                           // 200 letters, 400 bytes
+    for (Int i = 0; i < 200; i++) { wide += "ş"; }
+    io.println(fs.write_file(d + "/" + wide, "x"), string.contains(__list(d), wide + "\n"));
+    io.println(fs.remove_file(d + "/" + wide));
+
+    String exe = d + "/copy.exe";
+    io.println(fs.write_file(exe, fs.read_file(sys.program_path())));
+    io.println(sys.run(sys.quote(exe) + " x \"y z\""));
+    io.println(sys.output(string.replace(sys.quote(exe), "/", "\\") + " 1 2"));
+    for (Int i = 0; i < 200 && !fs.remove_file(exe); i++) { sys.sleep(10); }
+
+    io.println(fs.remove_file(d + "/b.txt"));
+    Bool all = true;
+    for (Int i = 7; i >= 0; i--) {
+        all = all && fs.remove_directory(d);
+        d = string.substring(d, 0, string.length(d) - string.length(PART) - 1);
+    }
+    io.println(all, d == root, fs.remove_directory(root));
+}

@@ -132,7 +132,6 @@ Details and troubleshooting: `docs/BUILDING.md`.
   prints the same diagnostics as the NASM one and is part of the test suite. The
   runtime stays NASM, and `nasm.exe` and `link.exe` are still needed. See
   `docs/STAGE8_SELF_HOSTING.md` and `docs/STAGE8_1_HARDENING.md`.
-* A source file's full path is limited to 259 characters.
 
 ## Documentation
 

@@ -24,6 +24,7 @@ global Bool NO_CACHE = false;
 global String OBJ_DIR;
 global String STATE_DIR;
 global String TMP_DIR;
+global String WORK_DIR;             // for NASM and the linker: TMP_DIR if they can open that
 global String SETUP;                // compiler, tools, runtime and options, hashed
 global Int STARTED = 0;
 
@@ -58,6 +59,11 @@ process open_build() {
     need_dir(STATE_DIR);
     need_dir(TMP_DIR);
     clear_dir(TMP_DIR);             // left by a build that was stopped
+    WORK_DIR = TMP_DIR;
+    if (too_long(cat2(TMP_DIR, "0123456789abcdef0123456789abcdef.obj"))) {
+        WORK_DIR = short_dir(BUILD_HOME);
+        clear_dir(WORK_DIR);
+    }
 }
 
 process clear_dir(String dir) {
@@ -215,20 +221,20 @@ process nasm_opens(String path) -> Bool {
 }
 
 process assemble_unit(String key) -> String {
-    String asm_path = cat3(TMP_DIR, key, ".asm");
-    String obj = cat3(TMP_DIR, key, ".obj");
+    String asm_path = cat3(WORK_DIR, key, ".asm");
+    String obj = cat3(WORK_DIR, key, ".obj");
     if (!__write(asm_path, __sb_str(2))) { stop("error: cannot write ", asm_path); }
     // it also reads the source for them, all by full paths
-    Bool lines = LINE_INFO && __sb_len(2) <= LINES_MAX && nasm_opens(UNIT_FULL) && nasm_opens(__canon(asm_path));
+    Bool lines = LINE_INFO && __sb_len(2) <= LINES_MAX && !too_long(UNIT_FULL) && nasm_opens(UNIT_FULL) && nasm_opens(__canon(asm_path));
     __sb_reset(6);
     quoted(6, CF_NASM);
     if (lines) { __sb_puts(6, " -g -F cv8"); }
     __sb_puts(6, " -O1 -f win64 -o ");
-    Bool inside = !nasm_opens(TMP_DIR);         // then it runs in there
+    Bool inside = !nasm_opens(WORK_DIR);         // then it runs in there
     String here = "";
     if (inside) {
         here = __cwd();
-        if (!__chdir(TMP_DIR)) { stop("error: cannot open ", TMP_DIR); }
+        if (!__chdir(WORK_DIR)) { stop("error: cannot open ", WORK_DIR); }
         quoted(6, cat2(key, ".obj"));
         __sb_putc(6, 32);
         quoted(6, cat2(key, ".asm"));
@@ -272,9 +278,17 @@ process trim_cache(collections.StringList used) {
 }
 
 // ------------------------------------------------------------------- link ---
+// the path of an object that the linker can open: that of a copy, if need be
+process for_linker(String path) -> String {
+    if (!too_long(path)) { return path; }
+    String copy = cat3(WORK_DIR, base_of(path), ".obj");
+    if (copy != path && !__write(copy, __read(path))) { stop("error: cannot write ", copy); }
+    return copy;
+}
+
 process link_program(collections.StringList objects) {
-    String exe = cat2(TMP_DIR, "out.exe");
-    String pdb = cat2(TMP_DIR, "out.pdb");
+    String exe = cat2(WORK_DIR, "out.exe");
+    String pdb = cat2(WORK_DIR, "out.pdb");
     String base = base_of(OUTPUT);
     // the objects may be too many for a command line
     __sb_reset(6);
@@ -282,11 +296,11 @@ process link_program(collections.StringList objects) {
     __sb_putc(6, 187);
     __sb_putc(6, 191);
     for (Int i = 0; i < objects.count; i++) {
-        quoted(6, collections.string_list_get(&objects, i));
+        quoted(6, for_linker(collections.string_list_get(&objects, i)));
         __sb_putc(6, 10);
     }
-    quoted(6, cat2(CF_DIR, CF_RUNTIME));
-    String rsp = cat2(TMP_DIR, "link.rsp");
+    quoted(6, for_linker(cat2(CF_DIR, CF_RUNTIME)));
+    String rsp = cat2(WORK_DIR, "link.rsp");
     if (!__write(rsp, __sb_str(6))) { stop("error: cannot write ", rsp); }
     link_command();
     __sb_puts(6, " @");
@@ -374,6 +388,7 @@ process build_program() {
     link_program(objects);
     if (!NO_CACHE) { save_state(); trim_cache(used); }
     clear_dir(TMP_DIR);
+    if (WORK_DIR != TMP_DIR) { clear_dir(WORK_DIR); __rmdir(WORK_DIR); }
     __unlock();
     __sb_reset(5);
     __sb_puts(5, "Built ");

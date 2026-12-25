@@ -12,6 +12,7 @@ bits 64
 extern VirtualAlloc
 extern ExitProcess
 extern diag_write
+extern uc_winpath
 extern CreateFileA
 extern ReadFile
 extern WriteFile
@@ -94,6 +95,9 @@ b2_len:         dq 0
 b2_cap:         dq 0
 
 sys_argc:       dq 0
+global sys_program
+sys_program:    dq 0                      ; for one sys_run: a program whose path is too long
+                                          ; for the command line
 sys_argv:       dq 0
 sys_argv_len:   dq 0
 
@@ -537,6 +541,7 @@ sys_read_file:
         mov     qword [rsp+32], 3         ; OPEN_EXISTING
         mov     qword [rsp+40], 0
         mov     qword [rsp+48], 0
+        call    uc_winpath
         call    CreateFileA
         cmp     rax, -1
         je      .fail
@@ -593,6 +598,7 @@ sys_write_file:
         mov     qword [rsp+40], 0x80      ; FILE_ATTRIBUTE_NORMAL
         mov     qword [rsp+48], 0
         mov     rcx, [rbp-8]
+        call    uc_winpath
         call    CreateFileA
         cmp     rax, -1
         je      .fail
@@ -619,6 +625,7 @@ sys_write_file:
 ; ---------------------------------------------------------------------------
 sys_file_exists:
         sub     rsp, 40
+        call    uc_winpath
         call    GetFileAttributesA
         add     rsp, 40
         cmp     eax, -1
@@ -634,6 +641,7 @@ sys_file_exists:
 ; ---------------------------------------------------------------------------
 sys_delete:
         sub     rsp, 40
+        call    uc_winpath
         call    DeleteFileA
         test    eax, eax
         jnz     .gone
@@ -670,6 +678,7 @@ sys_lock:
         mov     qword [rsp+32], 4         ; OPEN_ALWAYS
         mov     qword [rsp+40], 0x04000080 ; DELETE_ON_CLOSE | NORMAL
         mov     qword [rsp+48], 0
+        call    uc_winpath
         call    CreateFileA
         cmp     rax, -1
         jne     .done
@@ -706,8 +715,10 @@ sys_remove_wait:
         mov     dword [rbp-16], 100
 .try:
         mov     rcx, [rbp-8]
+        call    uc_winpath
         call    DeleteFileA               ; the check below is what decides
         mov     rcx, [rbp-8]
+        call    uc_winpath
         call    GetFileAttributesA
         cmp     eax, -1
         jne     .wait
@@ -740,6 +751,7 @@ sys_mkdir:
         sub     rsp, 48
         mov     [rbp-8], rcx
         xor     edx, edx                  ; lpSecurityAttributes = NULL
+        call    uc_winpath
         call    CreateDirectoryA
         test    eax, eax
         jnz     .ok
@@ -747,6 +759,7 @@ sys_mkdir:
         cmp     eax, 183                  ; ERROR_ALREADY_EXISTS: a file counts too
         jne     .fail
         mov     rcx, [rbp-8]
+        call    uc_winpath
         call    GetFileAttributesA
         cmp     eax, -1
         je      .fail
@@ -811,6 +824,7 @@ sys_run:
         mov     dword [rbp-120], 104      ; cb
         ; CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)
         xor     ecx, ecx
+        xchg    rcx, [rel sys_program]
         lea     rdx, [rel sys_runbuf]
         xor     r8d, r8d
         xor     r9d, r9d

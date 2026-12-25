@@ -157,6 +157,21 @@ process is_ascii(String s) -> Bool {
     for (Int i = 0; i < __len(s); i++) { if (__at(s, i) > 127) { return false; } }
     return true;
 }
+// Is that more than the linker can open? It stops at 259 characters of the full path; this
+// program does not.
+process too_long(String path) -> Bool {
+    Int n = __len(path);
+    if (__at(path, 1) != 58 && __at(path, 0) != 92) { n += __len(__cwd()) + 1; }
+    return n >= 240;
+}
+
+// a folder of this build alone, with a short path: "" or ends in a separator
+process short_dir(String what) -> String {
+    String dir = cat3(with_slash(__getenv("TEMP")), "astra-", cat2(hash_of(what), "\\"));
+    __mkdir(__sub(dir, 0, __len(dir) - 1));
+    return dir;
+}
+
 // NASM opens only names of the ANSI code page: its files get another one if need be
 process ascii_name(String s) -> String {
     if (is_ascii(s)) { return s; }

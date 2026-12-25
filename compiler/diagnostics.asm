@@ -23,6 +23,9 @@ extern mod_plain
 
 %include "../runtime/unicode.asm"
 global uc_write
+global uc_path
+global uc_winpath
+global uc_full
 
 global dg_count
 global dg_warncount
@@ -265,7 +268,7 @@ msg_in:       db " (in )"
 %define MAX_SAID   2048
 %define MAX_LABEL  8192
 section .bss
-align 8
+alignb 8
 dg_inst:    resd 1                 ; an instance of a generic is being checked
 dg_base:    resd 1                 ; or a generic itself
 dg_name:    resq 1

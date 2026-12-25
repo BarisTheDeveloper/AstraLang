@@ -13,7 +13,11 @@ extern mod_load_program
 %define IR_DEBUG_TEXT_MAX 524288 ; IR text above this is assembled without -g
 extern ExitProcess
 extern uc_write
-extern GetFullPathNameA
+extern uc_path
+extern uc_winpath
+extern uc_full
+extern MoveFileExA
+extern sys_program
 extern CloseHandle
 extern GetFileAttributesA
 extern GetCommandLineA
@@ -30,17 +34,16 @@ extern irgen_run, irgen_line, irgen_col
 %define ARGS_NONE    0            ; check_args policies
 %define ARGS_MODES   1
 %define ARGS_CHECK   2
-%define OWNER_MAX    1024           ; longest full source path an owner record holds
+%define OWNER_MAX    98304          ; longest full source path an owner record holds
 %define BASE_MAX     200            ; longest file name, without ".ast", for build/run
 
 section .data
 align 8
-fname_buf:      times 1024 db 0
 out_base:       times 256 db 0
 mid_base:       times 256 db 0         ; the same for the .asm and .obj: ASCII only
 exe_path:       times 512 db 0
 owner_path:     times 256 db 0          ; build\<base>.owner
-owner_full:     times OWNER_MAX db 0    ; full path of the source being built
+mid_exe:        dq 0                     ; 1: its own name is too long for the linker
 build_mode:     dq MODE_DEBUG
 use_ir:         dq 1              ; --ast: build through the old AST backend
 ir_opt:         dq 1              ; the IR optimiser runs unless --no-opt
@@ -58,6 +61,9 @@ src_len:        dq 0
 selfdir:        dq 0
 
 section .bss
+fname_buf:      resb OWNER_MAX
+owner_full:     resb OWNER_MAX          ; full path of the source being built
+full_buf:       resb OWNER_MAX
 build_lock:     resq 1
 fw_server:      resq 1                    ; forward to astra-lsp.exe
 
@@ -97,8 +103,8 @@ msg_version: db "astra 0.1.0 (stage 2, x86-64 Windows, compiler written in NASM)
 msg_nofile:  db "error: no input file (expected main.ast)", 10
         db "       and no astra.toml here: name a project or a source file", 10, 0
 msg_noread:  db "error: cannot read source file: ", 0
-msg_path_long: db "error: source path too long (max 1000 bytes)", 10, 0
-msg_path_win:  db "error: source path too long (Windows allows 259 characters for the full path)", 10, 0
+msg_path_long: db "error: source path too long (max 98000 bytes)", 10, 0
+msg_path_win:  db "error: this is not a path for Windows", 10, 0
 msg_name_long: db "error: source file name too long (max 200 bytes before '.ast')", 10, 0
 msg_not_ast:   db "error: source file name must be <name>.ast to build or run", 10, 0
 msg_many_args: db "error: too many arguments (max 64)", 10, 0
@@ -294,7 +300,7 @@ copy_cstr:
         lea     rdi, [rel fname_buf]
         mov     rsi, [rbp-8]
         mov     rcx, [rbp-16]
-        cmp     rcx, 1000
+        cmp     rcx, 98000
         ja      .too_long                 ; never open a truncated path
         rep     movsb
         mov     byte [rdi], 0
@@ -527,10 +533,28 @@ find_default_source:
         ret
 
 ; ---------------------------------------------------------------------------
-; derive_mid() -- mid_base from out_base. NASM opens only names of the ANSI code page, so
-; a name outside ASCII becomes its first letters, `~` and a hash
+; derive_mid() -- mid_base from out_base. NASM opens only names of the ANSI code page, and
+; the linker only full paths of 259 characters, so a name outside ASCII, or too long where
+; build\ is, becomes its first letters, `~` and a hash
 ; ---------------------------------------------------------------------------
 derive_mid:
+        push    rbx
+        sub     rsp, 32
+        call    sb_reset
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel out_base]
+        call    sb_cstr
+        lea     rcx, [rel c_owner]
+        call    sb_cstr
+        mov     rcx, [sb_ptr]
+        call    uc_path
+        xor     ebx, ebx
+        cmp     rax, [sb_ptr]
+        setne   bl
+        mov     [mid_exe], rbx
         lea     rcx, [rel out_base]
         lea     rdx, [rel mid_base]
         xor     r8d, r8d
@@ -542,8 +566,11 @@ derive_mid:
         inc     r8d
         test    al, al
         jnz     .copy
+        test    ebx, ebx
+        jnz     .other
         test    r9b, r9b
         jns     .done
+.other:
         mov     r10, 0xCBF29CE484222325   ; FNV-1a
         mov     r11, 0x100000001B3
         xor     r8d, r8d
@@ -583,6 +610,8 @@ derive_mid:
         jnz     .digit
         mov     byte [rdx+1], 0
 .done:
+        add     rsp, 32
+        pop     rbx
         ret
 
 ; ---------------------------------------------------------------------------
@@ -748,17 +777,13 @@ path_build_asm_b2:
 folder_is_ascii:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 32 + OWNER_MAX
+        sub     rsp, 32
         lea     rcx, [rel p_build]
-        mov     edx, OWNER_MAX
-        lea     r8, [rsp+32]
-        xor     r9d, r9d
-        call    GetFullPathNameA
+        lea     rdx, [rel full_buf]
+        call    uc_full
         test    eax, eax
         jz      .no
-        cmp     eax, OWNER_MAX
-        jae     .no
-        lea     rcx, [rsp+32]
+        lea     rcx, [rel full_buf]
 .byte:
         mov     al, [rcx]
         test    al, al
@@ -924,6 +949,9 @@ link_cmd:
         lea     rcx, [rel p_slash]
         call    sb_cstr
         lea     rcx, [rel out_base]
+        lea     rax, [rel mid_base]
+        cmp     qword [mid_exe], 0
+        cmovne  rcx, rax                  ; renamed after the link
         call    sb_cstr
         lea     rcx, [rel c_exe]
         call    sb_cstr
@@ -1162,14 +1190,10 @@ owner_check:
         sub     rsp, 80
         call    copy_cstr
         mov     rcx, rax
-        mov     edx, OWNER_MAX
-        lea     r8, [rel owner_full]
-        xor     r9d, r9d
-        call    GetFullPathNameA
+        lea     rdx, [rel owner_full]
+        call    uc_full
         test    eax, eax
         jz      .too_long
-        cmp     eax, OWNER_MAX
-        jae     .too_long
         call    sb_reset
         lea     rcx, [rel p_build]
         call    sb_cstr
@@ -1216,6 +1240,7 @@ owner_check:
         test    eax, eax
         jz      .free
         mov     rcx, [rbp-8]
+        call    uc_winpath
         call    GetFileAttributesA
         cmp     eax, -1
         je      .free
@@ -1388,6 +1413,26 @@ build_steps:
         call    sys_run
         test    eax, eax
         jnz     .link_fail
+        cmp     qword [mid_exe], 0
+        je      .named
+        call    sb_reset
+        lea     rcx, [rel p_build]
+        call    sb_cstr
+        lea     rcx, [rel p_slash]
+        call    sb_cstr
+        lea     rcx, [rel mid_base]
+        call    sb_cstr
+        lea     rcx, [rel c_exe]
+        call    sb_cstr
+        lea     rcx, [rel exe_path]
+        call    uc_path
+        mov     rcx, [sb_ptr]
+        mov     rdx, rax
+        mov     r8d, 1                    ; replace
+        call    MoveFileExA
+        test    eax, eax
+        jz      .link_fail
+.named:
         call    manifest_add
         call    owner_record
         lea     rcx, [rel msg_built]
@@ -2326,6 +2371,7 @@ try_project:
         mov     rcx, rax
         call    copy_cstr
         mov     rcx, rax
+        call    uc_winpath
         call    GetFileAttributesA
         cmp     eax, -1
         je      .missing
@@ -2714,6 +2760,13 @@ comp_main:
         call    sb_cstr
         lea     rcx, [rel q]
         call    sb_cstr
+        lea     rcx, [rel exe_path]
+        call    uc_path
+        lea     rcx, [rel exe_path]
+        cmp     rax, rcx
+        je      .run_it
+        mov     [sys_program], rax
+.run_it:
         mov     rcx, [sb_ptr]
         call    sys_run
 .run_done:

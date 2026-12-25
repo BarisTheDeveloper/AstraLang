@@ -241,7 +241,10 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 * `runtime/runtime.obj` is tracked and changes on every build; restore it before
   committing unless the runtime changed. `toolchain.conf` and
   `build/.astra-artifacts.txt` are machine-specific and not tracked.
-* Full source paths are limited to 259 characters.
+* Paths over 259 characters: every path that goes to a Windows function goes through
+  `uc_path` (`runtime/unicode.asm`); the Microsoft linker cannot open them, so it works in
+  a short folder then (`mid_exe` in the seed, `WORK_DIR`/`short_dir`). The current folder
+  itself cannot be longer.
 * `E0120` is conservative: it rejects some safe code (marks are per variable and
   never cleared, aliases are grouped and never split, a value read through a
   parameter carries its mark) and does not detect use of a pointer after its

@@ -725,7 +725,7 @@ Projects (`astra.toml`) and `--file` are described in `STAGE12.md`, packages in
 `build` and `run` need a file named `<name>.ast` and write `build\<name>.exe`
 (for the same name in two directories, the second is refused while the first
 source exists). A base name over 200
-bytes, a path over 1000 bytes or more than 64 arguments after the program name
+bytes, or more than 64 arguments after the program name
 is exit 2. Paths with spaces work, and so does any character in a name. `build`, `run` and `check` warn about unknown `--flags`; see
 `BUILDING.md`.
 

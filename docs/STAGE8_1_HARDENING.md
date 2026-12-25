@@ -170,7 +170,8 @@ linker runs with `/Brepro`.
 * Both compilers need `nasm.exe` and `link.exe`; the runtime is NASM.
 * `astrac` has no `--ast`, `explain` or `clean`, no guard against two sources of
   the same name sharing `build\<name>.exe`, and no file name or code page check.
-* Full paths are limited to 259 characters (Windows ANSI file APIs).
+* Full paths are limited to 259 characters (Windows ANSI file APIs); no longer since
+  Stage 15.
 * The register allocator covers scalar locals only. No common subexpression or
   dead store elimination, no inlining, no frame slot reuse.
 * The random program generator does not produce every construct: it has no

@@ -186,3 +186,128 @@ uc_write:
         pop     rbx
         pop     rbp
         ret
+
+; ---------------------------------------------------------------------------
+; uc_path(rcx = NUL-terminated path) -> rax = the path to give to Windows
+;   The file functions stop at 259 characters (247 for a folder) unless the full path
+;   begins with \\?\. Only a path that needs it gets that form. The last two results
+;   stay valid.
+; ---------------------------------------------------------------------------
+%define UC_PATH_MAX 98304               ; 32767 characters of three bytes
+%define UC_PATH_OLD 240                 ; characters of a full path that is short enough
+
+section .bss
+alignb 16
+uc_paths:       resb 2*(UC_PATH_MAX+16)
+uc_path_turn:   resd 1
+uc_path_in:     resw 32768              ; the A function for the full path stops at 259 too
+uc_path_full:   resw 32768
+
+section .text
+extern GetFullPathNameW
+extern WideCharToMultiByte
+; uc_full(rcx = path, rdx = UC_PATH_MAX bytes) -> eax = characters of the full path that is
+; there now, 0: none
+uc_full:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        sub     rsp, 64
+        mov     rsi, rdx
+        mov     r8, rcx
+        xor     ecx, ecx                ; CP_ACP: UTF-8, because of the manifest
+        xor     edx, edx
+        mov     r9d, -1
+        lea     rax, [uc_path_in]
+        mov     [rsp+32], rax
+        mov     dword [rsp+40], 32768
+        call    MultiByteToWideChar
+        test    eax, eax
+        jz      .none
+        lea     rcx, [uc_path_in]
+        mov     edx, 32768
+        lea     r8, [uc_path_full]
+        xor     r9d, r9d
+        call    GetFullPathNameW
+        test    eax, eax
+        jz      .none
+        cmp     eax, 32768
+        jae     .none
+        mov     ebx, eax
+        xor     ecx, ecx
+        xor     edx, edx
+        lea     r8, [uc_path_full]
+        mov     r9d, -1
+        mov     [rsp+32], rsi
+        mov     dword [rsp+40], UC_PATH_MAX
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        call    WideCharToMultiByte
+        test    eax, eax
+        cmovnz  eax, ebx
+        jmp     .out
+.none:
+        xor     eax, eax
+.out:
+        add     rsp, 64
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+uc_path:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        sub     rsp, 32
+        mov     rbx, rcx
+        cmp     word [rcx], '\\'
+        jne     .ask
+        cmp     word [rcx+2], '?\'       ; it has the form already
+        je      .same
+.ask:
+        xor     dword [uc_path_turn], 1
+        imul    esi, dword [uc_path_turn], UC_PATH_MAX+16
+        lea     rax, [uc_paths]
+        add     rsi, rax
+        mov     rcx, rbx
+        lea     rdx, [rsi+8]
+        call    uc_full
+        cmp     eax, UC_PATH_OLD
+        jb      .same
+        cmp     word [rsi+8], '\\'
+        je      .share
+        lea     rax, [rsi+4]
+        mov     dword [rax], '\\?\'
+        jmp     .out
+.share:                                 ; \\server\x -> \\?\UNC\server\x
+        cmp     word [rsi+10], '.\'      ; a device
+        je      .same
+        lea     rax, [rsi+2]
+        mov     dword [rax], '\\?\'
+        mov     dword [rax+4], 'UNC\'
+        jmp     .out
+.same:
+        mov     rax, rbx
+.out:
+        add     rsp, 32
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
+; uc_winpath(rcx = path) -> rcx = uc_path of it; the other argument registers stay
+uc_winpath:
+        push    rdx
+        push    r8
+        push    r9
+        sub     rsp, 32
+        call    uc_path
+        mov     rcx, rax
+        add     rsp, 32
+        pop     r9
+        pop     r8
+        pop     rdx
+        ret

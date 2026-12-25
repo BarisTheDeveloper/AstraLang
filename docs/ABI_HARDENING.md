@@ -57,7 +57,7 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 | Live heap bytes | 1 GiB of requested size (table and `HeapAlloc` overhead not counted) | `astra: out of memory`, exit 101 | `heap_oom` |
 | Compiler command line given to `cmd.exe /c` (`sys_runbuf`) | 8190 bytes | `error: toolchain command line too long` (tested at the boundary in Stage 3.7) | `cli reliability` |
 | Command-line arguments after the program name | 64 | `error: too many arguments (max 64)`, exit 2 | `cli` (`args_*`) |
-| Output base name / source path | 200 bytes before `.ast` / 1000 bytes | exit 2; `build` and `run` also require `<name>.ast` | `cli` (`name_*`, `path_too_long`) |
+| Output base name / source path | 200 bytes before `.ast` / that of Windows, 32767 characters | exit 2; `build` and `run` also require `<name>.ast` | `cli` (`name_*`, `path_1000`), `tests/build/long_paths.ast` |
 | Syntax errors | 20 | parser stops with a note; type errors are not capped | `cli` (`syntax_*`, `type_*`) |
 | Lexer errors | 100 | lexer stops with a note | `source encoding` |
 | Identifier length | 1000 bytes | `E0203` | `cli reliability` |
@@ -139,7 +139,7 @@ planned work; they are the reason Astra cannot be called memory safe.
   keeping every freed address forever (unbounded table).
 
 Non-ASCII file names are supported since Windows 10 1903 (`runtime/unicode.asm`,
-`BUILDING.md`); full paths stay limited to 259 characters.
+`BUILDING.md`); full paths may have more than 259 characters.
 
 ## 4. What would change a classification
 

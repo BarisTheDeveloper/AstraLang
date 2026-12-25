@@ -1,0 +1,76 @@
+// The compilers with sources, projects and programs at paths of more than 400
+// characters. Arguments: the seed and the self-hosted compiler.
+#use std.collections
+#use std.fs
+#use std.sys
+#use std.string
+
+const PART = "\\folder_with_a_long_name_0123456789_0123456789_0123456789";
+global String deep;
+
+// runs it and prints the output, the long folder as `D`
+process show(String compiler, String arguments) {
+    let r = sys.capture(sys.quote(compiler) + " " + arguments, 120000);
+    String out = string.replace(string.replace(r.out + r.err, "\r", ""), deep, "D");
+    String kept = "";
+    Int start = 0;
+    for (Int i = 0; i < string.length(out); i++) {      // without the lines that have times in them
+        if (string.char_at(out, i) != '\n') { continue; }
+        String line = string.substring(out, start, i + 1 - start);
+        start = i + 1;
+        if (string.starts_with(line, "Built ")) { line = "Built\n"; }
+        if (!string.starts_with(line, "built ") && !string.starts_with(line, "[")) { kept += line; }
+    }
+    io.print(string.replace(arguments, deep, "D"), "->", r.code, "\n${kept}");
+}
+process write(String name, String text) { if (!fs.write_file(deep + "\\" + name, text)) { io.println("cannot write", name); } }
+
+process __list(String path) -> String;
+process erase(String dir) -> Bool {
+    let names = collections.split(__list(dir), "\n");
+    for (Int i = 0; i < names.count; i++) {
+        String name = collections.string_list_get(&names, i);
+        if (name == "") { continue; }
+        String path = dir + "\\" + name;
+        if (string.ends_with(name, "\\")) { erase(string.substring(path, 0, string.length(path) - 1)); }
+        else { fs.remove_file(path); }
+    }
+    collections.string_list_free(&names);
+    return fs.remove_directory(dir);
+}
+
+process main() {
+    String root = "long";
+    erase(root);
+    fs.make_directory(root);
+    deep = root;
+    for (Int i = 0; i < 7; i++) { deep += PART; fs.make_directory(deep); }
+    write("lib.ast", "pub process f() -> Int { return 5; }\n");
+    write("deep_main.ast", "#use \"lib.ast\"\nprocess main() { io.println(lib.f()); }\n");
+    write("deep_bad.ast", "process main() { io.println(x); }\n");
+    String name = "";
+    for (Int i = 0; i < 200; i++) { name += "n"; }
+    fs.write_file(root + "\\" + name + ".ast", "process main() { io.println(7); }\n");
+    String was = sys.current_directory();
+    sys.change_directory(root);         // so that build\nnn.. has more than 259 characters too
+    deep = string.substring(deep, string.length(root) + 1, 9999);
+    for (Int c = 0; c < 2; c++) {
+        String compiler = sys.argument(c);
+        io.println("==", c);
+        show(compiler, "check " + deep + "\\deep_main.ast");
+        show(compiler, "run " + deep + "\\deep_main.ast");
+        show(compiler, "run " + deep + "\\deep_bad.ast");
+        let r = sys.capture(sys.quote(compiler) + " run " + name + ".ast", 60000);
+        io.println("200 letters", r.code, string.ends_with(string.replace(r.out, "\r", ""), "7\n"), fs.exists("build\\" + name + ".exe"));
+        fs.remove_file("build\\" + name + ".exe");
+    }
+    String app = deep + "\\app";
+    show(sys.argument(1), "new " + app);
+    show(sys.argument(1), "build " + app);
+    show(sys.argument(1), "run " + app);
+    show(sys.argument(1), "build " + app);
+    show(sys.argument(1), "test " + app);
+    show(sys.argument(1), "clean " + app);
+    sys.change_directory(was);
+    io.println("gone", erase(root));
+}

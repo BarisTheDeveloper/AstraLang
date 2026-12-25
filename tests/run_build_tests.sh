@@ -431,6 +431,12 @@ for i in $(seq 1 200); do echo "pub process f() -> Int { return $i; }" > big/src
 r build big; t many_modules 0 "Resolved 201 modules"; is many_modules_run "$(big/build/debug/app.exe | tr -d '\r')" 20100
 echo '//' >> big/src/m7.ast; r build big; compiled many_modules_one_changed 200+1
 fi
+# sources, projects and programs at paths of more than 400 characters
+if unit; then
+r build "$TOP/tests/build/long_paths.ast"; t long_paths_built 0
+"$W/build/long_paths.exe" "$(cygpath -w "$TOP/build/astra.exe")" "$(cygpath -w "$SELF")" 2>&1 < /dev/null | tr -d '\r' > "$W/out"
+is long_paths "$(diff "$W/out" <(tr -d '\r' < "$TOP/tests/build/long_paths.expected") | head -5)" ""
+fi
 
 echo
 echo "passed: $pass   failed: $fail"

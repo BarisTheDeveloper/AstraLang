@@ -149,15 +149,27 @@ process compile_exe() -> String {
     String base = base_of(FILE);
     __mkdir("build");
     String stem = cat2("build\\", base);
-    String asm_path = cat3("build\\", ascii_name(base), ".asm");
-    String obj = cat3("build\\", ascii_name(base), ".obj");
+    // with a long name in a deep folder the tools work elsewhere
+    Bool deep = too_long(cat2(stem, ".asm"));
+    String work = "build\\";
+    if (deep) { work = short_dir(cat3(__cwd(), "|", base)); }
+    String name = ascii_name(base);
+    if (deep) { name = "out"; }
+    String asm_path = cat3(work, name, ".asm");
+    String obj = cat3(work, name, ".obj");
     free_name(asm_path);            // if not, the write or NASM reports it
     free_name(obj);
     if (!__write(asm_path, __sb_str(2))) { die("error: cannot write ", asm_path); }
     String exe = cat2(stem, ".exe");
     assemble(asm_path, obj);
-    link_exe(obj, exe);
+    if (deep) {
+        String out = cat2(work, "out.exe");
+        link_exe(obj, out);
+        if (!replace_file(out, exe)) { die("error: cannot replace the running executable ", exe); }
+        __remove(asm_path);
+    } else { link_exe(obj, exe); }
     __remove(obj);
+    if (deep) { __rmdir(work); }
     return exe;
 }
 

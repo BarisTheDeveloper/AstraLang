@@ -16,6 +16,8 @@ bits 64
 %include "astra.inc"
 
 extern ExitProcess
+extern uc_winpath
+%define FINAL_MAX    98304
 extern CreateFileA
 extern CloseHandle
 extern GetFinalPathNameByHandleA
@@ -184,7 +186,7 @@ c_name:         resq MAX_CAND
 at_line:        resd 1          ; where the name or import is written
 at_col:         resd 1
 at_span:        resd 1
-finalbuf:       resb 1032
+finalbuf:       resb FINAL_MAX
 
 section .rdata
 w_use:          db "use"
@@ -482,13 +484,14 @@ canon:
         mov     qword [rsp+32], 3       ; OPEN_EXISTING
         mov     qword [rsp+40], 0x80
         mov     qword [rsp+48], 0
+        call    uc_winpath
         call    CreateFileA
         cmp     rax, -1
         je      .fail
         mov     rbx, rax
         mov     rcx, rax
         lea     rdx, [finalbuf]
-        mov     r8d, 1024
+        mov     r8d, FINAL_MAX
         xor     r9d, r9d
         call    GetFinalPathNameByHandleA
         mov     r12d, eax
@@ -496,7 +499,7 @@ canon:
         call    CloseHandle
         test    r12d, r12d
         jz      .fail
-        cmp     r12d, 1024
+        cmp     r12d, FINAL_MAX
         jae     .fail
         call    b2_reset
         lea     rcx, [finalbuf]
