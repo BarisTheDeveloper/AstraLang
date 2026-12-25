@@ -1,0 +1,6 @@
+error[E0112]: no such field or value
+  --> tests/modules/diag/mod_enum_no_value.ast:3:28
+   |
+ 3 |     io.println(paint.Color.Pink);
+   |                            ^^^^ this enum has no such value
+error: could not compile 'tests/modules/diag/mod_enum_no_value.ast' due to 1 previous error

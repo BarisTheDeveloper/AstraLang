@@ -44,6 +44,7 @@ process mismatch(Int n, Int want, Int got) {
 process converts(Int from, Int to) -> Bool {
     if (from == to) { return true; }
     if (from == TY_INT && to == TY_FLOAT) { return true; }
+    if (is_enum(from) && to == TY_INT) { return true; }
     return from == TY_NULL && is_ptr(to);
 }
 
@@ -59,6 +60,7 @@ process coerce(Int n, Int to) -> Int {
         return c;
     }
     if (from == TY_NULL && is_ptr(to)) { set_ty(n, to); return n; }
+    if (is_enum(from) && to == TY_INT) { return n; }
     mismatch(n, to, from);
     return n;
 }
@@ -379,12 +381,21 @@ process text_call(Int n, Int which, Int a, Int b) -> Int {
 }
 
 process has_text(Int t) -> Bool {
-    return t == TY_STRING || t == TY_INT || t == TY_FLOAT || t == TY_BOOL || t == TY_CHAR;
+    return t == TY_STRING || t == TY_INT || t == TY_FLOAT || t == TY_BOOL || t == TY_CHAR || is_enum(t);
 }
 
 process as_text(Int n) -> Int {
     Int t = nty(n);
     if (t == TY_STRING) { return n; }
+    if (is_enum(t)) {
+        Int f = NAME_FN[STRUCTS[TYS[t].sid].textfn] - 1;
+        FN_ASKED[f] = true;
+        set_nx(n, 0);
+        Int call = node2(N_CALL, ntk(n), FNS[f].name, n);
+        set_c(call, f);
+        set_ty(call, TY_STRING);
+        return call;
+    }
     Int which = TF_INT;
     if (t == TY_FLOAT) { which = TF_FLOAT; }
     if (t == TY_BOOL) { which = TF_BOOL; }
@@ -409,6 +420,10 @@ process check_binary(Int n) -> Int {
         Int c = arith_common(n, lt, rt);
         if (c != TY_INT && c != TY_FLOAT) { return bad_operands(n, lt, rt); }
         return c;
+    }
+    if (is_enum(lt) || is_enum(rt)) {
+        if (lt != rt || (op != T_EQ && op != T_NE)) { return bad_operands(n, lt, rt); }
+        return TY_BOOL;
     }
     if (op == T_ANDAND || op == T_OROR) {
         if (lt != TY_BOOL || rt != TY_BOOL) { return bad_operands(n, lt, rt); }
@@ -555,6 +570,33 @@ process check_array(Int n, Int want) -> Int {
     return t;
 }
 
+process variant_of(Int s, Int name) -> Int {
+    for (Int f = STRUCTS[s].first; f < STRUCTS[s].first + STRUCTS[s].count; f++) {
+        if (FIELDS[f].name == name) { return f; }
+    }
+    return -1;
+}
+
+// n becomes the number of the enum's value f, with the enum in d
+process be_variant(Int n, Int f) {
+    set_k(n, N_INT);
+    set_a(n, FIELDS[f].off);
+    set_b(n, 0);
+    set_c(n, f);
+    set_d(n, FIELDS[f].ty);
+}
+
+// `Color.Red`, the N_FIELD n with an N_TYPE in a
+process enum_value(Int n) -> Int {
+    Int s = nc(na(n));
+    if (s < 0) { return TY_ERR; }
+    Int f = variant_of(s, nb(n));
+    if (f < 0) { err_node(112, n, "this enum has no such value"); return TY_ERR; }
+    span_from(n, na(n), n);
+    be_variant(n, f);
+    return FIELDS[f].ty;
+}
+
 process check_expr(Int n) -> Int {
     Int t = check_expr_in(n);
     set_ty(n, t);
@@ -564,7 +606,10 @@ process check_expr(Int n) -> Int {
 process check_expr_in(Int n) -> Int {
     Int k = nk(n);
     if (n == 0) { return TY_ERR; }          // unfinished code
-    if (k == N_INT) { return TY_INT; }
+    if (k == N_INT) {
+        if (nd(n) != 0) { return nd(n); }       // a value of that enum
+        return TY_INT;
+    }
     if (k == N_FLOAT) { return TY_FLOAT; }
     if (k == N_STR) { return TY_STRING; }
     if (k == N_CHAR) { return TY_CHAR; }
@@ -610,7 +655,7 @@ process check_expr_in(Int n) -> Int {
             }
             set_a(n, all);
             set_d(n, 1);
-        }
+        } else if (good && na(n) != 0 && is_enum(nty(na(n)))) { set_a(n, as_text(na(n))); }
         return TY_VOID;
     }
     if (k == N_BINARY) { return check_binary(n); }
@@ -639,12 +684,13 @@ process check_expr_in(Int n) -> Int {
         if (is_ptr(bt)) { err_node(123, n, "a pointer cannot be indexed; use *p"); return TY_ERR; }
         if (TYS[bt].kind != TK_ARRAY) { err_node(113, n, "indexing needs an array"); return TY_ERR; }
         require_place(na(n));
-        Bool wrong = it != TY_INT;
+        Bool wrong = it != TY_INT && !is_enum(it);
         if (wrong && it != TY_ERR) { err_node(114, nb(n), "the index must be an Int"); }
         Int i = nb(n);
         Bool lit = false;
         Int v = 0;
-        if (nk(i) == N_INT) { lit = true; v = na(i); }
+        if (wrong) { }
+        else if (nk(i) == N_INT) { lit = true; v = na(i); }
         else if (nk(i) == N_UNARY && nc(i) == T_MINUS && nk(na(i)) == N_INT) { lit = true; v = -na(na(i)); }
         if (lit && (v < 0 || v >= TYS[bt].len)) { err_node(114, n, "index out of bounds"); wrong = true; }
         // one mistake, one error; while the program is being typed the type still helps
@@ -652,6 +698,7 @@ process check_expr_in(Int n) -> Int {
         return TYS[bt].elem;
     }
     if (k == N_FIELD) {
+        if (nk(na(n)) == N_TYPE || (NMODS == 1 && enum_field(n))) { return enum_value(n); }
         Int bt = check_expr(na(n));
         if (bt == TY_ERR) { return TY_ERR; }
         if (is_ptr(bt)) { err_node(113, n, "use (*p).name to reach a field through a pointer"); return TY_ERR; }
@@ -724,6 +771,15 @@ process check_scoped(Int s) {
     check_stmt(s);
     if (!close_scope(mark, seen)) { FRAME_BYTES = frame; }
     else { NP[s >> 16][s & 65535].kept = 1; }
+}
+
+process check_body(Int s) {
+    Bool outer = IN_CASE;
+    IN_CASE = false;
+    LOOP_DEPTH += 1;
+    check_scoped(s);
+    LOOP_DEPTH -= 1;
+    IN_CASE = outer;
 }
 
 process check_local_decl(Int n) {
@@ -832,12 +888,15 @@ process each_place(Int e) {
 // the block of the declarations and the loop f instead of n
 process each_block(Int n, Int f) {
     if (EACH_FIRST == 0) { EACH_FIRST = f; } else { set_nx(EACH_LAST, f); }
+    set_block(n, EACH_FIRST);
+    check_stmt(n);
+}
+process set_block(Int n, Int first) {
     set_k(n, N_BLOCK);
-    set_a(n, EACH_FIRST);
+    set_a(n, first);
     set_b(n, 0);
     set_c(n, 0);
     set_d(n, 0);
-    check_stmt(n);
 }
 
 process check_each(Int n) {
@@ -895,8 +954,129 @@ process is_each(Int n) -> Bool {
     return nk(n) == N_FOR && na(n) != 0 && nk(na(n)) == N_VARDECL && (nd(na(n)) & F_EACH) != 0;
 }
 
+// ---- `switch`: becomes `{ let s = value; if (s == 1 || s == 2) ... else ... }`
+global Bool IN_CASE = false;            // in a case, and in no loop inside it
+const Int IF_CASE = 1;                  // N_IF.d: made of a case, the condition has been checked
+const Int IF_LAST = 2;                  // and no value is left for an else
+const Int IF_WRONG = 4;                 // its condition was reported, do not look again
+global Int[1024] CASE_SEEN;             // the literals of the switch being checked
+global Int NCASE_SEEN = 0;
+
+process is_const_value(Int n) -> Bool {
+    Int k = nk(n);
+    if (k == N_UNARY) { return nc(n) == T_MINUS && nk(na(n)) == N_INT; }
+    if (k == N_VAR) { return root_is_const(n); }
+    return k == N_INT || k == N_CHAR || k == N_STR;
+}
+process case_number(Int n) -> Int {
+    if (nk(n) == N_UNARY) { return -na(na(n)); }
+    return na(n);
+}
+process same_case(Int a, Int b) -> Bool {
+    if (nk(a) == N_VAR || nk(b) == N_VAR) { return nk(a) == nk(b) && na(a) == na(b); }
+    if (nk(a) == N_STR) { return nk(b) == N_STR && STRS[na(a)] == STRS[na(b)]; }
+    return case_number(a) == case_number(b);
+}
+
+// the value v of a case, where the switch is over a value of type t; true when it is good
+process check_case_value(Int v, Int t) -> Bool {
+    Int f = -1;
+    if (is_enum(t) && nk(v) == N_VAR) { f = variant_of(TYS[t].sid, na(v)); }
+    if (f >= 0) { be_variant(v, f); }           // `case Red:`
+    else if (NMODS > 1) { bind_name(v); }
+    Int vt = check_expr(v);
+    if (vt == TY_ERR || t == TY_ERR) { return false; }
+    if (vt != t) { mismatch(v, t, vt); return false; }
+    if (!is_const_value(v)) { err_node(131, v, "a case needs a literal, a constant or a value of an enum"); return false; }
+    for (Int i = 0; i < NCASE_SEEN; i++) {
+        if (same_case(CASE_SEEN[i], v)) { err_node(131, v, "there is a case for this value already"); return false; }
+    }
+    if (NCASE_SEEN < 1024) { CASE_SEEN[NCASE_SEEN] = v; NCASE_SEEN += 1; }
+    return true;
+}
+
+// complain about the values of the enum without a case
+process all_cases(Int n, Int t) {
+    Int s = TYS[t].sid;
+    Int missing = 0;
+    __sb_reset(4);
+    __sb_puts(4, "there is no case for ");
+    for (Int f = STRUCTS[s].first; f < STRUCTS[s].first + STRUCTS[s].count; f++) {
+        Bool found = false;
+        for (Int i = 0; i < NCASE_SEEN; i++) {
+            if (nk(CASE_SEEN[i]) != N_VAR && case_number(CASE_SEEN[i]) == FIELDS[f].off) { found = true; }
+        }
+        if (found) { continue; }
+        missing += 1;
+        if (missing > 1 && missing < 5) { __sb_puts(4, ", "); }
+        if (missing < 4) { __sb_puts(4, NAMES[FIELDS[f].name]); }
+        if (missing == 4) { __sb_puts(4, "..."); }
+    }
+    if (missing != 0) { err_node(131, n, __sb_str(4)); }
+}
+
+// first with the value itself, then, as the statement behind the declaration of a
+// variable that has it, with a use of that variable
+process check_switch(Int n) {
+    if (nd(n) == 0) {
+        EACH_FIRST = 0;
+        if (na(n) != 0) {
+            bind_names(na(n));
+            set_a(n, each_keep(na(n)));
+        }
+        Int sw = same_pos(node2(N_SWITCH, ntk(n), na(n), nb(n)), n);
+        set_d(sw, 1);
+        each_block(n, sw);
+        return;
+    }
+    Int value = na(n);
+    Int t = TY_ERR;
+    if (value != 0) { t = check_expr(value); }
+    if (t != TY_ERR && t != TY_INT && t != TY_CHAR && t != TY_STRING && !is_enum(t)) {
+        err_node(131, value, "a switch needs an Int, a Char, a String or a value of an enum");
+        t = TY_ERR;
+    }
+    NCASE_SEEN = 0;
+    Bool good = t != TY_ERR;
+    Int rest = 0;                       // the block of `default`
+    Int first = 0;
+    Int last = 0;
+    for (Int c = nb(n); c != 0; c = nx(c)) {
+        Int cond = 0;
+        Int v = na(c);
+        while (v != 0) {
+            Int after = nx(v);
+            set_nx(v, 0);
+            if (!check_case_value(v, t)) { good = false; }
+            Int is = same_pos(node2(N_BINARY, ntk(v), v, 0), v);
+            if (value != 0) { set_a(is, each_var(v, na(value))); set_b(is, v); }
+            set_c(is, T_EQ);
+            if (cond != 0) { cond = same_pos(node2(N_BINARY, ntk(v), cond, is), v); set_c(cond, T_OROR); }
+            else { cond = is; }
+            v = after;
+        }
+        if (nd(c) != 0) { rest = nb(c); continue; }
+        Int branch = same_pos(node2(N_IF, ntk(c), cond, nb(c)), c);
+        set_d(branch, IF_CASE | IF_WRONG);
+        if (first == 0) { first = branch; } else { set_c(last, branch); }
+        last = branch;
+    }
+    if (good && is_enum(t) && rest == 0) { all_cases(n, t); }
+    // after an error nobody wants to hear of a missing return as well
+    if (rest == 0 && last != 0 && (!good || is_enum(t))) { set_d(last, nd(last) | IF_LAST); }
+    if (last != 0) { set_c(last, rest); }
+    for (Int b = first; good && b != 0 && b != rest; b = nc(b)) { set_d(b, nd(b) & ~IF_WRONG); }
+    if (first == 0) { first = rest; }
+    set_block(n, first);
+    Bool outer = IN_CASE;
+    IN_CASE = true;
+    check_stmt(n);
+    IN_CASE = outer;
+}
+
 process check_stmt(Int n) {
     if (is_each(n)) { check_each(n); return; }
+    if (nk(n) == N_SWITCH) { check_switch(n); return; }
     Int k = nk(n);
     if (k == N_VARDECL) { check_local_decl(n); return; }
     if (k == N_BLOCK) {
@@ -917,16 +1097,15 @@ process check_stmt(Int n) {
 process check_simple(Int n, Int k) {
     if (k == N_EXPR) { bind_names(na(n)); check_expr(na(n)); return; }
     if (k == N_IF) {
-        check_cond(na(n));
+        if (nd(n) == 0) { check_cond(na(n)); }
+        else if ((nd(n) & IF_WRONG) == 0) { check_expr(na(n)); }
         check_scoped(nb(n));
         if (nc(n) != 0) { check_scoped(nc(n)); }
         return;
     }
     if (k == N_WHILE) {
         check_cond(na(n));
-        LOOP_DEPTH += 1;
-        check_scoped(nb(n));
-        LOOP_DEPTH -= 1;
+        check_body(nb(n));
         return;
     }
     if (k == N_FOR) {
@@ -936,9 +1115,7 @@ process check_simple(Int n, Int k) {
         if (na(n) != 0) { check_stmt(na(n)); }
         if (nb(n) != 0) { check_cond(nb(n)); }
         if (nc(n) != 0) { check_stmt(nc(n)); }
-        LOOP_DEPTH += 1;
-        check_scoped(nd(n));
-        LOOP_DEPTH -= 1;
+        check_body(nd(n));
         if (!close_scope(mark, seen)) { FRAME_BYTES = frame; }
         else { NP[n >> 16][n & 65535].kept = 1; }
         return;
@@ -965,7 +1142,8 @@ process check_simple(Int n, Int k) {
         return;
     }
     if (k == N_BREAK || k == N_CONTINUE) {
-        if (LOOP_DEPTH == 0) { err_node(110, n, "move it inside a while or for loop"); }
+        if (IN_CASE && k == N_BREAK) { err_node(110, n, "a case ends by itself, and break cannot leave the loop around a switch"); }
+        else if (LOOP_DEPTH == 0) { err_node(110, n, "move it inside a while or for loop"); }
         return;
     }
     if (k == N_DELETE) {
@@ -999,6 +1177,7 @@ process ends(Int n) -> Bool {
     if (n == 0) { return false; }
     Int k = nk(n);
     if (k == N_RETURN) { return true; }
+    if (k == N_IF && (nd(n) & IF_LAST) != 0) { return ends(nb(n)); }
     if (k == N_IF) { return nc(n) != 0 && ends(nb(n)) && ends(nc(n)); }
     if (k == N_WHILE) { return always(na(n)) && !breaks(nb(n)); }
     if (k == N_FOR) { return (nb(n) == 0 || always(nb(n))) && !breaks(nd(n)); }
@@ -1019,6 +1198,7 @@ process check_fn(Int f) {
     NSCOPE = 0;
     FRAME_BYTES = 0;
     LOOP_DEPTH = 0;
+    IN_CASE = false;
     CUR_RET = FNS[f].ret;
     Int p = nb(n);
     while (p != 0) {
@@ -1080,12 +1260,19 @@ process declare_fn(Int n) {
     }
 }
 
+// `Color.Red` is a literal too; one that is wrong was reported
+process enum_literal(Int e) -> Bool {
+    if (nk(e) != N_FIELD || !enum_field(e)) { return true; }
+    return check_expr(e) != TY_ERR;
+}
+
 // a global initialiser is a literal, possibly negated; it is folded to the
 // literal node holding the final value
 // does the array hold nothing but literals? `-1` becomes one
 process only_literals(Int n) -> Bool {
     Int prev = 0;
     for (Int v = nb(n); v != 0; v = nx(v)) {
+        if (!enum_literal(v)) { return false; }
         Int lit = v;
         Bool negate = nk(v) == N_UNARY && nc(v) == T_MINUS;
         if (negate) { lit = na(v); }
@@ -1109,6 +1296,7 @@ process only_literals(Int n) -> Bool {
 
 process global_init(Int g, Int e) -> Int {
     Int ty = GLOBALS[g].ty;
+    if (!enum_literal(e)) { return 0; }
     if (nk(e) == N_ARRAY) {
         Int n = GLOBALS[g].node;
         if ((nd(n) & F_LET) != 0) { return e; }         // it gave the type
@@ -1140,6 +1328,7 @@ process global_init(Int g, Int e) -> Int {
 
 // what `let` makes of the initialiser e of global n
 process literal_type(Int n, Int e) -> Int {
+    if (!enum_literal(e)) { return TY_ERR; }
     if (nk(e) == N_NULL) { err_node(122, e, "null is only usable where a pointer is expected"); return TY_ERR; }
     if (nk(e) == N_ARRAY) {
         if (!only_literals(e)) { return TY_ERR; }
@@ -1148,7 +1337,7 @@ process literal_type(Int n, Int e) -> Int {
     Bool negate = nk(e) == N_UNARY && nc(e) == T_MINUS;
     if (negate) { e = na(e); }
     Int k = nk(e);
-    if (k == N_INT) { return TY_INT; }
+    if (k == N_INT) { return check_expr(e); }
     if (k == N_FLOAT) { return TY_FLOAT; }
     if (!negate && k == N_BOOL) { return TY_BOOL; }
     if (!negate && k == N_CHAR) { return TY_CHAR; }
@@ -1204,6 +1393,15 @@ process depth_walk(Int n, Int depth) {
         depth_walk(nc(n), d);
         depth_walk(nb(n), d);
         depth_walk(na(n), d);
+    } else if (k == N_SWITCH) {
+        // every case, and every value of one, will be an `if` in the one before
+        for (Int c = nb(n); c != 0 && !TOO_DEEP; c = nx(c)) {
+            depth_walk(nb(c), d);
+            Int at = d;
+            for (Int v = na(c); v != 0 && !TOO_DEEP; v = nx(v)) { depth_walk(v, at); at += 1; }
+            d += 1;
+        }
+        depth_walk(na(n), depth + 1);
     } else if (k == N_FOR) {
         depth_walk(nd(n), d);
         depth_walk(nc(n), d);
@@ -1279,11 +1477,48 @@ process check_struct(Int d) {
     else if (size > MAX_TYPE_BYTES) { err_tok(203, SD_TOK[d], "a type cannot be larger than 16 MiB"); }
 }
 
+// Behind the checker an enum is an Int. Types that are the same then get one entry.
+global Int[1024] ERASED;
+process erased(Int t) -> Int {
+    if (t < 0 || t >= 1024) { return t; }
+    return ERASED[t];
+}
+process erase_enums() {
+    Bool some = false;
+    for (Int s = 0; s < NSTRUCTS; s++) { if (is_enum(STRUCTS[s].ty)) { some = true; } }
+    if (!some) { return; }
+    // an element type is made before the type of its array or pointer
+    for (Int t = 0; t < NTYS; t++) {
+        ERASED[t] = t;
+        Int k = TYS[t].kind;
+        if (k == TK_ENUM) { ERASED[t] = TY_INT; }
+        if (k != TK_ARRAY && k != TK_PTR) { continue; }
+        TYS[t].elem = ERASED[TYS[t].elem];
+        for (Int u = 12; u < t; u++) {
+            if (TYS[u].kind == k && TYS[u].elem == TYS[t].elem && TYS[u].len == TYS[t].len) { ERASED[t] = u; break; }
+        }
+    }
+    for (Int n = 1; n < NNODES; n++) {
+        set_ty(n, erased(nty(n)));
+        if (nk(n) == N_NEW) { set_d(n, erased(nd(n))); }
+        if (nk(n) == N_INT) { set_d(n, 0); }
+    }
+    for (Int f = 0; f < NFIELDS; f++) { FIELDS[f].ty = erased(FIELDS[f].ty); }
+    for (Int g = 0; g < NGLOBALS; g++) { GLOBALS[g].ty = erased(GLOBALS[g].ty); }
+    for (Int f = 0; f < NFNS; f++) {
+        FNS[f].ret = erased(FNS[f].ret);
+        for (Int p = 0; p < MAX_PARAMS; p++) { FNS[f].params[p] = erased(FNS[f].params[p]); }
+    }
+}
+
 process analyze() {
     depth_list(TOP_HEAD, 1);
     if (TOO_DEEP) { return; }
     for (Int i = 0; i < NDUP; i++) {
-        if (DUP_FIELD[i]) { err_tok(117, DUP_TOK[i], "a field with this name already exists"); }
+        Int before = tk_kind(DUP_TOK[i] - 1);
+        if (DUP_FIELD[i] && (before == T_LBRACE || before == T_COMMA)) { err_tok(117, DUP_TOK[i], "this enum has a value with that name or number already"); }
+        else if (DUP_FIELD[i]) { err_tok(117, DUP_TOK[i], "a field with this name already exists"); }
+        else if (before == K_enum) { err_tok(117, DUP_TOK[i], "a type with this name already exists"); }
         else { err_tok(117, DUP_TOK[i], "a struct with this name already exists"); }
     }
     for (Int d = 0; d < NSD; d++) { check_struct(d); }

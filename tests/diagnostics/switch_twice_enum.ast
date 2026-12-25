@@ -1,0 +1,11 @@
+enum Color { Red, Green, Blue = 7, Black }
+process main() {
+    Color c = Color.Red;
+    Int n = 1;
+    switch (c) {
+        case Red: n = 2;
+        case Color.Red: n = 3;
+        default:
+    }
+    io.println(c, n);
+}

@@ -1,0 +1,5 @@
+error[E0131]: switch and its cases do not fit
+  --> tests/diagnostics/switch_missing_many.ast:3:5
+   |
+ 3 |     switch (E.A) { case A: io.println(1); }
+   |     ^^^^^^ there is no case for B, C, D, ...

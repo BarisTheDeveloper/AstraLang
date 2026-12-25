@@ -1,0 +1,5 @@
+error[E0131]: switch and its cases do not fit
+  --> tests/diagnostics/switch_twice.ast:7:17
+   |
+ 7 |         case 3, 1: n = 4;
+   |                 ^ there is a case for this value already

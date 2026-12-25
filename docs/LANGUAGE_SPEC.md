@@ -58,7 +58,8 @@ rejected. Limits and the classification of known gaps: `ABI_HARDENING.md`.
 
 ### Implicit conversions
 
-One conversion exists: `Int` → `Float` (widening) on initialisation,
+Two conversions exist. A value of an enum is an `Int` where one is wanted (section 3d).
+And `Int` → `Float` (widening) on initialisation,
 assignment, argument passing and return. It is emitted as `cvtsi2sd` and is
 explicit in the generated code. No narrowing conversion exists.
 
@@ -181,6 +182,32 @@ process main() -> Void {
 **This is not memory safety.** Use after `delete`, reused addresses and
 dangling pointers to locals are not detected. See `POINTER_DESIGN.md`.
 
+## 3d. Enums
+
+```astra
+enum Color { Red, Green, Blue = 7, Black }      // 0, 1, 7, 8
+
+Color c = Color.Red;
+c = Color.Blue;
+io.println(c);                                  // Blue
+Int n = c;                                      // 7
+```
+
+* An enum is a type of its own, and its values are written with its name in front:
+  `Color.Red`, for one of another module `paint.Color.Red`. Structs and enums share their
+  names (`E0117`). A variable with the name of the enum hides it.
+* A value without a number has the one after the value before it; the first has 0. A
+  number is an integer literal, optionally negated. Two values of an enum cannot have the
+  same name or the same number (`E0117`), and an enum has at least one value. A comma may
+  stand behind the last.
+* `==` and `!=` compare values of the same enum. There is no order between them and no
+  arithmetic; where an `Int` is wanted, as in `Int n = c;` or `xs[c]`, a value is its number.
+  Nothing else becomes an enum: `Color c = 1;` is `E0101`.
+* Printing, `+` with a text and `${c}` give the name of the value.
+* A variable that was never assigned has the number 0. If the enum has no value with that
+  number, its text is the number.
+* A value is a literal: it can initialise a global and stand in a list for one.
+
 ---
 
 ## 4. Functions
@@ -286,6 +313,34 @@ for each (c, i in "abc") { io.println(i, c); }  // i is the position, an Int fro
 * `in` is no keyword: it can still be the name of a variable. There are no ranges
   (`0..3`); that is `for (Int i = 0; i < 3; i++)`.
 
+`switch` runs the one case that has the value:
+
+```astra
+switch (c) {
+    case Red: io.println("stop");
+    case Green, Blue:
+        io.println("go");
+        go();
+    default: io.println("dark");
+}
+```
+
+* The value is an `Int`, a `Char`, a `String` or of an enum (`E0131`) and is evaluated once.
+  What stands behind `case` has the same type (`E0101`) and is a literal, a constant or a value
+  of an enum (`E0131`). In a switch over an enum its values need no `Color.` in front.
+* **A case ends by itself**, it never runs into the next. Several values share a case with a
+  comma, or as `case 1: case 2: ...` with nothing in between. A case is a block: its variables
+  end with it.
+* `break` in a case would leave neither the switch nor the loop around it; it is `E0110`.
+  `continue` belongs to the loop around the switch. A loop inside a case has its own `break`.
+* `default` runs when no case has the value; it can stand anywhere, once. Without it nothing
+  runs, except that a switch over an enum has to name **every** value: a missing one is
+  `E0131`, which says which. So a value added to an enum later is not forgotten anywhere.
+* The same value in two cases is `E0131`. Constants are compared by name only: with
+  `const K = 1;` the first of `case K:` and `case 1:` runs.
+* A function in which every case of a switch returns needs no `return` behind it, if the
+  switch has a `default` or is over an enum.
+
 For all loops and blocks:
 
 * `break` and `continue` are only valid inside a `while` or `for` loop; using
@@ -379,8 +434,8 @@ Precedence, lowest to highest:
 `io.eprintln(x)` write to **stderr** — the runtime switches its output handle
 for the duration of the call and restores it afterwards.
 
-All four accept `Int`, `Float`, `Bool`, `Char` or `String`, chosen by the
-static type of the argument. They take any number of values and write a space between
+All four accept an `Int`, `Float`, `Bool`, `Char` or `String`, chosen by the
+static type of the argument, or a value of an enum, for which its name is written. They take any number of values and write a space between
 two: `io.println("level", 20, true)` writes `level 20 true`. All values are evaluated
 first, from left to right. Several values are joined into one `String` as with `+`, which
 is not freed; a single value needs no memory.
@@ -505,6 +560,7 @@ Codes implemented:
 | `E0128` | a declaration that is not `pub`, used from another module or by a `pub` one |
 | `E0129` | circular import |
 | `E0130` | two imported modules have the name |
+| `E0131` | a `switch` and its cases do not fit: type, value twice, value missing |
 | `E0200` | unsupported: more than 16 parameters |
 | `E0201` | too many local bytes (over 32 MiB) or variables (over 8192) in one function |
 | `E0202` | unsupported: `main` returning a struct or array |
@@ -559,8 +615,8 @@ is refused. `build`, `run` and `check` warn about unknown `--flags`; see
 
 Rejected with `E0300` (never silently accepted):
 
-classes, enums, generics (`type(T)`), `AnyType`, namespaces, module
-blocks, macros, `switch`, `async`/`await`, `unsafe`, `asm`
+classes, generics (`type(T)`), `AnyType`, namespaces, module
+blocks, macros, `async`/`await`, `unsafe`, `asm`
 blocks, function type declarations, operator overloading.
 
 Also absent, and documented separately in `ROADMAP.md`: heap arrays, pointer arithmetic, references,

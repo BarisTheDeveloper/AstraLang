@@ -14,6 +14,7 @@ const Int TK_PRIM = 0;
 const Int TK_STRUCT = 1;
 const Int TK_ARRAY = 2;
 const Int TK_PTR = 3;
+const Int TK_ENUM = 4;                  // sid is its entry in STRUCTS; an Int from erase_enums() on
 
 const Int MAX_TYPE_BYTES = 16777216;
 
@@ -23,7 +24,9 @@ const Int TY_VOIDARR = 10;        // Void[n]: parsed, rejected by the checker
 const Int TY_BADPTR = 11;         // Ptr[Void] or Ptr[AnyType]: likewise
 global Int NTYS = 12;
 
-struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; Int vis; Int mod; }
+// also the enums: their fields are the values, with the number in `off`, and textfn is
+// the name of the function that gives the text of one
+struct St { Int name; Int ty; Int first; Int count; Int state; Int tok; Int vis; Int mod; Int textfn; }
 global St[256] STRUCTS;
 global Int NSTRUCTS = 0;
 
@@ -38,6 +41,7 @@ process ty_sid(Int t) -> Int { return TYS[t].sid; }
 process ty_size(Int t) -> Int { return TYS[t].size; }
 process is_agg(Int t) -> Bool { return TYS[t].kind == TK_STRUCT || TYS[t].kind == TK_ARRAY; }
 process is_ptr(Int t) -> Bool { return TYS[t].kind == TK_PTR; }
+process is_enum(Int t) -> Bool { return TYS[t].kind == TK_ENUM; }
 
 process types_init() {
     for (Int i = 0; i < 12; i++) {
@@ -109,7 +113,7 @@ process ty_puts(Int h, Int t) {
     else if (t == TY_CHAR) { __sb_puts(h, "Char"); }
     else if (t == TY_VOID) { __sb_puts(h, "Void"); }
     else if (t == TY_NULL) { __sb_puts(h, "null"); }
-    else if (TYS[t].kind == TK_STRUCT) {
+    else if (TYS[t].kind == TK_STRUCT || TYS[t].kind == TK_ENUM) {
         Int s = TYS[t].sid;
         if (STRUCTS[s].mod != 0) { __sb_puts(h, NAMES[MODS[STRUCTS[s].mod].ns]); __sb_putc(h, 46); }
         __sb_puts(h, plain_name(STRUCTS[s].name));

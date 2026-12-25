@@ -125,6 +125,7 @@ function grammar() {
     ['"\\${b}"', '\\$', 'string.quoted.double constant.character.escape'], ['"${a\nb;', 'b', 'variable.other'], ['"${a\nb;', 'a', 'string.quoted.double meta.embedded variable.other'],
     ['let x = 1;', 'let', 'storage.type.let'], ['let x = 1;', 'x', 'variable.other'], ['let = 1;', 'let', 'variable.other'], ['const X = 1;', 'X', 'variable.other'],
     ['for each (x in xs) { }', 'for each', 'keyword.control'], ['for each (x in xs) { }', 'in', 'keyword.control.in'], ['for each (x in "ab") { }', 'x', 'variable.other'],
+    ['enum Color { Red }', 'enum', 'storage.type.enum'], ['enum Color { Red }', 'Color', 'entity.name.type.enum'], ['switch (x) { case Red: }', 'switch', 'keyword.control'], ['switch (x) { case Red: }', 'case', 'keyword.control'], ['default:', 'default', 'keyword.control'],
     ['Int in = 1;', 'in', 'variable.other'], ['for each (Int in in xs) { }', 'xs', 'variable.other'], ['for (each;', 'each', 'keyword.other.reserved'],
     ['processor = 1;', 'processor', 'variable.other'], ['iff = 1;', 'iff', 'variable.other'], ['Integer = 1;', 'Integer', 'variable.other'],
   ];

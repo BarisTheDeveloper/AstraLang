@@ -18,6 +18,7 @@ global sm_nslot
 global sm_curfn
 global sm_fns
 global sema_run
+global sm_find_struct
 global sm_lookup_fn
 global sm_lookup_local
 global sm_lookup_global
@@ -28,6 +29,16 @@ global types_assignable
 %define FN_SIZE     (64 + 4 * MAX_PARAMS)
 %define GLOB_SIZE   48
 %define LOC_SIZE    48
+
+%define MAX_STRUCT  64
+%define MAX_FIELDS  1024
+%define IF_CASE     1           ; N_IF.NA_D: made of a case, its condition has been checked
+%define IF_LAST     2           ; and no value is left for an else
+%define IF_WRONG    4           ; its condition was reported, do not look again
+%define FLD_SIZE    32
+%define ST_SIZE     64
+%define ST_ENUM     32
+%define ST_TEXT     40
 
 %define L_NAME      0
 %define L_NLEN      8
@@ -102,6 +113,10 @@ each_count:  resd 1
              resd 1
 each_first:  resq 1                     ; the declarations in front of a `for each`
 each_last:   resq 1
+sm_enums:    resd 1                     ; is there an enum?
+sm_incase:   resd 1                     ; in a case, and in no loop inside it
+case_n:      resq 1
+case_seen:   resq 1024                  ; the values of the switch being checked
 sm_text_fns: resq 2*TF_COUNT            ; sm_text_fn: function entry, name node; 0 = not needed so far
 sm_locals:  resb LOC_SIZE*MAX_VARS          ; one entry per live variable
 sm_vnode:   resq MAX_VARS                   ; every variable of the function, by vid
@@ -228,8 +243,8 @@ t_nomain:       db "every program needs 'process main()'", 0
 t_main_params:  db "'main' takes no parameters", 0
 t_void_value:   db "Void is not a value type", 0
 t_break_out:    db "move it inside a while or for loop", 0
-t_many_structs: db "more than 64 structs", 0
-t_many_fields:  db "more than 256 struct fields in total", 0
+t_many_structs: db "more than 64 structs and enums", 0
+t_many_fields:  db "more than 1024 struct fields and enum values in total", 0
 t_type_big:     db "a type cannot be larger than 16 MiB", 0
 t_table_full:   db "too many distinct types (the type table holds 256)", 0
 t_body_decl:    db "a declaration needs a { } block here", 0
@@ -276,6 +291,18 @@ t_many_strs:   db "too many string literals (limit: 4096 in one program)", 0
 t_nvars:        db "this function declares too many variables", 0
 t_dup_struct:   db "a struct with this name already exists", 0
 t_dup_field:    db "a field with this name already exists", 0
+t_dup_type:     db "a type with this name already exists", 0
+t_dup_value:    db "this enum has a value with that name or number already", 0
+t_no_value:     db "this enum has no such value", 0
+t_type_names:   db "more than 64 distinct type names", 0
+t_empty_text:   db 0
+t_switch_of:    db "a switch needs an Int, a Char, a String or a value of an enum", 0
+t_case_const:   db "a case needs a literal, a constant or a value of an enum", 0
+t_case_twice:   db "there is a case for this value already", 0
+t_case_break:   db "a case ends by itself, and break cannot leave the loop around a switch", 0
+t_case_missing: db "there is no case for ", 0
+t_comma:        db ", ", 0
+t_dots:         db "...", 0
 t_rec_struct:   db "this struct would contain itself", 0
 t_unknown_type: db "unknown type name", 0
 t_no_field:     db "this struct has no such field", 0
@@ -295,6 +322,9 @@ t_shift_range:  db "shift counts must be between 0 and 63", 0
 t_agg_print:    db "this value cannot be printed", 0
 
 extern ps_names
+extern ps_name_id
+extern mod_enum
+extern mod_span
 extern mod_bind
 extern mod_bad_name
 extern mod_plain
@@ -418,6 +448,8 @@ tn_render:
         cmp     eax, TY_ARRAY
         je      .array
         cmp     eax, TY_STRUCT
+        je      .struct
+        cmp     eax, TY_ENUM
         je      .struct
         cmp     eax, TY_NAMED
         je      .named
@@ -907,12 +939,13 @@ sema_run:
         call    arena_alloc
         mov     [sm_globals], rax
 
-        mov     rcx, FN_SIZE*256
+        mov     rcx, ST_SIZE*MAX_STRUCT
         call    arena_alloc
         mov     [sm_structs], rax
-        mov     rcx, 256*32
+        mov     rcx, MAX_FIELDS*FLD_SIZE
         call    arena_alloc
         mov     [sm_fields], rax
+        mov     dword [sm_enums], 0
         mov     rcx, 64*8
         call    arena_alloc
         mov     [sm_n2s], rax
@@ -1143,6 +1176,7 @@ sema_run:
         call    diag_error
         inc     qword [sm_errs]
 .types_ok:
+        call    sm_erase
         mov     rax, [sm_errs]
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
@@ -1152,19 +1186,18 @@ sema_run:
 
 ; ===========================================================================
 ; struct table
-;   struct entry (32 bytes): +0 name ptr, +8 name len, +16 size (-1 = unknown),
+;   struct entry (64 bytes): +0 name ptr, +8 name len, +16 size (-1 = unknown),
 ;                            +24 first field index (i32) / +28 field count (i32)
-;   field  entry (32 bytes): +0 name ptr, +8 name len, +16 type idx, +24 offset
+;                            +32 an enum: its type, else 0
+;                            +40 an enum: N_IDENT naming the function for its text
+;   field  entry (32 bytes): +0 name ptr, +8 name len, +16 type idx, +24 offset, or
+;                            the number of a value of an enum
 ; ===========================================================================
-%define ST_SIZE     32
-%define FLD_SIZE    32
-%define MAX_STRUCT  64
-%define MAX_FIELDS  256
 
 sm_struct_at:
         ; ecx = struct id -> rax = entry
         mov     eax, ecx
-        shl     rax, 5
+        shl     rax, 6
         add     rax, [sm_structs]
         ret
 
@@ -1253,6 +1286,19 @@ sm_collect_structs:
         mov     eax, [sm_nfield]
         mov     [r13+24], eax
         mov     dword [r13+28], 0
+        test    dword [r12+NA_FLAGS], FL_ENUM
+        jz      .sorted
+        mov     dword [sm_enums], 1
+        mov     qword [r13+16], 8
+        mov     rcx, [rbp-32]
+        mov     rdx, [rbp-40]
+        call    ps_name_id
+        cmp     eax, -1
+        je      .too_many_names
+        mov     ecx, eax
+        call    ty_named
+        mov     [r13+ST_ENUM], eax
+.sorted:
         ; copy fields
         mov     rbx, [r12+NA_C]
 .fld:
@@ -1261,6 +1307,8 @@ sm_collect_structs:
         ; --- duplicate field name? Look among the fields already accepted for
         ; this struct (id = sm_nstruct, incremented only at .fld_done; +28 is
         ; the count of stored fields, so the lookup sees exactly those).
+        cmp     dword [r13+ST_ENUM], 0
+        jne     .value
         mov     ecx, [sm_nstruct]
         mov     rdx, [rbx+NA_B]
         mov     r8d, [rbx+NA_LEN]
@@ -1273,6 +1321,32 @@ sm_collect_structs:
         mov     edx, E_REDEF_STRUCT
         call    err_node
         jmp     .fld_next                 ; skip the store: keep count/offsets clean
+; an enum: neither the name nor the number twice
+.value:
+        mov     ecx, [sm_nstruct]
+        mov     rdx, [rbx+NA_B]
+        mov     r8d, [rbx+NA_LEN]
+        call    sm_field_lookup
+        test    rax, rax
+        jnz     .value_dup
+        mov     edx, [r13+28]
+        mov     ecx, [r13+24]
+        call    sm_field_at
+        mov     rcx, [rbx+NA_D]
+.number:
+        test    edx, edx
+        jz      .fld_store
+        cmp     [rax+24], rcx
+        je      .value_dup
+        add     rax, FLD_SIZE
+        dec     edx
+        jmp     .number
+.value_dup:
+        lea     rcx, [rel t_dup_value]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_REDEF_STRUCT
+        call    err_node
 .fld_store:
         mov     eax, [sm_nfield]
         cmp     eax, MAX_FIELDS
@@ -1287,6 +1361,13 @@ sm_collect_structs:
         mov     ecx, [rbx+NA_TTYPE]
         mov     [rax+16], ecx
         mov     qword [rax+24], 0
+        mov     ecx, [r13+ST_ENUM]
+        test    ecx, ecx
+        jz      .fld_stored
+        mov     [rax+16], ecx
+        mov     rcx, [rbx+NA_D]
+        mov     [rax+24], rcx
+.fld_stored:
         inc     qword [sm_nfield]
         inc     dword [r13+28]
 .fld_next:
@@ -1294,7 +1375,19 @@ sm_collect_structs:
         jmp     .fld
 .fld_done:
         inc     qword [sm_nstruct]
+        cmp     dword [r13+ST_ENUM], 0
+        je      .next
+        mov     rcx, r12
+        mov     rdx, r13
+        call    sm_enum_text
         jmp     .next
+.too_many_names:
+        lea     rcx, [rel t_type_names]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_LIMIT
+        call    err_node
+        jmp     .done
 .too_many_fields:
         cmp     dword [sm_fields_full], 0
         jne     .fld_done
@@ -1314,6 +1407,9 @@ sm_collect_structs:
         jmp     .done
 .dup:
         lea     rcx, [rel t_dup_struct]
+        lea     rax, [rel t_dup_type]
+        test    dword [r12+NA_FLAGS], FL_ENUM
+        cmovnz  rcx, rax
         call    tail_str
         mov     rcx, r12
         mov     edx, E_REDEF_STRUCT
@@ -1325,6 +1421,336 @@ sm_collect_structs:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_enum_text(rcx = N_STRUCT of an enum, rdx = its entry) -- put behind it
+;   process Color.text(Color v) -> String {
+;       Int n = v; if (n == 0) { return "Red"; } ... return "" + n; }
+;   The same as enum_text_fn() in selfhost/30_parser.ast.
+; ---------------------------------------------------------------------------
+sm_enum_text:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], r14
+        mov     rbx, rcx
+        mov     r13, rdx
+        ; its name, as a token and as a node for the calls
+        mov     ecx, [r13+8]
+        add     ecx, TK_SIZE + 8
+        call    arena_alloc
+        mov     r14, rax
+        lea     r8, [rax+TK_SIZE]
+        mov     dword [r14+TK_TYPE], TT_IDENT
+        mov     [r14+TK_PTR], r8
+        mov     rdx, [r13]
+        mov     r9d, [r13+8]
+        xor     ecx, ecx
+.copy:
+        mov     al, [rdx+rcx]
+        mov     [r8+rcx], al
+        inc     ecx
+        cmp     ecx, r9d
+        jb      .copy
+        mov     dword [r8+rcx], '.tex'
+        mov     byte [r8+rcx+4], 't'
+        add     ecx, 5
+        mov     [r14+TK_LEN], ecx
+        mov     ecx, N_IDENT
+        mov     rdx, rbx
+        call    each_node
+        mov     [rax+NA_A], r14
+        mov     rcx, [r14+TK_PTR]
+        mov     [rax+NA_B], rcx
+        mov     ecx, [r14+TK_LEN]
+        mov     [rax+NA_LEN], ecx
+        mov     [r13+ST_TEXT], rax
+        ; the function, its parameter and n
+        mov     ecx, N_FN
+        mov     rdx, rbx
+        call    each_node
+        mov     r12, rax
+        mov     rcx, [r14+TK_PTR]
+        mov     [r12+NA_A], rcx
+        mov     ecx, [r14+TK_LEN]
+        mov     [r12+NA_LEN], ecx
+        mov     qword [r12+NA_D], TY_STRING
+        mov     qword [each_first], 0
+        xor     ecx, ecx
+        mov     rdx, rbx
+        mov     r8d, FL_PARAM
+        call    each_decl
+        mov     ecx, [r13+ST_ENUM]
+        mov     [rax+NA_TTYPE], ecx
+        mov     [r12+NA_B], rax
+        mov     qword [each_first], 0
+        mov     rcx, rax
+        mov     rdx, rbx
+        call    each_var
+        mov     rcx, rax
+        mov     rdx, rbx
+        xor     r8d, r8d
+        call    each_decl
+        mov     [rbp-40], rax
+        mov     r14, [rbx+NA_C]
+.value:
+        test    r14, r14
+        jz      .values_done
+        mov     ecx, N_BINOP
+        mov     rdx, rbx
+        call    each_node
+        mov     [rbp-48], rax
+        mov     dword [rax+NA_OP], TT_EQ
+        mov     rcx, [rbp-40]
+        mov     rdx, rbx
+        call    each_var
+        mov     rcx, [rbp-48]
+        mov     [rcx+NA_A], rax
+        mov     ecx, N_INTLIT
+        mov     rdx, rbx
+        call    each_node
+        mov     dword [rax+NA_TTYPE], TY_INT
+        mov     rcx, [r14+NA_D]
+        mov     [rax+NA_A], rcx
+        mov     rcx, [rbp-48]
+        mov     [rcx+NA_B], rax
+        mov     ecx, N_IF
+        mov     rdx, rbx
+        call    each_node
+        mov     [rbp-56], rax
+        mov     rcx, [rbp-48]
+        mov     [rax+NA_A], rcx
+        mov     ecx, N_STRLIT
+        mov     rdx, rbx
+        call    each_node
+        mov     [rbp-48], rax
+        mov     dword [rax+NA_TTYPE], TY_STRING
+        mov     rcx, [r14+NA_B]
+        mov     [rax+NA_A], rcx
+        mov     ecx, [r14+NA_LEN]
+        mov     [rax+NA_LEN], ecx
+        mov     ecx, N_RETURN
+        mov     rdx, rbx
+        call    each_node
+        mov     rcx, [rbp-48]
+        mov     [rax+NA_A], rcx
+        mov     rcx, [rbp-56]
+        mov     [rcx+NA_B], rax
+        call    each_add
+        mov     r14, [r14+NA_NEXT]
+        jmp     .value
+.values_done:
+        mov     ecx, N_BINOP
+        mov     rdx, rbx
+        call    each_node
+        mov     [rbp-48], rax
+        mov     dword [rax+NA_OP], TT_PLUS
+        mov     rcx, [rbp-40]
+        mov     rdx, rbx
+        call    each_var
+        mov     rcx, [rbp-48]
+        mov     [rcx+NA_B], rax
+        mov     ecx, N_STRLIT
+        mov     rdx, rbx
+        call    each_node
+        mov     dword [rax+NA_TTYPE], TY_STRING
+        lea     rcx, [rel t_empty_text]
+        mov     [rax+NA_A], rcx
+        mov     rcx, [rbp-48]
+        mov     [rcx+NA_A], rax
+        mov     ecx, N_RETURN
+        mov     rdx, rbx
+        call    each_node
+        mov     rcx, [rbp-48]
+        mov     [rax+NA_A], rcx
+        mov     rcx, rax
+        call    each_add
+        mov     ecx, N_BLOCK
+        mov     rdx, rbx
+        call    each_node
+        mov     rcx, [each_first]
+        mov     [rax+NA_A], rcx
+        mov     [r12+NA_C], rax
+        mov     rcx, [rbx+NA_NEXT]
+        mov     [r12+NA_NEXT], rcx
+        mov     [rbx+NA_NEXT], r12
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        mov     r14, [rbp-32]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_erase() -- behind the checker an enum is an Int: no later pass knows of them
+; ---------------------------------------------------------------------------
+sm_erase:
+        cmp     qword [sm_errs], 0
+        jne     .none
+        cmp     dword [sm_enums], 0
+        jne     .go
+.none:
+        ret
+.go:
+        push    rbx
+        push    rsi
+        push    rdi
+        sub     rsp, 32
+        call    ty_erase
+        mov     rbx, [ast_all]
+.node:
+        test    rbx, rbx
+        jz      .nodes_done
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_erased
+        mov     [rbx+NA_TTYPE], eax
+        mov     eax, [rbx+NA_KIND]
+        cmp     eax, N_INTLIT
+        jne     .not_value
+        mov     qword [rbx+NA_D], 0
+.not_value:
+        cmp     eax, N_NEW
+        jne     .not_new
+        mov     ecx, [rbx+NA_C]
+        call    ty_erased
+        mov     [rbx+NA_C], rax
+        jmp     .next
+.not_new:
+        cmp     eax, N_FN
+        jne     .next
+        mov     ecx, [rbx+NA_D]
+        call    ty_erased
+        mov     [rbx+NA_D], rax
+.next:
+        mov     rbx, [rbx+NA_ALL]
+        jmp     .node
+.nodes_done:
+        mov     rbx, [sm_fields]
+        mov     esi, [sm_nfield]
+.field:
+        test    esi, esi
+        jz      .fields_done
+        mov     ecx, [rbx+16]
+        call    ty_erased
+        mov     [rbx+16], eax
+        add     rbx, FLD_SIZE
+        dec     esi
+        jmp     .field
+.fields_done:
+        mov     rbx, [sm_globals]
+        mov     esi, [sm_nglobal]
+.global:
+        test    esi, esi
+        jz      .globals_done
+        mov     ecx, [rbx+G_TYPE]
+        call    ty_erased
+        mov     [rbx+G_TYPE], eax
+        add     rbx, GLOB_SIZE
+        dec     esi
+        jmp     .global
+.globals_done:
+        mov     rbx, [sm_fns]
+        mov     esi, [sm_nfunc]
+.fn:
+        test    esi, esi
+        jz      .out
+        mov     ecx, [rbx+F_RET]
+        call    ty_erased
+        mov     [rbx+F_RET], eax
+        mov     edi, MAX_PARAMS - 1
+.param:
+        mov     ecx, [rbx+F_PTYPES+rdi*4]
+        call    ty_erased
+        mov     [rbx+F_PTYPES+rdi*4], eax
+        dec     edi
+        jns     .param
+        add     rbx, FN_SIZE
+        dec     esi
+        jmp     .fn
+.out:
+        add     rsp, 32
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_enum_value(rcx = N_MEMBER with an N_TYPE in front of the dot) -> eax = type;
+;   the node becomes the number
+; ---------------------------------------------------------------------------
+sm_enum_value:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rax, [rcx+NA_A]
+        mov     rdx, [rcx+NA_B]
+        mov     ecx, [rax+NA_D]
+        test    ecx, ecx
+        js      .err                      ; reported
+        mov     r8d, [rdx+TK_LEN]
+        mov     rdx, [rdx+TK_PTR]
+        call    sm_field_lookup
+        test    rax, rax
+        jz      .unknown
+        mov     [rbp-16], rax
+        mov     rcx, [rbp-8]
+        mov     rdx, [rcx+NA_A]
+        call    mod_span
+        mov     rcx, [rbp-8]
+        mov     rdx, [rbp-16]
+        call    sm_be_variant
+        leave
+        ret
+.unknown:
+        lea     rcx, [rel t_no_value]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_NOFIELD
+        call    err_node
+.err:
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+; sm_be_variant(rcx = node, rdx = field entry) -> eax = the type of the enum, which is
+; also in NA_D
+sm_be_variant:
+        mov     dword [rcx+NA_KIND], N_INTLIT
+        mov     rax, [rdx+24]
+        mov     [rcx+NA_A], rax
+        mov     qword [rcx+NA_B], 0
+        mov     eax, [rdx+16]
+        mov     [rcx+NA_D], rax
+        mov     [rcx+NA_TTYPE], eax
+        ret
+
+; sm_enum_literal(rcx = initialiser of a global): `Color.Red` is a literal too
+; -> eax = 0 when it is a wrong one, which was reported
+sm_enum_literal:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        jne     .fine
+        call    mod_enum
+        test    eax, eax
+        jz      .fine
+        mov     rcx, [rbp-8]
+        call    sm_enum_value
+        cmp     eax, TY_ERROR
+        jne     .fine
+        xor     eax, eax
+        leave
+        ret
+.fine:
+        mov     eax, 1
         leave
         ret
 
@@ -1498,9 +1924,12 @@ sm_resolve_structs:
         mov     [rbp-56], eax
         mov     ecx, eax
         call    sm_struct_at
-        mov     rdx, [rax+16]
+        mov     r8, [rax+16]
+        mov     r9d, TY_STRUCT
+        mov     ecx, TY_ENUM
+        cmp     dword [rax+ST_ENUM], 0
+        cmovne  r9d, ecx
         mov     ecx, ebx
-        mov     r8, rdx
         mov     edx, [rbp-56]
         call    ty_fixup_named
 .fix_next:
@@ -1517,6 +1946,8 @@ sm_resolve_structs:
         mov     ecx, ebx
         call    sm_struct_at
         mov     r12, rax
+        cmp     dword [r12+ST_ENUM], 0
+        jne     .off_next                  ; numbers, not offsets
         xor     r13, r13
         mov     eax, [r12+24]
         mov     [rbp-40], eax
@@ -1656,6 +2087,8 @@ sm_check_structs:
         jz      .done
         cmp     dword [r12+NA_KIND], N_STRUCT
         jne     .next
+        test    dword [r12+NA_FLAGS], FL_ENUM
+        jnz     .next
         mov     rcx, [r12+NA_B]
         mov     edx, [r12+NA_LEN]
         call    sm_find_struct
@@ -2274,10 +2707,17 @@ sm_check_global:
         mov     [rbp-8], rbx
         mov     [rbp-16], r12
         mov     r12, rcx
+        mov     eax, [r12+NA_LINE]
+        shr     eax, MOD_SHIFT
+        mov     [mod_cur], eax
         test    dword [r12+NA_FLAGS], FL_LET
         jz      .has_type
         ; the type of the literal
         mov     rbx, [r12+NA_C]
+        mov     rcx, rbx
+        call    sm_enum_literal
+        test    eax, eax
+        jz      .let_wrong
         mov     eax, [rbx+NA_KIND]
         cmp     eax, N_ARRAY
         je      .let_array
@@ -2305,6 +2745,9 @@ sm_check_global:
 .let_bad:
         mov     dword [r12+NA_TTYPE], TY_ERROR
         jmp     .not_lit
+.let_wrong:
+        mov     dword [r12+NA_TTYPE], TY_ERROR
+        jmp     .done
 .let_null:
         mov     dword [r12+NA_TTYPE], TY_ERROR
         lea     rcx, [rel t_null_use]
@@ -2355,6 +2798,10 @@ sm_check_global:
         je      .any
         mov     rbx, [r12+NA_C]
         test    rbx, rbx
+        jz      .done
+        mov     rcx, rbx
+        call    sm_enum_literal
+        test    eax, eax
         jz      .done
         cmp     dword [rbx+NA_KIND], N_ARRAY
         je      .array
@@ -2512,6 +2959,10 @@ sm_literals:
 .value:
         test    rbx, rbx
         jz      .all
+        mov     rcx, rbx
+        call    sm_enum_literal
+        test    eax, eax
+        jz      .out
         mov     eax, [rbx+NA_KIND]
         cmp     eax, N_ARRAY
         je      .array
@@ -2621,6 +3072,7 @@ check_fn:
         mov     dword [sm_kept], 0
         mov     qword [sm_maxlocal], 0
         mov     dword [sm_loopdepth], 0
+        mov     dword [sm_incase], 0
         mov     r12, [rcx+NA_B]
 .param:
         test    r12, r12
@@ -2906,6 +3358,8 @@ sm_ends:
 .if:
         mov     rcx, [rbx+NA_B]
         call    sm_ends
+        test    dword [rbx+NA_D], IF_LAST
+        jnz     .out                      ; it has no other way
         test    eax, eax
         jz      .out
         mov     rcx, [rbx+NA_C]           ; no else: 0, which does not end
@@ -3044,6 +3498,8 @@ check_stmt:
         je      .while
         cmp     eax, N_FOR
         je      .for
+        cmp     eax, N_SWITCH
+        je      .switch
         cmp     eax, N_BREAK
         je      .st_break
         cmp     eax, N_CONTINUE
@@ -3146,10 +3602,23 @@ check_stmt:
         call    err_node
         mov     rdi, [rbp-40]
         jmp     .done
+.switch:
+        mov     rcx, [rbp-24]
+        call    check_switch
+        jmp     .done
+.if_case:
+        test    dword [rcx+NA_D], IF_WRONG
+        jnz     .if_then
+        mov     rcx, [rcx+NA_A]
+        call    check_expr
+        jmp     .if_then
 .if:
         mov     rcx, [rbp-24]
+        cmp     dword [rcx+NA_D], 0
+        jne     .if_case
         mov     rcx, [rcx+NA_A]
         call    check_bool_expr
+.if_then:
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_B]
         test    rcx, rcx
@@ -3166,11 +3635,9 @@ check_stmt:
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_A]
         call    check_bool_expr
-        inc     dword [sm_loopdepth]
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_B]
-        call    sm_check_body
-        dec     dword [sm_loopdepth]
+        call    sm_loop_body
         jmp     .done
 .for:
         mov     rcx, [rbp-24]
@@ -3223,9 +3690,7 @@ check_stmt:
         mov     rcx, [rcx+NA_D]
         test    rcx, rcx
         jz      .for_end
-        inc     dword [sm_loopdepth]
-        call    sm_check_body
-        dec     dword [sm_loopdepth]
+        call    sm_loop_body
 .for_end:
         mov     rcx, r12
         call    sm_scope_kept             ; before the names go
@@ -3243,14 +3708,13 @@ check_stmt:
         mov     [sm_nslot], rax
         jmp     .done
 .st_break:
-        cmp     dword [sm_loopdepth], 0
-        jne     .done
-        lea     rcx, [rel t_break_out]
+        cmp     dword [sm_incase], 0
+        je      .st_cont
+        lea     rcx, [rel t_case_break]
         call    tail_str
         mov     rcx, [rbp-24]
         mov     edx, E_BREAK
         call    err_node
-        mov     rdi, [rbp-40]
         jmp     .done
 .st_cont:
         cmp     dword [sm_loopdepth], 0
@@ -3283,6 +3747,9 @@ each_node:
         mov     [rbp-16], rdx
         mov     ecx, NA_SIZE
         call    arena_alloc
+        mov     rcx, [ast_all]
+        mov     [rax+NA_ALL], rcx
+        mov     [ast_all], rax
         mov     ecx, [rbp-8]
         mov     [rax+NA_KIND], ecx
         mov     rdx, [rbp-16]
@@ -3712,6 +4179,470 @@ check_each:
         ret
 
 ; ---------------------------------------------------------------------------
+; `switch`: becomes `{ let s = value; if (s == 1 || s == 2) ... else ... }`
+; ---------------------------------------------------------------------------
+
+; case_const(rcx = checked value) -> eax = 1 when a case can have it
+case_const:
+        mov     eax, [rcx+NA_KIND]
+        cmp     eax, N_INTLIT
+        je      .yes
+        cmp     eax, N_CHARLIT
+        je      .yes
+        cmp     eax, N_STRLIT
+        je      .yes
+        cmp     eax, N_IDENT
+        je      .name
+        cmp     eax, N_UNOP
+        jne     .no
+        cmp     dword [rcx+NA_OP], TT_MINUS
+        jne     .no
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_INTLIT
+        jne     .no
+.yes:
+        mov     eax, 1
+        ret
+.name:
+        test    dword [rcx+NA_FLAGS], FL_CONST
+        jnz     .yes
+.no:
+        xor     eax, eax
+        ret
+
+; case_number(rcx = Int or Char value, no name) -> rax
+case_number:
+        mov     rax, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_UNOP
+        jne     .r
+        mov     rax, [rax+NA_A]
+        neg     rax
+.r:
+        ret
+
+; case_same(rcx, rdx = values) -> eax
+case_same:
+        push    rbx
+        push    rsi
+        sub     rsp, 40
+        mov     rbx, rcx
+        mov     rsi, rdx
+        mov     eax, [rbx+NA_KIND]
+        mov     edx, [rsi+NA_KIND]
+        mov     rcx, [rbx+NA_B]
+        cmp     eax, N_IDENT
+        je      .name
+        cmp     edx, N_IDENT
+        je      .no
+        mov     rcx, [rbx+NA_A]
+        cmp     eax, N_STRLIT
+        je      .text
+        mov     rcx, rbx
+        call    case_number
+        mov     rbx, rax
+        mov     rcx, rsi
+        call    case_number
+        cmp     rax, rbx
+        jne     .no
+.yes:
+        mov     eax, 1
+        jmp     .out
+.name:
+        cmp     edx, N_IDENT
+        jne     .no
+        mov     rdx, [rsi+NA_B]
+        jmp     .compare
+.text:
+        cmp     edx, N_STRLIT
+        jne     .no
+        mov     rdx, [rsi+NA_A]
+.compare:
+        mov     r8d, [rbx+NA_LEN]
+        cmp     r8d, [rsi+NA_LEN]
+        jne     .no
+        test    r8d, r8d
+        jz      .yes
+        call    mem_eq
+        jmp     .out
+.no:
+        xor     eax, eax
+.out:
+        add     rsp, 40
+        pop     rsi
+        pop     rbx
+        ret
+
+; check_case(rcx = value of a case, edx = type of the switch) -> eax = 1 when it is good
+check_case:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     rbx, rcx
+        mov     [rbp-24], edx
+        cmp     dword [rbx+NA_KIND], N_IDENT
+        jne     .bind
+        mov     ecx, edx
+        call    ty_kind
+        cmp     eax, TY_ENUM
+        jne     .bind
+        mov     ecx, [rbp-24]             ; `case Red:`
+        call    ty_sid
+        mov     ecx, eax
+        mov     rdx, [rbx+NA_B]
+        mov     r8d, [rbx+NA_LEN]
+        call    sm_field_lookup
+        test    rax, rax
+        jz      .bind
+        mov     rcx, rbx
+        mov     rdx, rax
+        call    sm_be_variant
+        jmp     .bound
+.bind:
+        mov     rcx, rbx
+        call    mod_bind
+.bound:
+        mov     rcx, rbx
+        call    check_expr
+        mov     [rbp-28], eax
+        cmp     eax, TY_ERROR
+        je      .no
+        mov     ecx, [rbp-24]
+        cmp     ecx, TY_ERROR
+        je      .no
+        cmp     eax, ecx
+        je      .typed
+        mov     edx, eax
+        call    tail_type
+        mov     ecx, [rbp-24]
+        mov     edx, [rbp-28]
+        mov     r8d, E_TYPE
+        call    sm_mismatch_code
+        mov     edx, eax
+        jmp     .report
+.typed:
+        mov     rcx, rbx
+        call    case_const
+        lea     rcx, [rel t_case_const]
+        test    eax, eax
+        jz      .wrong
+        xor     r12d, r12d
+.seen:
+        cmp     r12, [case_n]
+        jae     .new
+        lea     rax, [rel case_seen]
+        mov     rcx, [rax+r12*8]
+        mov     rdx, rbx
+        call    case_same
+        inc     r12
+        test    eax, eax
+        jz      .seen
+        lea     rcx, [rel t_case_twice]
+.wrong:
+        call    tail_str
+        mov     edx, E_SWITCH
+.report:
+        mov     rcx, rbx
+        call    err_node
+.no:
+        xor     eax, eax
+        jmp     .out
+.new:
+        cmp     r12, 1024
+        jae     .good
+        lea     rax, [rel case_seen]
+        mov     [rax+r12*8], rbx
+        inc     qword [case_n]
+.good:
+        mov     eax, 1
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; all_cases(rcx = N_SWITCH without `default`, edx = type of the enum) -> eax = 1, or 0 when
+; it reported values without a case
+all_cases:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 96
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], rcx
+        mov     dword [rbp-36], 0         ; how many are missing
+        mov     ecx, edx
+        call    ty_sid
+        mov     ecx, eax
+        call    sm_struct_at
+        mov     r12d, [rax+28]
+        mov     ecx, [rax+24]
+        call    sm_field_at
+        mov     rbx, rax
+        call    b2_reset
+        lea     rcx, [rel t_case_missing]
+        call    b2_cstr
+.value:
+        test    r12d, r12d
+        jz      .values_done
+        xor     r13d, r13d
+.seen:
+        cmp     r13, [case_n]
+        jae     .missing
+        lea     rax, [rel case_seen]
+        mov     rcx, [rax+r13*8]
+        inc     r13
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        je      .seen
+        call    case_number
+        cmp     rax, [rbx+24]
+        jne     .seen
+        jmp     .next
+.missing:
+        inc     dword [rbp-36]
+        cmp     dword [rbp-36], 4
+        ja      .next
+        cmp     dword [rbp-36], 1
+        je      .name
+        lea     rcx, [rel t_comma]
+        call    b2_cstr
+        cmp     dword [rbp-36], 4
+        jne     .name
+        lea     rcx, [rel t_dots]
+        call    b2_cstr
+        jmp     .next
+.name:
+        mov     rcx, [rbx]
+        mov     rdx, [rbx+8]
+        call    b2_puts
+.next:
+        add     rbx, FLD_SIZE
+        dec     r12d
+        jmp     .value
+.values_done:
+        mov     eax, 1
+        cmp     dword [rbp-36], 0
+        je      .out
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    diag_set_tail
+        mov     rcx, [rbp-32]
+        mov     edx, E_SWITCH
+        call    err_node
+        xor     eax, eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; check_switch(rcx = N_SWITCH) -- first with the value itself, then, as the statement
+; behind the declaration of a variable that has it (NA_D = 1), with a use of that variable
+check_switch:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 144
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     [rbp-32], r14
+        mov     [rbp-40], r15
+        mov     rbx, rcx
+        cmp     dword [rbx+NA_D], 0
+        jne     .second
+        mov     qword [each_first], 0
+        mov     rcx, [rbx+NA_A]
+        call    mod_bind
+        mov     rcx, [rbx+NA_A]
+        call    each_keep
+        mov     [rbx+NA_A], rax
+        mov     ecx, N_SWITCH
+        mov     rdx, rbx
+        call    each_node
+        mov     rcx, [rbx+NA_A]
+        mov     [rax+NA_A], rcx
+        mov     rcx, [rbx+NA_B]
+        mov     [rax+NA_B], rcx
+        mov     qword [rax+NA_D], 1
+        mov     rcx, rbx
+        mov     rdx, rax
+        call    each_block
+        jmp     .out
+.second:
+        mov     rcx, [rbx+NA_A]
+        call    check_expr
+        mov     [rbp-48], eax
+        mov     dword [rbp-52], 0         ; is everything right?
+        cmp     eax, TY_ERROR
+        je      .typed
+        mov     dword [rbp-52], 1
+        cmp     eax, TY_INT
+        je      .typed
+        cmp     eax, TY_CHAR
+        je      .typed
+        cmp     eax, TY_STRING
+        je      .typed
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_ENUM
+        je      .typed
+        lea     rcx, [rel t_switch_of]
+        call    tail_str
+        mov     rcx, [rbx+NA_A]
+        mov     edx, E_SWITCH
+        call    err_node
+        mov     dword [rbp-48], TY_ERROR
+        mov     dword [rbp-52], 0
+.typed:
+        mov     qword [case_n], 0
+        mov     qword [rbp-64], 0         ; the block of `default`
+        mov     qword [rbp-72], 0         ; the first and the last N_IF
+        mov     qword [rbp-80], 0
+        mov     r12, [rbx+NA_B]
+.case:
+        test    r12, r12
+        jz      .cases_done
+        mov     qword [rbp-88], 0         ; its condition
+        mov     r13, [r12+NA_A]
+.value:
+        test    r13, r13
+        jz      .values_done
+        mov     r14, [r13+NA_NEXT]
+        mov     qword [r13+NA_NEXT], 0
+        mov     rcx, r13
+        mov     edx, [rbp-48]
+        call    check_case
+        test    eax, eax
+        jnz     .value_ok
+        mov     dword [rbp-52], 0
+.value_ok:
+        mov     ecx, N_BINOP
+        mov     rdx, r13
+        call    each_node
+        mov     r15, rax
+        mov     dword [r15+NA_OP], TT_EQ
+        mov     [r15+NA_B], r13
+        mov     rcx, [rbx+NA_A]
+        mov     rdx, r13
+        call    each_var
+        mov     [r15+NA_A], rax
+        cmp     qword [rbp-88], 0
+        je      .value_next
+        mov     ecx, N_BINOP
+        mov     rdx, r13
+        call    each_node
+        mov     dword [rax+NA_OP], TT_OROR
+        mov     rcx, [rbp-88]
+        mov     [rax+NA_A], rcx
+        mov     [rax+NA_B], r15
+        mov     r15, rax
+.value_next:
+        mov     [rbp-88], r15
+        mov     r13, r14
+        jmp     .value
+.values_done:
+        mov     r13, [r12+NA_B]
+        cmp     dword [r12+NA_D], 0
+        je      .branch
+        mov     [rbp-64], r13
+        jmp     .case_next
+.branch:
+        mov     ecx, N_IF
+        mov     rdx, r12
+        call    each_node
+        mov     rcx, [rbp-88]
+        mov     [rax+NA_A], rcx
+        mov     [rax+NA_B], r13
+        mov     qword [rax+NA_D], IF_CASE | IF_WRONG
+        mov     rcx, [rbp-80]
+        mov     [rbp-80], rax
+        test    rcx, rcx
+        jz      .first
+        mov     [rcx+NA_C], rax
+        jmp     .case_next
+.first:
+        mov     [rbp-72], rax
+.case_next:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .case
+.cases_done:
+        cmp     qword [rbp-64], 0
+        jne     .complete
+        ; after an error nobody wants to hear of a missing return as well
+        cmp     dword [rbp-52], 0
+        je      .last
+        mov     ecx, [rbp-48]
+        call    ty_kind
+        cmp     eax, TY_ENUM
+        jne     .complete
+        mov     rcx, rbx
+        mov     edx, [rbp-48]
+        call    all_cases
+.last:
+        mov     rcx, [rbp-80]
+        test    rcx, rcx
+        jz      .complete
+        or      dword [rcx+NA_D], IF_LAST
+.complete:
+        mov     rax, [rbp-72]
+        cmp     dword [rbp-52], 0
+        je      .flags_done
+.flags:
+        test    rax, rax
+        jz      .flags_done
+        and     dword [rax+NA_D], ~IF_WRONG
+        mov     rax, [rax+NA_C]
+        jmp     .flags
+.flags_done:
+        mov     rdx, [rbp-64]
+        mov     rcx, [rbp-80]
+        test    rcx, rcx
+        jz      .no_branch
+        mov     [rcx+NA_C], rdx
+        mov     rdx, [rbp-72]
+.no_branch:
+        mov     dword [rbx+NA_KIND], N_BLOCK
+        mov     [rbx+NA_A], rdx
+        xor     eax, eax
+        mov     [rbx+NA_B], rax
+        mov     [rbx+NA_C], rax
+        mov     [rbx+NA_D], rax
+        mov     eax, [sm_incase]
+        mov     [rbp-56], eax
+        mov     dword [sm_incase], 1
+        mov     rcx, rbx
+        call    check_stmt
+        mov     eax, [rbp-56]
+        mov     [sm_incase], eax
+.out:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        mov     r14, [rbp-32]
+        mov     r15, [rbp-40]
+        leave
+        ret
+
+; sm_loop_body(rcx = body of a loop)
+sm_loop_body:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     eax, [sm_incase]
+        mov     [rbp-8], eax
+        mov     dword [sm_incase], 0
+        inc     dword [sm_loopdepth]
+        call    sm_check_body
+        dec     dword [sm_loopdepth]
+        mov     eax, [rbp-8]
+        mov     [sm_incase], eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; sm_check_body(rcx = body of if / else / while / for)
 ;   A bare declaration there has no scope of its own: when the body does not
 ;   run, the variable stays visible but uninitialised.
@@ -4052,6 +4983,14 @@ types_assignable:
         leave
         ret
 .not_ptr:
+        cmp     eax, TY_INT
+        jne     .not_int
+        mov     ecx, [rbp-16]
+        call    ty_kind
+        cmp     eax, TY_ENUM
+        je      .yes_framed
+        jmp     .no_f
+.not_int:
         cmp     eax, TY_STRUCT
         jne     .no_f
         mov     ecx, [rbp-16]
@@ -4364,6 +5303,9 @@ check_expr:
         mov     eax, TY_NULL
         jmp     .store_self
 .lit_int:
+        mov     eax, [rcx+NA_D]           ; a value of that enum
+        test    eax, eax
+        jnz     .store_self
         mov     eax, TY_INT
         jmp     .store_self
 .lit_float:
@@ -4649,6 +5591,22 @@ check_expr:
         mov     eax, TY_BOOL
         jmp     .bin_store
 .compare:
+        cmp     dword [rbp-68], TY_ENUM
+        jne     .cmp_known
+        mov     eax, [rbp-40]
+        cmp     eax, [rbp-48]
+        jne     .bin_bad_types
+        mov     eax, [rbp-56]
+        cmp     eax, TT_EQ
+        je      .cmp_ok
+        cmp     eax, TT_NE
+        je      .cmp_ok
+        cmp     eax, TT_SEQ
+        je      .cmp_ok
+        cmp     eax, TT_SNE
+        je      .cmp_ok
+        jmp     .bin_bad_types
+.cmp_known:
         ; Bool and Char: equality with the same type only, no ordering
         cmp     dword [rbp-40], TY_BOOL
         je      .cmp_same
@@ -5239,7 +6197,16 @@ check_expr:
         jz      .bi_void
         mov     rbx, [rcx+NA_NEXT]
         test    rbx, rbx
-        jz      .bi_void
+        jnz     .bi_several
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_kind
+        cmp     eax, TY_ENUM
+        jne     .bi_void
+        mov     rcx, [r12+NA_B]
+        call    sm_as_text
+        mov     [r12+NA_B], rax
+        jmp     .bi_void
+.bi_several:
         call    sm_as_text
         mov     [rbp-72], rax             ; the text so far
 .bi_join:
@@ -5294,6 +6261,20 @@ sm_member:
         mov     [rbp-8], rbx
         mov     [rbp-16], r12
         mov     [rbp-24], rcx
+        mov     rax, [rcx+NA_A]
+        cmp     dword [rax+NA_KIND], N_TYPE
+        je      .enum
+        cmp     dword [mod_n], 1
+        ja      .value                    ; mod_bind did it
+        call    mod_enum
+        test    eax, eax
+        jz      .value
+.enum:
+        mov     rcx, [rbp-24]
+        call    sm_enum_value
+        jmp     .out
+.value:
+        mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_A]
         call    check_expr
         mov     [rbp-32], eax
@@ -5446,7 +6427,12 @@ sm_index:
         cmp     dword [rbp-28], TY_ERROR
         je      .err
         cmp     dword [rbp-28], TY_INT
+        je      .index_ok
+        mov     ecx, [rbp-28]
+        call    ty_kind
+        cmp     eax, TY_ENUM
         jne     .bad_index
+.index_ok:
         ; a literal index is checked now; anything else at run time
         mov     rbx, [r12+NA_B]
         xor     eax, eax
@@ -7288,7 +8274,7 @@ sm_depth_check:
 sm_depth_walk:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 64
+        sub     rsp, 96
         mov     [rbp-8], rcx
         mov     [rbp-12], edx
         mov     [rbp-24], rbx
@@ -7345,8 +8331,15 @@ sm_depth_walk:
         je      .a_b_c
         cmp     eax, N_FOR
         je      .a_b_c_d
+        cmp     eax, N_SWITCH
+        je      .switch
+        cmp     eax, N_STRUCT
+        je      .struct
+        cmp     eax, N_FIELD
+        je      .text                     ; the name of a value of an enum
         cmp     eax, N_STRLIT
         jne     .leaf
+.text:
         ; the code generator keeps one table entry per literal (STR_MAX)
         inc     dword [sm_nstr]
         cmp     dword [sm_nstr], STR_MAX + 1
@@ -7361,6 +8354,47 @@ sm_depth_walk:
 .leaf:
         xor     eax, eax
         jmp     .out
+.struct:
+        mov     rcx, [rbp-8]
+        test    dword [rcx+NA_FLAGS], FL_ENUM
+        jz      .leaf
+        mov     rbx, [rcx+NA_C]
+        jmp     .list
+; every case, and every value of one, will be an `if` in the one before
+.switch:
+        mov     rcx, [rbp-8]
+        mov     rbx, [rcx+NA_B]
+        mov     eax, [rbp-12]
+        inc     eax
+        mov     [rbp-28], eax
+.sw_case:
+        test    rbx, rbx
+        jz      .only_a
+        mov     rcx, [rbx+NA_B]
+        mov     edx, [rbp-28]
+        mov     [rbp-44], edx
+        call    sm_depth_walk
+        test    eax, eax
+        jnz     .out
+        mov     rax, [rbx+NA_A]
+        mov     [rbp-40], rax
+.sw_value:
+        mov     rcx, [rbp-40]
+        test    rcx, rcx
+        jz      .sw_next
+        mov     edx, [rbp-44]
+        call    sm_depth_walk
+        test    eax, eax
+        jnz     .out
+        mov     rcx, [rbp-40]
+        mov     rcx, [rcx+NA_NEXT]
+        mov     [rbp-40], rcx
+        inc     dword [rbp-44]
+        jmp     .sw_value
+.sw_next:
+        inc     dword [rbp-28]
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .sw_case
 .a_b_c_d:
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_D]
@@ -7474,9 +8508,13 @@ sm_has_text:
         cmp     ecx, TY_BOOL
         je      .yes
         cmp     ecx, TY_CHAR
+        je      .yes
+        call    ty_kind
+        cmp     eax, TY_ENUM
+        mov     eax, 0
         jne     .r
 .yes:
-        inc     eax
+        mov     eax, 1
 .r:
         ret
 
@@ -7487,6 +8525,9 @@ sm_node_at:
         mov     rbx, rcx
         mov     ecx, NA_SIZE
         call    arena_alloc
+        mov     rcx, [ast_all]
+        mov     [rax+NA_ALL], rcx
+        mov     [ast_all], rax
         mov     ecx, [rbx+NA_LINE]
         mov     [rax+NA_LINE], ecx
         mov     ecx, [rbx+NA_COL]
@@ -7506,6 +8547,8 @@ sm_as_text:
         mov     rax, rcx
         ret
 .convert:
+        cmp     eax, TY_NULL
+        ja      .enum
         cmp     eax, TY_INT
         je      .which
         mov     edx, TF_FLOAT
@@ -7527,6 +8570,39 @@ sm_as_text:
         xor     r9d, r9d
         call    sm_text_call
         add     rsp, 48
+        pop     rbx
+        ret
+
+; an enum: a call of the function sm_enum_text made
+.enum:
+        push    rbx
+        push    rsi
+        sub     rsp, 40
+        mov     rbx, rcx
+        mov     qword [rbx+NA_NEXT], 0
+        call    sm_node_at
+        mov     rsi, rax
+        mov     dword [rsi+NA_KIND], N_CALL
+        mov     [rsi+NA_B], rbx
+        mov     ecx, [rbx+NA_TTYPE]
+        call    ty_sid
+        mov     ecx, eax
+        call    sm_struct_at
+        mov     rax, [rax+ST_TEXT]
+        mov     [rsi+NA_A], rax
+        mov     rcx, [rax+NA_B]
+        mov     edx, [rax+NA_LEN]
+        call    sm_lookup_fn
+        mov     ecx, TY_STRING
+        test    rax, rax
+        jnz     .enum_known
+        mov     ecx, TY_ERROR             ; reported: there are too many functions
+.enum_known:
+        mov     [rsi+NA_E], rax
+        mov     [rsi+NA_TTYPE], ecx
+        mov     rax, rsi
+        add     rsp, 40
+        pop     rsi
         pop     rbx
         ret
 
@@ -7882,6 +8958,8 @@ check_lvalue:
         je      .no_address
         cmp     dword [rax+NA_KIND], N_ARRAY
         je      .no_address
+        cmp     dword [rax+NA_KIND], N_INTLIT
+        je      .no_address               ; a value of an enum
         mov     eax, ebx
         jmp     .out
 .deref:

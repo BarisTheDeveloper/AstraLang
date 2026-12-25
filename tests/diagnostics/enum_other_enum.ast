@@ -1,0 +1,8 @@
+enum Other { Red }
+enum Color { Red, Green, Blue = 7, Black }
+process main() {
+    Color c = Color.Red;
+    Int n = 1;
+    c = Other.Red;
+    io.println(c, n);
+}

@@ -1,0 +1,3 @@
+const K = 2;
+enum E { A = K }
+process main() { }

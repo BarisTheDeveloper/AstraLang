@@ -64,7 +64,7 @@ process code_title(Int code) -> String {
     if (code == 109) { return "wrong number of arguments"; }
     if (code == 110) { return "break/continue outside of a loop"; }
     if (code == 111) { return "unknown type name"; }
-    if (code == 112) { return "this struct has no such field"; }
+    if (code == 112) { return "no such field or value"; }
     if (code == 113) { return "wrong kind of value for field or index access"; }
     if (code == 114) { return "invalid index expression"; }
     if (code == 115) { return "pointer type mismatch"; }
@@ -83,6 +83,7 @@ process code_title(Int code) -> String {
     if (code == 128) { return "private declaration"; }
     if (code == 129) { return "circular import"; }
     if (code == 130) { return "ambiguous name"; }
+    if (code == 131) { return "switch and its cases do not fit"; }
     if (code == 200) { return "unsupported: too many parameters"; }
     if (code == 201) { return "too many local bytes in one function"; }
     if (code == 202) { return "unsupported: struct used by value"; }

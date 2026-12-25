@@ -156,7 +156,7 @@ changes what is reported for programs that are rejected anyway.
 
 * 250 modules and 4095 imports in one program; a file has at most 16777215 lines
   (the seed packs the module into the line). All other limits are for the whole
-  program, not per module: 64 structs, 256 fields, 2048 functions, 1024 globals.
+  program, not per module: 64 structs, 1024 fields, 2048 functions, 1024 globals.
 * Every build compiles every module: there are no compiled interfaces or caches.
 * No renaming of an import and no re-export (`pub #use`, `E0100`). Two files with
   the same base name can both be imported, but what both make public can then not

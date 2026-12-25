@@ -40,6 +40,7 @@ global ty_recount_arrays
 global ty_total
 global ty_overflow, ty_limit
 global ty_too_big
+global ty_erase, ty_erased
 
 section .data
 ty_count:   dq 0
@@ -63,6 +64,7 @@ ty_prims:
 
 section .bss
 ty_tab:     resb TY_CAP * 32
+ty_map:     resd TY_CAP                 ; ty_erase: type -> what it is from then on
 
 section .text
 
@@ -480,8 +482,8 @@ ty_named:
         ret
 
 ; ---------------------------------------------------------------------------
-; ty_fixup_named(ecx = name id, edx = struct id, r8d = size)
-;   Turns every TY_NAMED entry for this name into a resolved TY_STRUCT.
+; ty_fixup_named(ecx = name id, edx = struct id, r8d = size, r9d = TY_STRUCT or TY_ENUM)
+;   Turns every TY_NAMED entry for this name into a resolved one.
 ; ---------------------------------------------------------------------------
 ty_fixup_named:
         push    rbp
@@ -492,6 +494,7 @@ ty_fixup_named:
         mov     [rbp-8], ecx
         mov     [rbp-16], edx
         mov     [rbp-24], r8d
+        mov     [rbp-28], r9d
         mov     ebx, TY_PRIM_COUNT
         lea     r12, [rel ty_tab]
         mov     eax, TY_PRIM_COUNT
@@ -506,7 +509,8 @@ ty_fixup_named:
         mov     eax, [r12+16]
         cmp     eax, [rbp-8]
         jne     .next
-        mov     dword [r12], TY_STRUCT
+        mov     eax, [rbp-28]
+        mov     [r12], eax
         mov     eax, [rbp-16]
         mov     [r12+16], eax
         mov     eax, [rbp-24]
@@ -596,6 +600,75 @@ ty_too_big:
 .no:
         xor     eax, eax
         leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ty_erase() -- behind the checker an enum is an Int. Types that are the same then
+;   get one entry: ty_erased(ecx = type) -> eax. An element type is always made
+;   before the type of its array or pointer.
+; ---------------------------------------------------------------------------
+ty_erase:
+        push    rbx
+        push    rsi
+        push    rdi
+        lea     rsi, [rel ty_tab]
+        lea     rdi, [rel ty_map]
+        xor     ebx, ebx
+.type:
+        cmp     rbx, [ty_count]
+        jae     .done
+        mov     [rdi+rbx*4], ebx
+        mov     r8, rbx
+        shl     r8, 5
+        add     r8, rsi                 ; its entry
+        mov     eax, [r8]
+        cmp     eax, TY_ENUM
+        jne     .composite
+        mov     dword [rdi+rbx*4], TY_INT
+        jmp     .next
+.composite:
+        cmp     eax, TY_ARRAY
+        je      .elem
+        cmp     eax, TY_PTR
+        jne     .next
+.elem:
+        mov     edx, [r8+4]
+        mov     edx, [rdi+rdx*4]
+        mov     [r8+4], edx
+        mov     r10d, [r8+8]
+        lea     r9, [rsi+TY_PRIM_COUNT*32]
+        mov     ecx, TY_PRIM_COUNT
+.same:
+        cmp     ecx, ebx
+        jae     .next
+        cmp     [r9], eax
+        jne     .other
+        cmp     [r9+4], edx
+        jne     .other
+        cmp     [r9+8], r10d
+        jne     .other
+        mov     [rdi+rbx*4], ecx
+        jmp     .next
+.other:
+        add     r9, 32
+        inc     ecx
+        jmp     .same
+.next:
+        inc     ebx
+        jmp     .type
+.done:
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        ret
+
+ty_erased:
+        mov     eax, ecx
+        cmp     ecx, TY_CAP
+        jae     .out
+        lea     rdx, [rel ty_map]
+        mov     eax, [rdx+rax*4]
+.out:
         ret
 
 ; ---------------------------------------------------------------------------

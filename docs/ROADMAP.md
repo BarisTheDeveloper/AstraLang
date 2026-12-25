@@ -29,7 +29,7 @@ explicit.
 (`priv`/`pub`/`prot` become meaningful), method dispatch, `override`.
 
 **Stage 5 — modules.** Done, as "Stage 11" of the stage logs: `docs/STAGE11.md`.
-Namespace blocks, `switch` and `macro` are not.
+Namespace blocks and `macro` are not.
 
 **Stage 6 — concurrency.** `async`/`await`, tasks, threads, IPC primitives.
 Requires designing the scheduler before writing code; the runtime currently has

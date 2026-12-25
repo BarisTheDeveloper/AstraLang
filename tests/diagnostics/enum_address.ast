@@ -1,0 +1,8 @@
+enum Color { Red, Green, Blue = 7, Black }
+process main() {
+    Color c = Color.Red;
+    Int n = 1;
+    Ptr[Color] p = &Color.Red;
+    delete p;
+    io.println(c, n);
+}

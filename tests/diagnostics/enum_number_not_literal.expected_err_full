@@ -1,0 +1,5 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/enum_number_not_literal.ast:2:14
+   |
+ 2 | enum E { A = K }
+   |              ^ expected an integer

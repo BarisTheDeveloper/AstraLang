@@ -1,0 +1,4 @@
+process f(Int n) -> Int {
+    switch (n) { case 1: return 1; }
+}
+process main() { io.println(f(2)); }

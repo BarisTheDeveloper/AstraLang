@@ -1,0 +1,18 @@
+// only imported: an enum of a module
+pub enum Color { Red, Green = 5, Blue }
+enum Hidden { One, Two }
+pub struct Pen { Color ink; Int width; }
+pub const DEFAULT = Color.Green;
+pub global Color current = Color.Blue;
+pub process next(Color c) -> Color {
+    switch (c) {
+        case Red: return Color.Green;
+        case Green: return Color.Blue;
+        case Blue: return Color.Red;
+    }
+}
+pub process hidden(Int n) -> String {
+    Hidden h = Hidden.One;
+    if (n > 0) { h = Hidden.Two; }
+    return "" + h;
+}

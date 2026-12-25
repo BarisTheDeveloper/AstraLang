@@ -1,0 +1,53 @@
+enum Color { Red, Green, Blue = 7, Black }
+enum Code { Ok = 200, NotFound = 404, Broken = -1, }
+struct Pixel { Color c; Int n; }
+const FIRST = Color.Green;
+global Color LAST = Color.Black;
+global Code[2] CODES = [Code.Ok, Code.Broken];
+global Color UNSET;
+process next(Color c) -> Color {
+    switch (c) {
+        case Color.Red: return Color.Green;
+        case Green: return Color.Blue;
+        case Blue, Black: return Color.Red;
+    }
+}
+process name_of(Int n) -> String {
+    switch (n) {
+        case 0: return "none";
+        case 1, 2: return "few";
+        case -1:
+        case 3: return "odd";
+        default: return "many";
+    }
+}
+process same(Color a, Color b) -> Bool { return a == b; }
+process main() {
+    Color c = Color.Red;
+    io.println(c, Color.Blue, FIRST, LAST, UNSET);
+    io.println("${next(c)} " + next(next(c)));
+    io.println(c == Color.Red, c != next(c), same(LAST, Color.Black));
+    // the number, where an Int is wanted
+    Int n = Color.Blue;
+    Int[3] count = [10, 20, 30];
+    io.println(n, count[Color.Green], count[c]);
+    for each (code, i in CODES) { Int number = code; io.println(i, code, number); }
+    Pixel p;
+    p.c = Color.Blue;
+    p.n = Code.NotFound;
+    Pixel[2] ps = [p, p];
+    ps[1].c = next(ps[1].c);
+    for each (q in ps) { io.println(q.c, q.n); }
+    Ptr[Color] at = &c;
+    *at = Color.Black;
+    io.println(c, *at == Color.Black);
+    Color[3] list = [Color.Red, FIRST, c];
+    for each (x in list) { io.print(x, ""); }
+    io.println("");
+    for (Int i = -2; i < 5; i++) { io.print(name_of(i), ""); }
+    io.println("");
+    let made = new Color;
+    *made = Color.Green;
+    io.println(*made);
+    delete made;
+}

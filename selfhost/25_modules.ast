@@ -470,6 +470,48 @@ process set_resolved(Int n, Int name) {
     else { set_a(n, name); }
 }
 
+// does the current module see an enum called so?
+process names_enum(Int name, Int qual) -> Bool {
+    if (qual < 0) {
+        Int own = mangled_in(name, CUR_MOD);
+        if (is_declared(KD_TYPE, own)) { return is_enum(STRUCTS[struct_of_name(own)].ty); }
+    }
+    for (Int i = MODS[CUR_MOD].imports; i != 0; i = IMPS[i].next) {
+        if (!import_matches(i, qual)) { continue; }
+        Int s = struct_of_name(mangled_in(name, IMPS[i].mod));
+        if (s >= 0 && is_enum(STRUCTS[s].ty)) { return true; }
+    }
+    return false;
+}
+
+// Is the N_FIELD n a value of an enum, as `Color.Red` or `paint.Color.Red`? Then what is
+// in front of the dot becomes an N_TYPE. A variable of that name comes first.
+process enum_field(Int n) -> Bool {
+    Int base = na(n);
+    if (nk(base) == N_TYPE) { return true; }
+    Int qual = -1;
+    Int name = na(base);
+    if (nk(base) == N_FIELD) {
+        qual = qualifier_of(na(base));
+        if (qual < 0) { return false; }
+        name = nb(base);
+    } else if (nk(base) != N_VAR || is_hidden(name)) { return false; }
+    if (!names_enum(name, qual)) { return false; }
+    if (nk(base) == N_FIELD) {
+        Int first = na(base);
+        if (nk(first) == N_FIELD) { first = na(first); }
+        span_from(base, first, base);
+    }
+    name = resolve_name(KD_TYPE, ref(name, qual), loc(nline(base), ncol(base), nsp(base)));
+    set_k(base, N_TYPE);
+    set_c(base, -1);
+    if (name >= 0) {
+        set_c(base, struct_of_name(name));
+        note_type(ntk(base), nc(base));
+    }
+    return true;
+}
+
 // Give the names of an expression their meaning, before it is checked; the
 // variables in scope are known then.
 process bind_names(Int n) {
@@ -493,6 +535,7 @@ process bind_name(Int n) {
     } else if (k == N_ARRAY) {
         bind_names(nb(n));
     } else if (k == N_FIELD) {
+        if (enum_field(n)) { return; }
         Int q = qualifier_of(na(n));
         if (q < 0) { bind_names(na(n)); return; }
         Int first = na(n);
@@ -513,17 +556,20 @@ process bind_name(Int n) {
 process check_exposed(Int ty, Int vis, Loc at) {
     if (CUR_MOD == 0 || (vis & F_PUB) == 0) { return; }
     while (ty > 0 && (TYS[ty].kind == TK_PTR || TYS[ty].kind == TK_ARRAY)) { ty = TYS[ty].elem; }
-    if (ty <= 0 || TYS[ty].kind != TK_STRUCT) { return; }
+    if (ty <= 0 || (TYS[ty].kind != TK_STRUCT && TYS[ty].kind != TK_ENUM)) { return; }
     Int s = TYS[ty].sid;
     if ((STRUCTS[s].vis & F_PUB) != 0) { return; }
     label_name(plain_name(STRUCTS[s].name));
-    err_span(128, at, cat2("a public declaration uses the private struct ", __sb_str(4)));
+    String what = "a public declaration uses the private struct ";
+    if (is_enum(ty)) { what = "a public declaration uses the private enum "; }
+    err_span(128, at, cat2(what, __sb_str(4)));
 }
 
 // -------------------------------------------------------- what is needed ---
 // The main file is compiled whole; of an imported module only the functions
 // something needed calls, and the variables and texts they use.
 global Bool[2048] NEEDED;
+global Bool[2048] FN_ASKED;         // the checker put in a call of it (the text of an enum)
 global Bool[1024] VAR_NEEDED;
 global Bool[32768] STR_NEEDED;      // by first literal with that text
 process need_texts(Int ini) {
@@ -534,7 +580,7 @@ process find_needed() {
     Int[2048] queue;
     Int n = 0;
     for (Int f = 0; f < NFNS; f++) {
-        if (nline(FNS[f].node) >> 32 == 0) {
+        if (nline(FNS[f].node) >> 32 == 0 || FN_ASKED[f]) {
             NEEDED[f] = true;
             queue[n] = f;
             n += 1;

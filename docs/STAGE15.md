@@ -12,7 +12,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | 4 | array literals: `Int[3] a = [1, 2, 3];` | done |
 | 5 | more than 4 parameters | done |
 | 6 | `for each` | done |
-| 7 | enums and `switch` | open |
+| 7 | enums and `switch` | done |
 | 8 | methods on structs | open |
 | 9 | generics, growable lists of any type | open |
 
@@ -82,6 +82,28 @@ declarations carry `FL_EACH` (`F_EACH`): names in their values are bound already
 may be copies of an array. The loop costs what the written one does.
 
 Found on the way: with `--ast`, `return;` in `main` left the exit code to chance.
+
+## 7. Enums and `switch`
+
+An enum is an entry of the struct table: its values are its "fields", with the number where a
+field has its offset. The type checker makes an integer literal out of `Color.Red` that
+remembers its enum (`enum_value`, `sm_enum_value`). When it is done every enum type becomes
+`Int` in all the tables (`erase_enums`, `sm_erase`), so nothing behind the checker, neither
+backend, knows of enums. The parser also makes a function `Color.text` for each enum (no
+source can name it), which `println`, `+` and `${}` call; it is compiled only where it is used.
+
+`switch` becomes a chain in the type checker (`check_switch`):
+
+```
+{ let s = value;  if (s == 1 || s == 2) { ... } else if (s == 3) { ... } else { ... } }
+```
+
+The value is in a variable `_@0` as for `for each`. The last `if` of a switch over an enum
+without `default` is marked: no value is left, so the function needs no `return` behind it.
+There is no jump table; many cases are compared one after the other. Since they are one tree,
+a switch has at most about 990 values in its cases (`E0203`).
+
+The limit for fields went from 256 to 1024, shared by structs and enums.
 
 ## Outside
 

@@ -257,7 +257,7 @@ fe() {
 }
 os() {
   local d=$1 pad=$2 n x k
-  r 34
+  r 37
   case $R in
     0|1|2) r 4; n=$R; oe 2; k=(a b c d); OUT+="$pad${k[$n]} = $E;"$'\n' ;;
     3) oe 1; OUT+="${pad}ga += $E;"$'\n' ;;
@@ -285,6 +285,30 @@ os() {
         oc; OUT+="${pad}if ($E) {"$'\n'; os $((d-1)) "$pad    "; os $((d-1)) "$pad    "
         OUT+="${pad}} else {"$'\n'; os $((d-1)) "$pad    "; OUT+="${pad}}"$'\n'
       fi ;;
+    34)
+      if [ $d -gt 0 ]; then
+        oe 1; x="$E & 7"; r 3; [ $R = 0 ] && x="($x) - 2"
+        OUT+="${pad}switch ($x) {"$'\n'
+        r 4; n=$R; [ $n = 0 ] && { OUT+="$pad    default:"$'\n'; os $((d-1)) "$pad        "; }
+        OUT+="$pad    case 0, 3:"$'\n'; os $((d-1)) "$pad        "; os $((d-1)) "$pad        "
+        OUT+="$pad    case -1:"$'\n'"$pad    case FIVE:"$'\n'; os $((d-1)) "$pad        "
+        r 2; [ $R = 0 ] && { oe 1; OUT+="$pad    case 6: Int t = $E; c ^= t; case 7: Int t = b; d += t * 3;"$'\n'; }
+        [ $n = 1 ] && { OUT+="$pad    default:"$'\n'; os $((d-1)) "$pad        "; }
+        OUT+="$pad}"$'\n'
+      fi ;;
+    35)
+      if [ $d -gt 0 ]; then
+        oe 1; r 3; case $R in 0) x="hue($E)" ;; 1) x=gh ;; 2) x="hues[$E & 1]" ;; esac
+        OUT+="${pad}switch ($x) {"$'\n'
+        r 3; n=$R
+        OUT+="$pad    case Red:"$'\n'; os $((d-1)) "$pad        "
+        if [ $n = 0 ]; then OUT+="$pad    default:"$'\n'; os $((d-1)) "$pad        "
+        elif [ $n = 1 ]; then OUT+="$pad    case Hue.Blue, Green:"$'\n'; os $((d-1)) "$pad        "
+        else OUT+="$pad    case Blue:"$'\n'; os $((d-1)) "$pad        "; oe 1; OUT+="$pad    case Green: gh = hue($E); a += gh;"$'\n'; fi
+        OUT+="$pad}"$'\n'
+      fi ;;
+    36) oe 1; x=$E; ov
+        OUT+="${pad}{ Hue h = hue($x); hues[1] = gh; gh = h; io.println(h, \"\${hues[1]}\" + gh, h == Hue.Blue, word($E)); Int n = h; c += n + word_no(word(n)); }"$'\n' ;;
     *)
       if [ $d -gt 0 ]; then
         LOOP=$((LOOP+1)); n=i$LOOP; r 11
@@ -327,11 +351,18 @@ opt_program() {
 struct P { Int a; Int b; }
 struct Q { P p; Float f; Int[3] l; }
 struct B { Int[20] big; P p; }
+enum Hue { Red, Green = 4, Blue }
+const Int FIVE = 5;
+global Hue gh = Hue.Green;
+global Hue[2] hues = [Hue.Blue, Hue.Red];
 global Int ga = 3;
 global Float gf = 0.75;
 global Int[8] gl;
 global P gp;
 process sq(Int x) -> Int { return x * x; }
+process hue(Int x) -> Hue { switch (x & 3) { case 0: return Hue.Red; case 1, 2: return Hue.Green; } return Hue.Blue; }
+process word(Int x) -> String { switch (x & 3) { case 0: return "zero"; case 1: return "one"; default: return "more"; } }
+process word_no(String s) -> Int { switch (s) { case "one": return 1; case "zero": return 0; default: return 2; } }
 process low(Int x, Int y) -> Int { if (x < y) { return x; } return y; }
 process side(Int x) -> Int { ga += 1; return x + ga; }
 process addp(P s) -> Int { s.a += 2; return s.a * 3 - s.b; }

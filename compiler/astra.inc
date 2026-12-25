@@ -163,6 +163,9 @@
 %define N_DELETE        32
 %define N_NULL          33
 %define N_ARRAY         34  ; [a, b]: the values in NA_B, as the arguments of a call
+%define N_TYPE          35  ; an enum in front of a dot; NA_D: its entry or -1
+%define N_SWITCH        36  ; NA_A: the value, NA_B: the cases; check_switch makes ifs of it
+%define N_CASE          37  ; NA_A: its values, NA_B: the block, NA_D: 1 for `default`
 
 ; node record (80 bytes)
 %define NA_KIND         0
@@ -183,6 +186,7 @@
 %define NA_TLEN         88
 %define NA_VID          96   ; per-function variable id (escape analysis), dword
 %define NA_FRAME        100  ; N_FN: bytes of locals, r10 save included, 16-aligned
+%define NA_ALL          104  ; the node made before this one (ast_all)
 %define NA_SIZE         112
 
 %define FL_CONST        1
@@ -205,6 +209,7 @@
 %define FL_EACH         32768 ; N_VARDECL: made by `for each`; names in its value are bound,
                               ; and it may be a copy of an array
 %define FL_FOUND        65536 ; the same: its values have been looked at
+%define FL_ENUM         131072 ; N_STRUCT: an enum; its N_FIELDs have the number in NA_D
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0
@@ -221,6 +226,7 @@
 %define TY_ARRAY        11
 %define TY_PTR          12
 %define TY_NAMED        13
+%define TY_ENUM         14   ; only in the front end: sm_erase makes Int of it
 %define TY_MAX          256         ; types the front end may create
 %define TY_CAP          1024        ; table size; lowering adds pointer types
 ; largest type in bytes; a bigger one is stored as TY_MAX_BYTES+8 so that every
@@ -274,6 +280,7 @@
 %define E_PRIVATE       128  ; E0128 (a private declaration of another module)
 %define E_CYCLE         129  ; E0129 (circular import)
 %define E_AMBIG         130  ; E0130 (two imports have the name)
+%define E_SWITCH        131  ; E0131 (a switch and its cases do not fit)
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
 %define E_UNUSED        901  ; W0001
@@ -377,6 +384,7 @@ extern ps_adv
 extern ps_accept
 extern ps_sync
 extern ast_new
+extern ast_all
 extern parse_type_at
 extern tok_text
 extern sema_run
@@ -395,6 +403,8 @@ extern ty_array
 extern ty_struct
 extern ty_named
 extern ty_fixup_named
+extern ty_erase
+extern ty_erased
 extern ty_recount_arrays
 extern ty_total
 extern ty_overflow

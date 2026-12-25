@@ -1,0 +1,38 @@
+enum Color { Red, Green = 5, Blue = -1, }
+enum Shape {
+    Circle,   // round
+    Square = 4,
+
+    Line
+}
+process main() {
+    Color c = Color.Red;
+    switch (c) {
+        // the first
+        case Red: io.println(1);
+            io.println(2);
+        case Green, Blue:
+            if (c == Color.Green) {
+                io.println(3);
+            }
+        // falls to nothing
+
+        // the rest
+        default:
+    }
+    switch (n) {
+        case -1:
+        case (2): {
+            io.println("two");
+        }
+        case 'a',
+            'b': io.println(
+                1);
+        default:
+            switch (m) { case 1: break; default: }
+            while (true) {
+                x = 1;
+            }
+    }
+    io.println(4);
+}

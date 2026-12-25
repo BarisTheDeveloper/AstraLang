@@ -1,0 +1,3 @@
+enum Color { Red, Green, Blue = 7, Black }
+global Color START = nothing;
+process main() { }

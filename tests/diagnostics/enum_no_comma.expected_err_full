@@ -1,0 +1,5 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/enum_no_comma.ast:1:12
+   |
+ 1 | enum E { A B }
+   |            ^ expected ',' or '}'

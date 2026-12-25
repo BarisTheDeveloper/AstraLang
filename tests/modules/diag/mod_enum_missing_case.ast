@@ -1,0 +1,7 @@
+#use "../lib/paint.ast"
+process main() {
+    switch (paint.current) {
+        case Red: io.println(1);
+        case paint.Color.Blue: io.println(2);
+    }
+}

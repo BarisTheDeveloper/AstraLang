@@ -1,0 +1,5 @@
+error[E0110]: break/continue outside of a loop
+  --> tests/diagnostics/switch_break.ast:6:30
+   |
+ 6 |         switch (n) { case 1: break; default: n++; }
+   |                              ^^^^^ a case ends by itself, and break cannot leave the loop around a switch

@@ -1,0 +1,8 @@
+enum Color { Red, Green, Blue = 7, Black }
+process main() {
+    Color c = Color.Red;
+    Int n = 1;
+    Int[3] xs;
+    n = xs[Color.Blue];
+    io.println(c, n);
+}

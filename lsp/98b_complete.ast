@@ -10,9 +10,11 @@ const Int CK_FUNCTION = 3;          // CompletionItemKind
 const Int CK_FIELD = 5;
 const Int CK_VARIABLE = 6;
 const Int CK_MODULE = 9;
+const Int CK_ENUM = 13;
 const Int CK_KEYWORD = 14;
 const Int CK_FILE = 17;
 const Int CK_FOLDER = 19;
+const Int CK_VALUE = 20;
 const Int CK_CONSTANT = 21;
 const Int CK_STRUCT = 22;
 const Int CK_TYPE = 25;
@@ -55,7 +57,9 @@ process item_of(Int s, Int group) {
     Int kind = CK_VARIABLE;
     __sb_reset(B_LIST);
     if (k == SY_FN) { kind = CK_FUNCTION; put_signature(B_LIST, sy_index(s)); }
+    else if (k == SY_STRUCT && is_enum_struct(sy_index(s))) { kind = CK_ENUM; __sb_puts(B_LIST, "enum in "); __sb_puts(B_LIST, module_name(tk_mod(decl_token(s)))); }
     else if (k == SY_STRUCT) { kind = CK_STRUCT; __sb_puts(B_LIST, "struct in "); __sb_puts(B_LIST, module_name(tk_mod(decl_token(s)))); }
+    else if (is_value(s)) { kind = CK_VALUE; put_declaration(B_LIST, s); }
     else if (k == SY_FIELD) { kind = CK_FIELD; put_type(B_LIST, FIELDS[sy_index(s)].ty); }
     else if (k == SY_LOCAL) { put_type(B_LIST, LV[sy_index(s)].ty); }
     else { put_type(B_LIST, GLOBALS[sy_index(s)].ty); }
@@ -72,7 +76,7 @@ process module_items(Int m, Bool own, Bool types_only, Int group) {
     }
     if (types_only) { return; }
     for (Int f = 0; f < NFNS; f++) {
-        if (tk_mod(ntk(FNS[f].node)) == m && !is_text_fn(f) && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
+        if (tk_mod(ntk(FNS[f].node)) == m && !is_made_fn(f) && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
     }
     for (Int g = 0; g < NGLOBALS; g++) {
         if (tk_mod(ntk(GLOBALS[g].node)) == m && (own || is_public_symbol(sy(SY_VAR, g)))) { item_of(sy(SY_VAR, g), group); }
@@ -196,6 +200,48 @@ process chain_type(Int t, Int depth) -> Int {
 
 process is_visible_local(Int v, Int t) -> Bool { return LV[v].from <= t && t < LV[v].to; }
 
+// the enum that the name at token t of module m is, -1: none
+process enum_at(Int m, Int t) -> Int {
+    if (tk_kind(t) != T_IDENT) { return -1; }
+    String name = token_text(t);
+    String space = "";
+    if (t > MODS[m].first + 1 && tk_kind(t - 1) == T_DOT) { space = token_text(t - 2); }
+    for (Int s = 0; s < NSTRUCTS && space == ""; s++) {
+        if (is_enum_struct(s) && STRUCTS[s].mod == m && symbol_name(sy(SY_STRUCT, s)) == name) { return s; }
+    }
+    for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
+        if (space != "" && NAMES[IMPS[i].ns] != space) { continue; }
+        for (Int s = 0; s < NSTRUCTS; s++) {
+            if (is_enum_struct(s) && STRUCTS[s].mod == IMPS[i].mod && is_public_symbol(sy(SY_STRUCT, s)) && symbol_name(sy(SY_STRUCT, s)) == name) { return s; }
+        }
+    }
+    return -1;
+}
+process value_items(Int s) {
+    for (Int i = 0; i < STRUCTS[s].count; i++) { item_of(sy(SY_FIELD, STRUCTS[s].first + i), 0); }
+}
+
+// the enum that the `switch` around token t is about, -1: none
+process switch_enum(Int t, Int first) -> Int {
+    Int depth = 0;
+    while (t > first && !(tk_kind(t) == T_LBRACE && depth == 0)) {
+        if (tk_kind(t) == T_RBRACE) { depth += 1; }
+        if (tk_kind(t) == T_LBRACE) { depth -= 1; }
+        t -= 1;
+    }
+    Int close = t - 1;
+    while (t > first && tk_kind(t) != K_switch) {
+        if (tk_kind(t) == T_SEMI || tk_kind(t) == T_RBRACE) { return -1; }
+        t -= 1;
+    }
+    if (tk_kind(t) != K_switch) { return -1; }
+    // the checker keeps the value in a variable of its own
+    for (Int n = 1; n < NNODES; n++) {
+        if (nk(n) == N_VARDECL && ntk(n) > t && ntk(n) < close && nty(n) > 0 && is_own_name(na(n)) && is_enum(nty(n))) { return TYS[nty(n)].sid; }
+    }
+    return -1;
+}
+
 process member_items(Int m, Int dot) {
     Int t = dot - 1;
     Int first = MODS[m].first;
@@ -212,6 +258,8 @@ process member_items(Int m, Int dot) {
             }
         }
         if (!variable) {
+            Int e = enum_at(m, t);
+            if (e >= 0 && !whole) { value_items(e); return; }
             if (name == "io") { print_items(); }
             if (name == "std" && !whole) {
                 for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
@@ -224,6 +272,8 @@ process member_items(Int m, Int dot) {
             return;
         }
     }
+    Int e = enum_at(m, t);
+    if (dotted && e >= 0) { value_items(e); return; }
     Int ty = type_before(dot);
     if (ty <= 0 || TYS[ty].kind != TK_STRUCT) { return; }
     Int s = TYS[ty].sid;
@@ -293,7 +343,7 @@ process completion_items(Int m, Int at) {
     }
     if (k == T_DOT) { member_items(m, t); return; }
     // the name of something new
-    if (k == K_process || k == K_struct || (k >= K_Int && k <= K_AnyType)) { return; }
+    if (k == K_process || k == K_struct || k == K_enum || (k >= K_Int && k <= K_AnyType)) { return; }
     if (k == T_IDENT && (sy_kind(sym_of(t)) == SY_STRUCT || line_end(MODS[m].src, tk_start(t)) >= at)) { return; }
     if (k == T_RBRACK && ends_type(t)) { return; }
     // `t + 1` is the token the word is or would be
@@ -313,6 +363,14 @@ process completion_items(Int m, Int at) {
         for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) { module_items(IMPS[i].mod, false, true, 2); }
         return;
     }
+    if (k == K_case || k == T_COMMA) {
+        Int c = t;
+        while (c > first && tk_kind(c) != K_case && tk_kind(c) != T_SEMI && tk_kind(c) != T_COLON && tk_kind(c) != T_LBRACE && tk_kind(c) != T_LPAREN) { c -= 1; }
+        if (tk_kind(c) == K_case) {
+            Int e = switch_enum(c, first);
+            if (e >= 0) { value_items(e); }
+        }
+    }
     for (Int v = NLV - 1; v >= 0; v--) {
         if (is_visible_local(v, t + 1)) { item_of(sy(SY_LOCAL, v), 0); }
     }
@@ -321,7 +379,7 @@ process completion_items(Int m, Int at) {
     namespace_items(m);
     item("io", CK_MODULE | 768, "io.print, io.println, io.eprint, io.eprintln", "");
     type_items();
-    if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_RPAREN || k == K_else) { statement_items(); }
+    if (k == T_SEMI || k == T_LBRACE || k == T_RBRACE || k == T_RPAREN || k == T_COLON || k == K_else) { statement_items(); }
     keyword("new", "new T: a zeroed T in the heap");
     keyword("null", "the pointer to nothing");
     keyword("true", "Bool");
@@ -346,6 +404,7 @@ process ends_type(Int t) -> Bool {
 process top_items(Int k) {
     keyword("process", "a function");
     keyword("struct", "a structure");
+    keyword("enum", "a type that is one of several names");
     keyword("const", "a constant");
     keyword("global", "a global variable");
     keyword("let", "a variable with the type of its value");
@@ -361,6 +420,9 @@ process statement_items() {
     keyword("while", "");
     keyword("for", "");
     keyword("for each", "a loop over the values of an array or a text");
+    keyword("switch", "one of several cases");
+    keyword("case", "a case of a switch");
+    keyword("default", "the case for every other value");
     keyword("return", "");
     keyword("break", "leave the loop");
     keyword("continue", "the next round of the loop");

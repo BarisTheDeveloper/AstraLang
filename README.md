@@ -25,6 +25,8 @@ Working today:
 * typed variable declarations, `const`, `global` (scalars, structs, arrays)
 * `process` functions with up to 16 parameters, return values, recursion
 * `if`/`else`, `while`, `for`, `break`, `continue`
+* `for each`, `switch` with cases that end by themselves
+* **enums**, which print as their names; a `switch` over one must name every value
 * full operator set with correct precedence, short-circuit `&&`/`||`
 * **structs**: declarations, field read/write, nested structs, value semantics
   (copy on init and on assignment)
@@ -55,8 +57,8 @@ Working today:
   `std.convert`, `std.memory`, `std.collections`, `std.fs`, `std.sys` (`docs/STDLIB.md`)
 * about 5900 automated tests (`bash tests/run_tests.sh`)
 
-Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
-generics, `AnyType`, namespaces, macros, `switch`, async, threads,
+Not implemented: heap arrays, pointer arithmetic, classes, methods,
+generics, `AnyType`, namespaces, macros, async, threads,
 exceptions, inlining and loop optimisation.
 
 Known limitations are listed in `CLAUDE.md`.

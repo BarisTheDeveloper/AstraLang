@@ -1,0 +1,5 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/switch_two_defaults.ast:5:49
+   |
+ 5 |     switch (n) { default: n = 2; case 1: n = 3; default: n = 4; }
+   |                                                 ^^^^^^^ a switch has only one default

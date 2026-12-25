@@ -1,0 +1,4 @@
+#use "../lib/paint.ast"
+process main() {
+    io.println(paint.Hidden.One);
+}

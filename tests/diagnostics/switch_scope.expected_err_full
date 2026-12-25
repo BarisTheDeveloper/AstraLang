@@ -1,0 +1,5 @@
+error[E0102]: undefined variable
+  --> tests/diagnostics/switch_scope.ast:7:21
+   |
+ 7 |         case 2: n = inner;
+   |                     ^^^^^ not found in this scope

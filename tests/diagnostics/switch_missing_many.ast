@@ -1,0 +1,4 @@
+enum E { A, B, C, D, F }
+process main() {
+    switch (E.A) { case A: io.println(1); }
+}

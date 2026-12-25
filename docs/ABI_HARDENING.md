@@ -40,8 +40,8 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 | String literals | 4096 | `E0203` | `limit_strings_4097` |
 | Functions | 2048 (the 2049th is `E0203`; `main` counts) | `E0203` | `limit_functions` |
 | Globals | 1024 | `E0203` | `limit_globals` |
-| Structs | 64 | `E0203` | `limit_structs` |
-| Struct fields in total | 256 | `E0203` | `limit_fields` |
+| Structs and enums | 64 | `E0203` | `limit_structs` |
+| Struct fields and enum values in total | 1024 | `E0203` | `limit_fields`, `limit_enum_values` |
 | Modules (files) of one program | 250, the main file included | `E0203` | `generated limit tests` (`modules_*`) |
 | Imports of one program | 4095 | `E0203` | `generated limit tests` (`imports_*`) |
 | Distinct type names | 64 | `E0203` | `limit_type_names` |

@@ -152,6 +152,8 @@ codetab:
         dq cs_cycle,    ct_cycle
         dd E_AMBIG,     1
         dq cs_ambig,    ct_ambig
+        dd E_SWITCH,    1
+        dq cs_switch,   ct_switch
         dd E_AGGVAL,    1
         dq cs_aggval,   ct_aggval
         dd E_FRAME,     1
@@ -162,7 +164,7 @@ codetab:
         dq cs_unused,   ct_unused
         dd W_NORETURN,  2
         dq cs_noreturn, ct_noreturn
-%define CODE_COUNT 41
+%define CODE_COUNT 42
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -201,6 +203,7 @@ cs_module:    db "E0127", 0
 cs_private:   db "E0128", 0
 cs_cycle:     db "E0129", 0
 cs_ambig:     db "E0130", 0
+cs_switch:    db "E0131", 0
 cs_aggval:    db "E0202", 0
 cs_limit:     db "E0203", 0
 cs_unused:    db "W0001", 0
@@ -211,6 +214,7 @@ ct_module:    db "cannot load module", 0
 ct_private:   db "private declaration", 0
 ct_cycle:     db "circular import", 0
 ct_ambig:     db "ambiguous name", 0
+ct_switch:    db "switch and its cases do not fit", 0
 ct_str:       db "unterminated literal", 0
 ct_comment:   db "unterminated block comment", 0
 ct_syntax:    db "syntax error", 0
@@ -227,7 +231,7 @@ ct_toomany:   db "unsupported: too many parameters", 0
 ct_unimpl:    db "not implemented in this build", 0
 ct_break:     db "break/continue outside of a loop", 0
 ct_type_name: db "unknown type name", 0
-ct_nofield:   db "this struct has no such field", 0
+ct_nofield:   db "no such field or value", 0
 ct_notagg:    db "wrong kind of value for field or index access", 0
 ct_index:     db "invalid index expression", 0
 ct_ptrtype:   db "pointer type mismatch", 0

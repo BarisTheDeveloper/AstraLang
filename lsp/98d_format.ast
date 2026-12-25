@@ -1,7 +1,8 @@
 // --------------------------------------------------------------- formatter ---
 // It changes nothing but the white space between tokens and comments, so what the
 // program means cannot change; and the edits it gives are only those places.
-//   - a line starts at 4 columns for each open brace
+//   - a line starts at 4 columns for each open brace; `case` at those of its `switch`,
+//     and what belongs to it 4 behind that
 //   - a statement that goes on in the next line keeps its indentation relative to its
 //     first line, at least 4
 //   - one space around binary operators and after commas, none inside brackets
@@ -148,10 +149,10 @@ process spaced(Int a, Int b, Bool unary) -> Bool {
     Int n = it_kind(b);
     if (k == T_TOPEN || k == T_TMID || n == T_TMID || n == T_TCLOSE) { return false; }      // `${x}`
     if (k == IT_COMMENT || n == IT_COMMENT) { return true; }
-    if (n == T_SEMI || n == T_COMMA || n == T_RPAREN || n == T_RBRACK || n == T_DOT) { return false; }
+    if (n == T_SEMI || n == T_COMMA || n == T_RPAREN || n == T_RBRACK || n == T_DOT || n == T_COLON) { return false; }
     if (k == T_LPAREN || k == T_LBRACK || k == T_DOT || k == T_HASH || k == T_TILDE || k == T_BANG) { return false; }
     // an index stands close, a list of values does not
-    if (n == T_LBRACK) { return (is_operator(k) && !unary) || k == T_COMMA || k == K_return || is_in(a); }
+    if (n == T_LBRACK) { return (is_operator(k) && !unary) || k == T_COMMA || k == K_return || k == K_case || is_in(a); }
     if (k == T_COMMA || k == T_SEMI) { return true; }
     if (k == T_LBRACE || n == T_LBRACE || k == T_RBRACE || n == T_RBRACE) { return true; }
     if (unary) {
@@ -166,7 +167,7 @@ process spaced(Int a, Int b, Bool unary) -> Bool {
     if (n == T_LPAREN) {
         if (k == T_RPAREN) { return !is_left(a); }
         if (is_operator(k)) { return true; }
-        return k == K_if || k == K_while || k == K_for || k == K_return || k == K_new || k == K_delete || k == K_else || k == K_each || is_in(a);
+        return k == K_if || k == K_while || k == K_for || k == K_return || k == K_new || k == K_delete || k == K_else || k == K_each || k == K_switch || k == K_case || k == T_COLON || is_in(a);
     }
     return true;
 }
@@ -200,7 +201,21 @@ process closes_condition(Int i) -> Bool {
     }
     if (i < 1) { return false; }
     Int k = it_kind(i - 1);
-    return k == K_if || k == K_while || k == K_for || k == K_each;
+    return k == K_if || k == K_while || k == K_for || k == K_each || k == K_switch;
+}
+
+// Where statements stand, in steps: BRACE[d] in the d-th open brace, and one more behind
+// a `case` there. In the braces of an enum a comma ends a line as a `;` does elsewhere.
+const Int MAX_BRACES = 2048;
+global Int[2048] BRACE;
+global Bool[2048] CASED;
+global Bool[2048] LISTED;
+
+// the depth of a statement that starts with item i; a comment goes with a case behind it
+process steps_at(Int depth, Int i) -> Int {
+    while (i < NIT && it_kind(i) == IT_COMMENT) { i += 1; }
+    if (CASED[depth] && !(i < NIT && (it_kind(i) == K_case || it_kind(i) == K_default))) { return BRACE[depth] + 1; }
+    return BRACE[depth];
 }
 
 process put_indent(Int columns) {
@@ -227,6 +242,8 @@ process format_text() {
     Int first_end = line_end(FT, 0);
     if (__at(FT, first_end) == 13 && __at(FT, first_end + 1) == 10) { eol = "\r\n"; }
     Int depth = 0;                  // open braces
+    BRACE[0] = 0; CASED[0] = false; LISTED[0] = false;
+    Bool label = false;             // from `case` to its colon
     Int round = 0;                  // open parentheses and brackets
     Bool fresh = true;              // a statement starts with the next token
     Bool directive = false;            // in a line that starts with #
@@ -252,11 +269,14 @@ process format_text() {
         else if (k == K_else && p == T_RBRACE && line_item == i - 1) { lines = 0; }
         else if (p == IT_COMMENT && lines == 0 && __at(FT, it_start(i - 1) + 1) == 47) { lines = 1; }
         if (lines > 0 && directive) { directive = false; fresh = true; }
-        if (k == T_RBRACE) { depth -= 1; fresh = true; round = 0; }
+        Int steps = 0;
+        if (k == T_RBRACE) { steps = BRACE[depth] - 1; depth -= 1; fresh = true; round = 0; label = false; }
+        else { steps = steps_at(depth, i); }
+        if (fresh && (k == K_case || k == K_default)) { CASED[depth] = true; label = true; steps = BRACE[depth]; }
         __sb_reset(B_TEXT);
         if (lines > 0) {
             Int old = column_of(start);
-            Int now = depth * FMT_INDENT;
+            Int now = steps * FMT_INDENT;
             Bool closing = k == T_RPAREN || k == T_RBRACK;
             if (k == IT_COMMENT && note_old >= 0 && old == note_old && lines == 1) { now = note_new; }
             else {
@@ -316,7 +336,18 @@ process format_text() {
         unary = is_unary(i);
         if (k == T_LPAREN || k == T_LBRACK) { round += 1; }
         if (k == T_RPAREN || k == T_RBRACK) { round -= 1; }
-        if (k == T_LBRACE) { depth += 1; fresh = true; round = 0; }
+        if (k == T_LBRACE) {
+            depth += 1;
+            if (depth >= MAX_BRACES) { FMT_BAD = true; return; }
+            // `case 1: {`: the brace closes below the word `case`
+            BRACE[depth] = BRACE[depth - 1] + 1;
+            if (CASED[depth - 1] && it_kind(line_item) != K_case && it_kind(line_item) != K_default) { BRACE[depth] += 1; }
+            CASED[depth] = false;
+            LISTED[depth] = i > 1 && it_kind(i - 2) == K_enum;
+            fresh = true;
+            round = 0;
+        }
+        if ((k == T_COLON && label) || (k == T_COMMA && round <= 0 && LISTED[depth])) { fresh = true; label = false; }
         if (k == T_RBRACE || (k == T_SEMI && round <= 0)) { fresh = true; }
     }
     __sb_reset(B_TEXT);

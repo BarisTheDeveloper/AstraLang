@@ -1,0 +1,2 @@
+enum E { A, B = 0 }
+process main() { }

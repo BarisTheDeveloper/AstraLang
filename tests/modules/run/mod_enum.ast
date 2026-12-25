@@ -1,0 +1,28 @@
+#use "../lib/paint.ast"
+// an enum of the same name here is another type
+enum Hidden { Zero }
+global paint.Color[2] LIST = [paint.Color.Red, paint.Color.Blue];
+const FIRST = paint.Color.Green;
+process show(paint.Color c) -> String {
+    switch (c) {
+        case Red: return "red";
+        case paint.Color.Green: return "green";
+        case Blue: return "blue";
+    }
+}
+process main() {
+    paint.Color c = paint.Color.Red;
+    io.println(c, paint.next(c), FIRST, paint.DEFAULT, paint.current);
+    paint.current = paint.next(paint.current);
+    io.println(show(paint.current), show(c), paint.current == paint.Color.Red);
+    for each (x in LIST) { Int n = x; io.println("${x}", n); }
+    paint.Pen p;
+    p.ink = FIRST;
+    p.width = paint.Color.Blue;
+    io.println(p.ink, p.width);
+    io.println(paint.hidden(0), paint.hidden(1), Hidden.Zero);
+    let q = new paint.Color;
+    *q = paint.Color.Blue;
+    io.println(*q);
+    delete q;
+}

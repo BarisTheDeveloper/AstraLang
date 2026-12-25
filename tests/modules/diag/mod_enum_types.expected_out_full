@@ -1,0 +1,11 @@
+error[E0101]: type mismatch
+  --> tests/modules/diag/mod_enum_types.ast:4:15
+   |
+ 4 |     Color c = paint.Color.Red;
+   |               ^^^^^^^^^^^^^^^  expected Color, found paint.Color
+error[E0101]: type mismatch
+  --> tests/modules/diag/mod_enum_types.ast:5:16
+   |
+ 5 |     paint.next(c);
+   |                ^  expected paint.Color, found Color
+error: could not compile 'tests/modules/diag/mod_enum_types.ast' due to 2 previous errors

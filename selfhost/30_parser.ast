@@ -30,6 +30,9 @@ const Int N_NULL = 28;
 const Int N_VAR = 29;
 const Int N_ITOF = 30;
 const Int N_ARRAY = 31;                 // [a, b]: the values in b, as the arguments of a call
+const Int N_TYPE = 32;                  // an enum in front of a dot; c: its entry in STRUCTS or -1
+const Int N_SWITCH = 33;                // a: the value, b: the cases; check_switch() makes ifs of it
+const Int N_CASE = 34;                  // a: its values, b: the block, d: 1 for `default`
 
 const Int F_CONST = 1;
 const Int F_GLOBAL = 2;
@@ -130,7 +133,7 @@ process perr(Int code, String msg) {
 // before has not ended? No statement starts with these.
 process starts_top() -> Bool {
     Int k = cur();
-    return RECOVER && (k == K_process || k == K_struct || k == K_global || k == K_pub || k == K_priv || k == T_HASH);
+    return RECOVER && (k == K_process || k == K_struct || k == K_enum || k == K_global || k == K_pub || k == K_priv || k == T_HASH);
 }
 // skip to just past the next ';', or up to a '}'
 process sync() {
@@ -733,9 +736,18 @@ process parse_stmt() -> Int {
 process parse_block() -> Int {
     Int t = PPOS;
     expect(T_LBRACE, "expected '{'");
+    Int n = parse_statements(t, false);
+    expect(T_RBRACE, "expected '}'");
+    return n;
+}
+
+process at_case() -> Bool { return cur() == K_case || cur() == K_default; }
+
+// a block of the statements up to a '}', or in a `switch` up to the next case
+process parse_statements(Int t, Bool in_case) -> Int {
     Int head = 0;
     Int tail = 0;
-    while (cur() != T_RBRACE && cur() != T_EOF && !starts_top()) {
+    while (cur() != T_RBRACE && cur() != T_EOF && !starts_top() && !(in_case && at_case())) {
         Int before = PPOS;
         Int errors = NSYNTAX;
         Int s = parse_stmt();
@@ -748,8 +760,52 @@ process parse_block() -> Int {
         // the compiler gives up after 20 diagnostics; this goes on
         if (RECOVER && PPOS == before) { adv(); }
     }
-    expect(T_RBRACE, "expected '}'");
     return node2(N_BLOCK, t, head, 0);
+}
+
+// `switch (x) { case 1, 2: ... default: ... }`; cases that follow each other directly
+// share what comes behind the last of them
+process parse_switch(Int t) -> Int {
+    Int n = node2(N_SWITCH, t, parse_cond(), 0);
+    expect(T_LBRACE, "expected '{'");
+    Int last = 0;
+    Bool has_default = false;
+    while (at_case()) {
+        Int c = node(N_CASE, PPOS);
+        Int tail = 0;
+        while (at_case()) {
+            if (accept(K_default)) {
+                if (has_default) { PPOS -= 1; perr(100, "a switch has only one default"); PPOS += 1; }
+                has_default = true;
+                set_d(c, 1);
+            } else {
+                adv();
+                Bool more = true;
+                while (more) {
+                    Int v = parse_expr();
+                    if (v != 0) {
+                        if (tail == 0) { set_a(c, v); } else { set_nx(tail, v); }
+                        tail = v;
+                    }
+                    more = accept(T_COMMA);
+                }
+            }
+            expect(T_COLON, "expected ':'");
+        }
+        set_b(c, parse_statements(PPOS, true));
+        note_end(nb(c), PPOS);
+        if (last == 0) { set_b(n, c); } else { set_nx(last, c); }
+        last = c;
+    }
+    if (accept(T_RBRACE)) { return n; }
+    perr(100, "expected 'case', 'default' or '}'");
+    Int depth = 1;                      // one mistake, one error
+    while (depth > 0 && cur() != T_EOF && !starts_top()) {
+        if (cur() == T_LBRACE) { depth += 1; }
+        if (cur() == T_RBRACE) { depth -= 1; }
+        adv();
+    }
+    return n;
 }
 
 process parse_cond() -> Int {
@@ -887,8 +943,9 @@ process parse_stmt_in() -> Int {
         expect(T_SEMI, "expected ';'");
         return node2(N_DELETE, t, e, 0);
     }
-    if (k == K_switch || k == K_unsafe || k == K_asm) {
-        return unimplemented_stmt("switch is not implemented yet (planned: stage 5)");
+    if (k == K_switch) { adv(); return parse_switch(t); }
+    if (k == K_unsafe || k == K_asm) {
+        return unimplemented_stmt("unsafe and asm are not implemented yet");
     }
     if (k == K_async) { return unimplemented_stmt("async functions are not implemented yet (planned: stage 6)"); }
     Int e = parse_expr();
@@ -910,10 +967,11 @@ process top_add(Int n) {
 // struct names are known before anything is parsed, so types can use them
 process declare_struct_names() {
     for (Int i = MODS[CUR_MOD].first; i < MODS[CUR_MOD].last; i++) {
-        if (tk_kind(i) == K_struct && tk_kind(i + 1) == T_IDENT) {
+        Int k = tk_kind(i);
+        if ((k == K_struct || k == K_enum) && tk_kind(i + 1) == T_IDENT) {
             Int name = mangle(tk_val(i + 1));
             if (struct_of_name(name) >= 0) { continue; }
-            if (NSTRUCTS >= 64) { err_tok(203, i + 1, "more than 64 structs"); summary(); __exit(1); }
+            if (NSTRUCTS >= 64) { err_tok(203, i + 1, "more than 64 structs and enums"); summary(); __exit(1); }
             STRUCTS[NSTRUCTS].name = name;
             STRUCTS[NSTRUCTS].tok = i + 1;
             STRUCTS[NSTRUCTS].mod = CUR_MOD;
@@ -921,7 +979,9 @@ process declare_struct_names() {
             for (Int v = i - 1; v >= MODS[CUR_MOD].first && is_modifier(tk_kind(v)); v--) {
                 STRUCTS[NSTRUCTS].vis = STRUCTS[NSTRUCTS].vis | visibility_of(tk_kind(v));
             }
-            STRUCTS[NSTRUCTS].ty = ty_new(TK_STRUCT, 0, 0);
+            Int kind = TK_STRUCT;
+            if (k == K_enum) { kind = TK_ENUM; }
+            STRUCTS[NSTRUCTS].ty = ty_new(kind, 0, 0);
             TYS[NTYS - 1].sid = NSTRUCTS;
             STRUCTS[NSTRUCTS].count = -1;
             NSTRUCTS += 1;
@@ -952,6 +1012,90 @@ process note_dup(Int tok, Bool field) {
     }
 }
 
+const Int MAX_FIELDS = 1024;
+
+// `enum Color { Red, Green, Blue = 7 }`: a value without a number has the one after the
+// value before it, the first has 0
+process parse_enum(Int vis) {
+    adv();
+    if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
+    Int t = adv();
+    Int s = struct_of_name(mangle(tk_val(t)));
+    Bool again = STRUCTS[s].count >= 0;
+    if (again) { note_dup(t, false); }
+    expect(T_LBRACE, "expected '{'");
+    Int first = NFIELDS;
+    Int count = 0;
+    Int next = 0;
+    while (cur() != T_RBRACE && cur() != T_EOF) {
+        if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); break; }
+        Int f = adv();
+        if (accept(T_ASSIGN)) {
+            Int v = 0;
+            if (cur() == T_INT || (cur() == T_MINUS && tk_kind(PPOS + 1) == T_INT)) { v = parse_unary(); }
+            if (nk(v) == N_INT) { next = na(v); }
+            else if (nk(v) == N_UNARY && nk(na(v)) == N_INT) { next = -na(na(v)); }
+            else { perr(100, "expected an integer"); sync(); break; }
+        }
+        if (!again) {
+            if (NFIELDS >= MAX_FIELDS) { err_tok(203, f, "more than 1024 struct fields and enum values in total"); summary(); __exit(1); }
+            for (Int i = first; i < NFIELDS; i++) {
+                if (FIELDS[i].name == tk_val(f) || FIELDS[i].off == next) { note_dup(f, true); break; }
+            }
+            FIELDS[NFIELDS].name = tk_val(f);
+            FIELDS[NFIELDS].ty = STRUCTS[s].ty;
+            FIELDS[NFIELDS].off = next;
+            FIELDS[NFIELDS].tok = f;
+            NFIELDS += 1;
+        }
+        count += 1;
+        next += 1;
+        if (!accept(T_COMMA)) { break; }
+    }
+    expect(T_RBRACE, "expected ',' or '}'");
+    if (count == 0) { perr(100, "an enum needs at least one value"); }
+    if (again || !is_enum(STRUCTS[s].ty)) { return; }
+    STRUCTS[s].first = first;
+    STRUCTS[s].count = count;
+    STRUCTS[s].vis = vis;
+    STRUCTS[s].state = 2;
+    enum_text_fn(t, s);
+}
+
+process new_text(String s) -> Int {
+    if (NSTRS >= 32768) { fatal("too many string literals (capacity 32768)"); }
+    STRS[NSTRS] = s;
+    NSTRS += 1;
+    return NSTRS - 1;
+}
+process own_var(Int t, String name) -> Int { return node2(N_VAR, t, intern(name), 0); }
+
+// Color.text(v): `Int n = v; if (n == 0) { return "Red"; } ... return "" + n;`
+process enum_text_fn(Int t, Int s) {
+    STRUCTS[s].textfn = mangle(intern(cat2(NAMES[tk_val(t)], ".text")));
+    Int n = node2(N_FN, t, STRUCTS[s].textfn, 0);
+    set_ty(n, TY_STRING);
+    Int p = node2(N_VARDECL, t, intern("_@v"), 0);
+    set_ty(p, STRUCTS[s].ty);
+    set_d(p, F_PARAM);
+    set_b(n, p);
+    Int last = node2(N_VARDECL, t, intern("_@n"), own_var(t, "_@v"));
+    set_ty(last, TY_INT);
+    set_c(n, node2(N_BLOCK, t, last, 0));
+    for (Int f = STRUCTS[s].first; f < STRUCTS[s].first + STRUCTS[s].count; f++) {
+        Int is = node2(N_BINARY, t, own_var(t, "_@n"), node2(N_INT, t, FIELDS[f].off, 0));
+        set_c(is, T_EQ);
+        Int name = node2(N_STR, t, new_text(NAMES[FIELDS[f].name]), 0);
+        Int c = node2(N_IF, t, is, node2(N_RETURN, t, name, 0));
+        set_nx(last, c);
+        last = c;
+    }
+    Int number = node2(N_BINARY, t, node2(N_STR, t, new_text(""), 0), own_var(t, "_@n"));
+    set_c(number, T_PLUS);
+    set_nx(last, node2(N_RETURN, t, number, 0));
+    top_add(n);
+}
+
 process parse_struct(Int vis) {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
@@ -972,7 +1116,7 @@ process parse_struct(Int vis) {
         }
         Int f = adv();
         Int slot = first + count;
-        if (!again && NFIELDS >= 256) { err_tok(203, f, "more than 256 struct fields in total"); summary(); __exit(1); }
+        if (!again && NFIELDS >= MAX_FIELDS) { err_tok(203, f, "more than 1024 struct fields and enum values in total"); summary(); __exit(1); }
         if (slot < 4096) {
             Int dup = 0;
             for (Int i = first; i < slot; i++) {
@@ -1059,7 +1203,6 @@ process parse_fn() -> Int {
 
 process unimplemented_decl(Int k) -> String {
     if (k == K_class) { return "classes are not implemented yet (planned: stage 4)"; }
-    if (k == K_enum) { return "enums are not implemented yet (planned: stage 4)"; }
     if (k == K_namespace) { return "namespaces are not implemented yet (planned: stage 5)"; }
     if (k == K_module) { return "module blocks are not implemented yet (planned: stage 5)"; }
     if (k == K_macro) { return "macros are not implemented yet (planned: stage 5)"; }
@@ -1128,6 +1271,8 @@ process parse_module() {
             top_add(n);
         } else if (k == K_struct) {
             parse_struct(vis);
+        } else if (k == K_enum) {
+            parse_enum(vis);
         } else if (__len(unimplemented_decl(k)) != 0) {
             perr(300, unimplemented_decl(k));
             skip_decl();

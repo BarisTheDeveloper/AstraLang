@@ -36,7 +36,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 16 params), if/while/for/break/continue,
-full operator set, `io.print/println/eprint/eprintln`, structs (value copy,
+`for each`, enums, `switch`, full operator set, `io.print/println/eprint/eprintln`, structs (value copy,
 nesting, globals), fixed-size inline arrays (multi-dim, of structs, in structs,
 bounds checked), `Ptr[T]`/`null`/`&`/`*`/`new`/`delete`
 (`docs/POINTER_DESIGN.md`). `docs/LANGUAGE_SPEC.md` describes the accepted

@@ -98,7 +98,7 @@ results, differential coverage and performance figures are in
 ## Limits
 
 `astrac` reports the same limits as the seed at the same boundaries: 2048
-functions, 1024 globals, 64 structs, 256 fields, 64 type names, 256 types,
+functions, 1024 globals, 64 structs and enums, 1024 fields and enum values, 64 type names, 256 types,
 4096 string literals, 200 levels of nesting, 1000 levels of expression tree,
 64 nested calls, 8192 variables in a function, 16 MiB per type, 32 MiB per
 frame.

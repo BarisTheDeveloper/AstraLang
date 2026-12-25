@@ -28,6 +28,10 @@ process last_token(Int s) -> Int {
     if (sy_kind(s) == SY_FN && end_of(FNS[sy_index(s)].node) != 0) { return end_of(FNS[sy_index(s)].node) - 1; }
     Int close = T_SEMI;
     if (sy_kind(s) == SY_STRUCT) { close = T_RBRACE; }
+    if (is_value(s)) {
+        while (t < end - 1 && tk_kind(t + 1) != T_COMMA && tk_kind(t + 1) != T_RBRACE) { t += 1; }
+        return t;
+    }
     while (t < end - 1 && tk_kind(t) != close) { t += 1; }
     return t;
 }
@@ -110,6 +114,14 @@ process put_declaration(Int h, Int s) {
     if (k == SY_FN) { put_signature(h, i); return; }
     if (k == SY_PRINT) { __sb_puts(h, print_text(i)); return; }
     if (k == SY_MODULE) { __sb_puts(h, "module "); __sb_puts(h, module_name(i)); return; }
+    if (is_value(s)) {
+        put_type(h, FIELDS[i].ty);
+        __sb_putc(h, 46);
+        __sb_puts(h, symbol_name(s));
+        __sb_puts(h, " = ");
+        __sb_puti(h, FIELDS[i].off);
+        return;
+    }
     if (k == SY_LOCAL || k == SY_FIELD) {
         if (is_const(s)) { __sb_puts(h, "const "); }
         if (k == SY_LOCAL) { put_type(h, LV[i].ty); } else { put_type(h, FIELDS[i].ty); }
@@ -211,7 +223,11 @@ process doc_of(Int s) -> String {
     // of several on one line only the first has the comment above
     String text = "";
     if (a == MODS[tk_mod(t)].first || tk_line(a - 1) != tk_line(a)) { text = comment_above(src, tk_start(a)); }
-    if (text == "" && k != SY_FN && k != SY_STRUCT) { text = comment_behind(src, tk_end(last_token(s))); }
+    if (text == "" && k != SY_FN && k != SY_STRUCT) {
+        Int last = last_token(s);
+        if (is_value(s) && tk_kind(last + 1) == T_COMMA) { last += 1; }
+        text = comment_behind(src, tk_end(last));
+    }
     return text;
 }
 
@@ -225,6 +241,7 @@ process put_origin(Int h, Int s) {
         return;
     }
     Int m = sy_index(s);
+    Int m0 = m;
     if (k == SY_MODULE) { __sb_puts(h, "module"); }
     else {
         m = tk_mod(decl_token(s));
@@ -232,12 +249,13 @@ process put_origin(Int h, Int s) {
             Int f = sy_index(s);
             Int i = 0;
             while (i < NSTRUCTS && (f < STRUCTS[i].first || f >= STRUCTS[i].first + STRUCTS[i].count)) { i += 1; }
-            __sb_puts(h, "field of ");
+            if (is_value(s)) { __sb_puts(h, "value of "); } else { __sb_puts(h, "field of "); }
             if (i < NSTRUCTS) { __sb_puts(h, token_text(STRUCTS[i].tok)); }
             __sb_puts(h, ", in ");
         } else {
             if ((visibility(s) & F_PUB) != 0) { __sb_puts(h, "public "); } else { __sb_puts(h, "private "); }
             if (k == SY_FN) { __sb_puts(h, "function in "); }
+            else if (k == SY_STRUCT && is_enum_struct(m0)) { __sb_puts(h, "enum in "); }
             else if (k == SY_STRUCT) { __sb_puts(h, "struct in "); }
             else if (is_const(s)) { __sb_puts(h, "constant in "); }
             else { __sb_puts(h, "global variable in "); }
@@ -408,8 +426,8 @@ process put_help(Int s, Int active) {
 process symbol_kind(Int s) -> Int {
     Int k = sy_kind(s);
     if (k == SY_FN) { return 12; }
-    if (k == SY_STRUCT) { return 23; }
-    if (k == SY_FIELD) { return 8; }
+    if (k == SY_STRUCT) { if (is_enum_struct(sy_index(s))) { return 10; } return 23; }
+    if (k == SY_FIELD) { if (is_value(s)) { return 22; } return 8; }
     if (k == SY_MODULE) { return 2; }
     if (is_const(s)) { return 14; }
     return 13;
@@ -422,6 +440,7 @@ process put_outline(Int s) {
     __sb_reset(B_LIST);
     if (sy_kind(s) == SY_FN) { put_signature(B_LIST, sy_index(s)); }
     else if (sy_kind(s) == SY_VAR) { put_type(B_LIST, GLOBALS[sy_index(s)].ty); }
+    else if (is_value(s)) { __sb_puti(B_LIST, FIELDS[sy_index(s)].off); }
     else if (sy_kind(s) == SY_FIELD) { put_type(B_LIST, FIELDS[sy_index(s)].ty); }
     out(",");
     out_key("detail", __sb_str(B_LIST));
@@ -475,7 +494,7 @@ process do_outline(Int m) {
 }
 
 // ---------------------------------------------------------- semantic tokens ---
-const String TOKEN_TYPES = "[\"namespace\",\"type\",\"struct\",\"parameter\",\"variable\",\"property\",\"function\"]";
+const String TOKEN_TYPES = "[\"namespace\",\"type\",\"struct\",\"parameter\",\"variable\",\"property\",\"function\",\"enum\",\"enumMember\"]";
 const String TOKEN_MODIFIERS = "[\"declaration\",\"readonly\",\"defaultLibrary\"]";
 
 process do_tokens(Int m) {
@@ -500,7 +519,8 @@ process do_tokens(Int m) {
             if (is_const(s)) { mods |= 2; }
             if (std_name(tk_mod(d))) { mods |= 4; }
             if (k == SY_FN) { role = 6; }
-            else if (k == SY_STRUCT) { role = 2; }
+            else if (k == SY_STRUCT) { role = 2; if (is_enum_struct(sy_index(s))) { role = 7; } }
+            else if (is_value(s)) { role = 8; }
             else if (k == SY_FIELD) { role = 5; }
             else if (k == SY_LOCAL && (LV[sy_index(s)].flags & F_PARAM) != 0) { role = 3; }
             else { role = 4; }

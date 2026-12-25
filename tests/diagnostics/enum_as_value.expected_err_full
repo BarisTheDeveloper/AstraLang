@@ -1,0 +1,5 @@
+error[E0102]: undefined variable
+  --> tests/diagnostics/enum_as_value.ast:5:9
+   |
+ 5 |     n = Color;
+   |         ^^^^^ not found in this scope

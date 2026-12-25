@@ -32,6 +32,7 @@ extern ty_kind
 extern ty_elem
 extern ty_sid
 extern sm_struct_at
+extern sm_find_struct
 extern sys_file_exists
 
 global mod_n
@@ -50,6 +51,8 @@ global mod_bad_name
 global mod_plain
 global mod_put_type
 global mod_exposed
+global mod_enum
+global mod_span
 
 ; ---- one module
 %define MP_PATH     0           ; what it is: std.name or the file's final path
@@ -178,6 +181,7 @@ x_nofn:         db "' has no function '", 0
 x_novar:        db "' has no variable '", 0
 x_notype:       db "' has no type '", 0
 x_exposed:      db "a public declaration uses the private struct '", 0
+x_exposed_enum: db "a public declaration uses the private enum '", 0
 
 section .text
 
@@ -1033,7 +1037,10 @@ mod_scan_structs:
         cmp     rsi, r14
         jae     .next_module
         cmp     dword [rsi+TK_TYPE], TT_STRUCT
+        je      .type
+        cmp     dword [rsi+TK_TYPE], TT_ENUM
         jne     .next
+.type:
         cmp     dword [rsi+TK_SIZE+TK_TYPE], TT_IDENT
         jne     .next
         mov     ebx, [nstructs]
@@ -1056,7 +1063,11 @@ mod_scan_structs:
         mov     [rbx+MS_NLEN], rdi
         mov     eax, [rsi+TK_SIZE+TK_LINE]
         mov     [rbx+MS_LINE], eax
-        mov     dword [rbx+MS_FLAGS], 0
+        xor     eax, eax
+        mov     ecx, FL_ENUM
+        cmp     dword [rsi+TK_TYPE], TT_ENUM
+        cmove   eax, ecx
+        mov     [rbx+MS_FLAGS], eax
         mov     rcx, rsi
 .modifier:
         sub     rcx, TK_SIZE
@@ -1772,6 +1783,138 @@ to_ident:
         mov     [rcx+NA_LEN], edx
         ret
 
+; mod_span(rcx = node, rdx = an earlier one): from there to the end of the node
+mod_span:
+        mov     r9d, [rdx+NA_SPAN]
+        mov     eax, [rdx+NA_LINE]
+        cmp     eax, [rcx+NA_LINE]
+        jne     .set
+        mov     r8d, [rcx+NA_COL]
+        add     r8d, [rcx+NA_SPAN]
+        sub     r8d, [rdx+NA_COL]
+        js      .set
+        mov     r9d, r8d
+.set:
+        mov     r8d, 1
+        test    r9d, r9d
+        cmovz   r9d, r8d
+        mov     [rcx+NA_LINE], eax
+        mov     eax, [rdx+NA_COL]
+        mov     [rcx+NA_COL], eax
+        mov     [rcx+NA_SPAN], r9d
+        ret
+
+; mod_enum(rcx = N_MEMBER) -> eax = 1 when it is a value of an enum, as `Color.Red` or
+; `paint.Color.Red`: then what is in front of the dot becomes an N_TYPE. A variable of
+; that name comes first.
+mod_enum:
+        FN      0
+        mov     rbx, [rcx+NA_A]         ; in front of the dot
+        cmp     dword [rbx+NA_KIND], N_TYPE
+        je      .yes
+        mov     qword [mq_len], 0
+        mov     dword [mq_std], 0
+        cmp     dword [rbx+NA_KIND], N_IDENT
+        je      .plain
+        cmp     dword [rbx+NA_KIND], N_MEMBER
+        jne     .no
+        mov     rcx, [rbx+NA_A]
+        mov     edx, 1
+        call    qualifier_of
+        test    eax, eax
+        jz      .no
+        mov     r12, [rbx+NA_B]         ; the name of the type
+        jmp     .look
+.plain:
+        mov     r12, [rbx+NA_A]
+        mov     rcx, r12
+        call    is_hidden
+        test    eax, eax
+        jnz     .no
+.look:
+        mov     ecx, KD_TYPE
+        mov     rdx, [r12+TK_PTR]
+        mov     r8d, [r12+TK_LEN]
+        call    find_all
+        cmp     qword [mq_len], 0
+        jne     .imports
+        mov     ecx, [mod_cur]
+        call    cand_of
+        cmp     eax, -1
+        je      .imports
+        call    .is_enum
+        jnz     .found
+        jmp     .no
+.imports:
+        mov     ecx, [mod_cur]
+        call    mod_at
+        mov     esi, [rax+MP_IMPS]
+.one:
+        test    esi, esi
+        jz      .no
+        mov     ecx, esi
+        call    import_fits
+        test    eax, eax
+        jz      .next
+        mov     eax, esi
+        shl     rax, 4
+        lea     rcx, [imps]
+        mov     ecx, [rcx+rax+IM_MOD]
+        call    cand_of
+        cmp     eax, -1
+        je      .next
+        call    .is_enum
+        jnz     .found
+.next:
+        shl     rsi, 4
+        lea     rax, [imps]
+        mov     esi, [rax+rsi+IM_NEXT]
+        jmp     .one
+; (eax = candidate) -> flags: nz when it is an enum
+.is_enum:
+        sub     rsp, 40
+        lea     rcx, [c_nlen]
+        mov     edx, [rcx+rax*4]
+        lea     rcx, [c_name]
+        mov     rcx, [rcx+rax*8]
+        call    find_struct
+        test    dword [rax+MS_FLAGS], FL_ENUM
+        lea     rsp, [rsp+40]           ; the flags stay
+        ret
+.found:
+        cmp     dword [rbx+NA_KIND], N_MEMBER
+        jne     .resolve
+        mov     rdx, [rbx+NA_A]
+        cmp     dword [rdx+NA_KIND], N_MEMBER
+        jne     .first
+        mov     rdx, [rdx+NA_A]
+.first:
+        mov     rcx, rbx
+        call    mod_span
+.resolve:
+        mov     rcx, rbx
+        call    node_at
+        mov     ecx, KD_TYPE
+        mov     rdx, [r12+TK_PTR]
+        mov     r8d, [r12+TK_LEN]
+        call    resolve
+        mov     dword [rbx+NA_KIND], N_TYPE
+        mov     qword [rbx+NA_D], -1
+        cmp     rax, UNKNOWN
+        je      .yes
+        cmp     rax, REPORTED
+        je      .yes
+        mov     rcx, rax
+        call    sm_find_struct
+        mov     [rbx+NA_D], rax
+.yes:
+        mov     eax, 1
+        jmp     .out
+.no:
+        xor     eax, eax
+.out:
+        RET_FN
+
 ; mod_bind(rcx = expression or 0) -- give its names their meaning, before it is
 ; checked: the variables in scope are known then. Follows NA_NEXT.
 mod_bind:
@@ -1849,6 +1992,10 @@ mod_bind:
         mov     ecx, KD_VAR
         jmp     .set
 .member:
+        mov     rcx, rbx
+        call    mod_enum
+        test    eax, eax
+        jnz     .next
         mov     rcx, [rbx+NA_A]
         mov     edx, 1
         call    qualifier_of
@@ -1921,7 +2068,10 @@ mod_exposed:
 .peel:
         mov     ecx, esi
         call    ty_kind
+        mov     r12d, eax
         cmp     eax, TY_STRUCT
+        je      .struct
+        cmp     eax, TY_ENUM
         je      .struct
         cmp     eax, TY_PTR
         je      .elem
@@ -1946,7 +2096,11 @@ mod_exposed:
         test    dword [rax+MS_FLAGS], FL_PUB
         jnz     .out
         call    b2_reset
-        TEXT    x_exposed
+        lea     rcx, [x_exposed]
+        lea     rax, [x_exposed_enum]
+        cmp     r12d, TY_ENUM
+        cmove   rcx, rax
+        call    k_cstr
         mov     rcx, [rdi]
         mov     rdx, [rdi+8]
         call    mod_plain

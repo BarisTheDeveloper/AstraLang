@@ -23,7 +23,7 @@ mutate() { # seed, source file
     function pick(n) { return 1 + int(rand() * n) }
     BEGIN {
         srand(seed)
-        nw = split("Int Float Bool Char String Void Ptr[Int] struct process return if else while for break continue const global new delete null true false x y main ( ) { } [ ] ; , . = == + - * / % & && || ! < <= > >= << >> ++ -- += 0 1 4 65 2.5 \"s\" \047c\047 S q9" (more == "" ? "" : " " more " " more), word, " ")
+        nw = split("Int Float Bool Char String Void Ptr[Int] struct process return if else while for break continue const global new delete null true false switch case default : enum Color Color.Red x y main ( ) { } [ ] ; , . = == + - * / % & && || ! < <= > >= << >> ++ -- += 0 1 4 65 2.5 \"s\" \047c\047 S q9" (more == "" ? "" : " " more " " more), word, " ")
     }
     { line[NR] = $0 }
     END {

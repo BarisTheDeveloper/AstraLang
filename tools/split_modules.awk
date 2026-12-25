@@ -30,7 +30,7 @@ function qualified(t, m,    out, w, c, q) {
     return out t
 }
 /^#use/ { lib = lib $0 "\n"; next }
-/^(struct|global|const|process) / {
+/^(struct|enum|global|const|process) / {
     n++; text[n] = $0
     if ($1 == "global" || $1 == "const") { name = $3 } else { name = $2 }
     sub(/[^A-Za-z_0-9].*/, "", name)

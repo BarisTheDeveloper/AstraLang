@@ -65,7 +65,7 @@ process reset_front_end() {
     Imp no_import;
     for (Int i = 0; i <= NIMPS && i < 4096; i++) { IMPS[i] = no_import; }
     Fn no_function;
-    for (Int i = 0; i < 2048; i++) { FNS[i] = no_function; FN_SUM[i] = 0; FN_SUM2[i] = 0; FN_NVAR[i] = 0; }
+    for (Int i = 0; i < 2048; i++) { FNS[i] = no_function; FN_ASKED[i] = false; FN_SUM[i] = 0; FN_SUM2[i] = 0; FN_NVAR[i] = 0; }
     Gl no_global;
     for (Int i = 0; i <= NGLOBALS && i < 1024; i++) { GLOBALS[i] = no_global; }
     NERR = 0; NWARN = 0; SRC = ""; SRC_MOD = 0; NLINES = 0;
@@ -75,7 +75,7 @@ process reset_front_end() {
     NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
     LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 2048;
     for (Int i = 0; i < 9; i++) { TEXT_FN[i] = 0; }
-    NEACH = 0;
+    NEACH = 0; IN_CASE = false; NCASE_SEEN = 0;
     NFNS = 0; NGLOBALS = 0; NVARS = 0; NSCOPE = 0; NKEPT = 0; CUR_RET = 0; LOOP_DEPTH = 0; FRAME_BYTES = 0;
     MAIN_FN = -1; CALL_DEPTH = 0; NLITS = 0; TOO_DEEP = false;
     CUR_F = 0; CUR_NVAR = 0; TAINT_CHANGED = false; SUM_CHANGED = false; REPORT = false; RET_HAS_PTR = false; ALIAS_GLB = false;
@@ -155,13 +155,25 @@ process module_at(String path) -> Int {
     return -1;
 }
 
+// a function that no source declares: what makes texts, `Color.text` of an enum
+process is_made_fn(Int f) -> Bool {
+    return is_text_fn(f) || tk_kind(ntk(FNS[f].node) - 1) == K_enum;
+}
+process is_enum_struct(Int s) -> Bool { return is_enum(STRUCTS[s].ty); }
+// is s a value of an enum?
+process is_value(Int s) -> Bool { return sy_kind(s) == SY_FIELD && is_enum(FIELDS[sy_index(s)].ty) && is_in_enum(sy_index(s)); }
+process is_in_enum(Int f) -> Bool {
+    Int s = TYS[FIELDS[f].ty].sid;
+    return f >= STRUCTS[s].first && f < STRUCTS[s].first + STRUCTS[s].count;
+}
+
 // -------------------------------------------------- what every token names ---
 process index_program() {
     for (Int s = 0; s < NSTRUCTS; s++) { set_sym(STRUCTS[s].tok, sy(SY_STRUCT, s)); }
     for (Int f = 0; f < NFIELDS; f++) { set_sym(FIELDS[f].tok, sy(SY_FIELD, f)); }
     for (Int g = 0; g < NGLOBALS; g++) { set_sym(ntk(GLOBALS[g].node), sy(SY_VAR, g)); }
     for (Int f = 0; f < NFNS; f++) {
-        if (is_text_fn(f)) { continue; }
+        if (is_made_fn(f)) { continue; }
         set_sym(ntk(FNS[f].node), sy(SY_FN, f));
         index_function(f);
     }
@@ -209,7 +221,10 @@ process index_list(Int n, Int to) {
 process index_node(Int n, Int to) {
     if (n == 0) { return; }
     Int k = nk(n);
-    if (k == N_VARDECL) {
+    if (k == N_INT) {
+        Int f = nc(n);
+        if (nd(n) != 0 && f >= 0 && f < NFIELDS && FIELDS[f].ty == nd(n)) { set_sym(ntk(n), sy(SY_FIELD, f)); }
+    } else if (k == N_VARDECL) {
         index_node(nb(n), to);
         Int from = end_of(n);
         if (from == 0) { from = ntk(n) + 1; }
@@ -230,7 +245,7 @@ process index_node(Int n, Int to) {
     } else if (k == N_CALL) {
         Int f = nc(n);
         // what was not checked has no function there
-        if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_text_fn(f)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
+        if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_made_fn(f)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
         index_list(nb(n), to);
     } else if (k == N_ARRAY) {
         index_list(nb(n), to);
@@ -325,7 +340,7 @@ process token_at(Int m, Int at) -> Int {
 process function_at(Int t) -> Int {
     for (Int f = 0; f < NFNS; f++) {
         Int n = FNS[f].node;
-        if (ntk(n) <= t && t < end_of(n) && !is_text_fn(f)) { return f; }
+        if (ntk(n) <= t && t < end_of(n) && !is_made_fn(f)) { return f; }
     }
     return -1;
 }

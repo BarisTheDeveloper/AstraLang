@@ -416,6 +416,79 @@ process main() {
   same('text_join/references', (await c.request('textDocument/references', doc(s, 1, { context: { includeDeclaration: true } }))).length, 3);
 });
 
+// --------------------------------------------------------- enum and switch ---
+tests.enums = async () => session([W], async (c) => {
+  source('enums/paint.ast', `// What is painted.
+pub enum Ink { Black, White = 9 }
+enum Hidden { One }
+pub process next(Ink i) -> Ink { return i; }
+`);
+  const s = source('enums/main.ast', `#use "paint.ast"
+// A colour.
+enum $1Color {
+    // Like blood.
+    $2Red,
+    Green = 5,  // Like grass.
+    Blue
+}
+struct P { Color ink; }
+process main() {
+    Color c = $3Color.$4Red;
+    P p;
+    p.ink = Color.Blue;
+    paint.Ink i = paint.$5Ink.$6White;
+    switch (p.$7ink) {
+        case Red: Int one = 1; io.println(one);
+        case $8Green, Blue: $9io.println(c);
+    }
+    io.println(Color.Red, paint.next(i), "\${p.ink}");
+}
+`);
+  c.open(s.file);
+  same('enums/no_problems', codes(await c.diagnosed(s.file, () => true)), []);
+  const hover = async (n) => (await c.request('textDocument/hover', doc(s, n))).contents.value;
+  const list = async (n) => labels(await c.request('textDocument/completion', doc(s, n)));
+  const found = async (n) => (await c.request('textDocument/references', doc(s, n, { context: { includeDeclaration: true } }))).length;
+  const h = [await hover(1), await hover(2), await hover(8), await hover(6)];
+  ok('enums/hover', h[0].includes('enum Color {') && h[0].includes('enum in') && h[0].includes('A colour.'), h[0]);
+  ok('enums/hover_value', h[1].includes('Color.Red = 0') && h[1].includes('value of Color') && h[1].includes('Like blood.') && !h[1].includes('grass'), h[1]);
+  ok('enums/hover_case', h[2].includes('Color.Green = 5') && h[2].includes('Like grass.'), h[2]);
+  ok('enums/hover_module', h[3].includes('Ink.White = 9'), h[3]);
+  same('enums/references', [await found(1), await found(4), await found(8)], [6, 4, 2]);
+  same('enums/definition', (await c.request('textDocument/definition', doc(s, 8))).range.start.line, 5);
+  same('enums/values', await list(4), ['Red', 'Green', 'Blue']);
+  same('enums/values_of_a_module', await list(6), ['Black', 'White']);
+  same('enums/module', (await list(5)).sort(), ['Ink', 'next']);
+  let l = await list(8);
+  same('enums/case', l.slice(0, 3), ['Red', 'Green', 'Blue']);
+  l = await list(9);
+  ok('enums/statement', ['switch', 'case', 'default', 'c', 'p'].every((x) => l.includes(x)) && !l.includes('one') && !l.some((x) => x.startsWith('_') || x.includes('.')), l);
+  const o = await c.request('textDocument/documentSymbol', { textDocument: { uri: s.uri } });
+  same('enums/outline', o.map((x) => [x.name, x.kind]), [['paint.ast', 2], ['Color', 10], ['P', 23], ['main', 12]]);
+  same('enums/outline_values', o[1].children.map((x) => [x.name, x.kind, x.detail]), [['Red', 22, '0'], ['Green', 22, '5'], ['Blue', 22, '6']]);
+  const r = await c.request('textDocument/rename', doc(s, 2, { newName: 'Crimson' }));
+  const text = apply(s.text, r.documentChanges[0].edits);
+  ok('enums/rename', text.includes('case Crimson:') && text.includes('Color.Crimson;') && text.includes('Color.Crimson,') && !text.includes('Red'), text);
+  ok('enums/rename_taken', !!(await c.ask('textDocument/rename', doc(s, 2, { newName: 'Blue' }))).error);
+  const half = ['Color a = Color.$1', 'Color a = Color.$1;', 'io.println(Color.$1', 'switch (c) { case $1', 'switch (c) { case $1 }', 'switch (c) { case Red, $1', 'switch (c) { case Color.$1', 'switch (c) { case Red: io.println(1); case $1\n        case Blue: }',
+    'switch (', 'switch (c', 'switch (c) ', 'switch (c) {', 'switch (c) { case Red', 'switch (c) { default', 'switch (c) { case Red: ', 'switch (c) { io', 'if (c == Color.$1'];
+  for (let i = 0; i < half.length; i++) {
+    const f = source(`enums/half${i}.ast`, `enum Color { Red, Blue }\nprocess main() {\n    Color c;\n    ${half[i]}\n}\n`);
+    c.open(f.file);
+    const d = await c.diagnosed(f.file, (x) => x.diagnostics.length > 0);
+    ok(`enums/half_${i}`, d.diagnostics.length > 0, d);
+    if (f.at[1]) { l = labels(await c.request('textDocument/completion', doc(f, 1))); same(`enums/half_values_${i}`, l.slice(0, 2), ['Red', 'Blue']); }
+  }
+  for (const t of ['enum', 'enum $1', 'enum E', 'enum E {', 'enum E { A', 'enum E { A =', 'enum E { A, ', 'enum E { A = 1 B }', 'enum E { }']) {
+    const f = source(`enums/top${half.length++}.ast`, `${t}\nprocess main() { io.println(1); }\n`);
+    c.open(f.file);
+    const d = await c.diagnosed(f.file, (x) => x.diagnostics.length > 0);
+    ok(`enums/top_${t}`, codes(d)[0] === 'E0100', d);
+    if (f.at[1]) { same('enums/new_name', labels((await c.request('textDocument/completion', doc(f, 1))) || { items: [] }), []); }
+    ok(`enums/top_outline_${t}`, Array.isArray(await c.request('textDocument/documentSymbol', { textDocument: { uri: f.uri } })));
+  }
+});
+
 // -------------------------------------------------------------- completion ---
 tests.completion = async () => session([W], async (c) => {
   source('comp/shapes.ast', '// Shapes.\npub struct Box { Int w; Int h; }\nstruct Secret { Int s; }\n// The area.\npub process area(Box b) -> Int { return b.w * b.h; }\nprocess helper() { }\npub const Int SIDES = 4;\nInt hidden_counter;\n');

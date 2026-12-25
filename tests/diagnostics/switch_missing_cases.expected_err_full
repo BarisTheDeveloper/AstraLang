@@ -1,0 +1,5 @@
+error[E0131]: switch and its cases do not fit
+  --> tests/diagnostics/switch_missing_cases.ast:5:5
+   |
+ 5 |     switch (c) {
+   |     ^^^^^^ there is no case for Green, Blue, Black

@@ -1,0 +1,5 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/enum_arithmetic.ast:5:9
+   |
+ 5 |     n = c + 1;
+   |         ^^^^^  expected Color, found Int

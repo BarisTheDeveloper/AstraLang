@@ -124,6 +124,7 @@ process front_end() {
     analyze();
     summary();
     if (NERR != 0) { __exit(1); }
+    erase_enums();
 }
 
 process print_tokens() {

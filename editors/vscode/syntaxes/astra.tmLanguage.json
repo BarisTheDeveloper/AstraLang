@@ -39,6 +39,10 @@
         {
           "match": "\\b(struct)\\s+([A-Za-z_]\\w*)",
           "captures": { "1": { "name": "storage.type.struct.astra" }, "2": { "name": "entity.name.type.struct.astra" } }
+        },
+        {
+          "match": "\\b(enum)\\s+([A-Za-z_]\\w*)",
+          "captures": { "1": { "name": "storage.type.enum.astra" }, "2": { "name": "entity.name.type.enum.astra" } }
         }
       ]
     },
@@ -82,20 +86,21 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.astra", "match": "\\b(?:if|else|while|for(?:\\s+each)?|return|break|continue)\\b" },
+        { "name": "keyword.control.astra", "match": "\\b(?:if|else|while|for(?:\\s+each)?|switch|case|default|return|break|continue)\\b" },
         { "name": "keyword.control.in.astra", "match": "(?<=\\w\\s)in\\b(?=\\s+[\\w\"\\[(*&])(?!\\s+in\\b)" },
         { "name": "storage.modifier.visibility.astra", "match": "\\b(?:pub|priv|prot)\\b" },
         { "name": "storage.modifier.astra", "match": "\\b(?:const|global)\\b" },
         { "name": "storage.type.let.astra", "match": "\\blet\\b(?=\\s+[A-Za-z_])" },
         { "name": "storage.type.function.astra", "match": "\\bprocess\\b" },
         { "name": "storage.type.struct.astra", "match": "\\bstruct\\b" },
+        { "name": "storage.type.enum.astra", "match": "\\benum\\b" },
         { "name": "keyword.operator.memory.astra", "match": "\\b(?:new|delete)\\b" },
         { "name": "constant.language.boolean.astra", "match": "\\b(?:true|false)\\b" },
         { "name": "constant.language.null.astra", "match": "\\bnull\\b" },
         {
           "comment": "words the lexer keeps for later: they cannot be names",
           "name": "keyword.other.reserved.astra",
-          "match": "\\b(?:type|types|inline|async|await|class|enum|switch|case|default|test|asm|unsafe|macro|namespace|module|each|init|override|operator|import)\\b"
+          "match": "\\b(?:type|types|inline|async|await|class|test|asm|unsafe|macro|namespace|module|each|init|override|operator|import)\\b"
         }
       ]
     },

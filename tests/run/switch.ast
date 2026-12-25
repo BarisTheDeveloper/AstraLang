@@ -1,0 +1,53 @@
+const LIMIT = 10;
+const WORD = "stop";
+enum Kind { Digit, Letter, Other }
+global Int CALLS = 0;
+process value(Int n) -> Int { CALLS++; return n; }
+process kind(Char c) -> Kind {
+    switch (c) {
+        case '0', '1', '2', '3': return Kind.Digit;
+        case 'a', 'b': return Kind.Letter;
+    }
+    return Kind.Other;
+}
+process main() {
+    // once, whatever the number of cases
+    switch (value(3)) { case 1: io.println("one"); case 2: io.println("two"); case 3: io.println("three"); }
+    io.println(CALLS);
+    for each (c in "a1?") {
+        Int size = 0;
+        switch (kind(c)) {
+            case Digit:
+                Int twice = 2;
+                size = twice * 2;
+            case Letter:
+                Int twice = 3;
+                size = twice;
+            default:
+                continue;
+        }
+        io.println(c, size);
+    }
+    for each (s in ["go", "stop", "st" + "op", "", "no"]) {
+        switch (s) {
+            default: io.println("other", s);
+            case "go": io.println("going");
+            case WORD: io.println("stopping");
+            case "": {}
+        }
+    }
+    switch (LIMIT) { case LIMIT: io.println("limit"); default: io.println("?"); }
+    switch (5) { }
+    switch (5) { default: io.println("only this"); }
+    // one in another, and a loop that ends inside a case
+    for (Int i = 0; i < 3; i++) {
+        switch (i) {
+            case 0: switch (i + 1) { case 0: io.println("no"); case 1: io.println("inner"); }
+            case 1:
+                while (true) { break; }
+                for (Int k = 0; k < 9; k++) { if (k == 2) { io.println("k", k); break; } }
+            case 2: if (i == 2) { return; }
+        }
+    }
+    io.println("never");
+}

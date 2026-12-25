@@ -1,1 +1,1 @@
-error[E0112]: this struct has no such field
+error[E0112]: no such field or value

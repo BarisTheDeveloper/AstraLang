@@ -18,7 +18,7 @@ error[E0115]: pointer type mismatch
    |
  12 |     Ptr[value2.Thing] p = &a;
    |                           ^^  expected Ptr[value2.Thing], found Ptr[value1.Thing]
-error[E0112]: this struct has no such field
+error[E0112]: no such field or value
   --> tests/modules/diag/mod_types_differ.ast:13:9
    |
  13 |     own.a = 1;

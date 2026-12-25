@@ -62,12 +62,17 @@ t_expected_param: db "expected a parameter list", 0
 t_assign_target: db "left side of assignment is not assignable", 0
 t_unimpl_class: db "classes are not implemented yet (planned: stage 4)", 0
 t_unimpl_struct: db "structs are not implemented yet (planned: stage 4)", 0
-t_unimpl_enum: db "enums are not implemented yet (planned: stage 4)", 0
+t_empty_enum: db "an enum needs at least one value", 0
+t_expected_int: db "expected an integer", 0
+t_enum_end: db "expected ',' or '}'", 0
+t_expected_colon: db "expected ':'", 0
+t_expected_case: db "expected 'case', 'default' or '}'", 0
+t_two_defaults: db "a switch has only one default", 0
 t_unimpl_generic: db "generic parameters are not implemented yet (planned: stage 3)", 0
 t_unimpl_ns: db "namespaces are not implemented yet (planned: stage 5)", 0
 t_unimpl_module: db "module blocks are not implemented yet (planned: stage 5)", 0
 t_unimpl_macro: db "macros are not implemented yet (planned: stage 5)", 0
-t_unimpl_switch: db "switch is not implemented yet (planned: stage 5)", 0
+t_unimpl_unsafe: db "unsafe and asm are not implemented yet", 0
 t_unimpl_generic_t: db "generic types (List?Int) are not implemented yet (planned: stage 3)", 0
 t_unimpl_async: db "async functions are not implemented yet (planned: stage 6)", 0
 t_unimpl_types: db "function type declarations are not implemented yet", 0
@@ -75,6 +80,8 @@ t_unimpl_operator: db "operator overloading is not implemented yet (planned: sta
 t_unimpl_module_use: db "this module is not available in this build", 0
 
 global ps_names
+global ps_name_id
+global ast_all
 global ps_nest
 extern mod_qual_at
 extern mod_type_name
@@ -86,6 +93,7 @@ global ps_nnames
 section .bss
 ps_names:   resb 64*16
 ps_nnames:  resd 1
+ast_all:    resq 1                     ; every node, the last one first (NA_ALL)
 ps_nest:    resd 1                     ; live parse recursion depth
 ps_negok:   resd 1                     ; `-` directly before 9223372036854775808
 ps_fatal:   resd 1                     ; set after the depth limit: no more diagnostics
@@ -449,6 +457,9 @@ ast_new:
         test    rax, rax
         jz      .out
         mov     [rbp-16], rax
+        mov     rcx, [ast_all]
+        mov     [rax+NA_ALL], rcx
+        mov     [ast_all], rax
         mov     ecx, [rbp-8]
         mov     [rax+NA_KIND], ecx
         call    ps_cur
@@ -829,6 +840,7 @@ parse_program:
         mov     dword [ps_nest], 0
         mov     dword [ps_fatal], 0
         mov     dword [ps_negok], 0
+        mov     qword [ast_all], 0
         mov     ecx, N_PROGRAM
         call    ast_new
         mov     [ps_prog], rax
@@ -932,7 +944,7 @@ parse_decl:
         cmp     eax, TT_STRUCT
         je      .struct_decl
         cmp     eax, TT_ENUM
-        je      .unimpl_enum
+        je      .enum_decl
         cmp     eax, TT_NAMESPACE
         je      .unimpl_ns
         cmp     eax, TT_MODULE
@@ -1034,9 +1046,9 @@ parse_decl:
 .struct_decl:
         call    parse_struct
         jmp     .out
-.unimpl_enum:
-        lea     rdx, [rel t_unimpl_enum]
-        jmp     .unimpl
+.enum_decl:
+        call    parse_enum
+        jmp     .out
 .unimpl_ns:
         lea     rdx, [rel t_unimpl_ns]
         jmp     .unimpl
@@ -1269,6 +1281,132 @@ parse_struct:
         call    ps_err
         call    ps_sync
         jmp     .fields_done
+.bad:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_ident]
+        call    ps_err
+        call    ps_sync
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_enum() -> rax = N_STRUCT node with FL_ENUM or 0 (current token is 'enum')
+;   `enum Color { Red, Green, Blue = 7 }`: a value without a number has the one
+;   after the value before it, the first has 0. NA_C: an N_FIELD for each value.
+; ---------------------------------------------------------------------------
+parse_enum:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     qword [rbp-8], 0             ; list of values
+        mov     qword [rbp-16], 0
+        mov     qword [rbp-24], 0            ; the next number
+        call    ps_adv                       ; 'enum'
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .bad
+        mov     [rbp-32], rax                ; name token
+        call    ps_adv
+        mov     ecx, TT_LBRACE
+        lea     rdx, [rel t_expected_lbrace]
+        call    ps_expect
+.value:
+        call    ps_cur
+        cmp     dword [rax+TK_TYPE], TT_RBRACE
+        je      .done
+        cmp     dword [rax+TK_TYPE], TT_EOF
+        je      .done
+        cmp     dword [rax+TK_TYPE], TT_IDENT
+        jne     .not_name
+        mov     [rbp-40], rax
+        mov     ecx, N_FIELD
+        call    ast_new
+        mov     [rbp-48], rax
+        mov     rcx, [rbp-40]
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        call    ps_adv
+        call    ps_type
+        cmp     eax, TT_ASSIGN
+        jne     .numbered
+        call    ps_adv
+        call    ps_type
+        cmp     eax, TT_INTLIT
+        je      .number
+        cmp     eax, TT_MINUS
+        jne     .not_number
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_INTLIT
+        jne     .not_number
+.number:
+        call    parse_unary
+        mov     rcx, [rax+NA_A]
+        cmp     dword [rax+NA_KIND], N_INTLIT
+        je      .set
+        cmp     dword [rax+NA_KIND], N_UNOP
+        jne     .not_number
+        cmp     dword [rcx+NA_KIND], N_INTLIT
+        jne     .not_number
+        mov     rcx, [rcx+NA_A]
+        neg     rcx
+.set:
+        mov     [rbp-24], rcx
+.numbered:
+        mov     r8, [rbp-48]
+        mov     rax, [rbp-24]
+        mov     [r8+NA_D], rax
+        inc     qword [rbp-24]
+        lea     rcx, [rbp-8]
+        lea     rdx, [rbp-16]
+        call    append_node
+        call    ps_type
+        cmp     eax, TT_COMMA
+        jne     .done
+        call    ps_adv
+        jmp     .value
+.not_number:
+        lea     rdx, [rel t_expected_int]
+        jmp     .wrong
+.not_name:
+        lea     rdx, [rel t_expected_ident]
+.wrong:
+        mov     ecx, E_SYNTAX
+        call    ps_err
+        call    ps_sync
+.done:
+        mov     ecx, TT_RBRACE
+        lea     rdx, [rel t_enum_end]
+        call    ps_expect
+        cmp     qword [rbp-8], 0
+        jne     .have_values
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_empty_enum]
+        call    ps_err
+.have_values:
+        mov     ecx, N_STRUCT
+        call    ast_new
+        mov     dword [rax+NA_FLAGS], FL_ENUM
+        mov     rcx, [rbp-32]
+        mov     [rax+NA_A], rcx
+        mov     rdx, [rcx+TK_PTR]
+        mov     [rax+NA_B], rdx
+        mov     edx, [rcx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     edx, [rcx+TK_LINE]
+        mov     [rax+NA_LINE], edx
+        mov     edx, [rcx+TK_COL]
+        mov     [rax+NA_COL], edx
+        mov     edx, [rcx+TK_SLEN]
+        mov     [rax+NA_SPAN], edx
+        mov     rdx, [rbp-8]
+        mov     [rax+NA_C], rdx
+        leave
+        ret
 .bad:
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_expected_ident]
@@ -1564,15 +1702,51 @@ parse_unary:
 parse_block:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 128
-        mov     [rbp-8], r12
-        mov     [rbp-16], r13
+        sub     rsp, 48
         mov     ecx, N_BLOCK
         call    ast_new
-        mov     [rbp-24], rax
+        mov     [rbp-8], rax
         mov     ecx, TT_LBRACE
         lea     rdx, [rel t_expected_lbrace]
         call    ps_expect
+        mov     rcx, [rbp-8]
+        xor     edx, edx
+        call    parse_statements
+        mov     ecx, TT_RBRACE
+        lea     rdx, [rel t_expected_rbrace]
+        call    ps_expect
+        mov     rax, [rbp-8]
+        leave
+        ret
+
+; ps_at_case() -> eax = 1 at `case` or `default`
+ps_at_case:
+        sub     rsp, 40
+        call    ps_type
+        cmp     eax, TT_CASE
+        je      .yes
+        cmp     eax, TT_DEFAULT
+        je      .yes
+        xor     eax, eax
+        add     rsp, 40
+        ret
+.yes:
+        mov     eax, 1
+        add     rsp, 40
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_statements(rcx = N_BLOCK, edx = 1 in a case) -- what is in the block: up to
+;   the '}', or in a `switch` up to the next case
+; ---------------------------------------------------------------------------
+parse_statements:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     [rbp-8], r12
+        mov     [rbp-16], r13
+        mov     [rbp-24], rcx
+        mov     [rbp-44], edx
         xor     r12, r12
         xor     r13, r13
 .loop:
@@ -1581,6 +1755,12 @@ parse_block:
         je      .done
         cmp     eax, TT_EOF
         je      .done
+        cmp     dword [rbp-44], 0
+        je      .statement
+        call    ps_at_case
+        test    eax, eax
+        jnz     .done
+.statement:
         call    parse_stmt
         test    rax, rax
         jz      .skip
@@ -1597,13 +1777,129 @@ parse_block:
 .skip:
         jmp     .loop
 .done:
-        mov     ecx, TT_RBRACE
-        lea     rdx, [rel t_expected_rbrace]
-        call    ps_expect
         mov     rax, [rbp-24]
         mov     [rax+NA_A], r12
         mov     r12, [rbp-8]
         mov     r13, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; parse_switch() -> rax = N_SWITCH
+;   `switch (x) { case 1, 2: ... default: ... }`; cases that follow each other
+;   directly share what comes behind the last of them.
+; ---------------------------------------------------------------------------
+parse_switch:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 128
+        mov     ecx, N_SWITCH
+        call    ast_new
+        mov     [rbp-8], rax
+        call    ps_adv
+        mov     ecx, TT_LPAREN
+        lea     rdx, [rel t_expected_lparen]
+        call    ps_expect
+        call    parse_expr
+        mov     rcx, [rbp-8]
+        mov     [rcx+NA_A], rax
+        mov     ecx, TT_RPAREN
+        lea     rdx, [rel t_expected_rparen]
+        call    ps_expect
+        mov     ecx, TT_LBRACE
+        lea     rdx, [rel t_expected_lbrace]
+        call    ps_expect
+        mov     qword [rbp-16], 0         ; the cases
+        mov     qword [rbp-24], 0
+        mov     dword [rbp-60], 0         ; was there a `default`?
+.case:
+        call    ps_at_case
+        test    eax, eax
+        jz      .cases_done
+        mov     ecx, N_CASE
+        call    ast_new
+        mov     [rbp-32], rax
+        mov     qword [rbp-40], 0         ; its values
+        mov     qword [rbp-48], 0
+.label:
+        call    ps_type
+        cmp     eax, TT_CASE
+        je      .value
+        cmp     eax, TT_DEFAULT
+        jne     .labels_done
+        cmp     dword [rbp-60], 0
+        je      .default
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_two_defaults]
+        call    ps_err
+.default:
+        mov     dword [rbp-60], 1
+        mov     rcx, [rbp-32]
+        mov     dword [rcx+NA_D], 1
+        call    ps_adv
+        jmp     .colon
+.value:
+        call    ps_adv                    ; 'case' or ','
+        call    parse_expr
+        mov     r8, rax
+        lea     rcx, [rbp-40]
+        lea     rdx, [rbp-48]
+        call    append_node
+        call    ps_type
+        cmp     eax, TT_COMMA
+        je      .value
+.colon:
+        mov     ecx, TT_COLON
+        lea     rdx, [rel t_expected_colon]
+        call    ps_expect
+        jmp     .label
+.labels_done:
+        mov     rax, [rbp-32]
+        mov     rcx, [rbp-40]
+        mov     [rax+NA_A], rcx
+        mov     ecx, N_BLOCK
+        call    ast_new
+        mov     rcx, [rbp-32]
+        mov     [rcx+NA_B], rax
+        mov     rcx, rax
+        mov     edx, 1
+        call    parse_statements
+        mov     r8, [rbp-32]
+        lea     rcx, [rbp-16]
+        lea     rdx, [rbp-24]
+        call    append_node
+        jmp     .case
+.cases_done:
+        mov     rax, [rbp-8]
+        mov     rcx, [rbp-16]
+        mov     [rax+NA_B], rcx
+        call    ps_type
+        cmp     eax, TT_RBRACE
+        jne     .wrong
+        call    ps_adv
+        jmp     .out
+.wrong:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_case]
+        call    ps_err
+        mov     dword [rbp-60], 1         ; one mistake, one error
+.skip_rest:
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .out
+        cmp     eax, TT_LBRACE
+        jne     .not_open
+        inc     dword [rbp-60]
+.not_open:
+        cmp     eax, TT_RBRACE
+        jne     .step
+        dec     dword [rbp-60]
+.step:
+        call    ps_adv
+        cmp     dword [rbp-60], 0
+        jne     .skip_rest
+.out:
+        mov     rax, [rbp-8]
         leave
         ret
 
@@ -1751,12 +2047,7 @@ parse_stmt_inner:
         leave
         ret
 .switch:
-        mov     ecx, E_UNIMPL
-        lea     rdx, [rel t_unimpl_switch]
-        call    ps_err
-        call    skip_decl
-        mov     dword [ps_panic], 0
-        xor     eax, eax
+        call    parse_switch
         leave
         ret
 .async_unimpl:
@@ -1770,7 +2061,7 @@ parse_stmt_inner:
         ret
 .unsafe_unimpl:
         mov     ecx, E_UNIMPL
-        lea     rdx, [rel t_unimpl_switch]
+        lea     rdx, [rel t_unimpl_unsafe]
         call    ps_err
         call    skip_decl
         mov     dword [ps_panic], 0
@@ -1779,7 +2070,7 @@ parse_stmt_inner:
         ret
 .asm_unimpl:
         mov     ecx, E_UNIMPL
-        lea     rdx, [rel t_unimpl_switch]
+        lea     rdx, [rel t_unimpl_unsafe]
         call    ps_err
         call    skip_decl
         mov     dword [ps_panic], 0
