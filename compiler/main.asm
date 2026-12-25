@@ -209,8 +209,10 @@ c_asm:       db ".asm", 0
 c_manifest:  db "build\.astra-artifacts.txt", 0
 c_lock:      db "build\.astra-lock", 0
 msg_locked:  db "error: another astra process is still using build\ (waited 60 s)", 10, 0
-c_nasm_g:    db " -f win64 -g -o ", 0
-c_nasm_g0:   db " -f win64 -o ", 0
+; -O1: the default optimises jumps in many passes over the text, 77 s against 1.3 s
+; for the 3.4 MB of the compiler written in Astra, for code that is 3 % smaller
+c_nasm_g:    db " -O1 -f win64 -g -o ", 0
+c_nasm_g0:   db " -O1 -f win64 -o ", 0
 c_nasm_tail: db " ", 0
 c_link_mid:  db " /NOLOGO /STACK:67108864 /SUBSYSTEM:CONSOLE /ENTRY:astra_entry /NODEFAULTLIB kernel32.lib ", 0
 c_space:     db " ", 0
