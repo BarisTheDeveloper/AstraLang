@@ -1,0 +1,5 @@
+struct P { Int[65536][10] n; }
+process f(Int x) -> P { P p; return p; }
+process main() {
+    P p; let _a = [p]; let _b = [p]; let _c = [p]; let _d = [p]; let _e = [p]; io.println(p.n[0][0]);
+}

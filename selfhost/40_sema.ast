@@ -749,6 +749,9 @@ process check_local_decl(Int n) {
                    (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY));
     if (arrinit) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
     if (ty != TY_UNK && bad_type(ty, n)) { ty = TY_ERR; }
+    // the call blocks of the initialiser lie behind the variable and die with the statement
+    Int frame = FRAME_BYTES;
+    if (ty != TY_ERR && ty != TY_UNK) { FRAME_BYTES += slot_bytes(ty); }
     if (ini != 0) {
         if (arrinit) {
         } else {
@@ -763,6 +766,7 @@ process check_local_decl(Int n) {
             }
         }
     }
+    FRAME_BYTES = frame;
     if (ty == TY_UNK) { bad_type(ty, n); ty = TY_ERR; }
     Int v = declare_var(na(n), ty, ntk(n), nd(n));
     set_c(n, v);

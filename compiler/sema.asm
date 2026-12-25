@@ -2026,6 +2026,7 @@ sm_check_frame:
         mov     rcx, [rbp-8]
         mov     edx, E_FRAME
         call    err_node
+        mov     qword [sm_nslot], 8       ; once is enough: count anew
 .done:
         leave
         ret
@@ -3516,6 +3517,7 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, E_FRAME
         call    err_node
+        mov     qword [rbp-72], 8         ; once is enough: count anew
         mov     rdi, [rbp-40]
 .frame_ok:
         inc     qword [sm_nlocal]

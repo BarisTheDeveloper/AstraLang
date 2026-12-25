@@ -1817,6 +1817,25 @@ mod_bind:
 .single:
         mov     rcx, [rbx+NA_A]
         call    mod_bind
+        ; `&m.f()` covers the call, whose length was not known to the parser
+        cmp     dword [rbx+NA_KIND], N_MEMBER
+        je      .next
+        test    dword [rbx+NA_FLAGS], FL_POSTFIX
+        jnz     .next
+        mov     rcx, [rbx+NA_A]
+        test    rcx, rcx
+        jz      .next
+        cmp     dword [rcx+NA_KIND], N_CALL
+        jne     .next
+        mov     eax, [rcx+NA_LINE]
+        cmp     eax, [rbx+NA_LINE]
+        jne     .next
+        mov     eax, [rcx+NA_COL]
+        add     eax, [rcx+NA_SPAN]
+        sub     eax, [rbx+NA_COL]
+        cmp     eax, 1
+        jl      .next
+        mov     [rbx+NA_SPAN], eax
         jmp     .next
 .ident:
         mov     rcx, [rbx+NA_B]

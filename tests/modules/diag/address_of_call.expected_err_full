@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/modules/diag/address_of_call.ast:3:13
+   |
+ 3 |     let p = &tables.last(tables.PRIMES);

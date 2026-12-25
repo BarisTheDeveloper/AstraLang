@@ -1,0 +1,5 @@
+#use "../lib/tables.ast"
+process main() {
+    let p = &tables.last(tables.PRIMES);
+    io.println(*p);
+}
