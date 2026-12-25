@@ -641,6 +641,17 @@ process main() {
   same('methods/outline', o.map((x) => [x.name, x.kind]), [['shape.ast', 2], ['Point', 23], ['Line', 23], ['main', 12]]);
   same('methods/outline_children', o[1].children.map((x) => [x.name, x.kind]), [['x', 8], ['y', 8], ['move', 6], ['make', 6], ['at', 6], ['sum', 6]]);
   same('methods/outline_range', o[1].range.end.line, 13);
+  // errors of generics come before the pass for unfinished code, which must not take their texts
+  const names = Array.from({ length: 30 }, (_, i) => `Lost${i}`);
+  const lost = source('methods/lost.ast', 'process id[T](T a) -> T { return a; }\nprocess main() {\n' + names.map((n) => `    id[${n}](1);\n`).join('') + '}\n' + 'process pad(Int a) -> Int { return a; }\n'.repeat(60));
+  c.open(lost.file, lost.text);
+  await c.settle();
+  const said = c.of(lost.file).map((x) => x.message);
+  ok('methods/messages_kept', names.every((n, i) => (said[i] || '').includes(`'${n}'`)), said);
+  const bare = source('methods/bare.ast', 'struct Tools {\n    process one() -> Int { return 1; }\n    process two() -> Int { return 2; }\n    process three() -> Int { return 3; }\n}\nprocess main() { io.println(Tools.one() + Tools.two() + Tools.three()); }\n');
+  c.open(bare.file, bare.text);
+  const b = await c.request('textDocument/documentSymbol', { textDocument: { uri: bare.uri } });
+  same('methods/outline_without_fields', b[0].children.map((x) => x.name), ['one', 'two', 'three']);
   let r = await c.request('textDocument/rename', doc(s, 9, { newName: 'shift' }));
   let text = apply(s.text, r.documentChanges[0].edits);
   ok('methods/rename', text.split('shift(').length === 6 && !text.includes('move'), text);
@@ -1356,6 +1367,20 @@ tests.fuzz = async () => {
     }
     ok('fuzz/answers', failed.length === 0 && c.code === undefined, failed);
   });
+};
+
+// Conversations that once went wrong, as they were (made shorter); a message without an id
+// is a notification.
+tests.replay = async () => {
+  const dir = path.join(ROOT, 'tests', 'lsp', 'replay');
+  for (const n of fs.readdirSync(dir)) {
+    const text = fs.readFileSync(path.join(dir, n), 'utf8').replace(/ROOT\//g, uriOf(ROOT) + '/');
+    await session([], async (c) => {
+      for (const m of JSON.parse(text)) { if (m.id === undefined) { c.notify(m.method, m.params); } else { await c.ask(m.method, m.params); } }
+      await c.settle();
+      ok(`replay/${n}`, c.code === undefined && c.published > 0 && [...c.diagnostics.values()].every((d) => d.diagnostics.every((x) => /^[ -~]*$/.test(x.message))), [...c.diagnostics.values()]);
+    });
+  }
 };
 
 // Many edits: memory does not grow with them, and the last text counts.

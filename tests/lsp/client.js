@@ -52,7 +52,12 @@ class Client {
       const text = this.buffer.slice(head + 4, end).toString('utf8');
       this.buffer = this.buffer.slice(end);
       let msg;
-      try { msg = JSON.parse(text); } catch (e) { this.bad.push(text); continue; }
+      try { msg = JSON.parse(text); } catch (e) {
+        this.bad.push(text);        // whoever waits for it would wait for ever
+        for (const w of this.waiting.values()) { w({ error: { code: 1, message: 'an answer is not JSON' } }); }
+        this.waiting.clear();
+        continue;
+      }
       this.message(msg);
     }
   }

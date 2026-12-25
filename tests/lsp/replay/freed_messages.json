@@ -1,0 +1,178 @@
+[
+ {
+  "method": "textDocument/didOpen",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast",
+    "languageId": "astra",
+    "version": 1,
+    "text": "{global pub Int g = 1;\nprocess main() { io.println(1); }\n"
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "textDocument/signatureHelp",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast"
+   },
+   "position": {
+    "line": 0,
+    "character": 3
+   }
+  }
+ },
+ {
+  "method": "textDocument/didOpen",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/lifetime/pos/fuzz_not_there.ast",
+    "languageId": "astra",
+    "version": 1,
+    "text": "#use std.io\nprocess inc(Ptr[Int] p) -> Void { *p += 1; }\nprocess swap(Ptr[Int] a, Ptr[Int] b) -> Void { Int t = *a; *a = *b; *b = t; }\nprocess main#() -> Void {\n    Int x = 1;\n    Int y = 5;\n    inc(&x);\n    swap(&x, &y);\n    io.println(x);\n    io.println(y);\n}\n"
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "textDocument/references",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/lifetime/pos/fuzz_not_there.ast"
+   },
+   "position": {
+    "line": 0,
+    "character": 4
+   },
+   "context": {
+    "includeDeclaration": true
+   }
+  }
+ },
+ {
+  "method": "textDocument/didClose",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/lifetime/pos/fuzz_not_there.ast"
+   }
+  }
+ },
+ {
+  "method": "textDocument/didOpen",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast",
+    "languageId": "astra",
+    "version": 1,
+    "text": "struct Point {\n    Int+x;\n    Int y;\n    process move(self, Int dx) { self.x += dx; }\n    process sum(self) -> Int { return self.x   self.y; }\n    process make(Int x) -> Point {\n        Point p;\n        p.x = x;\n        return p;\n    }\n    process at(self) -> Ptr[Point] { return &self; }\n}\nprocess main() {\n    Point p = Point.make(1);\n    Int n = 1;\n    n = p.move(1);\n    io.println(p.sum(), n);\n}\n"
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "textDocument/signatureHelp",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast"
+   },
+   "position": {
+    "line": 2,
+    "character": 9
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "astra/status",
+  "params": {}
+ },
+ {
+  "method": "textDocument/didOpen",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast",
+    "languageId": "astra",
+    "version": 1,
+    "text": "process f() -> Int[2] { Int[2] r; return r; }\nprocess"
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "textDocument/documentSymbol",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast"
+   },
+   "position": {
+    "line": 0,
+    "character": 26
+   }
+  }
+ },
+ {
+  "method": "textDocument/didOpen",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/run/fuzz_not_there.ast",
+    "languageId": "astra",
+    "version": 1,
+    "text": "#use std.io\n\nprocess fact(Int n) -> Int {\n    if (n <= 1) {\n        return 1;\n    }\n    return n * fact(n - 1);\n}\n\nprocess fib(Int n) -> Int {\n    if (n < 2) {\n        return n;\n    }\n    return fib(n - 1) + fib(n - 2);\n}\n\n// Mutual recursion: `even` calls `odd`, which is declared later.\nprocess even(Int n) -> Bool {\n    if (n == 0)  \n        return true;\n    }\n    return odd(n - 1);\n}\n\nprocess odd(Int n) -> Bool {\n    if (n == 0) {\n        return false;\n    }\n    return{even(n - 1);\n}\n\nprocess main() -> Void {\n    io.println(fact(7));\n    io.println(fib(10));\n    io.println(even(10));\n    io.println(odd(7));\n}\n"
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "textDocument/prepareRename",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/run/fuzz_not_there.ast"
+   },
+   "position": {
+    "line": 20,
+    "character": 2
+   }
+  }
+ },
+ {
+  "method": "textDocument/didOpen",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast",
+    "languageId": "astra",
+    "version": 1,
+    "text": "enum Color { Red, Green }\nstruct P { Int x; Int y;\n  process move(self, Int\n    dx, Int dy) { self.x += dx; self.y += dy; }\n  process sum(self) -> Int { return self.x + self.y; }\n  process make(Int x, Int y) -> P { P p; p.x = x; p.y = y; return p; }\n  process show(self) -> String { return \"(${self.x},${self.y})\"; } }\nstruct Box[T] { T v;\n  process set(self, T v) { self.v = v; }\n  process get(self) -> T { return self.v; }\n  process twice(self) -> T { return self.v + self.v; }\n  process make(T v) -> Box[T] { Box[T] b; b.v = v; return b; } }\nstruct Pair[A, B] { A a; B b;\n  process swap(self) -> Pair[B, A] { return Pair[B, A].make(self.b, self.a); }\n  process make(A a, B b) -> Pair[A, B] { Pair[A, B] p; p.a = a; p.b = b; return p; } }\nstruct Node[T] { T v; Ptr[Node[T]] next; }\nprocess max[T](T a, T b) -> T { if (a > b) { return a; } return b; }\nprocess id[T](T a) -> T { return a; }\nprocess size[T]() -> Int { return __words[T](); }\nprocess first[T](T[3] a) -> T { return a[0]; }\nprocess sum3[T](T[3] a) -> T { T s = a[0]; s += a[1]; s += a[2]; return s; }\nprocess swap[T](Ptr[T] a, Ptr[T] b) { T c = *a; *a = *b; *b = c; }\nprocess push[T](Ptr[Ptr[Node[T]]] h, T v) { Ptr[Node[T]] n = new Node[T]; n.v = v; n.next = *h; *h = n; }\nprocess len[T](Ptr[Node[T]] n) -> Int { if (n == null) { return 0; } return 1 + len[T](n.next); }\nprocess fact[T](T n) -> T { if (n < 2) { return n; } return n * fact[T](n - 1); }\nprocess two[A, B](A a, B b) -> Pair[A, B] { return Pair[A, B].make(a, b); }\nprocess use(Ptr[P] p, Ptr[P] z, Ptr[Int] n) { }\n\nprocess c6() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[Int, Int](1, 2));\n}\n\nprocess c7() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[](1, 2));\n}\n\nprocess c8() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[Foo](1, 2));\n}\n\nprocess c9() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[Void](1, 2));\n}\n\nprocess c10() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[AnyType](1, 2));\n}\n\nprocess c11() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[Ptr[Void]](1, 2));\n}\n\nprocess c13() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[Ptr[Foo]](1, 2));\n}\n\nprocess c14() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    io.println(max[Foo[3]](1, 2));\n}\n\nprocess c15() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    max[Int];\n}\n\nprocess c16() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n); max[Int] = 3;\n}\n\nprocess c32() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    let b = Box[Int];\n}\n\nprocess c33() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    Box b;\n}\n\nprocess c34() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    Box[] b;\n}\n\nprocess c35() {\n    P p = P.make(1, 2);\n    P z;\n    Int n = 1;\n    use(&p, &z, &n);\n    Box[Int, Int] b;\n}\n\nprocess main() {\n}\n"
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "textDocument/references",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast"
+   },
+   "position": {
+    "line": 22,
+    "character": 68
+   },
+   "context": {
+    "includeDeclaration": true
+   }
+  }
+ },
+ {
+  "id": 1,
+  "method": "textDocument/rename",
+  "params": {
+   "textDocument": {
+    "uri": "ROOT/tests/diagnostics/fuzz_not_there.ast"
+   },
+   "position": {
+    "line": 0,
+    "character": 16
+   }
+  }
+ }
+]

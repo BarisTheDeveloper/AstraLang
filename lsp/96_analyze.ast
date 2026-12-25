@@ -135,7 +135,11 @@ process analyze_program(String root, Bool library) {
     USABLE = pass(root, false);
     CLEAN = USABLE && NERR == 0;
     Int found = NDIAGS;
-    if (!USABLE && !ABORT) { USABLE = pass(root, true); }
+    if (!USABLE && !ABORT) {
+        // the second pass frees what the first one made
+        for (Int i = 0; i < found; i++) { DIAGS[i].label = keep(DIAGS[i].label); }
+        USABLE = pass(root, true);
+    }
     NDIAGS = found;
     if (USABLE) {
         if (__catch() != 0) { USABLE = false; }
