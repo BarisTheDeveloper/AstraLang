@@ -673,7 +673,7 @@ process check_expr_in(Int n) -> Int {
         Int t = check_expr(na(n));
         if (t == TY_ERR || !check_target(na(n))) { return TY_ERR; }
         if (is_ptr(t)) { err_node(123, n, "pointers support only == and !=; there is no pointer arithmetic"); return TY_ERR; }
-        if (t != TY_INT && t != TY_FLOAT) { mismatch(n, t, t); return TY_ERR; }
+        if (t != TY_INT && t != TY_FLOAT) { return undefined_op(n, nc(n), t); }
         return t;
     }
     if (k == N_ASSIGN) { return check_assign(n); }
@@ -1296,11 +1296,12 @@ process only_literals(Int n) -> Bool {
 
 process global_init(Int g, Int e) -> Int {
     Int ty = GLOBALS[g].ty;
+    if (ty == TY_ERR) { return 0; }      // its type was already reported
     if (!enum_literal(e)) { return 0; }
     if (nk(e) == N_ARRAY) {
         Int n = GLOBALS[g].node;
         if ((nd(n) & F_LET) != 0) { return e; }         // it gave the type
-        if (ty == TY_ERR || nty(n) == TY_VOID || !only_literals(e)) { return 0; }
+        if (!only_literals(e)) { return 0; }
         if (check_as(e, ty) == TY_ERR) { return 0; }
         if (!converts(nty(e), ty)) { mismatch(n, ty, nty(e)); return 0; }
         return e;
@@ -1316,7 +1317,6 @@ process global_init(Int g, Int e) -> Int {
         return 0;
     }
     check_expr(lit);
-    if (ty == TY_ERR) { return 0; }      // its type was already reported
     if (!converts(nty(lit), ty)) { mismatch(GLOBALS[g].node, ty, nty(lit)); return 0; }
     if (negate) {
         if (k == N_INT) { set_a(lit, -na(lit)); }

@@ -1,0 +1,41 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:2:5
+   |
+ 2 |     struct P { Int x; Int y; }
+   |     ^^^^^^ a function, struct or enum cannot stand inside a function; is a '}' missing?
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:3:5
+   |
+ 3 |     enum E { A, B }
+   |     ^^^^ a function, struct or enum cannot stand inside a function; is a '}' missing?
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:4:5
+   |
+ 4 |     process g(Int a) -> Int { if (a > 1) { return 1; } return 2; }
+   |     ^^^^^^^ a function, struct or enum cannot stand inside a function; is a '}' missing?
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:5:5
+   |
+ 5 |     else { io.println(1); }
+   |     ^^^^ there is no 'if' in front of this 'else'
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:6:5
+   |
+ 6 |     default: io.println(2);
+   |     ^^^^^^^ a case can only stand in a switch
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:8:5
+   |
+ 8 |     + ;
+   |     ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:8:7
+   |
+ 8 |     + ;
+   |       ^ expected an expression
+error[E0100]: syntax error
+  --> tests/diagnostics/word_misplaced.ast:10:1
+   |
+ 10 | }
+   | ^ expected ';'
+error: could not compile 'tests/diagnostics/word_misplaced.ast' due to 8 previous errors

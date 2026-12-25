@@ -1,0 +1,10 @@
+process main() {
+    struct P { Int x; Int y; }
+    enum E { A, B }
+    process g(Int a) -> Int { if (a > 1) { return 1; } return 2; }
+    else { io.println(1); }
+    default: io.println(2);
+    io.println(3);
+    + ;
+    io.println(4) 
+}

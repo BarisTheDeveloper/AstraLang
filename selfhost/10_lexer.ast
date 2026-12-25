@@ -222,6 +222,19 @@ global Int[64] TLINE;
 global Int[64] TCOL;
 global Int[64] TBRACES;
 
+// does the text at LPOS end on its line? A text that does not has only that error.
+process text_ends() -> Bool {
+    Int i = 0;
+    while (true) {
+        Int c = peekc(i);
+        if (c < 0 || c == 10 || c == 13) { return false; }
+        if (c == 34 || (c == 36 && peekc(i + 1) == 123)) { return true; }
+        i += 1;
+        if (c == 92 && peekc(i) >= 0 && peekc(i) != 10 && peekc(i) != 13) { i += 1; }
+    }
+    return false;
+}
+
 // `behind`: a piece of a text, behind the `}` of a value
 process lex_quoted(Int quote, Bool behind) {
     Int start = LPOS;
@@ -246,7 +259,11 @@ process lex_quoted(Int quote, Bool behind) {
             Int e = peekc(1);
             if (e < 0 || e == 10 || e == 13) { bump(); continue; }
             Int v = escape_of(e);
-            if (v < 0) { err_span(126, loc(LLINE, LCOL, 2), "valid escapes are \\n \\t \\r \\0 \\\\ \\\" \\' \\$"); v = e; }
+            if (v < 0) {
+                // a Char is only its first character: what comes behind is too much already
+                if (RECOVER || (quote == 34 && text_ends()) || (quote == 39 && __sb_len(3) == 0)) { err_span(126, loc(LLINE, LCOL, 2), "valid escapes are \\n \\t \\r \\0 \\\\ \\\" \\' \\$"); }
+                v = e;
+            }
             bump();
             bump();
             __sb_putc(3, v);
@@ -397,7 +414,7 @@ process lex_all() {
             bump();
             bump();
             while (peekc(0) >= 0 && !(peekc(0) == 42 && peekc(1) == 47)) { bump(); }
-            if (peekc(0) < 0) { err_span(3, loc(line, col, 2), ""); }
+            if (peekc(0) < 0) { err_span(3, loc(line, col, 1), ""); }
             else { bump(); bump(); }
         } else if (is_alpha(c)) {
             Int start = LPOS;

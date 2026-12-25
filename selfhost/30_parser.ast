@@ -119,8 +119,18 @@ process accept(Int kind) -> Bool {
     if (cur() == kind) { adv(); return true; }
     return false;
 }
+global Int PERR_AT = -1;            // where the last error was
+global Int PERR_MORE = 0;           // and how many more there were
 process perr(Int code, String msg) {
     if (PFATAL) { return; }
+    // one mistake, one error: what is missing at the same place follows from it
+    if (code == 100 && PPOS == PERR_AT && !RECOVER) {
+        PERR_MORE += 1;
+        if (PERR_MORE >= 100) { adv(); }       // whoever asks here does not get on
+        return;
+    }
+    PERR_AT = PPOS;
+    PERR_MORE = 0;
     err_tok(code, PPOS, msg);
     NSYNTAX += 1;
     if (NSYNTAX >= 20 && !RECOVER) {
@@ -140,6 +150,18 @@ process sync() {
     while (cur() != T_EOF && cur() != T_RBRACE && !starts_top()) {
         if (accept(T_SEMI)) { return; }
         adv();
+    }
+}
+// behind a statement that could not be read at all: to the end of it, with the blocks in it
+process skip_stmt() {
+    Int depth = 0;
+    while (cur() != T_EOF) {
+        if (cur() == T_RBRACE && depth == 0) { return; }
+        Int k = cur();
+        adv();
+        if (k == T_LBRACE) { depth += 1; }
+        if (k == T_RBRACE) { depth -= 1; if (depth == 0) { return; } }
+        if (k == T_SEMI && depth == 0) { return; }
     }
 }
 process expect(Int kind, String what) -> Bool {
@@ -319,9 +341,9 @@ process parse_type_in() -> Int {
         adv();
         if (cur() != T_INT || tk_val(PPOS) < 1 || tk_val(PPOS) > 65536) {
             perr(114, "array length must be an integer literal from 1 to 65536");
-            if (cur() == T_INT && peek1() == T_RBRACK) {
+            if (cur() == T_INT) {
                 adv();
-                adv();
+                if (!expect(T_RBRACK, "expected ']'")) { return TY_ERR; }
                 t = TY_ERR;
                 continue;
             }
@@ -749,16 +771,12 @@ process parse_statements(Int t, Bool in_case) -> Int {
     Int tail = 0;
     while (cur() != T_RBRACE && cur() != T_EOF && !starts_top() && !(in_case && at_case())) {
         Int before = PPOS;
-        Int errors = NSYNTAX;
         Int s = parse_stmt();
         if (s != 0) {
             if (head == 0) { head = s; } else { set_nx(tail, s); }
             tail = s;
-        } else if (PPOS == before && NSYNTAX == errors) {
-            adv();              // never loop without a diagnostic
         }
-        // the compiler gives up after 20 diagnostics; this goes on
-        if (RECOVER && PPOS == before) { adv(); }
+        if (PPOS == before) { if (RECOVER) { adv(); } else { skip_stmt(); } }
     }
     return node2(N_BLOCK, t, head, 0);
 }
@@ -881,6 +899,11 @@ process parse_each(Int t) -> Int {
 process parse_stmt_in() -> Int {
     Int k = cur();
     Int t = PPOS;
+    String why = "";
+    if (k == K_process || k == K_struct || k == K_enum) { why = "a function, struct or enum cannot stand inside a function; is a '}' missing?"; }
+    if (k == K_else) { why = "there is no 'if' in front of this 'else'"; }
+    if (at_case()) { why = "a case can only stand in a switch"; }
+    if (why != "") { perr(100, why); return 0; }
     if (k == T_LBRACE) { return parse_block(); }
     if (starts_decl() || k == K_const) {
         Int flags = 0;

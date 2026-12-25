@@ -14,23 +14,8 @@ error[E0100]: syntax error
  2 | process g( { }
    |            ^ expected a type name
 error[E0100]: syntax error
-  --> tests/modules/diag/../lib/syntax_error.ast:2:12
-   |
- 2 | process g( { }
-   |            ^ expected an identifier
-error[E0100]: syntax error
   --> tests/modules/diag/../lib/syntax_error.ast:2:14
    |
  2 | process g( { }
    |              ^ expected ')'
-error[E0100]: syntax error
-  --> tests/modules/diag/../lib/syntax_error.ast:2:14
-   |
- 2 | process g( { }
-   |              ^ expected '{'
-error[E0100]: syntax error
-  --> tests/modules/diag/../lib/syntax_error.ast:2:14
-   |
- 2 | process g( { }
-   |              ^ expected a function name
-error: could not compile 'tests/modules/diag/mod_syntax_inside.ast' due to 7 previous errors
+error: could not compile 'tests/modules/diag/mod_syntax_inside.ast' due to 4 previous errors

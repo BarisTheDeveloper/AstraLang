@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/brace_missing.ast:5:1
+   |
+ 5 | process main() {
+   | ^^^^^^^ a function, struct or enum cannot stand inside a function; is a '}' missing?
+error[E0100]: syntax error
+  --> tests/diagnostics/brace_missing.ast:8:1
+   |
+ 8 | 
+   | ^ expected '}'
+error: could not compile 'tests/diagnostics/brace_missing.ast' due to 2 previous errors

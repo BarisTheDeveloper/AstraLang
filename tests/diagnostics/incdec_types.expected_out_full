@@ -1,0 +1,61 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:5:8
+   |
+ 5 |     b++; --s; c++; p--; e++; ++a;
+   |        ^ operator ++ is not defined for Bool
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:5:13
+   |
+ 5 |     b++; --s; c++; p--; e++; ++a;
+   |             ^ operator -- is not defined for String
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:5:18
+   |
+ 5 |     b++; --s; c++; p--; e++; ++a;
+   |                  ^ operator ++ is not defined for Char
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:5:23
+   |
+ 5 |     b++; --s; c++; p--; e++; ++a;
+   |                       ^ operator -- is not defined for P
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:5:28
+   |
+ 5 |     b++; --s; c++; p--; e++; ++a;
+   |                            ^ operator ++ is not defined for E
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:5:33
+   |
+ 5 |     b++; --s; c++; p--; e++; ++a;
+   |                                 ^ operator ++ is not defined for Int[2]
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:6:5
+   |
+ 6 |     b += true; s -= "a"; c += 'a'; p += p; e *= e;
+   |     ^^^^^^^^^ this operator is not defined for this type
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:6:16
+   |
+ 6 |     b += true; s -= "a"; c += 'a'; p += p; e *= e;
+   |                ^^^^^^^^ this operator is not defined for this type
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:6:26
+   |
+ 6 |     b += true; s -= "a"; c += 'a'; p += p; e *= e;
+   |                          ^^^^^^^^ this operator is not defined for this type
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:6:36
+   |
+ 6 |     b += true; s -= "a"; c += 'a'; p += p; e *= e;
+   |                                    ^^^^^^ this operator is not defined for this type
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:6:44
+   |
+ 6 |     b += true; s -= "a"; c += 'a'; p += p; e *= e;
+   |                                            ^^^^^^ this operator is not defined for this type
+error[E0101]: type mismatch
+  --> tests/diagnostics/incdec_types.ast:7:31
+   |
+ 7 |     for (Bool q = true; q; q++) { }
+   |                               ^ operator ++ is not defined for Bool
+error: could not compile 'tests/diagnostics/incdec_types.ast' due to 12 previous errors

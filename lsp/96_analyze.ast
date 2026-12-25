@@ -72,7 +72,7 @@ process reset_front_end() {
     NNAMES = 0; NMANGLED = 0; NTOK = 0; NSTRS = 0; LSTOP = false; LPOS = 0; LLINE = 1; LCOL = 1;
     NTYS = 12; NSTRUCTS = 0; NFIELDS = 0;
     NMODS = 0; CUR_MOD = 0; NIMPS = 1; IMPORT_PKG = false; QUAL_LEN = 0; NO_NAME = 0; BAD_NAME = 0;
-    NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
+    NNODES = 1; PPOS = 0; PNEST = 0; NSYNTAX = 0; PERR_AT = -1; PFATAL = false; NTYNAMES = 0; IN_NEW = false;
     LAST_ARR_UNK = false; UNKNOWN_NAME = 0; TOP_HEAD = 0; TOP_TAIL = 0; NSD = 0; NDUP = 0; NSPARE = 2048;
     for (Int i = 0; i < 9; i++) { TEXT_FN[i] = 0; }
     NEACH = 0; IN_CASE = false; NCASE_SEEN = 0;

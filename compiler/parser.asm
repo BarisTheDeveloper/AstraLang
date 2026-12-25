@@ -28,6 +28,8 @@ ps_ntok:    dq 0
 ps_i:       dq 0
 ps_prog:    dq 0
 ps_errs:    dq 0
+ps_err_at:  dq 0                    ; the token of the last error
+ps_err_more: dd 0                   ; and how many more there were
 ps_panic:   dd 0
 ps_vis:     dd 0           ; FL_PUB/FL_PRIV/FL_PROT read before this declaration
 
@@ -67,6 +69,9 @@ t_expected_int: db "expected an integer", 0
 t_enum_end: db "expected ',' or '}'", 0
 t_expected_colon: db "expected ':'", 0
 t_expected_case: db "expected 'case', 'default' or '}'", 0
+t_inside_fn:    db "a function, struct or enum cannot stand inside a function; is a '}' missing?", 0
+t_no_if:        db "there is no 'if' in front of this 'else'", 0
+t_no_switch:    db "a case can only stand in a switch", 0
 t_two_defaults: db "a switch has only one default", 0
 t_unimpl_generic: db "generic parameters are not implemented yet (planned: stage 3)", 0
 t_unimpl_ns: db "namespaces are not implemented yet (planned: stage 5)", 0
@@ -367,13 +372,23 @@ ps_err:
         sub     rsp, 64
         mov     [rbp-8], ecx
         mov     [rbp-16], rdx
-        cmp     rdx, 0
-        je      .emit
+        call    ps_cur
+        mov     [rbp-24], rax
+        cmp     dword [rbp-8], E_SYNTAX
+        jne     .report
+        ; one mistake, one error: what is missing at the same place follows from it
+        cmp     rax, [ps_err_at]
+        je      .again
+.report:
+        mov     [ps_err_at], rax
+        mov     dword [ps_err_more], 0
+        mov     rdx, [rbp-16]
+        test    rdx, rdx
+        jz      .emit
         mov     rcx, rdx
         call    tail_cstr
 .emit:
-        call    ps_cur
-        mov     rcx, rax
+        mov     rcx, [rbp-24]
         mov     edx, [rbp-8]
         call    diag_error_tok
         inc     qword [ps_errs]
@@ -394,6 +409,12 @@ ps_err:
         mov     dword [ps_panic], 1
         leave
         ret
+.again:
+        inc     dword [ps_err_more]
+        cmp     dword [ps_err_more], 100
+        jb      .under_limit
+        call    ps_adv                    ; whoever asks here does not get on
+        jmp     .under_limit
 
 ; ---------------------------------------------------------------------------
 ; ps_expect(ecx = type, rdx = tail) -> eax = 1/0 (consumes on success)
@@ -442,6 +463,42 @@ ps_sync:
         mov     dword [ps_panic], 0
 .done:
         leave
+        ret
+
+; ps_skip_stmt() -- behind a statement that could not be read at all: to the end of it,
+; with the blocks in it
+ps_skip_stmt:
+        push    rbx
+        sub     rsp, 32
+        xor     ebx, ebx
+.loop:
+        call    ps_type
+        cmp     eax, TT_EOF
+        je      .done
+        cmp     eax, TT_RBRACE
+        je      .close
+        cmp     eax, TT_LBRACE
+        jne     .other
+        inc     ebx
+.next:
+        call    ps_adv
+        jmp     .loop
+.other:
+        cmp     eax, TT_SEMI
+        jne     .next
+        test    ebx, ebx
+        jnz     .next
+        call    ps_adv
+        jmp     .done
+.close:
+        test    ebx, ebx
+        jz      .done
+        call    ps_adv
+        dec     ebx
+        jnz     .loop
+.done:
+        add     rsp, 32
+        pop     rbx
         ret
 
 ; ---------------------------------------------------------------------------
@@ -836,6 +893,7 @@ parse_program:
         mov     [rbp-24], r13
         mov     qword [ps_i], 0
         mov     qword [ps_errs], 0
+        mov     qword [ps_err_at], 0
         mov     dword [ps_panic], 0
         mov     dword [ps_nest], 0
         mov     dword [ps_fatal], 0
@@ -1761,6 +1819,8 @@ parse_statements:
         test    eax, eax
         jnz     .done
 .statement:
+        mov     rax, [ps_i]
+        mov     [rbp-56], rax
         call    parse_stmt
         test    rax, rax
         jz      .skip
@@ -1775,6 +1835,10 @@ parse_statements:
         mov     r12, [rbp-32]
         mov     r13, [rbp-40]
 .skip:
+        mov     rax, [ps_i]
+        cmp     rax, [rbp-56]
+        jne     .loop
+        call    ps_skip_stmt
         jmp     .loop
 .done:
         mov     rax, [rbp-24]
@@ -1911,6 +1975,28 @@ parse_stmt_inner:
         mov     rbp, rsp
         sub     rsp, 128
         call    ps_type
+        lea     rdx, [rel t_inside_fn]
+        cmp     eax, TT_PROCESS
+        je      .not_here
+        cmp     eax, TT_STRUCT
+        je      .not_here
+        cmp     eax, TT_ENUM
+        je      .not_here
+        lea     rdx, [rel t_no_if]
+        cmp     eax, TT_ELSE
+        je      .not_here
+        lea     rdx, [rel t_no_switch]
+        cmp     eax, TT_CASE
+        je      .not_here
+        cmp     eax, TT_DEFAULT
+        jne     .may_be_here
+.not_here:
+        mov     ecx, E_SYNTAX
+        call    ps_err
+        xor     eax, eax
+        leave
+        ret
+.may_be_here:
         cmp     eax, TT_LBRACE
         je      .block
         cmp     eax, TT_INT_T
@@ -2462,7 +2548,6 @@ parse_expr_inner:
         xor     ecx, ecx                   ; start at the lowest precedence
         call    parse_bin
         mov     [rbp-8], rax
-.assign_loop:
         call    ps_type
         mov     ecx, eax
         cmp     eax, TT_ASSIGN
@@ -2525,8 +2610,7 @@ parse_expr_inner:
         mov     r8, [rbp-24]
         call    ast_span_from
         mov     rax, [rbp-32]
-        mov     [rbp-8], rax
-        jmp     .assign_loop
+        mov     [rbp-8], rax              ; the right side took every other `=`
 .done:
         mov     rax, [rbp-8]
         leave

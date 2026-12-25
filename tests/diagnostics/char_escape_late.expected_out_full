@@ -1,0 +1,6 @@
+error[E0002]: unterminated literal
+  --> tests/diagnostics/char_escape_late.ast:2:14
+   |
+ 2 |     Char c = 'ab\q';
+   |              ^
+error: could not compile 'tests/diagnostics/char_escape_late.ast' due to 1 previous error

@@ -2,5 +2,5 @@ error[E0101]: type mismatch
   --> tests/diagnostics/enum_increment.ast:5:8
    |
  5 |     c++;
-   |        ^  expected Color, found Color
+   |        ^ operator ++ is not defined for Color
 error: could not compile 'tests/diagnostics/enum_increment.ast' due to 1 previous error

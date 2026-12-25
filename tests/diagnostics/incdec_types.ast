@@ -1,0 +1,8 @@
+struct P { Int x; }
+enum E { A }
+process main() {
+    Bool b = true; String s = "a"; Char c = 'a'; P p; E e = E.A; Int[2] a;
+    b++; --s; c++; p--; e++; ++a;
+    b += true; s -= "a"; c += 'a'; p += p; e *= e;
+    for (Bool q = true; q; q++) { }
+}

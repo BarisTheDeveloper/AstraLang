@@ -169,6 +169,8 @@ os_ge:  db ">=", 0
 os_le:  db "<=", 0
 os_aa:  db "&&", 0
 os_oo:  db "||", 0
+os_inc: db "++", 0
+os_dec: db "--", 0
 os_bang: db "!", 0
 os_amp: db "&", 0
 os_pipe: db "|", 0
@@ -208,6 +210,10 @@ os_tab:
         dq os_aa
         dd TT_OROR, 0
         dq os_oo
+        dd TT_PLUSPLUS, 0
+        dq os_inc
+        dd TT_MINUSMINUS, 0
+        dq os_dec
         dd TT_BANG, 0
         dq os_bang
         dd TT_AMP, 0
@@ -813,13 +819,14 @@ tail_op_undef:
         mov     [rbp-8], ecx
         mov     [rbp-16], edx
         call    b2_reset
-        lea     rcx, [rel tx_operator]
-        call    b2_cstr
         mov     ecx, [rbp-8]
         call    op_spelling
+        mov     [rbp-24], rax
         test    rax, rax
         jz      .nospell
-        mov     rcx, rax
+        lea     rcx, [rel tx_operator]
+        call    b2_cstr
+        mov     rcx, [rbp-24]
         call    b2_cstr
         lea     rcx, [rel tx_op_undef]
         call    b2_cstr
@@ -5943,9 +5950,9 @@ check_expr:
         mov     [r12+NA_TTYPE], ecx
         jmp     .fin
 .inc_bad:
-        mov     ecx, eax
         mov     edx, eax
-        call    tail_type
+        mov     ecx, [r12+NA_OP]
+        call    tail_op_undef
         mov     rcx, r12
         mov     edx, E_TYPE
         call    err_node

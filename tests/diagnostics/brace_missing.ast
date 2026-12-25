@@ -1,0 +1,7 @@
+process f() {
+    if (true) {
+        io.println(1);
+
+process main() {
+    f();
+}
