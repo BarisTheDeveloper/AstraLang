@@ -2337,6 +2337,111 @@ parse_postfix:
         ret
 
 ; ---------------------------------------------------------------------------
+; ps_text() -> rax = N_STRLIT of the current token, a text or a piece of one
+; ---------------------------------------------------------------------------
+ps_text:
+        push    rbx
+        sub     rsp, 32
+        call    ps_cur
+        mov     rbx, rax
+        mov     ecx, N_STRLIT
+        call    ast_new
+        mov     rdx, [rbx+TK_PTR]
+        mov     [rax+NA_A], rdx
+        mov     edx, [rbx+TK_LEN]
+        mov     [rax+NA_LEN], edx
+        mov     dword [rax+NA_TTYPE], TY_STRING
+        add     rsp, 32
+        pop     rbx
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_template() -> rax = the text with values in it at TT_TOPEN as a chain of `+`:
+;   `"a ${x} b"` is "a " + x + " b"
+; ---------------------------------------------------------------------------
+ps_template:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        call    ps_cur
+        mov     [rbp-8], rax
+        ; the piece that closes it; the lexer saw to that
+        mov     rcx, [ps_i]
+        mov     edx, 1
+.seek:
+        inc     rcx
+        cmp     rcx, [ps_ntok]
+        jae     .sought
+        imul    rax, rcx, TK_SIZE
+        add     rax, [ps_tok]
+        mov     eax, [rax+TK_TYPE]
+        cmp     eax, TT_TOPEN
+        jne     .seek_close
+        inc     edx
+.seek_close:
+        cmp     eax, TT_TCLOSE
+        jne     .seek
+        dec     edx
+        jnz     .seek
+.sought:
+        mov     [rbp-32], rcx
+        call    ps_text
+        mov     [rbp-16], rax
+.value:
+        call    ps_adv
+        call    parse_expr
+        mov     rdx, [rbp-16]
+        mov     r8, rax
+        mov     ecx, TT_PLUS
+        call    ast_bin
+        mov     dword [rax+NA_D], 1       ; sema: the right side stands in `${}`
+        mov     [rbp-16], rax
+        call    ps_cur
+        mov     [rbp-24], rax
+        mov     ecx, [rax+TK_TYPE]
+        cmp     ecx, TT_TMID
+        je      .piece
+        cmp     ecx, TT_TCLOSE
+        je      .piece
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_rbrace]
+        call    ps_err
+        ; one error is enough: go on behind the text
+        mov     rcx, [rbp-32]
+        cmp     rcx, [ps_ntok]
+        jae     .out
+        cmp     [ps_i], rcx
+        ja      .out
+        inc     rcx
+        mov     [ps_i], rcx
+        jmp     .out
+.piece:
+        cmp     dword [rax+TK_LEN], 0
+        je      .joined
+        call    ps_text
+        mov     rdx, [rbp-16]
+        mov     r8, rax
+        mov     ecx, TT_PLUS
+        call    ast_bin
+        mov     [rbp-16], rax
+.joined:
+        mov     rax, [rbp-24]
+        cmp     dword [rax+TK_TYPE], TT_TMID
+        je      .value
+        ; an error about the whole text underlines all of it
+        mov     ecx, [rax+TK_COL]
+        add     ecx, [rax+TK_SLEN]
+        mov     rax, [rbp-8]
+        sub     ecx, [rax+TK_COL]
+        mov     rax, [rbp-16]
+        mov     [rax+NA_SPAN], ecx
+        call    ps_adv
+.out:
+        mov     rax, [rbp-16]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; parse_primary()
 ; ---------------------------------------------------------------------------
 parse_primary:
@@ -2352,6 +2457,8 @@ parse_primary:
         je      .floatlit
         cmp     eax, TT_STRLIT
         je      .strlit
+        cmp     eax, TT_TOPEN
+        je      .template
         cmp     eax, TT_CHARLIT
         je      .charlit
         cmp     eax, TT_TRUE
@@ -2480,16 +2587,13 @@ parse_primary:
         mov     dword [rax+NA_TTYPE], TY_FLOAT
         call    ps_adv
         jmp     .ret
-.strlit:
-        mov     ecx, N_STRLIT
-        call    ast_new
+.template:
+        call    ps_template
         mov     [rbp-16], rax
-        mov     rcx, [rbp-8]
-        mov     rdx, [rcx+TK_PTR]
-        mov     [rax+NA_A], rdx
-        mov     edx, [rcx+TK_LEN]
-        mov     [rax+NA_LEN], edx
-        mov     dword [rax+NA_TTYPE], TY_STRING
+        jmp     .ret
+.strlit:
+        call    ps_text
+        mov     [rbp-16], rax
         call    ps_adv
         jmp     .ret
 .charlit:

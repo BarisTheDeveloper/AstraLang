@@ -275,7 +275,8 @@ process completion_items(Int m, Int at) {
             file_items(beside(MOD_PATH[m], dir_of(path)), false);
             return;
         }
-        if (k == T_STR || k == T_CHAR || k == T_INT || k == T_FLOAT) { return; }
+        if (k == T_STR || k == T_TCLOSE || k == T_CHAR || k == T_INT || k == T_FLOAT) { return; }
+        if ((k == T_TOPEN || k == T_TMID) && tk_end(t) > at) { return; }        // in the text, not behind its `${`
     }
     Int behind = 0;
     if (t >= first) { behind = tk_end(t); }

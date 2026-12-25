@@ -1,0 +1,8 @@
+#use std.string
+#use "../lib/label.ast"
+process main() {
+    label.Tag t; t.name = "a"; t.id = 7;
+    io.println("tag ${label.of(t)} ${string.to_upper("x${t.id}")}");
+    label.log += "${label.of(t)}!";
+    io.println("log: ${label.log}");
+}

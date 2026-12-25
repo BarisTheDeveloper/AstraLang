@@ -1,0 +1,4 @@
+process main() {
+    Int a = 1; io.println("a ${a
+    } b");
+}

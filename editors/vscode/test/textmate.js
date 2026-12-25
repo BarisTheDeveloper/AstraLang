@@ -6,6 +6,7 @@ function load(grammar) {
   const seen = new Map();
   const rx = (s) => { if (!seen.has(s)) { seen.set(s, new RegExp(s, 'dgm')); } return seen.get(s); };
   const flat = (patterns) => patterns.flatMap((p) => {
+    if (p.include === '$self') { return flat(grammar.patterns); }
     if (p.include) { const r = grammar.repository[p.include.slice(1)]; return r.match || r.begin ? [r] : flat(r.patterns); }
     return p.match || p.begin ? [p] : flat(p.patterns);
   });
@@ -31,11 +32,12 @@ function load(grammar) {
         if (!best) { put(at, line.length, top.scopes); break; }
         put(at, best.index, top.scopes);
         const end = best.index + best[0].length;
-        if (!rule) { put(best.index, end, top.scopes); stack.pop(); }
+        const whole = (c, scopes) => (c && c['0'] ? [...scopes, c['0'].name] : scopes);
+        if (!rule) { put(best.index, end, whole(top.endCaptures, top.scopes)); stack.pop(); }
         else if (rule.begin) {
           const scopes = [...top.scopes, rule.name];
-          put(best.index, end, scopes);
-          stack.push({ rules: flat(rule.patterns || []), end: rule.end, scopes });
+          put(best.index, end, whole(rule.beginCaptures, scopes));
+          stack.push({ rules: flat(rule.patterns || []), end: rule.end, endCaptures: rule.endCaptures, scopes });
         } else {
           const scopes = rule.name ? [...top.scopes, rule.name] : top.scopes;
           let from = best.index;
@@ -47,7 +49,6 @@ function load(grammar) {
           }
           put(from, end, scopes);
         }
-        if (end === at && !rule && at >= line.length) { break; }
         at = end;
         if (at >= line.length && !stack[stack.length - 1].end) { break; }
       }

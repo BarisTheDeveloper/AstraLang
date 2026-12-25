@@ -379,6 +379,7 @@ process parse_primary() -> Int {
     }
     if (k == T_FLOAT) { adv(); return node2(N_FLOAT, t, TK[t >> 16][t & 65535].start, TK[t >> 16][t & 65535].len); }
     if (k == T_STR) { adv(); return node2(N_STR, t, tk_val(t), 0); }
+    if (k == T_TOPEN) { return parse_text(t); }
     if (k == T_CHAR) { adv(); return node2(N_CHAR, t, tk_val(t), 0); }
     if (k == K_true) { adv(); return node2(N_BOOL, t, 1, 0); }
     if (k == K_false) { adv(); return node2(N_BOOL, t, 0, 0); }
@@ -575,6 +576,50 @@ process parse_binary(Int min) -> Int {
         span_from(left, first, right);
     }
     return left;
+}
+
+process join(Int t, Int left, Int right) -> Int {
+    Int n = node2(N_BINARY, t, left, right);
+    set_c(n, T_PLUS);
+    span_from(n, left, right);
+    return n;
+}
+
+// a text with values in it is a chain of `+`: `"a ${x} b"` is "a " + x + " b"
+process parse_text(Int t) -> Int {
+    Int all = node2(N_STR, t, tk_val(t), 0);
+    Int end = t + 1;                        // the piece that closes it; the lexer saw to that
+    for (Int open = 1; tk_kind(end) != T_EOF; end++) {
+        if (tk_kind(end) == T_TOPEN) { open += 1; }
+        if (tk_kind(end) == T_TCLOSE) { open -= 1; }
+        if (open == 0) { break; }
+    }
+    while (true) {
+        adv();
+        Int value = parse_expr();
+        Int k = cur();
+        if (k != T_TMID && k != T_TCLOSE) {
+            // one error is enough: go on behind the text
+            perr(100, "expected '}'");
+            if (!PFATAL && PPOS <= end && tk_kind(end) != T_EOF) { PPOS = end + 1; }
+            return all;
+        }
+        if (value != 0) {
+            all = join(t, all, value);
+            set_d(all, 1);                  // sema: the right side stands in `${}`
+        }
+        Int piece = PPOS;
+        if (__len(STRS[tk_val(piece)]) != 0) {
+            all = join(piece, all, node2(N_STR, piece, tk_val(piece), 0));
+        }
+        if (k == T_TCLOSE) {
+            adv();
+            // an error about the whole text underlines all of it
+            set_pos(all, tk_line(t), tk_col(t), tk_col(piece) + tk_len(piece) - tk_col(t));
+            return all;
+        }
+    }
+    return 0;
 }
 
 process parse_expr() -> Int {

@@ -317,6 +317,27 @@ tests.text_join = async () => session([W], async (c) => {
   same('text_join/symbols', (await c.request('textDocument/documentSymbol', { textDocument: { uri: s.uri } })).map((x) => x.name), ['main']);
   ok('text_join/hover', /String line/.test(JSON.stringify(await c.request('textDocument/hover', doc(s, 2)))));
   ok('text_join/hover_operand', /String who/.test(JSON.stringify(await c.request('textDocument/hover', doc(s, 3)))));
+  // inside `${}` everything works as outside; in the text nothing is offered
+  const v = source('join/values.ast', `struct P { Int left; }
+process main() {
+    String who = "Ada"; P p;
+    io.println("a $1b \${$2who} c$3 \${p.$4left}"$5);
+}
+`);
+  const clean = c.diagnosed(v.file);
+  c.open(v.file);
+  same('text_values/no_problems', codes(await clean), []);
+  const offered = async (n) => labels((await c.request('textDocument/completion', doc(v, n))) || { items: [] });
+  same('text_values/in_the_text', [await offered(1), await offered(3)], [[], []]);
+  ok('text_values/value', (await offered(2)).includes('who') && !(await offered(2)).includes('if'), await offered(2));
+  same('text_values/member', await offered(4), ['left']);
+  ok('text_values/hover', /String who/.test(JSON.stringify(await c.request('textDocument/hover', doc(v, 2)))));
+  same('text_values/references', (await c.request('textDocument/references', doc(v, 2, { context: { includeDeclaration: true } }))).length, 2);
+  // half typed
+  const h = source('join/half.ast', 'process main() {\n    String who = "Ada";\n    io.println("a ${wh$1}");\n    io.println("b ${wh$2");\n    Int n = 1; io.println(n$3);\n}\n');
+  c.open(h.file);
+  for (const n of [1, 2]) { const l2 = labels(await c.request('textDocument/completion', doc(h, n))); ok(`text_values/half_${n}`, l2.includes('who'), l2); }
+  ok('text_values/behind_half', labels(await c.request('textDocument/completion', doc(h, 3))).includes('n'));
   same('text_join/references', (await c.request('textDocument/references', doc(s, 1, { context: { includeDeclaration: true } }))).length, 3);
 });
 
@@ -750,8 +771,24 @@ tests.format = async () => {
 };
 // the tokens and comments of a text, one per line
 function tokens(text) {
-  return (text.match(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[\w.]+|<<=|>>=|\+\+|--|&&|\|\||->|<<|>>|[-+*\/%&|^<>=!]=|\S/g) || [])
-    .map((t) => t.trimEnd()).join('\n');
+  const re = /"(?:\\.|\$(?!\{)|[^"\\\n$])*(?:"|\$\{)|'(?:\\.|[^'\\\n])*'|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[\w.]+|<<=|>>=|\+\+|--|&&|\|\||->|<<|>>|[-+*\/%&|^<>=!]=|\S/g;
+  const behind = /\}(?:\\.|\$(?!\{)|[^"\\\n$])*(?:"|\$\{)/y;      // `} text"` and `} text ${` behind a value
+  const open = [];                                              // per `${`: the braces open in it
+  const out = [];
+  let m;
+  while ((m = re.exec(text))) {
+    let piece = m[0][0] === '"';
+    if (open.length && m[0] === '{') { open[open.length - 1]++; }
+    if (open.length && m[0] === '}' && --open[open.length - 1] < 0) {
+      open.pop();
+      behind.lastIndex = m.index;
+      const b = behind.exec(text);
+      if (b) { m = b; re.lastIndex = behind.lastIndex; piece = true; }
+    }
+    if (piece && m[0].endsWith('${')) { open.push(0); }
+    out.push(m[0].trimEnd());
+  }
+  return out.join('\n');
 }
 // as apply(), for any kind of line end
 function applyAny(text, edits) {

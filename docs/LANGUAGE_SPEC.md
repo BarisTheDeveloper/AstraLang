@@ -23,7 +23,7 @@ compiler reports `E0300` rather than silently ignoring it.
 
 ### Literals
 
-* String and char literals accept exactly the escapes `\n \t \r \0 \\ \" \'`.
+* String and char literals accept exactly the escapes `\n \t \r \0 \\ \" \' \$`.
   Any other escape is `E0126`. A `\` always consumes the next byte, so `"x\"` is
   unterminated (`E0002`). A raw LF or CR in a literal is `E0002`.
 * A `Char` literal is exactly one byte (`''`, `'ab'`, `'é'` are `E0002`).
@@ -318,6 +318,12 @@ Precedence, lowest to highest:
   same types; its target may not contain a call, an assignment or `++` (`E0300`). The
   strings made this way are never freed, and `s += x` copies all of `s` each time. A
   global's initialiser is still a literal.
+* **Values inside text**: `"Hello ${name}, level ${level + 1}"` is
+  `"Hello " + name + ", level " + (level + 1)`. Any expression of a printable type may
+  stand in `${}`, also one with texts of its own, up to 64 deep; anything else is `E0119`.
+  A value is always converted, so `"${7}"` is a `String`. The text still ends on its line
+  (`E0002`). `\$` writes a `$` in front of a `{`; a `$` without a `{` needs nothing. It is
+  no literal: a global's initialiser and `#use` do not take it.
 * `==` / `!=` on `String` compare bytes through `astra_str_eq`. Other string
   comparisons (`<`, `>`, …) are rejected (`E0101`).
 * Compound assignment works on `Int` (all operators), `Float`

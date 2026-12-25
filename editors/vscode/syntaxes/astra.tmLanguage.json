@@ -48,7 +48,17 @@
           "name": "string.quoted.double.astra",
           "begin": "\"",
           "end": "\"|$",
-          "patterns": [{ "include": "#escapes" }]
+          "patterns": [
+            { "include": "#escapes" },
+            {
+              "name": "meta.embedded.astra",
+              "begin": "\\$\\{",
+              "end": "\\}|$",
+              "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.astra" } },
+              "endCaptures": { "0": { "name": "punctuation.section.embedded.end.astra" } },
+              "patterns": [{ "include": "$self" }]
+            }
+          ]
         },
         {
           "name": "string.quoted.single.astra",
@@ -60,7 +70,7 @@
     },
     "escapes": {
       "patterns": [
-        { "name": "constant.character.escape.astra", "match": "\\\\[ntr0\\\\\"']" },
+        { "name": "constant.character.escape.astra", "match": "\\\\[ntr0$\\\\\"']" },
         { "name": "invalid.illegal.escape.astra", "match": "\\\\." }
       ]
     },

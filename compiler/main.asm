@@ -1776,6 +1776,10 @@ cmd_tokens:
         je      .txt
         cmp     eax, TT_STRLIT
         je      .txt
+        cmp     eax, TT_TOPEN
+        jb      .nl
+        cmp     eax, TT_TCLOSE
+        jbe     .txt
         jmp     .nl
 .txt:
         mov     ecx, ' '

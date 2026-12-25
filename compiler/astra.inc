@@ -13,6 +13,10 @@
 %define TT_FLOATLIT     3
 %define TT_STRLIT       4
 %define TT_CHARLIT      5
+; the pieces of a text with values in it: `"a ${`, `} b ${`, `} c"`
+%define TT_TOPEN        6
+%define TT_TMID         7
+%define TT_TCLOSE       8
 
 %define TT_PROCESS      10
 %define TT_TYPE         11

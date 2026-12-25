@@ -1,0 +1,3 @@
+process main() {
+    io.println("a ${nope} b ${nope2}");
+}

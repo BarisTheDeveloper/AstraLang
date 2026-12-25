@@ -125,7 +125,7 @@ process column_of(Int at) -> Int {
 
 // can the token end an operand? then an operator behind it has two sides
 process ends_operand(Int k) -> Bool {
-    return k == T_IDENT || k == T_INT || k == T_FLOAT || k == T_STR || k == T_CHAR || k == T_RPAREN || k == T_RBRACK
+    return k == T_IDENT || k == T_INT || k == T_FLOAT || k == T_STR || k == T_TCLOSE || k == T_CHAR || k == T_RPAREN || k == T_RBRACK
         || k == K_true || k == K_false || k == K_null || k == T_INC || k == T_DEC;
 }
 process is_operator(Int k) -> Bool {
@@ -137,6 +137,7 @@ process is_operator(Int k) -> Bool {
 process spaced(Int a, Int b, Bool unary) -> Bool {
     Int k = it_kind(a);
     Int n = it_kind(b);
+    if (k == T_TOPEN || k == T_TMID || n == T_TMID || n == T_TCLOSE) { return false; }      // `${x}`
     if (k == IT_COMMENT || n == IT_COMMENT) { return true; }
     if (n == T_SEMI || n == T_COMMA || n == T_RPAREN || n == T_RBRACK || n == T_DOT) { return false; }
     if (k == T_LPAREN || k == T_LBRACK || k == T_DOT || k == T_HASH || k == T_TILDE || k == T_BANG) { return false; }

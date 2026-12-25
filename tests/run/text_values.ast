@@ -1,0 +1,14 @@
+// "${value}" inside text
+struct P { String name; Int[2] v; }
+process hi(String s) -> String { return "<${s}>"; }
+process main() {
+    String name = "Ada"; Int level = 20; P p; p.name = "Bob"; p.v[1] = 4;
+    io.println("Hello ${name}, level ${level}!");
+    io.println("${name}"); io.println("${level}${name}${1 + 2}"); io.println("${1.5} ${true} ${'c'}");
+    io.println("${p.name}: ${p.v[1] * 2 - 1} ${-level} ${ level > 3 && true }");
+    io.println("a ${hi("b ${hi("c") + "}"} d")} \"e\"");
+    io.println("cost: $5, \${no}, $ {x} {y} } $"); io.println('$'); io.println("$${level}$");
+    String s = "x${1}"; s += "y${s}"; io.println(s);
+    if ("${1}" == "1") { io.println("equal"); }
+    io.println("a" + "${1 + 1}" + 'b' + "\n${/* note */ level}\t|");
+}

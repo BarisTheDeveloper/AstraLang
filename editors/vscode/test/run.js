@@ -120,6 +120,9 @@ function grammar() {
     ['a = "open\nb = 1;', 'b', 'variable.other'], ['/* a\n b */ c = 1;', ' b ', 'comment.block'], ['/* a\n b */ c = 1;', 'c', 'variable.other'], ['/* "a */ b;', 'b', 'variable.other'],
     ['"/*"; b;', 'b', 'variable.other'], ['class x;', 'class', 'keyword.other.reserved'], ['a <<= 1;', '<<=', 'keyword.operator.assignment.compound'], ['a << 1;', '<<', 'keyword.operator.shift'],
     ['a && !b', '&&', 'keyword.operator.logical'], ['a && !b', '!', 'keyword.operator.logical'], ['i++', '++', 'keyword.operator.increment'], ['a % ~b', '~', 'keyword.operator.bitwise'],
+    ['"a ${b} c";', 'a ', 'string.quoted.double'], ['"a ${b} c";', '${', 'string.quoted.double meta.embedded punctuation.section.embedded.begin'], ['"a ${b} c";', 'b', 'string.quoted.double meta.embedded variable.other'],
+    ['"a ${b} c";', ' c', 'string.quoted.double'], ['"${f("x")}"; b;', 'x', 'string.quoted.double meta.embedded string.quoted.double'], ['"${f("x")}"; b;', 'b', 'variable.other'],
+    ['"\\${b}"', '\\$', 'string.quoted.double constant.character.escape'], ['"${a\nb;', 'b', 'variable.other'], ['"${a\nb;', 'a', 'string.quoted.double meta.embedded variable.other'],
     ['processor = 1;', 'processor', 'variable.other'], ['iff = 1;', 'iff', 'variable.other'], ['Integer = 1;', 'Integer', 'variable.other'],
   ];
   for (const [text, word, want] of cases) { const got = scope(text, word); ok(`grammar/${text.replace(/\s+/g, ' ')}/${word}`, got === want, { want, got }); }
@@ -128,7 +131,10 @@ function grammar() {
   const sources = fs.readFileSync(path.join(ROOT, 'selfhost', '10_lexer.ast'), 'utf8');
   const words = [...sources.slice(sources.indexOf('process kw_name'), sources.indexOf('global String[65536] NAMES')).matchAll(/return "(\w+)"/g)].map((m) => m[1]);
   same('grammar/keywords_of_the_lexer', words.length, 47);
-  const kind = (t) => (t.scopes.find((s) => /^(comment|string)\./.test(s)) || t.scopes[t.scopes.length - 1]).split('.')[0];
+  const kind = (t) => {
+    const s = t.scopes.slice(t.scopes.lastIndexOf('meta.embedded.astra') + 1);       // in `${}`: what it is there
+    return (s.find((x) => /^(comment|string)\./.test(x)) || s[s.length - 1]).split('.')[0];
+  };
   const all = [];
   const walk = (d) => { for (const n of fs.readdirSync(d)) { const f = path.join(d, n); if (fs.statSync(f).isDirectory()) { walk(f); } else if (n.endsWith('.ast')) { all.push(f); } } };
   for (const d of ['selfhost', 'lsp', 'std', 'tests/run', 'tests/runtime', 'tests/warnings', 'tests/lifetime', 'tests/modules', 'tests/std']) { walk(path.join(ROOT, d)); }
@@ -139,20 +145,33 @@ function grammar() {
     const byLine = tokenize(text);
     const lines = text.split(/\r\n|\r|\n/);
     // the lexer's own rules, over the whole text
-    const re = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[A-Za-z_]\w*|\d+(?:\.\d+)?|[^\s\w]/g;
+    const re = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|\$(?!\{)|[^"\\\r\n$])*(?:"|\$\{)|'(?:\\.|[^'\\\r\n])*'|[A-Za-z_]\w*|\d+(?:\.\d+)?|[^\s\w]/g;
     let line = 0;
     let begin = 0;
     let from = 0;
     let m;
     let before = '';
+    const open = [];                                 // per `${`: the braces open in it
+    const behind = /\}(?:\\.|\$(?!\{)|[^"\\\r\n$])*(?:"|\$\{)/y;
     while ((m = re.exec(text))) {
+      let piece = false;                             // `} text` behind a value
+      if (open.length && m[0] === '{') { open[open.length - 1]++; }
+      if (open.length && m[0] === '}' && --open[open.length - 1] < 0) {
+        behind.lastIndex = m.index;
+        m = behind.exec(text);
+        re.lastIndex = behind.lastIndex;
+        open.pop();
+        piece = true;
+      }
+      if ((m[0][0] === '"' || piece) && m[0].endsWith('${')) { open.push(0); }
       for (let i = from; i < m.index; i++) { if (text[i] === '\n' || (text[i] === '\r' && text[i + 1] !== '\n')) { line++; begin = i + 1; } }
       from = m.index;
       const col = m.index - begin;
       const t = byLine[line].find((x) => x.start <= col && col < x.start + x.text.length);
       const c = m[0][0];
       let want;
-      if (m[0].startsWith('//') || m[0].startsWith('/*')) { want = ['comment']; }
+      if (piece) { want = ['punctuation']; }
+      else if (m[0].startsWith('//') || m[0].startsWith('/*')) { want = ['comment']; }
       else if (c === '"' || c === "'") { want = ['string']; }
       else if (/\d/.test(c)) { want = ['constant']; }
       else if (words.includes(m[0])) { want = ['keyword', 'storage', 'constant', 'support']; }

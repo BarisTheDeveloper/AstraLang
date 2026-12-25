@@ -45,24 +45,33 @@ lx_fval:    dq 0
 lx_startpos:    dq 0
 lx_tstart_line: dd 0
 lx_tstart_col:  dd 0
+; the `${` that are open: the text's line and column, and the `{` open inside
+%define LX_TEXT_MAX 64
+lx_tdepth:      dd 0
+lx_tline:       times LX_TEXT_MAX dd 0
+lx_tcol:        times LX_TEXT_MAX dd 0
+lx_tbraces:     times LX_TEXT_MAX dd 0
 lx_numovf:      dd 0                 ; a numeric literal overflowed 64 bits
 
 section .rdata
 align 8
 c_ten:      dq 10.0
+lx_text_kinds: db TT_STRLIT, TT_TOPEN, TT_TCLOSE, TT_TMID
 t_lit_range: db "integer literal out of range (Int holds -9223372036854775808 to 9223372036854775807)", 0
 t_lit_range_len equ $ - t_lit_range - 1
 ; NASM truncates labels near 4095 characters (two long names would then collide),
 ; and every emitted label adds a prefix to the source name
 t_ident_long: db "identifier is too long (max 1000 bytes)", 0
 t_ident_long_len equ $ - t_ident_long - 1
+t_text_deep: db "texts are nested in ${} more than 64 deep", 0
+t_text_deep_len equ $ - t_text_deep - 1
 t_lx_stopped: db "note: lexing stopped after 100 errors; fix these and compile again", 10, 0
 t_lx_stopped_len equ $ - t_lx_stopped - 1
 t_utf16: db "this file is UTF-16; Astra source files must be UTF-8", 0
 t_utf16_len equ $ - t_utf16 - 1
 t_flt_range: db "numeric literal has too many digits (the digits must fit in 64 bits)", 0
 t_flt_range_len equ $ - t_flt_range - 1
-t_esc_allowed: db 'valid escapes are \n \t \r \0 \\ \" \', "'", 0
+t_esc_allowed: db 'valid escapes are \n \t \r \0 \\ \" \', "'", ' \$', 0
 t_esc_allowed_len equ $ - t_esc_allowed - 1
 
 ; keyword table: pointer, length, token id (24-byte entries)
@@ -329,7 +338,7 @@ lx_grow:
 ; ---------------------------------------------------------------------------
 ; lx_escape(ecx = byte after a backslash) -> eax = decoded byte, or -1 when the
 ; escape is not supported. The ONE escape table for string and char literals:
-; \n \t \r \0 \\ \" \'.  Preserves ecx.
+; \n \t \r \0 \\ \" \' \$.  Preserves ecx.
 ; ---------------------------------------------------------------------------
 lx_escape:
         cmp     cl, 'n'
@@ -345,6 +354,8 @@ lx_escape:
         cmp     cl, '"'
         je      .self
         cmp     cl, 39
+        je      .self
+        cmp     cl, '$'
         je      .self
         mov     eax, -1
         ret
@@ -377,6 +388,7 @@ lex_all:
         mov     dword [lx_col], 1
         mov     qword [lx_ntok], 0
         mov     qword [lx_errs], 0
+        mov     dword [lx_tdepth], 0
         mov     qword [lx_tokcap], 1024
         mov     rcx, 1024*TK_SIZE
         call    arena_alloc
@@ -424,6 +436,21 @@ lex_all:
         mov     ecx, [lx_col]
         mov     [lx_tstart_col], ecx
 
+        ; a text ends on its line, also inside `${`
+        mov     ecx, [lx_tdepth]
+        test    ecx, ecx
+        jz      .no_text
+        lea     rdx, [rel lx_tline]
+        mov     edx, [rdx+rcx*4-4]
+        lea     r8, [rel lx_tcol]
+        mov     r8d, [r8+rcx*4-4]
+        mov     [rbp-120], edx
+        mov     [rbp-124], r8d
+        cmp     rax, [lx_len]
+        jae     .str_unterminated
+        cmp     edx, [lx_line]
+        jne     .str_unterminated
+.no_text:
         cmp     rax, [lx_len]
         jb      .have
         mov     ecx, TT_EOF
@@ -450,6 +477,20 @@ lex_all:
 .punct:
         cmp     al, '"'
         je      .string
+        mov     ecx, [lx_tdepth]
+        test    ecx, ecx
+        jz      .plain_brace
+        lea     rdx, [rel lx_tbraces]
+        lea     rdx, [rdx+rcx*4-4]
+        cmp     al, '{'
+        jne     .not_open
+        inc     dword [rdx]
+.not_open:
+        cmp     al, '}'
+        jne     .plain_brace
+        dec     dword [rdx]
+        js      .string_on                ; the one of `${`
+.plain_brace:
         cmp     al, 39
         je      .charlit
         cmp     al, '#'
@@ -633,7 +674,20 @@ lex_all:
         jmp     .main
 
 ; ---- string --------------------------------------------------------------
+; [rbp-104] = 1 for a piece behind a `}`, [rbp-112] = 1 when it ends in `${`,
+; [rbp-120], [rbp-124] = line and column of the text's first quote
+.string_on:
+        dec     dword [lx_tdepth]
+        mov     dword [rbp-104], 1
+        jmp     .str_begin
 .string:
+        mov     dword [rbp-104], 0
+        mov     ecx, [lx_tstart_line]
+        mov     [rbp-120], ecx
+        mov     ecx, [lx_tstart_col]
+        mov     [rbp-124], ecx
+.str_begin:
+        mov     dword [rbp-112], 0
         inc     qword [lx_pos]
         inc     dword [lx_col]
         mov     rax, [lx_pos]
@@ -646,6 +700,16 @@ lex_all:
         movzx   eax, byte [rsi+r13]
         cmp     al, '"'
         je      .str_close
+        cmp     al, '$'
+        jne     .str_no_value
+        lea     rcx, [r13+1]
+        cmp     rcx, [lx_len]
+        jae     .str_no_value
+        cmp     byte [rsi+rcx], '{'
+        jne     .str_no_value
+        mov     dword [rbp-112], 1
+        jmp     .str_close
+.str_no_value:
         cmp     al, 10
         je      .str_unterminated
         cmp     al, 13                    ; a lone CR ends a line too
@@ -718,14 +782,18 @@ lex_all:
 .str_copy_done:
         mov     rdi, [rbp-56]
         mov     byte [rdi+r12], 0
-        ; advance past the closing quote, then emit
-        mov     rax, r13
-        inc     rax
+        ; advance past the closing quote or `${`, then emit
+        mov     eax, [rbp-112]
+        lea     rax, [rax+r13+1]
         mov     rcx, rax
         sub     rcx, [lx_pos]
         mov     [lx_pos], rax
         add     [lx_col], ecx
-        mov     ecx, TT_STRLIT
+        mov     eax, [rbp-104]
+        mov     edx, [rbp-112]
+        lea     eax, [rax*2+rdx]
+        lea     rcx, [rel lx_text_kinds]
+        movzx   ecx, byte [rcx+rax]
         xor     edx, edx
         call    lx_emit
         ; patch decoded payload
@@ -736,11 +804,32 @@ lex_all:
         mov     rax, [rbp-56]
         mov     [rdi+TK_PTR], rax
         mov     [rdi+TK_LEN], r12d
+        cmp     dword [rbp-112], 0
+        je      .main
+        mov     ecx, [lx_tdepth]
+        cmp     ecx, LX_TEXT_MAX
+        jae     .str_deep
+        inc     dword [lx_tdepth]
+        lea     rdx, [rel lx_tline]
+        mov     eax, [rbp-120]
+        mov     [rdx+rcx*4], eax
+        lea     rdx, [rel lx_tcol]
+        mov     eax, [rbp-124]
+        mov     [rdx+rcx*4], eax
+        lea     rdx, [rel lx_tbraces]
+        mov     dword [rdx+rcx*4], 0
         jmp     .main
+.str_deep:
+        lea     rcx, [rel t_text_deep]
+        mov     edx, t_text_deep_len
+        call    diag_set_tail
+        mov     ecx, E_LIMIT
+        jmp     .str_report
 .str_unterminated:
         mov     ecx, E_STR
-        mov     edx, [lx_tstart_line]
-        mov     r8d, [lx_tstart_col]
+.str_report:
+        mov     edx, [rbp-120]
+        mov     r8d, [rbp-124]
         mov     r9d, 1
         call    diag_error_at
         call    lx_count_error
@@ -1242,6 +1331,11 @@ token_name:
         je      .flt
         cmp     eax, TT_STRLIT
         je      .str
+        cmp     eax, TT_TOPEN
+        jb      .not_piece
+        cmp     eax, TT_TCLOSE
+        jbe     .str
+.not_piece:
         cmp     eax, TT_CHARLIT
         je      .chr
         lea     rbx, [rel kwtab]

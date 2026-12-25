@@ -5,6 +5,10 @@ const Int T_INT = 2;
 const Int T_FLOAT = 3;
 const Int T_STR = 4;
 const Int T_CHAR = 5;
+// the pieces of a text with values in it: `"a ${`, `} b ${`, `} c"`
+const Int T_TOPEN = 6;
+const Int T_TMID = 7;
+const Int T_TCLOSE = 8;
 // punctuation
 const Int T_LPAREN = 10;
 const Int T_RPAREN = 11;
@@ -205,15 +209,27 @@ process escape_of(Int c) -> Int {
     if (c == 92) { return 92; }
     if (c == 34) { return 34; }
     if (c == 39) { return 39; }
+    if (c == 36) { return 36; }
     return -1;
 }
 
 global Bool LSTOP = false;          // an unterminated literal ends the scan
 
-process lex_quoted(Int quote) {
+// the `${` that are open: the text's line and column, and the `{` open inside
+const Int TEXT_MAX = 64;
+global Int TDEPTH = 0;
+global Int[64] TLINE;
+global Int[64] TCOL;
+global Int[64] TBRACES;
+
+// `behind`: a piece of a text, behind the `}` of a value
+process lex_quoted(Int quote, Bool behind) {
     Int start = LPOS;
     Int line = LLINE;
     Int col = LCOL;
+    Int tk_column = col;
+    Bool open = false;                      // the piece ends in `${`
+    if (behind) { TDEPTH -= 1; col = TCOL[TDEPTH]; }
     bump();
     __sb_reset(3);
     while (true) {
@@ -225,11 +241,12 @@ process lex_quoted(Int quote) {
             return;
         }
         if (c == quote) { bump(); break; }
+        if (c == 36 && quote == 34 && peekc(1) == 123) { bump(); bump(); open = true; break; }
         if (c == 92) {
             Int e = peekc(1);
             if (e < 0 || e == 10 || e == 13) { bump(); continue; }
             Int v = escape_of(e);
-            if (v < 0) { err_span(126, loc(LLINE, LCOL, 2), "valid escapes are \\n \\t \\r \\0 \\\\ \\\" \\'"); v = e; }
+            if (v < 0) { err_span(126, loc(LLINE, LCOL, 2), "valid escapes are \\n \\t \\r \\0 \\\\ \\\" \\' \\$"); v = e; }
             bump();
             bump();
             __sb_putc(3, v);
@@ -241,8 +258,21 @@ process lex_quoted(Int quote) {
     if (quote == 34) {
         if (NSTRS >= 32768) { fatal_at(loc(line, col, 1), "too many string literals (capacity 32768)"); }
         STRS[NSTRS] = __sb_str(3);
-        tk_add(T_STR, NSTRS, start);
+        Int kind = T_STR;
+        if (open) { kind = T_TOPEN; }
+        if (behind) { kind = T_TCLOSE; }
+        if (behind && open) { kind = T_TMID; }
+        tk_add(kind, NSTRS, start);
         NSTRS += 1;
+        if (open && TDEPTH >= TEXT_MAX) {
+            err_span(203, loc(line, col, 1), "texts are nested in \${} more than 64 deep");
+            LSTOP = true;
+        } else if (open) {
+            TLINE[TDEPTH] = line;
+            TCOL[TDEPTH] = col;
+            TBRACES[TDEPTH] = 0;
+            TDEPTH += 1;
+        }
     } else {
         if (__sb_len(3) != 1) {
             err_span(2, loc(line, col, 1), "");
@@ -252,7 +282,7 @@ process lex_quoted(Int quote) {
         tk_add(T_CHAR, __at(__sb_str(3), 0), start);
     }
     TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].line = line;
-    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].col = col;
+    TK[(NTOK - 1) >> 16][(NTOK - 1) & 65535].col = tk_column;
 }
 
 process lex_number() {
@@ -347,8 +377,16 @@ process punct(Int a, Int b, Int c) -> Int {
 process lex_all() {
     for (Int k = 0; k < NKEYWORDS; k++) { intern(kw_name(k)); }
     if (peekc(0) == 239 && peekc(1) == 187 && peekc(2) == 191) { LPOS = 3; }
+    TDEPTH = 0;
     while (true) {
         Int c = peekc(0);
+        if (TDEPTH > 0 && (c < 0 || LLINE != TLINE[TDEPTH - 1])) {
+            // a text ends on its line, also inside `${`
+            err_span(2, loc(TLINE[TDEPTH - 1], TCOL[TDEPTH - 1], 1), "");
+            TDEPTH = 0;
+            LSTOP = !RECOVER;
+            if (LSTOP) { break; }
+        }
         if (c < 0) { break; }
         if (c == 32 || c == 9 || c == 13 || c == 10) { bump(); }
         else if (c == 47 && peekc(1) == 47) {
@@ -378,9 +416,14 @@ process lex_all() {
         } else if (is_digit(c)) {
             lex_number();
         } else if (c == 34 || c == 39) {
-            lex_quoted(c);
+            lex_quoted(c, false);
+            if (LSTOP) { break; }
+        } else if (c == 125 && TDEPTH > 0 && TBRACES[TDEPTH - 1] == 0) {
+            lex_quoted(34, true);
             if (LSTOP) { break; }
         } else {
+            if (TDEPTH > 0 && c == 123) { TBRACES[TDEPTH - 1] += 1; }
+            if (TDEPTH > 0 && c == 125) { TBRACES[TDEPTH - 1] -= 1; }
             Int kind = punct(c, peekc(1), peekc(2));
             Int line = LLINE;
             Int col = LCOL;

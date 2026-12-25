@@ -1,0 +1,6 @@
+process main() {
+Int a=1;Int b = 2;
+io.println("a  ${ a } b  ${a+b*2}${ -a }"+"${ a }"[0]);
+String s="${f( "x${ a }" , b )}" + 'c' ;
+io.println( "${/* why */a}  \${a}  ${ a/* z */ }" );
+}

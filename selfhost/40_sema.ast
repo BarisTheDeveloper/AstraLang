@@ -360,6 +360,7 @@ process text_call(Int n, Int which, Int a, Int b) -> Int {
     Int f = text_fn(which, n);
     if (f < 0) { set_ty(n, TY_ERR); return n; }
     set_k(n, N_CALL);
+    set_d(n, 0);
     set_a(n, FNS[f].name);
     set_b(n, a);
     set_nx(a, b);
@@ -389,6 +390,7 @@ process check_binary(Int n) -> Int {
     Int lt = nty(na(n));
     Int rt = nty(nb(n));
     if (lt == TY_ERR || rt == TY_ERR) { return TY_ERR; }
+    if (nd(n) != 0 && !has_text(rt)) { err_node(119, nb(n), "this value cannot be printed"); return TY_ERR; }     // in `${}`
     if (is_ptr(lt) || is_ptr(rt) || lt == TY_NULL || rt == TY_NULL) { return pointer_binary(n, lt, rt); }
     if (op == T_PLUS && (lt == TY_STRING || rt == TY_STRING) && has_text(lt) && has_text(rt)) {
         Int left = as_text(na(n));

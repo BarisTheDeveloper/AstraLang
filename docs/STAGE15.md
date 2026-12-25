@@ -6,7 +6,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | | Part | State |
 |---|---|---|
 | 1 | `+` and `+=` join text with text, numbers, `Bool` and `Char` | done |
-| 1b | `"Hello ${name}"`: values inside text | open |
+| 1b | `"Hello ${name}"`: values inside text | done |
 | 2 | `io.println(a, b)`: several values | open |
 | 3 | `let x = 5;`: the type comes from the value | open |
 | 4 | array literals: `Int[3] a = [1, 2, 3];` | open |
@@ -26,6 +26,16 @@ incremental build, see ordinary calls. The declarations are made on first use
 (`text_fn()` in `selfhost/40_sema.ast`, `sm_text_fn` in `compiler/sema.asm`), under names
 that no source can contain; a program without `+` on text is compiled as before. With
 `--ast` a chain ends at about 110 operands (`E0203`, the 444 temporaries of that backend).
+
+## 1b. Values inside text
+
+The lexer gives the text in pieces, `"a ${`, `} b ${` and `} c"` (`TT_TOPEN`, `TT_TMID`,
+`TT_TCLOSE`; `T_TOPEN` ... in `selfhost/10_lexer.ast`), with the ordinary tokens of the values
+between them. It counts the braces inside a value, so the `}` that ends it is found also
+behind a text of its own. The parser (`ps_template`, `parse_text`) makes the same tree as for
+`+`; nothing behind it is new, apart from the message for a value that cannot be printed.
+The formatter and the language server work on the same tokens, so names in `${}` have
+completion, hover and references. `astra fmt` takes the spaces out: `${ a }` is `${a}`.
 
 ## Outside
 

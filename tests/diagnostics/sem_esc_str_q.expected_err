@@ -1,1 +1,1 @@
-   |                  ^^ valid escapes are \n \t \r \0 \\ \" \'
+   |                  ^^ valid escapes are \n \t \r \0 \\ \" \' \$

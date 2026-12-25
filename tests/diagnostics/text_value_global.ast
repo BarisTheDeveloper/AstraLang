@@ -1,0 +1,4 @@
+global String G = "a${1}";
+process main() {
+    io.println(G);
+}

@@ -3530,6 +3530,19 @@ check_expr:
         je      .bin_err
         cmp     dword [rbp-48], TY_ERROR
         je      .bin_err
+        cmp     dword [r12+NA_D], 0         ; a value in `${}`
+        je      .bin_plain
+        mov     ecx, [rbp-48]
+        call    sm_has_text
+        test    eax, eax
+        jnz     .bin_plain
+        lea     rcx, [rel t_agg_print]
+        call    tail_str
+        mov     rcx, [r12+NA_B]
+        mov     edx, E_AGGOP
+        call    err_node
+        jmp     .bin_err
+.bin_plain:
         mov     ecx, [rbp-40]
         call    ty_kind
         mov     [rbp-68], eax               ; left kind
@@ -6472,6 +6485,7 @@ sm_text_call:
         mov     [rbx+NA_A], rdx
         mov     dword [rbx+NA_KIND], N_CALL
         mov     dword [rbx+NA_OP], 0
+        mov     dword [rbx+NA_D], 0
         mov     rcx, [rbp-24]
         mov     rdx, [rbp-32]
         mov     [rcx+NA_NEXT], rdx
