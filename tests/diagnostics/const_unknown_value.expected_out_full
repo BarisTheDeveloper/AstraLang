@@ -1,0 +1,26 @@
+error[E0102]: undefined variable
+  --> tests/diagnostics/const_unknown_value.ast:3:15
+   |
+ 3 |     const b = zz;
+   |               ^^ not found in this scope
+error[E0104]: assignment to a constant
+  --> tests/diagnostics/const_unknown_value.ast:4:27
+   |
+ 4 |     b = 2; b++; b += "x"; a = 3; a++; b.c = 5;
+   |                           ^ constants cannot be reassigned
+error[E0104]: assignment to a constant
+  --> tests/diagnostics/const_unknown_value.ast:4:34
+   |
+ 4 |     b = 2; b++; b += "x"; a = 3; a++; b.c = 5;
+   |                                  ^ constants cannot be reassigned
+error[E0104]: assignment to a constant
+  --> tests/diagnostics/const_unknown_value.ast:5:5
+   |
+ 5 |     a = zz;
+   |     ^ constants cannot be reassigned
+error[E0102]: undefined variable
+  --> tests/diagnostics/const_unknown_value.ast:5:9
+   |
+ 5 |     a = zz;
+   |         ^^ not found in this scope
+error: could not compile 'tests/diagnostics/const_unknown_value.ast' due to 5 previous errors

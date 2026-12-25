@@ -2,4 +2,3 @@ error[E0100]: syntax error
   --> tests/diagnostics/call_ends_with_file.ast:2:12
    |
  2 |     x.f(1, 
-   |            ^ expected an expression

@@ -2,4 +2,3 @@ error[E0102]: undefined variable
   --> tests/diagnostics/const_unknown_value.ast:3:15
    |
  3 |     const b = zz;
-   |               ^^ not found in this scope

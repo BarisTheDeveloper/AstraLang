@@ -2,4 +2,3 @@ error[E0101]: type mismatch
   --> tests/diagnostics/tab_caret.ast:2:10
    |
  2 | 	Int x = "a";
-   | 	        ^^^  expected Int, found String

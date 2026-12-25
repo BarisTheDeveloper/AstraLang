@@ -1,0 +1,6 @@
+error[E0111]: unknown type name
+  --> tests/diagnostics/field_unknown_pointer.ast:1:23
+   |
+ 1 | struct In { Ptr[Lost] p; Int n; }
+   |                       ^ unknown type name 'Lost'
+error: could not compile 'tests/diagnostics/field_unknown_pointer.ast' due to 1 previous error
