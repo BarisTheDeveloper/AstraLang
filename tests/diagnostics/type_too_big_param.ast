@@ -1,0 +1,6 @@
+// A type over 16 MiB is refused in a parameter and as a result as well.
+struct P { Int[65536][20] x; }
+process one(P[4] p) { p[0].x[0][0] = 1; }
+process two(P[2][2] p) -> P[3] { P[3] q; return q; }
+process three() -> P[2][2] { }
+process main() { }

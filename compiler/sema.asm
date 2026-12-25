@@ -2410,6 +2410,12 @@ check_fn:
         mov     rcx, r12
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_value_type
+        mov     rcx, r12
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_size
+        test    eax, eax
+        jz      .not_void
+        mov     dword [r12+NA_TTYPE], TY_ERROR  ; no follow-on frame error
 .not_void:
         mov     rdi, [rbp-40]
         mov     eax, [r12+NA_TTYPE]
@@ -2493,6 +2499,10 @@ check_fn:
         je      .ret_void
         mov     rcx, rax
         call    sm_check_value_type
+        or      [rbp-48], eax
+        mov     rcx, [rbp-32]
+        mov     edx, [rcx+NA_D]
+        call    sm_check_size
         or      [rbp-48], eax
         jmp     .ret_type_ok
 .ret_void:
@@ -3087,15 +3097,11 @@ check_vardecl:
         mov     rdi, [rbp-40]
         jmp     .done
 .notdup:
-        mov     ecx, [r12+NA_TTYPE]
-        call    ty_too_big
+        mov     rcx, r12
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_size
         test    eax, eax
         jz      .size_fits
-        lea     rcx, [rel t_type_big]
-        call    tail_str
-        mov     rcx, r12
-        mov     edx, E_LIMIT
-        call    err_node
         mov     dword [r12+NA_TTYPE], TY_ERROR  ; no follow-on frame error
 .size_fits:
         mov     rcx, r12
@@ -6333,6 +6339,29 @@ sm_check_value_type:
         mov     edx, E_UNIMPL
         call    err_node
         mov     eax, 1
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_check_size(rcx = declaration node, edx = its type) -> eax = 1 when it
+; reported a type over 16 MiB
+; ---------------------------------------------------------------------------
+sm_check_size:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     ecx, edx
+        call    ty_too_big
+        test    eax, eax
+        jz      .out
+        lea     rcx, [rel t_type_big]
+        call    tail_str
+        mov     rcx, [rbp-8]
+        mov     edx, E_LIMIT
+        call    err_node
+        mov     eax, 1
+.out:
         leave
         ret
 
