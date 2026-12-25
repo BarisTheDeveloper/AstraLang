@@ -261,6 +261,7 @@ tests.diagnostics = async () => session([W], async (c) => {
     visibility: ['#use "vis.ast"\nprocess main() { hidden(); }', 'E0128'],
     itself: ['#use "diag.ast"\nprocess main() { }', 'E0129'],
     unused: ['process main() { Int a = 1; }', 'W0001'],
+    missing_return: ['process f(Int a) -> Int { if (a > 1) { return 2; } } process main() { f(1); }', 'W0002'],
   };
   source('diag/vis.ast', 'process hidden() { }\n');
   const s = source('diag/diag.ast', 'process main() { }\n');
@@ -272,6 +273,11 @@ tests.diagnostics = async () => session([W], async (c) => {
     const d = await c.diagnosed(s.file);
     same(`diagnostics/${name}`, [...new Set(codes(d))], [code]);
   }
+  // a missing return is no unused code: it is not shown faded
+  c.change(s.file, v++, 'process f() -> Int { }\nprocess main() { Int a = f(); }');
+  const w = (await c.diagnosed(s.file)).diagnostics;
+  same('diagnostics/warnings', w.map((x) => [x.code, x.severity, x.tags, x.message.split(':')[0], span(x.range)]),
+    [['W0002', 2, undefined, 'missing return', '0:8-0:9'], ['W0001', 2, [1], 'unused variable', '1:21-1:22']]);
   // what is said is not said again, and goes when it is right
   c.change(s.file, v++, 'process main() { }');
   await c.diagnosed(s.file, (d) => d.diagnostics.length === 0);

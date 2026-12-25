@@ -1,0 +1,8 @@
+// W0002 inside an imported module: the warning names that file.
+#use std.io
+#use "../modules/lib/returns.ast"
+
+process main() -> Int {
+    io.println(returns.stop(2) + returns.gap(0));
+    return 0;
+}

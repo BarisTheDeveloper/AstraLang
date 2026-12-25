@@ -172,6 +172,18 @@ diag_one() {
   fi
 }
 
+warn_runs() { # `astra run` of a program with warnings: its output, after "built ..."
+  local out rc
+  disown "$1"
+  out="$(timeout 60 "$ASTRA" run "$1" 2>"$tmp_err")"; rc=$?
+  out="$(strip_cr "$(printf '%s\n' "$out" | sed '1,/^built /d')")"
+  if [ $rc -ne 0 ] || [ -s "$tmp_err" ] || [ "$out" != "$(strip_cr "$(cat "$2")")" ]; then
+    echo "FAIL warn/$(basename "$1" .ast) (run: exit $rc, or other output)"
+    diff <(printf '%s\n' "$out") <(strip_cr "$(cat "$2")") | head -10
+    return 1
+  fi
+}
+
 warn_one() {
   local src="$1" exp="$2" name out rc want
   name="$(basename "$src" .ast)"
@@ -182,6 +194,8 @@ warn_one() {
   if [ $rc -eq 0 ] && [ -f "$full" ] && [ "$(strip_cr "$out")" != "$(strip_cr "$(cat "$full")")" ]; then
     echo "FAIL warn/$name (output differs from $(basename "$full"))"
     printf '%s\n' "$out" | head -8
+    fail=$((fail+1))
+  elif [ $rc -eq 0 ] && [ -f "${src%.ast}.expected" ] && ! warn_runs "$src" "${src%.ast}.expected"; then
     fail=$((fail+1))
   elif [ $rc -eq 0 ] && printf '%s\n' "$out" | grep -qF "$want"; then
     pass=$((pass+1)); note "warn/$name"

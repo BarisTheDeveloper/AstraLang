@@ -60,11 +60,11 @@ mode == "diag" && intab {
     sub(/^[ \t]*%define[ \t]+CODE_COUNT[ \t]+/, "", line)
     code_count = line + 0; have_cc = 1; intab = 0; next
   }
-  if (line ~ /^[ \t]*dd[ \t]+E_/) {
+  if (line ~ /^[ \t]*dd[ \t]+[EW]_/) {
     if (want_dq) hard("codetab entry " pend " has no dq code-string/title line")
     sub(/^[ \t]*dd[ \t]+/, "", line); gsub(/[ \t]/, "", line)
     n = split(line, a, ",")
-    if (n != 2 || a[1] !~ /^E_/ || a[2] !~ /^[0-9]+$/) next_line = 1
+    if (n != 2 || a[1] !~ /^[EW]_/ || a[2] !~ /^[0-9]+$/) next_line = 1
     if (next_line) { next_line = 0; hard("unparsable codetab dd line: " $0) }
     pend = a[1]; psev = a[2] + 0; want_dq = 1; next
   }

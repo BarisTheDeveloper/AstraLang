@@ -197,6 +197,7 @@ tx_quote:       db "'", 0
 
 t_undef: db "not found in this scope", 0
 t_unused:       db "prefix the name with '_' if it is intentional", 0
+t_noreturn:     db "a path reaches the end without a return and gives back zero", 0
 t_toomany: db "the backend supports at most 4 parameters", 0
 t_anytype: db "AnyType needs runtime type info (planned: stage 3)", 0
 t_assign_const: db "constants cannot be reassigned", 0
@@ -2484,13 +2485,18 @@ check_fn:
         mov     rcx, [rbp-32]
         mov     edx, [rcx+NA_D]
         call    sm_check_pointee
+        mov     [rbp-48], eax             ; 1: nothing promised, or no usable type
         ; plain `-> Void` is fine; AnyType, and arrays of Void or AnyType, are not
         mov     rax, [rbp-32]
         mov     edx, [rax+NA_D]
         cmp     edx, TY_VOID
-        je      .ret_type_ok
+        je      .ret_void
         mov     rcx, rax
         call    sm_check_value_type
+        or      [rbp-48], eax
+        jmp     .ret_type_ok
+.ret_void:
+        mov     dword [rbp-48], 1
 .ret_type_ok:
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_C]
@@ -2509,6 +2515,24 @@ check_fn:
         mov     ecx, [sm_nvar]
         mov     [rax+F_NVAR], ecx
 .no_record:
+        ; a value is promised, but the end of the body can be reached
+        mov     rcx, [rbp-32]
+        test    dword [rcx+NA_FLAGS], FL_EXTERN
+        jnz     .returns
+        cmp     dword [rbp-48], 0
+        jne     .returns
+        cmp     dword [rcx+NA_D], TY_ERROR
+        je      .returns
+        mov     rcx, [rcx+NA_C]
+        call    sm_ends
+        test    eax, eax
+        jnz     .returns
+        lea     rcx, [rel t_noreturn]
+        call    tail_str
+        mov     rcx, [rbp-32]
+        mov     edx, W_NORETURN
+        call    warn_node
+.returns:
         xor     r12, r12                  ; every variable, in declaration order
         mov     r13d, [sm_nvar]
 .warn_loop:
@@ -2543,6 +2567,145 @@ check_fn:
         mov     r13, [rbp-24]
         leave
         ret
+
+; ---------------------------------------------------------------------------
+; sm_breaks(rcx = statement or 0) -> eax = 1 when a `break` in it leaves the
+; loop around it
+; ---------------------------------------------------------------------------
+sm_breaks:
+        push    rbx
+        sub     rsp, 32
+        xor     eax, eax
+        test    rcx, rcx
+        jz      .out
+        mov     rbx, rcx
+        mov     edx, [rbx+NA_KIND]
+        cmp     edx, N_BREAK
+        je      .yes
+        cmp     edx, N_IF
+        je      .if
+        cmp     edx, N_BLOCK
+        jne     .out                      ; a loop keeps its own
+        mov     rbx, [rbx+NA_A]
+.stmt:
+        mov     rcx, rbx
+        call    sm_breaks
+        test    eax, eax
+        jnz     .out
+        test    rbx, rbx
+        jz      .out
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .stmt
+.if:
+        mov     rcx, [rbx+NA_B]
+        call    sm_breaks
+        test    eax, eax
+        jnz     .out
+        mov     rcx, [rbx+NA_C]
+        call    sm_breaks
+        jmp     .out
+.yes:
+        mov     eax, 1
+.out:
+        add     rsp, 32
+        pop     rbx
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_ends(rcx = statement or 0) -> eax = 1 when the place after it is never
+; reached. Only by what it is made of: a condition other than `true` may go both
+; ways. Every node is looked at once. The same as ends() in selfhost/40_sema.ast.
+; ---------------------------------------------------------------------------
+sm_ends:
+        push    rbx
+        sub     rsp, 32
+        test    rcx, rcx
+        jz      .no
+        mov     rbx, rcx
+        mov     edx, [rbx+NA_KIND]
+        cmp     edx, N_RETURN
+        je      .yes
+        cmp     edx, N_BLOCK
+        je      .block
+        cmp     edx, N_IF
+        je      .if
+        cmp     edx, N_WHILE
+        je      .while
+        cmp     edx, N_FOR
+        je      .for
+        cmp     edx, N_EXPRSTMT
+        je      .expr
+.no:
+        xor     eax, eax
+        jmp     .out
+.yes:
+        mov     eax, 1
+.out:
+        add     rsp, 32
+        pop     rbx
+        ret
+.block:
+        mov     rbx, [rbx+NA_A]
+.stmt:
+        test    rbx, rbx
+        jz      .no
+        mov     rcx, rbx
+        call    sm_ends
+        test    eax, eax
+        jnz     .out
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .stmt
+.if:
+        mov     rcx, [rbx+NA_B]
+        call    sm_ends
+        test    eax, eax
+        jz      .out
+        mov     rcx, [rbx+NA_C]           ; no else: 0, which does not end
+        call    sm_ends
+        jmp     .out
+.while:
+        mov     rcx, [rbx+NA_A]
+        mov     rbx, [rbx+NA_B]
+        test    rcx, rcx
+        jz      .no
+        jmp     .loop
+.for:
+        mov     rcx, [rbx+NA_B]
+        mov     rbx, [rbx+NA_D]
+        test    rcx, rcx
+        jz      .forever
+.loop:
+        cmp     dword [rcx+NA_KIND], N_BOOLLIT
+        jne     .no
+        cmp     qword [rcx+NA_A], 1
+        jne     .no
+.forever:
+        mov     rcx, rbx
+        call    sm_breaks
+        xor     eax, 1
+        jmp     .out
+.expr:                                    ; __exit(...), in a module __exit@N(...)
+        mov     rcx, [rbx+NA_A]
+        test    rcx, rcx
+        jz      .no
+        cmp     dword [rcx+NA_KIND], N_CALL
+        jne     .no
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        jne     .no
+        mov     edx, [rcx+NA_LEN]
+        mov     rcx, [rcx+NA_B]
+        cmp     edx, 6
+        jb      .no
+        je      .name
+        cmp     byte [rcx+6], '@'
+        jne     .no
+.name:
+        cmp     dword [rcx], '__ex'
+        jne     .no
+        cmp     word [rcx+4], 'it'
+        jne     .no
+        jmp     .yes
 
 ; ---------------------------------------------------------------------------
 ; check_block(rcx = block node)
@@ -6175,7 +6338,7 @@ sm_check_value_type:
 
 ; ---------------------------------------------------------------------------
 ; sm_check_pointee(rcx = declaration node, edx = its written type)
-;   Rejects Ptr[Void] and Ptr[AnyType] at any depth.
+;   Rejects Ptr[Void] and Ptr[AnyType] at any depth. -> eax = 1 when it reported.
 ; ---------------------------------------------------------------------------
 sm_check_pointee:
         push    rbp
@@ -6207,7 +6370,11 @@ sm_check_pointee:
         mov     rcx, [rbp-8]
         mov     edx, E_ALLOC
         call    err_node
+        mov     eax, 1
+        leave
+        ret
 .done:
+        xor     eax, eax
         leave
         ret
 

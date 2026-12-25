@@ -42,7 +42,7 @@ target could change the source (it contains a call, an assignment or `++`), the
 source bytes are first copied into a frame local, so `arr[bump(&s)] = s;`
 stores the old `s`. That local lives until the end of the statement.
 
-A function that falls off its end returns zero: `0`, `false`, `null`, Float
+A function that falls off its end (warning `W0002`) returns zero: `0`, `false`, `null`, Float
 `0.0`, or a zero-filled aggregate. An empty `String` is the zero value.
 
 ## Aggregates

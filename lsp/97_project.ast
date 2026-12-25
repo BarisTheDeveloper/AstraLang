@@ -184,7 +184,7 @@ process put_diagnostic(Int h, Diag d) {
     __sb_puts(h, ",\"end\":");
     put_position(h, line, units(SRC, begin, b));
     __sb_puts(h, "},\"severity\":");
-    if (d.code < 0) { __sb_puts(h, "2,\"tags\":[1]"); } else { __sb_putc(h, 49); }
+    if (d.code < 0) { __sb_puts(h, "2"); if (d.code == -1) { __sb_puts(h, ",\"tags\":[1]"); } } else { __sb_putc(h, 49); }
     if (d.code != 0) {
         __sb_puts(h, ",\"code\":\"");
         put_code(h, d.code);
@@ -198,7 +198,7 @@ process put_diagnostic(Int h, Diag d) {
     // files are named from the program's folder or the project's
     text = string.replace(text, dir_of(DONE_ROOT), "");
     if (P_DIR != "") { text = string.replace(text, P_DIR, ""); }
-    if (d.code < 0) { text = string.concat("unused variable: ", text); }
+    if (d.code < 0) { text = string.concat(cat2(warning_title(-d.code), ": "), text); }
     else if (d.code > 0) {
         String title = code_title(d.code);
         if (text != "") { title = string.concat(title, ": "); }

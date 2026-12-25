@@ -70,7 +70,7 @@ The build script used to skip the link step under Git Bash and report a stale
 ## What is left
 
 Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
-known defects below, a missing-return diagnostic.
+known defects below.
 
 **Out of scope until explicitly asked:** classes, generics, package manager, async,
 exceptions, `AnyType` runtime type info.
@@ -210,7 +210,7 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
    call blocks die with their statement. Call arguments are staged in
    temporaries; aggregate copies and results live in per-call blocks of locals.
    Layout and limits: `docs/FUNCTION_ABI.md` (Frame), `docs/ABI_HARDENING.md`.
-4. **Diagnostic codes live in five places**: `%define E_*` in `astra.inc`,
+4. **Diagnostic codes live in five places**: `%define E_*` (warnings: `W_*`) in `astra.inc`,
    `codetab` in `diagnostics.asm`, the `cs_*` code strings, the `ct_*` titles
    (+ `CODE_COUNT`), and the `codes:` list in `main.asm` for `astra explain`.
    An unregistered code is now fatal (`dg_ice`, exit 3), so forgetting one
@@ -258,7 +258,8 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   Unexpected stderr fails the test.
 * `tests/runtime/*.ast` — needs `.exit` (exact exit code) and optional
   `.expected` / `.expected_stderr`.
-* `tests/warnings/*.ast` — needs `.expected_warn`; must exit 0.
+* `tests/warnings/*.ast` — needs `.expected_warn`; must exit 0. With `.expected` it is
+  also run and its output compared; `.expected_warn_full` is the whole output of `check`.
 * `tests/lifetime/pos/*.ast` — run tests: needs `.expected` (stdout), same as
   `tests/run`. `tests/lifetime/neg/*.ast` — diagnostics: needs `.expected_err`
   (and optionally `.expected_err_full`, the exact first error block); must exit

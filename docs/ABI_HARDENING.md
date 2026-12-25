@@ -111,7 +111,7 @@ The program is accepted and runs; the result may be wrong or undefined.
   while the first exists. Unknown `--flags` on `build`, `run`, `check` only
   warn.
 * A non-`Void` function without a `return` on some path compiles and returns
-  zero (`0`, `false`, `null`, `0.0`, zeroed aggregate). No diagnostic.
+  zero (`0`, `false`, `null`, `0.0`, zeroed aggregate). Since 2026-12-25 there is a warning, `W0002`.
 
 ### 3.3 Not yet investigated
 

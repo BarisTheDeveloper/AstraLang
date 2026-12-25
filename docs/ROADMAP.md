@@ -56,9 +56,8 @@ logs: see `docs/STAGE8_SELF_HOSTING.md`. The runtime is still NASM.
 * Type mismatch diagnostics underline the offending expression, but multi-line
   expressions fall back to the span of their first token.
 * Float formatting is 6-digit, not shortest round-trip.
-* No `return` on all paths check for non-Void functions.
-* A non-`Void` function that falls off the end returns zero; this is not
-  diagnosed (`ABI_HARDENING.md`).
+* A non-`Void` function that falls off the end returns zero; this is a warning
+  (`W0002`), not an error.
 * `break`/`continue` are validated, but unreachable-code analysis does not
   exist, so `return` followed by statements is silent.
 * Very deep recursion exhausts the 64 MiB stack; this now prints

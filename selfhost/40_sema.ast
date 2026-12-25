@@ -667,6 +667,41 @@ process check_simple(Int n, Int k) {
     fatal("unknown statement");
 }
 
+// Is there a `break` in statement n that leaves the loop around it?
+process breaks(Int n) -> Bool {
+    if (n == 0) { return false; }
+    Int k = nk(n);
+    if (k == N_BREAK) { return true; }
+    if (k == N_IF) { return breaks(nb(n)) || breaks(nc(n)); }
+    if (k == N_BLOCK) {
+        for (Int s = na(n); s != 0; s = nx(s)) {
+            if (breaks(s)) { return true; }
+        }
+    }
+    return false;
+}
+
+process always(Int cond) -> Bool { return nk(cond) == N_BOOL && na(cond) == 1; }
+
+// Is the place after statement n never reached? Only by what it is made of: a
+// condition other than `true` may go both ways. Every node is looked at once.
+process ends(Int n) -> Bool {
+    if (n == 0) { return false; }
+    Int k = nk(n);
+    if (k == N_RETURN) { return true; }
+    if (k == N_IF) { return nc(n) != 0 && ends(nb(n)) && ends(nc(n)); }
+    if (k == N_WHILE) { return always(na(n)) && !breaks(nb(n)); }
+    if (k == N_FOR) { return (nb(n) == 0 || always(nb(n))) && !breaks(nd(n)); }
+    if (k == N_BLOCK) {
+        for (Int s = na(n); s != 0; s = nx(s)) {
+            if (ends(s)) { return true; }
+        }
+        return false;
+    }
+    if (k == N_EXPR && nk(na(n)) == N_CALL && na(na(n)) >= 0) { return plain_name(na(na(n))) == "__exit"; }
+    return false;
+}
+
 process check_fn(Int f) {
     Int n = FNS[f].node;
     CUR_MOD = nline(n) >> 32;
@@ -688,9 +723,12 @@ process check_fn(Int f) {
     close_scope(0, NKEPT);
     FN_NVAR[f] = NVARS;
     if (FNS[f].ext != 0) { return; }
+    if (CUR_RET != TY_VOID && CUR_RET != TY_ERR && !ends(nc(n))) {
+        warn_span(2, loc(tk_line(ntk(n)), tk_col(ntk(n)), tk_len(ntk(n))), "a path reaches the end without a return and gives back zero");
+    }
     for (Int v = 0; v < NVARS; v++) {
         if (VARS[v].used == 0 && VARS[v].param == 0 && __at(NAMES[VARS[v].name], 0) != 95) {
-            warn_span(loc(tk_line(VARS[v].tok), tk_col(VARS[v].tok), tk_len(VARS[v].tok)), "prefix the name with '_' if it is intentional");
+            warn_span(1, loc(tk_line(VARS[v].tok), tk_col(VARS[v].tok), tk_len(VARS[v].tok)), "prefix the name with '_' if it is intentional");
         }
     }
 }

@@ -160,7 +160,9 @@ codetab:
         dq cs_limit,    ct_limit
         dd E_UNUSED,    2
         dq cs_unused,   ct_unused
-%define CODE_COUNT 40
+        dd W_NORETURN,  2
+        dq cs_noreturn, ct_noreturn
+%define CODE_COUNT 41
 
 cs_char:      db "E0001", 0
 cs_str:       db "E0002", 0
@@ -202,6 +204,7 @@ cs_ambig:     db "E0130", 0
 cs_aggval:    db "E0202", 0
 cs_limit:     db "E0203", 0
 cs_unused:    db "W0001", 0
+cs_noreturn:  db "W0002", 0
 
 ct_char:      db "unexpected character", 0
 ct_module:    db "cannot load module", 0
@@ -243,6 +246,7 @@ ct_delete:    db "delete needs a pointer", 0
 ct_aggval:    db "unsupported: struct used by value", 0
 ct_limit:     db "compiler limit exceeded", 0
 ct_unused:    db "unused variable", 0
+ct_noreturn:  db "missing return", 0
 
 section .text
 

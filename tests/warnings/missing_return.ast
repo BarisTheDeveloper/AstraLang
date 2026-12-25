@@ -1,0 +1,107 @@
+// W0002: a function with a return type whose end can be reached. The names say
+// which functions are warned of (gap_...) and which are not (fine_...).
+process __exit(Int code);
+
+struct P { Int x; Int y; }
+
+process gap_empty() -> Int { }
+
+process gap_if(Int a) -> Int {
+    if (a > 0) { return 1; }
+}
+
+process gap_else(Int a) -> String {
+    if (a > 0) { return "a"; }
+    else if (a < 0) { return "b"; }
+}
+
+process gap_one_side(Int a) -> P {
+    P p;
+    if (a > 0) { return p; } else { p.x = a; }
+}
+
+process gap_while(Int a) -> Int {
+    while (a > 0) { return a; }
+}
+
+process gap_for(Int a) -> Bool {
+    for (Int i = 0; i < a; i++) { return true; }
+}
+
+process gap_break(Int a) -> Int {
+    while (true) {
+        if (a > 10) { break; }
+        a += 1;
+    }
+}
+
+process gap_break_deep(Int a) -> Int {
+    for (;;) {
+        { if (a > 10) { return a; } else { { break; } } }
+    }
+}
+
+process gap_false() -> Int {
+    while (false) { }
+}
+
+process gap_both(Int a) -> Int {
+    Int unused = a;
+}
+
+process fine_return() -> Int { return 1; }
+
+process fine_void(Int a) {
+    if (a > 0) { return; }
+}
+
+process fine_branches(Int a) -> Int {
+    if (a > 0) { return 1; }
+    else if (a < 0) { return 2; }
+    else { { return 3; } }
+}
+
+process fine_after(Int a) -> Int {
+    return a;
+    a += 1;
+}
+
+process fine_forever(Int a) -> Int {
+    while (true) {
+        a += 1;
+        if (a > 10) { return a; }
+    }
+}
+
+process fine_for(Int a) -> Int {
+    for (;;) { a += 1; if (a > 10) { return a; } }
+}
+
+process fine_for_true(Int a) -> Int {
+    for (; true; a++) { if (a > 10) { return a; } }
+}
+
+// that `break` leaves the inner loops only
+process fine_inner_break(Int a) -> Int {
+    while (true) {
+        while (a < 10) { a += 1; break; }
+        for (;;) { break; }
+        if (a > 9) { return a; }
+        continue;
+    }
+}
+
+process fine_exit(Int a) -> Int {
+    if (a > 0) { return a; }
+    __exit(3);
+}
+
+process main() -> Int {
+    P p = gap_one_side(1);
+    fine_void(1);
+    Int n = gap_empty() + gap_if(0) + gap_while(0) + gap_break(1) + gap_break_deep(1) + gap_false() + gap_both(1);
+    if (gap_for(0) || gap_else(0) != "") { n += 100; }
+    n += fine_return() + fine_branches(0) + fine_after(1) + fine_forever(1) + fine_for(1) + fine_for_true(1);
+    io.println(n);
+    io.println(fine_inner_break(1) + fine_exit(1) + p.x);
+}

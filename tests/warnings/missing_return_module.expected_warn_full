@@ -1,0 +1,6 @@
+warning[W0002]: missing return
+  --> tests/warnings/../modules/lib/returns.ast:9:13
+   |
+ 9 | pub process gap(Int a) -> Int {
+   |             ^^^ a path reaches the end without a return and gives back zero
+ok: tests/warnings/missing_return_module.ast

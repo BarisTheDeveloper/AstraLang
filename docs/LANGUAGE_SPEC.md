@@ -456,6 +456,7 @@ Codes implemented:
 | `E0203` | compiler limit exceeded (table in `ABI_HARDENING.md`) |
 | `E0300` | not implemented in this build |
 | `W0001` | unused variable (warning) |
+| `W0002` | missing return: the end of a function with a return type can be reached (warning) |
 
 Type mismatches underline the offending expression, not the declarator:
 

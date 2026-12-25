@@ -1,3 +1,8 @@
+warning[W0002]: missing return
+  --> tests/irlower/par_noreturn.ast:1:9
+   |
+ 1 | process main() -> Int {
+   |         ^^^^ a path reaches the end without a return and gives back zero
 func main params=0 ret=Int locals=Int
 block 0
   %0 = store:Void local0, Int:1 at 2:9

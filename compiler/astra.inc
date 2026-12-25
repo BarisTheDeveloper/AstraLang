@@ -268,6 +268,7 @@
 %define E_AGGVAL        202  ; E0202 (struct passed or used by value)
 %define E_LIMIT         203  ; E0203 (a fixed compiler limit was exceeded)
 %define E_UNUSED        901  ; W0001
+%define W_NORETURN      902  ; W0002
 
 ; ------------------------------------------------------------ globals -----
 extern arena_base

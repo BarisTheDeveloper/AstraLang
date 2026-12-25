@@ -1,0 +1,11 @@
+// for tests/warnings/missing_return_module.ast: `__exit` has the module in its name
+process __exit(Int code);
+
+pub process stop(Int a) -> Int {
+    if (a > 0) { return a; }
+    __exit(4);
+}
+
+pub process gap(Int a) -> Int {
+    if (a > 0) { return a; }
+}

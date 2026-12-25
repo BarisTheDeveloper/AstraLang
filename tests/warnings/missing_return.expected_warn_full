@@ -1,0 +1,61 @@
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:7:9
+   |
+ 7 | process gap_empty() -> Int { }
+   |         ^^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:9:9
+   |
+ 9 | process gap_if(Int a) -> Int {
+   |         ^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:13:9
+   |
+ 13 | process gap_else(Int a) -> String {
+   |         ^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:18:9
+   |
+ 18 | process gap_one_side(Int a) -> P {
+   |         ^^^^^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:23:9
+   |
+ 23 | process gap_while(Int a) -> Int {
+   |         ^^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:27:9
+   |
+ 27 | process gap_for(Int a) -> Bool {
+   |         ^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:31:9
+   |
+ 31 | process gap_break(Int a) -> Int {
+   |         ^^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:38:9
+   |
+ 38 | process gap_break_deep(Int a) -> Int {
+   |         ^^^^^^^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:44:9
+   |
+ 44 | process gap_false() -> Int {
+   |         ^^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:48:9
+   |
+ 48 | process gap_both(Int a) -> Int {
+   |         ^^^^^^^^ a path reaches the end without a return and gives back zero
+warning[W0001]: unused variable
+  --> tests/warnings/missing_return.ast:49:9
+   |
+ 49 |     Int unused = a;
+   |         ^^^^^^ prefix the name with '_' if it is intentional
+warning[W0002]: missing return
+  --> tests/warnings/missing_return.ast:99:9
+   |
+ 99 | process main() -> Int {
+   |         ^^^^ a path reaches the end without a return and gives back zero
+ok: tests/warnings/missing_return.ast
