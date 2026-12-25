@@ -8,6 +8,7 @@
 # With -v chunks=K it is for a large program (tools/test_selfhost_modules.sh):
 # K modules of about the same size in the order of the dependencies, and only
 # calls are written with the module in front; every module has the imports of the source.
+# A name that an imported module of std/ has too always gets its module in front.
 function pick(n) { return int(rand() * n) }
 # the names (declared here) that text t uses, outside of strings and not after a dot
 function uses(t, i,    s, w, c) {
@@ -24,12 +25,20 @@ function qualified(t, m,    out, w, c, q) {
     while (match(t, /"([^"\\]|\\.)*"|\/\/[^\n]*|[A-Za-z_][A-Za-z_0-9]*/)) {
         w = substr(t, RSTART, RLENGTH); out = out substr(t, 1, RSTART - 1)
         c = substr(out, length(out), 1)
-        if (c != "." && (w in id) && where[id[w]] != m) { used[m, where[id[w]]] = 1; if (pick(2) && (!chunks || substr(t, RSTART + RLENGTH, 1) == "(")) out = out "m" where[id[w]] "." }
+        if (c != "." && (w in id) && where[id[w]] != m) { used[m, where[id[w]]] = 1; if ((pick(2) || (w in taken)) && (!chunks || substr(t, RSTART + RLENGTH, 1) == "(")) out = out "m" where[id[w]] "." }
         out = out w; t = substr(t, RSTART + RLENGTH)
     }
     return out t
 }
-/^#use/ { lib = lib $0 "\n"; next }
+/^#use/ {
+    lib = lib $0 "\n"; file = $2; sub(/\r$/, "", file)
+    if (sub(/^std\./, "std/", file)) {
+        file = file "/mod.ast"
+        while ((getline line < file) > 0) if (line ~ /^pub process /) { split(line, part, /[ (\[]/); taken[part[3]] = 1 }
+        close(file)
+    }
+    next
+}
 /^(struct|enum|global|const|process) / {
     n++; text[n] = $0
     if ($1 == "global" || $1 == "const") { name = $3 } else { name = $2 }
