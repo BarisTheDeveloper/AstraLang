@@ -620,8 +620,8 @@ process check_assign(Int n) -> Int {
         return nty(nb(n));
     }
     if (!converts(vt, tt)) { mismatch(nb(n), tt, vt); return TY_ERR; }
-    if (TYS[tt].kind == TK_ARRAY && (op != T_ASSIGN || (nk(nb(n)) != N_CALL && nk(nb(n)) != N_ARRAY))) {
-        err_node(119, n, "a whole array can only be assigned from a function call or a list of values");
+    if (TYS[tt].kind == TK_ARRAY && op != T_ASSIGN) {
+        err_node(119, n, "a whole array can be assigned, but has no arithmetic");
         return TY_ERR;
     }
     Int base = compound_base(op);
@@ -943,10 +943,7 @@ process check_local_decl(Int n) {
         ty = check_expr(ini);
         if (ty == TY_NULL) { err_node(122, ini, "null is only usable where a pointer is expected"); ty = TY_ERR; }
         if (ty == TY_VOID) { err_node(121, n, "Void is not a value type"); ty = TY_ERR; }
-        if (is_agg(ty)) {
-            if (TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL && nk(ini) != N_ARRAY && (nd(n) & F_EACH) == 0) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
-            else { require_place(ini); }
-        }
+        if (is_agg(ty)) { require_place(ini); }
         set_ty(n, ty);
         ini = 0;                            // done; the rest is as for `Type x;`
     }
@@ -955,25 +952,18 @@ process check_local_decl(Int n) {
         else { err_node(121, n, "Void is not a value type"); }
         return;
     }
-    // the seed reports the initialiser first, then the type (E0300 before E0111)
-    Bool arrinit = ini != 0 && (nd(n) & F_EACH) == 0 && nk(ini) != N_CALL && nk(ini) != N_METHOD && nk(ini) != N_ARRAY && (ARRUNK[n >> 16][n & 65535] ||
-                   (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY));
-    if (arrinit) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
     if (ty != TY_UNK && bad_type(ty, n)) { ty = TY_ERR; }
     // the call blocks of the initialiser lie behind the variable and die with the statement
     Int frame = FRAME_BYTES;
     if (ty != TY_ERR && ty != TY_UNK) { FRAME_BYTES += slot_bytes(ty); }
     if (ini != 0) {
-        if (arrinit) {
-        } else {
-            if ((nd(n) & F_EACH) == 0) { bind_names(ini); }
-            check_as(ini, ty);
-            if (ty != TY_ERR && ty != TY_UNK && nty(ini) != TY_ERR) {
-                if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
-                else {
-                    require_place(ini);
-                    set_b(n, coerce(ini, ty));
-                }
+        if ((nd(n) & F_EACH) == 0) { bind_names(ini); }
+        check_as(ini, ty);
+        if (ty != TY_ERR && ty != TY_UNK && nty(ini) != TY_ERR) {
+            if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
+            else {
+                require_place(ini);
+                set_b(n, coerce(ini, ty));
             }
         }
     }
@@ -1593,7 +1583,7 @@ process require_place(Int n) {
     Int r = n;
     while (nk(r) == N_INDEX || nk(r) == N_FIELD) { r = na(r); }
     Int k = nk(r);
-    if (k == N_VAR || k == N_CALL || k == N_ARRAY || k == N_DEREF) { return; }
+    if (k == N_VAR || k == N_CALL || k == N_ARRAY || k == N_DEREF || k == N_ASSIGN) { return; }
     err_node(202, r, "a struct or array value must be read from a variable or field");
 }
 

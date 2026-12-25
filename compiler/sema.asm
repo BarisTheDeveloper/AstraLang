@@ -335,8 +335,7 @@ t_op_type:      db "this operator is not defined for this type", 0
 t_glob_lit:     db "a global initialiser must be a literal", 0
 t_glob_struct:  db "global struct initialisers are not supported yet", 0
 t_many_values:  db "more than 65536 values in a list", 0
-t_arr_init:     db "an array can only be initialised from a function call or a list of values", 0
-t_arr_assign:   db "a whole array can only be assigned from a function call or a list of values", 0
+t_arr_assign:   db "a whole array can be assigned, but has no arithmetic", 0
 t_not_array:    db "indexing needs an array", 0
 t_index_type:   db "the index must be an Int", 0
 t_index_range:  db "index out of bounds", 0
@@ -2851,6 +2850,8 @@ sm_require_place:
         je      .done
         cmp     dword [rcx+NA_KIND], N_DEREF
         je      .done
+        cmp     dword [rcx+NA_KIND], N_ASSIGN   ; its target
+        je      .done
         lea     rcx, [rel t_agg_temp]
         call    tail_str
         mov     rcx, [rbp-8]
@@ -5005,23 +5006,7 @@ check_vardecl:
         mov     rcx, [r12+NA_C]
         test    rcx, rcx
         jz      .register
-        mov     ecx, [r12+NA_TTYPE]
-        call    ty_kind
-        cmp     eax, TY_ARRAY
-        jne     .has_init
-        mov     rcx, [r12+NA_C]           ; a call result or `[a, b]` initialises an array
-        cmp     dword [rcx+NA_KIND], N_CALL
-        je      .has_init
-        cmp     dword [rcx+NA_KIND], N_ARRAY
-        je      .has_init
-        test    dword [r12+NA_FLAGS], FL_EACH
-        jnz     .has_init
-        lea     rcx, [rel t_arr_init]
-        call    tail_str
-        mov     rcx, r12
-        mov     edx, E_UNIMPL
-        call    err_node
-        jmp     .register
+        jmp     .has_init
 ; the type comes from the value, so the value is checked first and the variable lies
 ; behind its call blocks
 .let:
@@ -5043,24 +5028,7 @@ check_vardecl:
         call    sm_is_agg
         test    eax, eax
         jz      .let_slot
-        mov     ecx, [r12+NA_TTYPE]
-        call    ty_kind
         mov     rcx, [r12+NA_C]
-        cmp     eax, TY_ARRAY
-        jne     .let_place
-        cmp     dword [rcx+NA_KIND], N_CALL
-        je      .let_place
-        cmp     dword [rcx+NA_KIND], N_ARRAY
-        je      .let_place
-        test    dword [r12+NA_FLAGS], FL_EACH
-        jnz     .let_place
-        lea     rcx, [rel t_arr_init]
-        call    tail_str
-        mov     rcx, r12
-        mov     edx, E_UNIMPL
-        call    err_node
-        jmp     .let_slot
-.let_place:
         call    sm_require_place
         jmp     .let_slot
 .let_null:
@@ -6109,15 +6077,8 @@ check_expr:
         call    ty_kind
         cmp     eax, TY_ARRAY
         jne     .as_not_array
-        ; only `target = call()` or `target = [a, b]` assigns a whole array
         cmp     dword [r12+NA_OP], TT_ASSIGN
-        jne     .as_arr_bad
-        mov     rax, [r12+NA_B]
-        cmp     dword [rax+NA_KIND], N_CALL
         je      .as_not_array
-        cmp     dword [rax+NA_KIND], N_ARRAY
-        je      .as_not_array
-.as_arr_bad:
         lea     rcx, [rel t_arr_assign]
         call    tail_str
         mov     rcx, r12

@@ -1,0 +1,4 @@
+error[E0120]: invalid address-of
+  --> tests/lifetime/neg/lifetime_array_copy.ast:2:95
+   |
+ 2 | process f() -> Ptr[Int][2] { Int x = 1; Ptr[Int][2] a = [&x, null]; Ptr[Int][2] b = a; return b; }

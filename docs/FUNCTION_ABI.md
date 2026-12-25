@@ -65,9 +65,9 @@ Inside generated code, the value of an aggregate expression is its **address**
 in `rax`. A copy is an explicit byte copy of the type's size (`rep movsb`),
 never a pointer alias.
 
-Arrays may be initialised or assigned from a **call result** only, as in
-`Int[4] a = make();` or `a = change(a);`. `a = b` between two arrays stays
-an error (`E0119`).
+Arrays and structs may be initialised and assigned from any value of their
+type: a variable, field, element, `*p`, a call result, a list of values or
+another assignment (`a = b = c`; its value is its target).
 
 A field or element of a returned value can be read (`make().x`, `make()[0]`)
 but not assigned, incremented or addressed with `&`.

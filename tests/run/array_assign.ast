@@ -1,5 +1,8 @@
 process main() {
     Int[2] a;
     Int[2] b;
+    b[1] = 5;
     a = b;
+    b[1] = 6;
+    io.println(a[0], a[1]);
 }

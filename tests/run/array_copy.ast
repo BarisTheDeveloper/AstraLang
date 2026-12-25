@@ -1,0 +1,81 @@
+// a whole array is copied like a struct: from a variable, a field, an element, a pointer
+#use std.collections
+struct Row { Int[3] cells; String name; }
+struct Big { Float[4][2] m; }
+global Int[3] home = [7, 8, 9];
+global Int calls = 0;
+process at() -> Int { calls += 1; return calls; }
+process show(Int[3] a) { io.println(a[0], a[1], a[2]); }
+process last(Int[3] a) -> Int[3] { Int[3] b = a; b[2] = -1; a = b; return a; }
+process same[T](T a) -> T { T b = a; T c; c = b; let d = c; return d; }
+
+process main() {
+    Int[3] a = [1, 2, 3];
+    Int[3] b = a;                   // a copy, not the same array
+    b[0] = 10;
+    show(a); show(b);
+    a = b;
+    b[1] = 20;
+    show(a); show(b);
+    a = a;
+    show(a);
+    let c = home;
+    home[0] = 0;
+    show(c); show(home);
+    home = a;
+    show(home);
+    const Int[3] k = home;
+    show(k);
+
+    Int[2][3] m;                    // rows
+    m[0] = a; m[1] = b;
+    show(m[0]); show(m[1]);
+    Int[3] keep = m[0]; m[0] = m[1]; m[1] = keep;
+    show(m[0]); show(m[1]);
+    Int[2][3] n = m;
+    m[1][1] = 99;
+    show(n[1]);
+    m[at() - 1] = c;                // the index once
+    show(m[0]); io.println(calls);
+
+    Row r;
+    r.cells = a; r.name = "r";
+    Row s = r;
+    s.cells = c;
+    show(r.cells); show(s.cells);
+    Ptr[Row] p = new Row;
+    p.cells = s.cells;
+    (*p).cells[1] = 5;
+    a = p.cells;
+    show(a); show(s.cells);
+    Ptr[Int[3]] q = &a;
+    *q = c;
+    b = *q;
+    show(a); show(b);
+    delete p;
+    show(last(c)); show(c);
+
+    Big x; x.m[1][0] = 2.5;
+    Big y; y.m = x.m; x.m[1][0] = 0.0;
+    io.println(y.m[1][0]);
+    String[2] t = ["a", "b"];
+    String[2] u = t; u[0] += "c";
+    io.println(t[0], u[0], u[1]);
+    if (true) { Int[3] inner = c; c = a; a = inner; }
+    Row[2] rows; rows[0] = s; Row[2] more = rows; more[0].cells = b;
+    show(rows[0].cells); show(more[0].cells);
+
+    show(same[Int[3]](c));
+    io.println(same[String[2]](u)[0]);
+    collections.List[Int[3]] list;  // so an array can be in a list
+    list.push(a);
+    list.push([4, 5, 6]);
+    list[0] = list[1];
+    list[1][0] = 0;
+    show(list[0]); show(list[1]);
+    for each (e in list) { show(e); }
+    collections.Map[Float[2]] map;
+    map.set("half", [0.5, 1.5]);
+    let half = map.get("half", [0.0, 0.0]);
+    io.println(half[1]);
+}

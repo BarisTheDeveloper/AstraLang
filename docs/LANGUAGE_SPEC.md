@@ -176,9 +176,10 @@ xs[0] = 7;
   stops the program with `astra: index out of bounds` and exit code 101. Index
   arithmetic wraps first and the wrapped value is checked. Each dimension of a
   multi-dimensional array is checked.
-* Arrays are passed to and returned from functions by value (section 4). An
-  array can be initialised or assigned from a function call or a list of
-  values, but not from another array: `a = b` is `E0119`. No comparison.
+* Arrays are values, like structs: `Int[3] b = a;` and `a = b;` copy all of
+  them, and functions take and return them by value (section 4). An assignment
+  is also a value: in `a = b = f()` both get the result. There is no comparison
+  and no arithmetic of whole arrays (`E0101`, `E0119`).
 * **`[a, b, c]`** is an array of these values. It may stand wherever a value of
   its type may: `Int[3] a = [1, 2, 3];`, `let m = [[1, 2], [3, 4]];`, `f([1, 2])`,
   `return [x, y];`, `[10, 20, 30][i]`. A comma behind the last value is allowed;

@@ -1,2 +1,2 @@
-process f() -> Int[2] { Int[2] r; return r; }
+process f() -> Int[2] { Int[2] r; r[0] = 7; return r; }
 process main() { Int[2] a; Int[2] b; a = b = f(); io.println(a[0]); }

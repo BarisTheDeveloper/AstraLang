@@ -1,0 +1,29 @@
+struct P { Int a; Int b; }
+global Int calls = 0;
+process next() -> Int { calls += 1; return calls; }
+process made(Int a) -> P { P p; p.a = a; p.b = a + 1; return p; }
+process sum(P p) -> Int { return p.a + p.b; }
+process give(P y) -> P { P x; return x = y; }
+
+process main() {
+    P x;
+    P y;
+    y.a = 4;
+    P z = (x = y);
+    y.a = 5;
+    io.println(z.a, x.a);
+    P[4] list;
+    x = list[next()] = z = made(10);        // from the right, each target once
+    z.b = 0;
+    io.println(x.b, list[1].b, z.b, calls);
+    io.println(sum(x = made(3)), x.a, (y = x).b);
+    Ptr[P] p = new P;
+    let w = *p = x;
+    p.a = 0;
+    io.println(w.a, p.a, give(x).b);
+    delete p;
+    Int[2][2] m;
+    Int[2] row = m[1] = m[0] = [8, 9];
+    row[0] = 1;
+    io.println(m[0][0], m[1][1], row[0]);
+}

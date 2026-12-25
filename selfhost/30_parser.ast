@@ -233,8 +233,6 @@ process is_type_start(Int k) -> Bool {
     return k >= K_Int && k <= K_AnyType;
 }
 
-global Bool LAST_ARR_UNK = false;   // the last type read was an array of an unknown type
-global Bool[4][65536] ARRUNK;       // declarations like that (the seed still sees an array there)
 global Int UNKNOWN_NAME = 0;    // the last unknown type name read
 
 process unknown_text(Int name) -> String {
@@ -403,7 +401,6 @@ process parse_type_in() -> Int {
             return TY_ERR;
         }
     }
-    LAST_ARR_UNK = nd_ > 0 && t == TY_UNK;
     if (nd_ > 0 && t == TY_VOID) { return TY_VOIDARR; }
     while (nd_ > 0 && t != TY_ERR) {
         nd_ -= 1;
@@ -810,17 +807,14 @@ process starts_decl() -> Bool {
 
 // Type name [= expr]  (without the ';'); returns an N_VARDECL
 process parse_decl(Int flags) -> Int {
-    LAST_ARR_UNK = false;
     Int ty = TY_INT;
     // `let x = 1`, and behind `const` or `global` also `x = 1`: sema finds the type
     if (at_let()) { adv(); flags = flags | F_LET; }
     else if (cur() == T_IDENT && peek1() == T_ASSIGN) { flags = flags | F_LET; }
     else { ty = parse_type(); }
-    Bool arrunk = LAST_ARR_UNK;
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
     Int t = adv();
     Int n = node2(N_VARDECL, t, tk_val(t), 0);
-    ARRUNK[n >> 16][n & 65535] = arrunk;
     set_ty(n, ty);
     set_d(n, flags);
     if (accept(T_ASSIGN)) {
@@ -950,15 +944,12 @@ process parse_each(Int t) -> Int {
     expect(T_LPAREN, "expected '('");
     Int ty = TY_INT;
     Int flags = F_EACH;
-    LAST_ARR_UNK = false;
     if (cur() == T_IDENT && (peek1() == T_COMMA || at_in(1))) { flags = flags | F_LET; }
     else if (at_let()) { adv(); flags = flags | F_LET; }
     else { ty = parse_type(); }
-    Bool arrunk = LAST_ARR_UNK;
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
     Int v = adv();
     Int x = node2(N_VARDECL, v, tk_val(v), 0);
-    ARRUNK[x >> 16][x & 65535] = arrunk;
     set_ty(x, ty);
     set_d(x, flags);
     Int i = 0;

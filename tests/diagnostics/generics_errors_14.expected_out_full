@@ -78,16 +78,6 @@ error[E0101]: type mismatch
    |
  38 | process f225[T](T a, T b) -> Bool { return a == b; } process c225() { P a; f225[P](a, a); }
    |                                            ^^^^^^ operator == is not defined for P (in f225[P])
-error[E0300]: not implemented in this build
-  --> tests/diagnostics/generics_errors_14.ast:40:31
-   |
- 40 | process f227[T](T a) -> T { T b = a; b = b; return b; } process c227() { io.println(f227[P](P.make(3, 4)).show(), f227[Int[2]]([1, 2])[1], f227[Box[Float]](Box[Float].make(2.5)).v); }
-   |                               ^ an array can only be initialised from a function call or a list of values (in f227[Int[2]])
-error[E0119]: operation not defined for this type
-  --> tests/diagnostics/generics_errors_14.ast:40:38
-   |
- 40 | process f227[T](T a) -> T { T b = a; b = b; return b; } process c227() { io.println(f227[P](P.make(3, 4)).show(), f227[Int[2]]([1, 2])[1], f227[Box[Float]](Box[Float].make(2.5)).v); }
-   |                                      ^^^^^ a whole array can only be assigned from a function call or a list of values (in f227[Int[2]])
 error[E0101]: type mismatch
   --> tests/diagnostics/generics_errors_14.ast:46:45
    |
@@ -98,4 +88,4 @@ error[E0103]: undefined function
    |
  64 | process f245[T](T a) { io.println("${a.show()}"); } process c245() { f245[P](P.make(1, 2)); f245[Int](3); }
    |                                        ^^^^ only a struct has methods (in f245[Int])
-error: could not compile 'tests/diagnostics/generics_errors_14.ast' due to 20 previous errors
+error: could not compile 'tests/diagnostics/generics_errors_14.ast' due to 18 previous errors

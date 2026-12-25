@@ -387,8 +387,25 @@ cg_addr:
         je      .result
         cmp     eax, N_ARRAY
         je      .result
+        cmp     eax, N_ASSIGN
+        je      .assigned
         mov     ecx, eax
         call    dg_ice_node
+.assigned:
+        ;   `a = b` as a value is its target; the copy has left rdi behind it
+        call    cg_expr
+        mov     rax, [rbp-16]
+        mov     ecx, [rax+NA_TTYPE]
+        call    ty_size
+        mov     [rbp-24], eax
+        lea     rcx, [rel t_lea_behind]
+        call    E
+        mov     ecx, [rbp-24]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        mov     rax, [rbp-16]
+        jmp     .done
 .no_node:
         xor     ecx, ecx
         call    dg_ice_node
@@ -2026,6 +2043,7 @@ t_imul_rax:  db "    imul rax, rax, ", 0
 t_add_temp:  db "    add rax, [rbp-", 0
 t_ld_rsi_t:  db "    mov rsi, [rbp-", 0
 t_mov_rdi:   db "    mov rdi, rax", 10, 0
+t_lea_behind: db "    lea rax, [rdi-", 0
 t_mov_rsi:   db "    mov rsi, rax", 10, 0
 t_mov_ecx:   db "    mov ecx, ", 0
 t_rep:       db "    rep movsb", 10, 0

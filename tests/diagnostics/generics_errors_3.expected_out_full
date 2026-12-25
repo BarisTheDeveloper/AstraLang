@@ -33,11 +33,6 @@ error[E0102]: undefined variable
    |
  62 | process bad135[T](T a) { if (a) { } while (a) { } for (T b = a; b; b++) { } switch (a) { case 1: io.println(1); case Red: io.println(2); } }
    |                                                                                                                      ^^^ not found in this scope
-error[E0300]: not implemented in this build
-  --> tests/diagnostics/generics_errors_3.ast:66:123
-   |
- 66 | process bad141[T](T a) { let b = a; let c = [a, a]; T e = b; Int f = b; Float g = b; String h = b; Ptr[Int] i = b; Int[3] j = b; P k = b; Color l = b; }
-   |                                                                                                                           ^ an array can only be initialised from a function call or a list of values
 warning[W0001]: unused variable
   --> tests/diagnostics/generics_errors_3.ast:66:41
    |
@@ -128,4 +123,4 @@ error[E0120]: invalid address-of
    |
  54 | process bad131[T](T a) -> Ptr[T] { return &a; } process c131() { Int a = 3; io.println(*bad131[Int](a)); io.println(*bad131[Float](a)); }
    |                                           ^^ the address of a local would outlive it: it is returned (in bad131[Int])
-error: could not compile 'tests/diagnostics/generics_errors_3.ast' due to 16 previous errors
+error: could not compile 'tests/diagnostics/generics_errors_3.ast' due to 15 previous errors
