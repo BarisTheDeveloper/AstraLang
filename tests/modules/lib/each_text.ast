@@ -1,0 +1,19 @@
+// `for each` over text, in a module of its own
+pub struct Letters {
+    String s;
+    pub process count(self, Char what) -> Int {
+        Int n = 0;
+        for each (c in self.s) { if (c == what) { n += 1; } }
+        return n;
+    }
+}
+pub process spread(String s) -> String {
+    String r = "";
+    for each (c, i in s) { if (i > 0) { r += "-"; } r += c; }
+    return r;
+}
+pub process twice[T](T x) -> String {
+    String r = "";
+    for each (c in "ab") { r += c; r += x; }
+    return r;
+}

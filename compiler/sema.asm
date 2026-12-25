@@ -4063,6 +4063,11 @@ each_call:
         mov     r8, [rbp-16]
         mov     r9, [rbp-24]
         call    sm_text_call
+        mov     rcx, [rax+NA_A]
+        test    rcx, rcx
+        jz      .out
+        or      dword [rcx+NA_FLAGS], FL_BOUND  ; no name of the module
+.out:
         leave
         ret
 

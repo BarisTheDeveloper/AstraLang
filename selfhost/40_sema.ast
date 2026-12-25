@@ -1012,7 +1012,9 @@ process each_keep(Int e) -> Int { return each_var(e, na(each_decl(e, TY_INT, F_L
 
 process each_call(Int at, Int which, Int a, Int b) -> Int {
     set_nx(a, b);
-    return same_pos(node2(N_CALL, ntk(at), FNS[text_fn(which, at)].name, a), at);
+    Int call = same_pos(node2(N_CALL, ntk(at), FNS[text_fn(which, at)].name, a), at);
+    set_c(call, TOK_BOUND);             // no name of the module
+    return call;
 }
 
 // Which place is meant does not change while the loop runs: its indices and pointers are

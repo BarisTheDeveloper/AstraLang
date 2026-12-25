@@ -1,0 +1,10 @@
+#use "../lib/each_text.ast"
+process main() {
+    io.println(each_text.spread("text"), each_text.spread(""));
+    each_text.Letters l;
+    l.s = "banana";
+    io.println(l.count('a'), l.count('x'));
+    io.println(each_text.twice[Int](7), each_text.twice[Bool](true));
+    for each (c in each_text.spread("xy")) { io.print(c); }
+    io.println("");
+}
