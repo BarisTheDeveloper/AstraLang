@@ -19,7 +19,7 @@ Whether Astra is memory safe has been tested, not proved: `POINTER_DESIGN.md`, "
 | Stack overflow prints `astra: stack overflow` and exits 101 (vectored handler; other exceptions are not handled). | `runtime.asm` `astra_veh` | `tests/runtime/stack_overflow_*` |
 | `rsp` is 16-byte aligned at every call. | frame sizes are multiples of 16 | generated `.asm` read; all runtime tests |
 | Slots of sibling blocks and of per-statement call blocks are reused; a block with an address-taken local keeps its slots. | `sema.asm` | `hard_block_reuse`, `hard_addr_*`, `hard_taint_slot_reuse` |
-| Escape marks are keyed by a per-function variable id, not by frame offset. | `sema.asm` `sm_new_vid` | `hard_taint_slot_reuse` |
+| What is known of a variable (`LIFETIME_ANALYSIS.md`) is keyed by a per-function id, not by frame offset. | `sema.asm` `sm_new_vid` | `hard_taint_slot_reuse` |
 | Unknown types (`Void`, `AnyType`) are rejected where a value type is required. | `sema.asm` | `tests/diagnostics/type_*` |
 | Fixed compiler limits fail with `E0201`/`E0203` and a source span, instead of crashing or silently truncating. | see section 2 | `tests/diagnostics/limit_*`, `frame_*` |
 
@@ -86,9 +86,6 @@ exit code 101. No undefined behaviour follows.
 
 The program is accepted and runs; the result may be wrong or undefined.
 
-* **Dangling pointers to locals** whose block has ended are not detected. A
-  block that took an address keeps its slots, so the pointer does not alias
-  another variable, but reading it still returns whatever the dead block left.
 * **`rsi` and `rdi` are not preserved** by generated code (`rep movsb`); a
   generated function must not be used as a Win64 callback.
 * Sources of the same name share `build\<name>.exe`; a second one is refused
@@ -99,8 +96,7 @@ The program is accepted and runs; the result may be wrong or undefined.
 
 ### 3.3 Not yet investigated
 
-* 8.3 short names, paths over `MAX_PATH`, global arrays over 2 GB, short file
-  writes.
+* 8.3 short names, global arrays over 2 GB, short file writes.
 * Anything involving threads or signals: the runtime is single-threaded and
   nothing else is claimed.
 

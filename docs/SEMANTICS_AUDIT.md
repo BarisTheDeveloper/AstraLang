@@ -126,7 +126,7 @@ current list is in `ARCHITECTURE_REVIEW_STAGE3_9.md`.
 
 | Item | Class |
 |---|---|
-| Pointers to a variable whose block has ended | Unsupported by current architecture (accepted and run, not detected) |
+| Pointers to a variable whose block has ended | Correctly implemented since December 2026: the variable lives for as long as it is pointed to (`LIFETIME_ANALYSIS.md`) |
 | Unknown `--flags` ignored | Known and permitted |
 | The same file name in different directories writes the same `build\<name>.exe` | Known and permitted |
 | Non-ASCII file names (ANSI Win32 APIs) | Correctly implemented since Stage 15 (a manifest makes them UTF-8) |
