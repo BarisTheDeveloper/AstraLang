@@ -1,5 +1,5 @@
 process main() {
     String s = "a";
-    s += "b";
+    s -= "b";
     io.println(s);
 }
