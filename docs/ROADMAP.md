@@ -25,7 +25,7 @@ This is the first stage that needs heap allocation, so it also brings
 `astra_alloc` into the language surface and makes `new`/ownership rules
 explicit.
 
-**Stage 4 — classes and methods.** Class declarations, `init`, visibility
+**Stage 4 — classes.** (Structs have methods, stage 15.) Class declarations, `init`, visibility
 (`priv`/`pub`/`prot` become meaningful), method dispatch, `override`.
 
 **Stage 5 — modules.** Done, as "Stage 11" of the stage logs: `docs/STAGE11.md`.

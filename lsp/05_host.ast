@@ -54,6 +54,7 @@ process sym_of(Int tok) -> Int { return SYM[tok >> 16][tok & 65535]; }
 process end_of(Int n) -> Int { return ENDS[n >> 16][n & 65535]; }
 
 process note_type(Int tok, Int s) { set_sym(tok, sy(SY_STRUCT, s)); }
+process note_method(Int tok, Int f) { set_sym(tok, sy(SY_FN, f)); }
 
 process note_module(Int tok, Int m) {
     set_sym(tok, sy(SY_MODULE, m));

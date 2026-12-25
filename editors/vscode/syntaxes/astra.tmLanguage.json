@@ -90,6 +90,7 @@
         { "name": "keyword.control.in.astra", "match": "(?<=\\w\\s)in\\b(?=\\s+[\\w\"\\[(*&])(?!\\s+in\\b)" },
         { "name": "storage.modifier.visibility.astra", "match": "\\b(?:pub|priv|prot)\\b" },
         { "name": "storage.modifier.astra", "match": "\\b(?:const|global)\\b" },
+        { "name": "variable.language.self.astra", "match": "\\bself\\b" },
         { "name": "storage.type.let.astra", "match": "\\blet\\b(?=\\s+[A-Za-z_])" },
         { "name": "storage.type.function.astra", "match": "\\bprocess\\b" },
         { "name": "storage.type.struct.astra", "match": "\\bstruct\\b" },

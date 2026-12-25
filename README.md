@@ -30,6 +30,7 @@ Working today:
 * full operator set with correct precedence, short-circuit `&&`/`||`
 * **structs**: declarations, field read/write, nested structs, value semantics
   (copy on init and on assignment)
+* **methods** on structs: `p.move(1, 2)` with `self`, `Point.make(1, 2)` without
 * **fixed-size arrays**: `Int[4] xs;`, multi-dimensional, arrays of structs and
   inside structs, bounds checked at compile time and at run time
 * **functions** take and return structs and arrays by value, and pointers
@@ -55,10 +56,10 @@ Working today:
   `module.name` (`docs/LANGUAGE_SPEC.md`, section 8)
 * a **standard library** in Astra: `std.io`, `std.string`, `std.math`,
   `std.convert`, `std.memory`, `std.collections`, `std.fs`, `std.sys` (`docs/STDLIB.md`)
-* about 5900 automated tests (`bash tests/run_tests.sh`)
+* about 7000 automated tests (`bash tests/run_tests.sh`)
 
-Not implemented: heap arrays, pointer arithmetic, classes, methods,
-generics, `AnyType`, namespaces, macros, async, threads,
+Not implemented: heap arrays, pointer arithmetic, classes, generics,
+`AnyType`, namespaces, macros, async, threads,
 exceptions, inlining and loop optimisation.
 
 Known limitations are listed in `CLAUDE.md`.

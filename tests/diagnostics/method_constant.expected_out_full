@@ -1,0 +1,6 @@
+error[E0104]: assignment to a constant
+  --> tests/diagnostics/method_constant.ast:17:11
+   |
+ 17 |     n = C.sum();
+   |           ^^^ a method may change its struct, so it needs a variable
+error: could not compile 'tests/diagnostics/method_constant.ast' due to 1 previous error

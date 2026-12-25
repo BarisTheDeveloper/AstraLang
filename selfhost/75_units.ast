@@ -148,6 +148,7 @@ process interface_hash(Int m) -> String {
     hash_imports(m);
     Int skip = 0;                   // 1: up to the next brace, 2: inside the braces
     Int depth = 0;
+    Int owner = 0;                  // the struct it is in
     for (Int t = MODS[m].first; t < MODS[m].last; t++) {
         Int k = tk_kind(t);
         if (skip == 2) {
@@ -162,8 +163,11 @@ process interface_hash(Int m) -> String {
         }
         if (k == T_RBRACE) { depth -= 1; }
         if (k == T_SEMI) { skip = 0; }  // a runtime function
-        if (depth == 0 && k == T_IDENT && tk_kind(t + 1) == T_LPAREN) {
-            Int name = mangled_in(tk_val(t), m);
+        if (depth == 0 && k == K_struct) { owner = tk_val(t + 1); }
+        if (k == T_IDENT && tk_kind(t + 1) == T_LPAREN && (depth == 0 || tk_kind(t - 1) == K_process)) {
+            Int name = tk_val(t);
+            if (depth > 0) { name = method_name(NAMES[owner], name); }
+            name = mangled_in(name, m);
             if (name >= 0 && NAME_FN[name] != 0 && !inline_candidate(NAME_FN[name] - 1)) { skip = 1; }
         }
         hash_byte(k);

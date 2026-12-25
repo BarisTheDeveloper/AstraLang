@@ -1,0 +1,6 @@
+error[E0103]: undefined function
+  --> tests/diagnostics/method_unknown.ast:16:7
+   |
+ 16 |     p.jump(1);
+   |       ^^^^ this struct has no method with that name
+error: could not compile 'tests/diagnostics/method_unknown.ast' due to 1 previous error

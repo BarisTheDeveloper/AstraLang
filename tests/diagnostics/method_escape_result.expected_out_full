@@ -1,0 +1,6 @@
+error[E0120]: invalid address-of
+  --> tests/diagnostics/method_escape_result.ast:14:25
+   |
+ 14 | process main() { KEEP = Point.make(1).at(); }
+   |                         ^^^^^^^^^^^^^^^^ the address of a local would outlive it: it is stored in a global
+error: could not compile 'tests/diagnostics/method_escape_result.ast' due to 1 previous error

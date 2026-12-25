@@ -108,6 +108,7 @@ sm_nnameid:  dq 0
 
 section .bss
 sm_calldepth: resq 1
+sm_mtok:      resq 1                  ; see sm_method_fn
 sm_prog:    resq 1                      ; the N_PROGRAM
 each_count:  resd 1
              resd 1
@@ -288,7 +289,12 @@ t_esc_callee_t: db "the address of a local would outlive it: the callee stores i
 t_null_use:     db "null is only usable where a pointer is expected", 0
 t_ptr_op:       db "pointers support only == and !=; there is no pointer arithmetic", 0
 t_ptr_index:    db "a pointer cannot be indexed; use *p", 0
-t_ptr_member:   db "use (*p).name to reach a field through a pointer", 0
+t_is_method:    db "this is a method: it needs '()' behind it", 0
+t_no_methods:   db "only a struct has methods", 0
+t_no_method:    db "this struct has no method with that name", 0
+t_with_self:    db "a method with 'self' is called on a value, not on the struct", 0
+t_no_self:      db "a method without 'self' is called on the struct, not on a value", 0
+t_self_const:   db "a method may change its struct, so it needs a variable", 0
 t_delete:       db "only a Ptr[T] or null can be deleted", 0
 t_deref:        db "only a Ptr[T] can be dereferenced", 0
 t_frame:        db "this function needs more than 32 MiB of locals", 0
@@ -330,6 +336,10 @@ t_agg_print:    db "this value cannot be printed", 0
 extern ps_names
 extern ps_name_id
 extern mod_enum
+extern mod_type
+extern mod_private
+extern mod_own_name
+global sm_has_method
 extern mod_span
 extern mod_bind
 extern mod_bad_name
@@ -1383,11 +1393,44 @@ sm_collect_structs:
 .fld_done:
         inc     qword [sm_nstruct]
         cmp     dword [r13+ST_ENUM], 0
-        je      .next
+        je      .methods
         mov     rcx, r12
         mov     rdx, r13
         call    sm_enum_text
         jmp     .next
+; a method called as a field
+.methods:
+        mov     rbx, [r12+NA_NEXT]
+.method:
+        test    rbx, rbx
+        jz      .next
+        cmp     dword [rbx+NA_KIND], N_FN
+        jne     .next
+        test    dword [rbx+NA_FLAGS], FL_METHOD
+        jz      .next
+        mov     rcx, [rbx+NA_A]
+        mov     edx, [rbx+NA_LEN]
+        call    mod_plain
+.short:
+        inc     rcx                       ; behind the dot
+        dec     rdx
+        cmp     byte [rcx-1], '.'
+        jne     .short
+        mov     r8, rdx
+        mov     rdx, rcx
+        mov     ecx, [sm_nstruct]
+        dec     ecx
+        call    sm_field_lookup
+        test    rax, rax
+        jz      .method_next
+        lea     rcx, [rel t_dup_field]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_REDEF_STRUCT
+        call    err_node
+.method_next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .method
 .too_many_names:
         lea     rcx, [rel t_type_names]
         call    tail_str
@@ -1421,6 +1464,18 @@ sm_collect_structs:
         mov     rcx, r12
         mov     edx, E_REDEF_STRUCT
         call    err_node
+        ; its methods are not looked at
+.drop:
+        mov     rax, [r12+NA_NEXT]
+        test    rax, rax
+        jz      .next
+        cmp     dword [rax+NA_KIND], N_FN
+        jne     .next
+        test    dword [rax+NA_FLAGS], FL_METHOD
+        jz      .next
+        mov     rax, [rax+NA_NEXT]
+        mov     [r12+NA_NEXT], rax
+        jmp     .drop
 .next:
         mov     r12, [r12+NA_NEXT]
         jmp     .loop
@@ -6008,8 +6063,16 @@ check_expr:
         jae     .argc_check
         mov     edx, [rax+F_PTYPES+r13*4]
 .argc_check:
+        test    r13d, r13d
+        jnz     .argc_unseen
+        test    dword [r12+NA_FLAGS], FL_METHOD
+        jz      .argc_unseen
+        mov     eax, [rbx+NA_TTYPE]       ; the value in front of the dot
+        jmp     .argc_type
+.argc_unseen:
         mov     rcx, rbx
         call    sm_check_as
+.argc_type:
         mov     [rbp-40], eax
         mov     rdx, [r12+NA_E]
         cmp     r13d, [rdx+F_NPARAM]
@@ -6107,7 +6170,7 @@ check_expr:
         mov     rax, [r12+NA_A]
         mov     rax, [rax+NA_A]           ; base ident node
         cmp     dword [rax+NA_KIND], N_IDENT
-        jne     .call_bad
+        jne     .call_ns_bad
         mov     rax, [rax+NA_A]           ; base token
         cmp     dword [rax+TK_LEN], 2
         jne     .call_ns_bad
@@ -6241,16 +6304,366 @@ check_expr:
         mov     eax, TY_VOID
         jmp     .fin
 .call_ns_bad:
-        lea     rcx, [rel t_undef]
-        call    tail_str
         mov     rcx, r12
-        mov     edx, E_UNDEF_FN
-        call    err_node
-        mov     rdi, [rbp-40]
+        call    sm_method
+        test    eax, eax
+        jnz     .call                     ; it calls a function now
         mov     eax, TY_ERROR
         jmp     .fin
 
 .fin:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        mov     r13, [rbp-24]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_method_fn(ecx = struct, rdx = name of a method, r8 = length) -> rax = its entry in
+; the function table or 0; sm_mtok = a token with the name of that function
+; ---------------------------------------------------------------------------
+sm_method_fn:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], rdx
+        mov     [rbp-32], r8
+        call    sm_struct_at
+        mov     r12, rax
+        mov     ecx, [r12+8]
+        add     ecx, [rbp-32]
+        add     ecx, TK_SIZE + 8
+        call    arena_alloc
+        mov     rbx, rax
+        mov     [sm_mtok], rax
+        mov     dword [rbx+TK_TYPE], TT_IDENT
+        lea     rax, [rbx+TK_SIZE]
+        mov     [rbx+TK_PTR], rax
+        mov     rcx, [r12]                ; `Point` of `Point@2`
+        mov     edx, [r12+8]
+        call    mod_plain
+        mov     [rbp-40], rdx
+        mov     r8, [rbx+TK_PTR]
+        mov     r9, rdx
+        call    .copy
+        mov     byte [r8], '.'
+        inc     r8
+        mov     rcx, [rbp-24]
+        mov     r9, [rbp-32]
+        call    .copy
+        mov     rcx, [r12]                ; and `@2`
+        add     rcx, [rbp-40]
+        mov     r9d, [r12+8]
+        sub     r9, [rbp-40]
+        call    .copy
+        mov     rcx, [rbx+TK_PTR]
+        mov     rdx, r8
+        sub     rdx, rcx
+        mov     [rbx+TK_LEN], edx
+        call    sm_lookup_fn
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+; (rcx = from, r8 = to, r9 = length) -> r8 behind it
+.copy:
+        test    r9, r9
+        jz      .copied
+        mov     al, [rcx]
+        mov     [r8], al
+        inc     rcx
+        inc     r8
+        dec     r9
+        jmp     .copy
+.copied:
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_struct_behind(ecx = type) -> eax = the struct it is or points to, -1: none,
+;   -2: an undeclared one; edx = the type of that struct
+; ---------------------------------------------------------------------------
+sm_struct_behind:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-4], ecx
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .value
+        mov     ecx, [rbp-4]
+        call    ty_elem
+        mov     [rbp-4], eax
+        mov     ecx, eax
+        call    ty_kind
+.value:
+        mov     ecx, -2
+        cmp     eax, TY_NAMED
+        je      .none
+        mov     ecx, -1
+        cmp     eax, TY_STRUCT
+        jne     .none
+        mov     ecx, [rbp-4]
+        call    ty_sid
+        mov     edx, [rbp-4]
+        leave
+        ret
+.none:
+        mov     eax, ecx
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_has_method(rcx = N_MEMBER `a.f`) -> eax = 1 when a is a variable whose struct has a
+; method f; a module may be called a as well
+; ---------------------------------------------------------------------------
+sm_has_method:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        jne     .no
+        call    node_name
+        mov     [rbp-16], rax
+        mov     [rbp-24], rdx
+        mov     rcx, rax
+        call    sm_lookup_local
+        test    rax, rax
+        jz      .global
+        mov     ecx, [rax+L_TYPE]
+        jmp     .type
+.global:
+        mov     rcx, [rbp-16]
+        mov     rdx, [rbp-24]
+        call    mod_own_name
+        mov     rcx, rax
+        call    sm_lookup_global
+        test    rax, rax
+        jz      .no
+        mov     ecx, [rax+G_TYPE]
+.type:
+        call    sm_struct_behind
+        test    eax, eax
+        js      .no
+        mov     ecx, eax
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_B]
+        mov     rdx, [rax+TK_PTR]
+        mov     r8d, [rax+TK_LEN]
+        call    sm_method_fn
+        test    rax, rax
+        jz      .no
+        mov     eax, 1
+        leave
+        ret
+.no:
+        xor     eax, eax
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_method(rcx = N_CALL of an N_MEMBER) -> eax = 1 when it is a call of a function now,
+;   with the address of what is in front of the dot as its first argument; 0: reported
+; ---------------------------------------------------------------------------
+sm_method:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 112
+        mov     [rbp-8], rbx
+        mov     [rbp-16], r12
+        mov     [rbp-24], r13
+        mov     rbx, rcx
+        mov     r12, [rbx+NA_A]
+        mov     r13, [r12+NA_A]           ; in front of the dot
+        ; from here on the call covers that and the name
+        mov     eax, [r12+NA_LINE]
+        cmp     eax, [rbx+NA_LINE]
+        jne     .placed
+        mov     eax, [r12+NA_COL]
+        add     eax, [r12+NA_SPAN]
+        sub     eax, [rbx+NA_COL]
+        jle     .placed
+        mov     [rbx+NA_SPAN], eax
+.placed:
+        mov     dword [rbp-28], 1         ; the name of a struct?
+        cmp     dword [r13+NA_KIND], N_TYPE
+        je      .type
+        cmp     dword [mod_n], 1
+        ja      .value                    ; mod_bind did it
+        mov     rcx, r12
+        call    mod_type
+        test    eax, eax
+        jz      .value
+.type:
+        mov     ecx, [r13+NA_D]
+        cmp     ecx, -1
+        je      .no                       ; reported
+        mov     [rbp-32], ecx
+        call    sm_struct_at
+        cmp     dword [rax+ST_ENUM], 0
+        jne     .not_struct
+        jmp     .function
+.value:
+        mov     dword [rbp-28], 0
+        cmp     dword [r13+NA_KIND], N_IDENT
+        jne     .check
+        mov     rcx, r13
+        call    node_name
+        mov     [rbp-48], rax
+        mov     [rbp-56], rdx
+        mov     rcx, rax
+        call    sm_lookup_local
+        test    rax, rax
+        jnz     .check
+        mov     rcx, [rbp-48]
+        mov     rdx, [rbp-56]
+        call    sm_lookup_global
+        test    rax, rax
+        jnz     .check
+        mov     rcx, [rbp-48]
+        mov     rdx, [rbp-56]
+        call    mod_bad_name              ; already reported
+        test    eax, eax
+        jnz     .no
+        lea     rcx, [rel t_undef]
+        mov     rdx, r13
+        jmp     .report
+.check:
+        inc     qword [sm_calldepth]
+        cmp     qword [sm_calldepth], MAX_CALL_NEST + 1
+        jne     .depth_ok
+        lea     rcx, [rel t_call_deep]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_LIMIT
+        call    err_node
+.depth_ok:
+        mov     rcx, r13
+        call    check_expr
+        dec     qword [sm_calldepth]
+        mov     [rbp-36], eax
+        cmp     eax, TY_ERROR
+        je      .no
+        mov     ecx, eax
+        call    sm_struct_behind
+        cmp     eax, -2
+        je      .no
+        cmp     eax, -1
+        je      .not_struct
+        mov     [rbp-32], eax
+.function:
+        mov     ecx, [rbp-32]
+        mov     rax, [r12+NA_B]
+        mov     rdx, [rax+TK_PTR]
+        mov     r8d, [rax+TK_LEN]
+        call    sm_method_fn
+        test    rax, rax
+        jz      .unknown
+        mov     r8, [rax+F_NODE]
+        mov     [rbp-64], r8
+        mov     ecx, [r8+NA_LINE]
+        shr     ecx, MOD_SHIFT
+        cmp     ecx, [mod_cur]
+        je      .visible
+        test    dword [r8+NA_FLAGS], FL_PUB
+        jnz     .visible
+        mov     rcx, [r8+NA_A]
+        mov     edx, [r8+NA_LEN]
+        mov     r9, r12
+        call    mod_private
+        jmp     .no
+.visible:
+        mov     eax, [r8+NA_FLAGS]
+        and     eax, FL_SELF
+        cmp     dword [rbp-28], 0
+        je      .on_value
+        lea     rcx, [rel t_with_self]
+        test    eax, eax
+        jnz     .report_name
+        jmp     .convert
+.on_value:
+        lea     rcx, [rel t_no_self]
+        test    eax, eax
+        jz      .report_name
+        ; the address
+        mov     ecx, [rbp-36]
+        call    ty_kind
+        mov     ecx, eax
+        mov     rax, r13
+        cmp     ecx, TY_PTR
+        je      .address
+        mov     rax, [r13+NA_A]
+        cmp     dword [r13+NA_KIND], N_DEREF
+        je      .address
+        mov     rcx, r13
+        call    sm_place_root
+        cmp     dword [rax+NA_KIND], N_IDENT
+        jne     .no_variable
+        lea     rcx, [rel t_self_const]
+        mov     edx, E_CONST
+        test    dword [rax+NA_FLAGS], FL_CONST
+        jnz     .report_code
+        test    dword [rax+NA_FLAGS], FL_GLOBAL
+        jnz     .place
+        mov     rcx, rax
+        call    node_name
+        mov     rcx, rax
+        call    sm_lookup_local
+        test    rax, rax
+        jz      .place
+        mov     dword [rax+L_ADDR], 1
+        jmp     .place
+.no_variable:
+        mov     rcx, r13
+        call    sm_require_place
+.place:
+        mov     ecx, N_ADDR
+        mov     rdx, r13
+        call    each_node
+        mov     [rbp-72], rax
+        mov     [rax+NA_A], r13
+        mov     ecx, [rbp-36]
+        call    ty_ptr
+        mov     ecx, eax
+        mov     rax, [rbp-72]
+        mov     [rax+NA_TTYPE], ecx
+.address:
+        mov     rcx, [rbx+NA_B]
+        mov     [rax+NA_NEXT], rcx
+        mov     [rbx+NA_B], rax
+        or      dword [rbx+NA_FLAGS], FL_METHOD
+.convert:
+        mov     dword [r12+NA_KIND], N_IDENT
+        mov     rax, [sm_mtok]
+        mov     [r12+NA_A], rax
+        mov     rcx, [rax+TK_PTR]
+        mov     [r12+NA_B], rcx
+        mov     ecx, [rax+TK_LEN]
+        mov     [r12+NA_LEN], ecx
+        mov     eax, 1
+        jmp     .out
+.not_struct:
+        lea     rcx, [rel t_no_methods]
+        jmp     .report_name
+.unknown:
+        lea     rcx, [rel t_no_method]
+.report_name:
+        mov     rdx, r12
+.report:
+        mov     r12, rdx
+        mov     edx, E_UNDEF_FN
+.report_code:
+        mov     [rbp-76], edx
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, [rbp-76]
+        call    err_node
+.no:
+        xor     eax, eax
+.out:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         mov     r13, [rbp-24]
@@ -6292,11 +6705,14 @@ sm_member:
         je      .err
         mov     ecx, eax
         call    ty_kind
+        cmp     eax, TY_PTR
+        je      .pointer
         cmp     eax, TY_STRUCT
         jne     .not_struct
         mov     rcx, [rbp-24]
         mov     rcx, [rcx+NA_A]
         call    sm_require_place
+.struct:
         mov     ecx, [rbp-32]
         call    ty_sid
         mov     [rbp-36], eax
@@ -6325,6 +6741,27 @@ sm_member:
         mov     [rcx+NA_TTYPE], edx
         mov     eax, edx
         jmp     .out
+; p.x is (*p).x
+.pointer:
+        mov     ecx, [rbp-32]
+        call    ty_elem
+        mov     [rbp-40], eax
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        jne     .not_struct
+        mov     ecx, N_DEREF
+        mov     rdx, [rbp-24]
+        mov     rdx, [rdx+NA_A]
+        call    each_node
+        mov     rcx, [rbp-24]
+        mov     rdx, [rcx+NA_A]
+        mov     [rax+NA_A], rdx
+        mov     [rcx+NA_A], rax
+        mov     ecx, [rbp-40]
+        mov     [rax+NA_TTYPE], ecx
+        mov     [rbp-32], ecx
+        jmp     .struct
 .not_struct:
         ; a value of an undeclared type was already reported (E0111)
         mov     ecx, [rbp-32]
@@ -6335,10 +6772,6 @@ sm_member:
         call    ty_kind
         lea     rcx, [rel t_not_struct]
         mov     r12d, E_NOTAGG
-        cmp     eax, TY_PTR
-        jne     .ns_null
-        lea     rcx, [rel t_ptr_member]
-.ns_null:
         cmp     eax, TY_NULL
         jne     .ns_report
         lea     rcx, [rel t_null_use]
@@ -6352,7 +6785,16 @@ sm_member:
         mov     eax, TY_ERROR
         jmp     .out
 .no_field:
+        mov     ecx, [rbp-36]
+        mov     rax, [rbp-24]
+        mov     rax, [rax+NA_B]
+        mov     rdx, [rax+TK_PTR]
+        mov     r8d, [rax+TK_LEN]
+        call    sm_method_fn
         lea     rcx, [rel t_no_field]
+        lea     rdx, [rel t_is_method]
+        test    rax, rax
+        cmovnz  rcx, rdx
         call    tail_str
         mov     rcx, [rbp-24]
         mov     edx, E_NOFIELD
@@ -7028,7 +7470,7 @@ sm_taint_of:
         cmp     dword [rax+NA_KIND], N_DEREF
         je      .through                  ; &(*p).f points where p does
         cmp     dword [rax+NA_KIND], N_IDENT
-        jne     .no
+        jne     .yes                      ; of a value a call gave back
         test    dword [rax+NA_FLAGS], FL_GLOBAL
         jnz     .addr_global
         jmp     .yes
@@ -8308,7 +8750,7 @@ sm_depth_walk:
         cmp     eax, N_BLOCK
         je      .list_a
         cmp     eax, N_CALL
-        je      .list_b
+        je      .call
         cmp     eax, N_ARRAY
         je      .list_b
         cmp     eax, N_FN
@@ -8449,6 +8891,20 @@ sm_depth_walk:
         mov     rcx, [rbp-8]
         mov     rbx, [rcx+NA_A]
         jmp     .list
+; `a.f(b)`: a, then the arguments
+.call:
+        mov     rcx, [rbp-8]
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_MEMBER
+        jne     .list_b
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_IDENT
+        je      .list_b
+        mov     edx, [rbp-12]
+        inc     edx
+        call    sm_depth_walk
+        test    eax, eax
+        jnz     .out
 .list_b:
         mov     rcx, [rbp-8]
         mov     rbx, [rcx+NA_B]

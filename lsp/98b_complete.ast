@@ -6,7 +6,8 @@ global Int C_MOD = 0;               // for this module
 global String[4096] C_SEEN;         // names in the list
 global Int NC_SEEN = 0;
 
-const Int CK_FUNCTION = 3;          // CompletionItemKind
+const Int CK_METHOD = 2;            // CompletionItemKind
+const Int CK_FUNCTION = 3;
 const Int CK_FIELD = 5;
 const Int CK_VARIABLE = 6;
 const Int CK_MODULE = 9;
@@ -56,12 +57,12 @@ process item_of(Int s, Int group) {
     Int k = sy_kind(s);
     Int kind = CK_VARIABLE;
     __sb_reset(B_LIST);
-    if (k == SY_FN) { kind = CK_FUNCTION; put_signature(B_LIST, sy_index(s)); }
+    if (k == SY_FN) { kind = CK_FUNCTION; if (is_method(sy_index(s))) { kind = CK_METHOD; } put_signature(B_LIST, sy_index(s)); }
     else if (k == SY_STRUCT && is_enum_struct(sy_index(s))) { kind = CK_ENUM; __sb_puts(B_LIST, "enum in "); __sb_puts(B_LIST, module_name(tk_mod(decl_token(s)))); }
     else if (k == SY_STRUCT) { kind = CK_STRUCT; __sb_puts(B_LIST, "struct in "); __sb_puts(B_LIST, module_name(tk_mod(decl_token(s)))); }
     else if (is_value(s)) { kind = CK_VALUE; put_declaration(B_LIST, s); }
     else if (k == SY_FIELD) { kind = CK_FIELD; put_type(B_LIST, FIELDS[sy_index(s)].ty); }
-    else if (k == SY_LOCAL) { put_type(B_LIST, LV[sy_index(s)].ty); }
+    else if (k == SY_LOCAL) { put_type(B_LIST, local_type(sy_index(s))); }
     else { put_type(B_LIST, GLOBALS[sy_index(s)].ty); }
     if (is_const(s)) { kind = CK_CONSTANT; }
     item(name, kind | group << 8, __sb_str(B_LIST), doc_of(s));
@@ -76,7 +77,7 @@ process module_items(Int m, Bool own, Bool types_only, Int group) {
     }
     if (types_only) { return; }
     for (Int f = 0; f < NFNS; f++) {
-        if (tk_mod(ntk(FNS[f].node)) == m && !is_made_fn(f) && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
+        if (tk_mod(ntk(FNS[f].node)) == m && !is_made_fn(f) && !is_method(f) && (own || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), group); }
     }
     for (Int g = 0; g < NGLOBALS; g++) {
         if (tk_mod(ntk(GLOBALS[g].node)) == m && (own || is_public_symbol(sy(SY_VAR, g)))) { item_of(sy(SY_VAR, g), group); }
@@ -178,12 +179,29 @@ process chain_type(Int t, Int depth) -> Int {
         indexed += 1;
         if (e < 0) { return 0; }
     }
-    if (tk_kind(e) != T_IDENT) { return 0; }
     Int ty = 0;
+    if (tk_kind(e) == T_RPAREN) {       // what a function gives
+        Int open = 0;
+        while (e >= 0) {
+            if (tk_kind(e) == T_RPAREN) { open += 1; }
+            if (tk_kind(e) == T_LPAREN) { open -= 1; }
+            e -= 1;
+            if (open == 0) { break; }
+        }
+        if (e < 0 || tk_kind(e) != T_IDENT) { return 0; }
+        Int f = sym_of(e);
+        if (f == 0) { f = function_named(e); }
+        if (sy_kind(f) != SY_FN) { return 0; }
+        ty = nty(FNS[sy_index(f)].node);
+        while (indexed > 0 && ty > 0 && TYS[ty].kind == TK_ARRAY) { ty = TYS[ty].elem; indexed -= 1; }
+        if (indexed > 0) { return 0; }
+        return ty;
+    }
+    if (tk_kind(e) != T_IDENT) { return 0; }
     if (e > 0 && tk_kind(e - 1) == T_DOT) {
         Int bt = chain_type(e - 1, depth + 1);
-        if (bt <= 0 || TYS[bt].kind != TK_STRUCT) { return 0; }
-        Int s = TYS[bt].sid;
+        Int s = struct_behind(bt);
+        if (s < 0) { return 0; }
         for (Int i = 0; i < STRUCTS[s].count; i++) {
             if (FIELDS[STRUCTS[s].first + i].name == tk_val(e)) { ty = FIELDS[STRUCTS[s].first + i].ty; }
         }
@@ -200,22 +218,51 @@ process chain_type(Int t, Int depth) -> Int {
 
 process is_visible_local(Int v, Int t) -> Bool { return LV[v].from <= t && t < LV[v].to; }
 
+// the struct whose member is behind the dot at token `dot`, -1: none
+process struct_before(Int m, Int dot) -> Int {
+    Int s = type_at(m, dot - 1);
+    if (s >= 0 && !is_enum_struct(s) && !names_variable(m, dot - 1)) { return s; }
+    return struct_behind(type_before(dot));
+}
+
+// is there a variable with the name at token t?
+process names_variable(Int m, Int t) -> Bool {
+    String name = token_text(t);
+    for (Int v = 0; v < NLV; v++) { if (is_visible_local(v, t) && NAMES[LV[v].name] == name) { return true; } }
+    for (Int g = 0; g < NGLOBALS; g++) {
+        if (tk_mod(ntk(GLOBALS[g].node)) == m && plain_name(GLOBALS[g].name) == name) { return true; }
+    }
+    return false;
+}
+
 // the enum that the name at token t of module m is, -1: none
 process enum_at(Int m, Int t) -> Int {
+    Int s = type_at(m, t);
+    if (s >= 0 && !is_enum_struct(s)) { return -1; }
+    return s;
+}
+// the same, or a struct
+process type_at(Int m, Int t) -> Int {
     if (tk_kind(t) != T_IDENT) { return -1; }
     String name = token_text(t);
     String space = "";
     if (t > MODS[m].first + 1 && tk_kind(t - 1) == T_DOT) { space = token_text(t - 2); }
     for (Int s = 0; s < NSTRUCTS && space == ""; s++) {
-        if (is_enum_struct(s) && STRUCTS[s].mod == m && symbol_name(sy(SY_STRUCT, s)) == name) { return s; }
+        if (STRUCTS[s].mod == m && symbol_name(sy(SY_STRUCT, s)) == name) { return s; }
     }
     for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
         if (space != "" && NAMES[IMPS[i].ns] != space) { continue; }
         for (Int s = 0; s < NSTRUCTS; s++) {
-            if (is_enum_struct(s) && STRUCTS[s].mod == IMPS[i].mod && is_public_symbol(sy(SY_STRUCT, s)) && symbol_name(sy(SY_STRUCT, s)) == name) { return s; }
+            if (STRUCTS[s].mod == IMPS[i].mod && is_public_symbol(sy(SY_STRUCT, s)) && symbol_name(sy(SY_STRUCT, s)) == name) { return s; }
         }
     }
     return -1;
+}
+// the methods of struct s that module m can call: with `self` or without
+process method_items(Int m, Int s, Bool on_value) {
+    for (Int f = 0; f < NFNS; f++) {
+        if (is_method_of(f, s) && has_self(f) == on_value && (STRUCTS[s].mod == m || is_public_symbol(sy(SY_FN, f)))) { item_of(sy(SY_FN, f), 0); }
+    }
 }
 process value_items(Int s) {
     for (Int i = 0; i < STRUCTS[s].count; i++) { item_of(sy(SY_FIELD, STRUCTS[s].first + i), 0); }
@@ -250,16 +297,13 @@ process member_items(Int m, Int dot) {
     if (tk_kind(t) == T_IDENT && (!dotted || (t > first + 1 && token_text(t - 2) == "std"))) {
         String name = token_text(t);
         Bool whole = dotted;                // std.name
-        Bool variable = false;
-        if (!whole) {
-            for (Int v = 0; v < NLV; v++) { variable = variable || (is_visible_local(v, dot) && NAMES[LV[v].name] == name); }
-            for (Int g = 0; g < NGLOBALS; g++) {
-                variable = variable || (tk_mod(ntk(GLOBALS[g].node)) == m && plain_name(GLOBALS[g].name) == name);
-            }
-        }
+        Bool variable = !whole && names_variable(m, t);
         if (!variable) {
-            Int e = enum_at(m, t);
-            if (e >= 0 && !whole) { value_items(e); return; }
+            Int e = type_at(m, t);
+            if (e >= 0 && !whole) {
+                if (is_enum_struct(e)) { value_items(e); } else { method_items(m, e, false); }
+                return;
+            }
             if (name == "io") { print_items(); }
             if (name == "std" && !whole) {
                 for (Int i = MODS[m].imports; i != 0; i = IMPS[i].next) {
@@ -272,12 +316,15 @@ process member_items(Int m, Int dot) {
             return;
         }
     }
-    Int e = enum_at(m, t);
-    if (dotted && e >= 0) { value_items(e); return; }
-    Int ty = type_before(dot);
-    if (ty <= 0 || TYS[ty].kind != TK_STRUCT) { return; }
-    Int s = TYS[ty].sid;
+    Int e = type_at(m, t);
+    if (dotted && e >= 0) {
+        if (is_enum_struct(e)) { value_items(e); return; }
+        if (sy_kind(sym_of(t)) != SY_FIELD) { method_items(m, e, false); return; }
+    }
+    Int s = struct_behind(type_before(dot));
+    if (s < 0 || is_enum_struct(s)) { return; }
     for (Int i = 0; i < STRUCTS[s].count; i++) { item_of(sy(SY_FIELD, STRUCTS[s].first + i), 0); }
+    method_items(m, s, true);
 }
 
 // is byte `at`, which is in no token but a text, inside a comment?
@@ -356,6 +403,13 @@ process completion_items(Int m, Int at) {
         if (body <= t && t + 1 < end_of(n)) { inside = f; }
     }
     if (inside < 0) {
+        for (Int s = 0; s < NSTRUCTS; s++) {
+            if (is_enum_struct(s) || STRUCTS[s].mod != m || STRUCTS[s].tok > t || struct_end(s) <= t) { continue; }
+            if (k == T_SEMI || k == T_RBRACE || k == T_LBRACE) { keyword("pub", "other modules can call it"); }
+            if (k == T_SEMI || k == T_RBRACE || k == T_LBRACE || k == K_pub) { keyword("process", "a method"); }
+            k = T_LPAREN;                   // nothing else but types
+            break;
+        }
         if (k == T_SEMI || k == T_RBRACE || k == K_pub || k == K_priv || k == K_prot || in_import(t) || (k == T_STR && in_import(t - 1))) { top_items(k); }
         type_items();
         namespace_items(m);

@@ -27,7 +27,7 @@ process last_token(Int s) -> Int {
     Int end = MODS[tk_mod(t)].last;
     if (sy_kind(s) == SY_FN && end_of(FNS[sy_index(s)].node) != 0) { return end_of(FNS[sy_index(s)].node) - 1; }
     Int close = T_SEMI;
-    if (sy_kind(s) == SY_STRUCT) { close = T_RBRACE; }
+    if (sy_kind(s) == SY_STRUCT) { return struct_end(sy_index(s)); }
     if (is_value(s)) {
         while (t < end - 1 && tk_kind(t + 1) != T_COMMA && tk_kind(t + 1) != T_RBRACE) { t += 1; }
         return t;
@@ -124,7 +124,7 @@ process put_declaration(Int h, Int s) {
     }
     if (k == SY_LOCAL || k == SY_FIELD) {
         if (is_const(s)) { __sb_puts(h, "const "); }
-        if (k == SY_LOCAL) { put_type(h, LV[i].ty); } else { put_type(h, FIELDS[i].ty); }
+        if (k == SY_LOCAL) { put_type(h, local_type(i)); } else { put_type(h, FIELDS[i].ty); }
         __sb_putc(h, 32);
         __sb_puts(h, symbol_name(s));
         return;
@@ -133,7 +133,18 @@ process put_declaration(Int h, Int s) {
     Int b = last_token(s);
     if (k == SY_VAR) { b -= 1; }
     String src = MODS[tk_mod(a)].src;
-    String text = __sub(src, tk_start(a), tk_end(b) - tk_start(a));
+    String text = "";
+    Int from = tk_start(a);
+    for (Int f = 0; f < NFNS && k == SY_STRUCT; f++) {      // methods without their bodies
+        if (!is_method_of(f, i)) { continue; }
+        Int open = ntk(FNS[f].node);
+        while (open < b && tk_kind(open) != T_LBRACE) { open += 1; }
+        Int close = end_of(FNS[f].node) - 1;
+        if (close <= open) { continue; }
+        text = cat3(text, __sub(src, from, tk_start(open) - from), "{ ... }");
+        from = tk_end(close);
+    }
+    text = cat2(text, __sub(src, from, tk_end(b) - from));
     if (__len(text) > 2000) { text = cat2(__sub(text, 0, 2000), "\n..."); }
     __sb_puts(h, text);
 }
@@ -254,7 +265,12 @@ process put_origin(Int h, Int s) {
             __sb_puts(h, ", in ");
         } else {
             if ((visibility(s) & F_PUB) != 0) { __sb_puts(h, "public "); } else { __sb_puts(h, "private "); }
-            if (k == SY_FN) { __sb_puts(h, "function in "); }
+            if (k == SY_FN && is_method(m0)) {
+                __sb_puts(h, "method of ");
+                Int o = owner_of(m0);
+                if (o >= 0) { __sb_puts(h, token_text(STRUCTS[o].tok)); }
+                __sb_puts(h, ", in ");
+            } else if (k == SY_FN) { __sb_puts(h, "function in "); }
             else if (k == SY_STRUCT && is_enum_struct(m0)) { __sb_puts(h, "enum in "); }
             else if (k == SY_STRUCT) { __sb_puts(h, "struct in "); }
             else if (is_const(s)) { __sb_puts(h, "constant in "); }
@@ -356,6 +372,14 @@ process function_named(Int t) -> Int {
     Int m = tk_mod(t);
     String name = token_text(t);
     Bool qualified = t > MODS[m].first + 1 && tk_kind(t - 1) == T_DOT;
+    if (qualified) {
+        Int s = struct_before(m, t - 1);
+        if (s >= 0) {
+            Int f = method_fn(s, tk_val(t));
+            if (f < 0) { return 0; }
+            return sy(SY_FN, f);
+        }
+    }
     for (Int f = 0; f < NFNS && !qualified; f++) {
         if (tk_mod(ntk(FNS[f].node)) == m && plain_name(FNS[f].name) == name) { return sy(SY_FN, f); }
     }
@@ -396,6 +420,7 @@ process do_signature(Int m, Int at) {
 process put_help(Int s, Int active) {
     __sb_reset(B_LIST);
     put_declaration(B_LIST, s);
+    if (sy_kind(s) == SY_FN && has_self(sy_index(s))) { active += 1; }
     if (sy_kind(s) == SY_PRINT) { PARAMS[0] = "value"; NPARAMS = 1; active = 0; }     // the same for all
     String label = __sb_str(B_LIST);
     answer();
@@ -425,7 +450,7 @@ process put_help(Int s, Int active) {
 // ---------------------------------------------------------------- outlines ---
 process symbol_kind(Int s) -> Int {
     Int k = sy_kind(s);
-    if (k == SY_FN) { return 12; }
+    if (k == SY_FN) { if (is_method(sy_index(s))) { return 6; } return 12; }
     if (k == SY_STRUCT) { if (is_enum_struct(sy_index(s))) { return 10; } return 23; }
     if (k == SY_FIELD) { if (is_value(s)) { return 22; } return 8; }
     if (k == SY_MODULE) { return 2; }
@@ -457,6 +482,11 @@ process put_outline(Int s) {
             if (i > 0) { out(","); }
             put_outline(sy(SY_FIELD, STRUCTS[d].first + i));
         }
+        for (Int f = 0; f < NFNS; f++) {
+            if (!is_method_of(f, d)) { continue; }
+            if (STRUCTS[d].count > 0) { out(","); }
+            put_outline(sy(SY_FN, f));
+        }
         out("]");
     }
     out("}");
@@ -483,7 +513,7 @@ process do_outline(Int m) {
             out(",\"selectionRange\":");
             put_token(B_OUT, t);
             out("}");
-        } else if (is_top(s, t)) {
+        } else if (is_top(s, t) && !(sy_kind(s) == SY_FN && is_method(sy_index(s)))) {
             if (more) { out(","); }
             more = true;
             put_outline(s);

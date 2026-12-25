@@ -13,7 +13,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | 5 | more than 4 parameters | done |
 | 6 | `for each` | done |
 | 7 | enums and `switch` | done |
-| 8 | methods on structs | open |
+| 8 | methods on structs, `p.x` through a pointer | done |
 | 9 | generics, growable lists of any type | open |
 
 ## 1. Joining text
@@ -104,6 +104,34 @@ There is no jump table; many cases are compared one after the other. Since they 
 a switch has at most about 990 values in its cases (`E0203`).
 
 The limit for fields went from 256 to 1024, shared by structs and enums.
+
+## 8. Methods
+
+A method is a function with a name that no source can write: `Point.move`, in module 2
+`Point.move@2`. The parser makes it (`parse_method`; `ps_owner` in `parse_fn`) and puts it
+behind its struct in the list of declarations, so everything that goes over the functions finds
+it there: both backends, the optimizer, inlining, incremental builds. `self` is a first
+parameter of type `Ptr[Point]`, and the parser writes `*self` wherever the source has `self`.
+
+A call `a.f(b)` is `N_METHOD` in the self-hosted compiler and an `N_CALL` of an `N_MEMBER` in the
+seed until it is checked. `check_method`, `sm_method` look at what is in front of the dot, find the function
+and make an ordinary call of it with the address of `a` as its first argument, which is marked
+as checked. Nothing behind the type checker knows of methods. For `p.x` with a pointer p the
+checker puts the `*` into the tree.
+
+With several modules, names are bound just before an expression is checked, and `m.f()` can be
+a function of module m or a method of a variable m. The variables in scope are known then, so
+`sm_has_method`, `on_variable` decide it by the type of the variable.
+
+The lifetime analysis (`docs/LIFETIME_ANALYSIS.md`) sees `&a` handed to a function, as if it
+were written, and `&` of the result of a call counts as the address of a local. It does
+not tell the address of `a` from what a method reads through it, so for a local `a` a method
+that returns a pointer out of it cannot be returned further (`E0120`).
+
+For incremental builds the body of a method is left out of the interface of its module, like
+that of a function, unless it may be copied into its callers.
+
+The language server gets the place of a method's name from `note_method` in `05_host.ast`.
 
 ## Outside
 

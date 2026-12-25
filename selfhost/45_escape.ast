@@ -78,7 +78,7 @@ process taint_of(Int n) -> Int {
         if (nty(n) == TY_ERR) { return 0; }
         Int r = taint_root(na(n));
         if (nk(r) == N_DEREF) { return taint_of(na(r)); }
-        if (nk(r) != N_VAR) { return 0; }
+        if (nk(r) != N_VAR) { return TM_LOCAL; }        // of a value a call gave back
         if (nd(r) == 1) { return TM_OUT | TM_GLB; }
         return TM_LOCAL;
     }

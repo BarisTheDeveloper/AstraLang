@@ -1,0 +1,6 @@
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/method_second_struct.ast:6:8
+   |
+ 6 | struct S { Int b; process g(self) { nothing; } }
+   |        ^ a struct with this name already exists
+error: could not compile 'tests/diagnostics/method_second_struct.ast' due to 1 previous error

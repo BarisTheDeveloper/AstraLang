@@ -27,7 +27,7 @@ COUNT=${2:-120}
 WORKERS=${JOBS:-4}                # JOBS=8: more at once
 [ -n "$SELF" ] && case $SELF in /*|?:*) ;; *) SELF="$ROOT/$SELF" ;; esac
 W="$ROOT/build/difftest"
-mkdir -p "$W"; rm -rf "$W"/w? "$W"/fail_* "$W"/result_*
+mkdir -p "$W"; rm -rf "$W"/w[0-9]* "$W"/fail_* "$W"/result_*
 
 r() { R=$((RANDOM % $1)); }
 
@@ -120,8 +120,10 @@ stmt() {
 # the EXT statements and the trap a program may end with
 ext_stmt() {
   local n m
-  r 15
+  r 17
   case $R in
+    15) int_expr 2; OUT+="    io.println(s.up($E), s.text() + s.next(s).text(), g1);"$'\n' ;;
+    16) int_expr 1; OUT+="    { Ptr[S] h = new S; h.f0 = $E; h.f1 = h.up(2); s = h.next(s).next(*h); io.println(h.text(), \"\${s.text()}\"); T a; a.in = s; a.in.up(3); a.list[1] = a.in.next(*h).up(1); io.println(a.in.f0, a.list[1]); delete h; }"$'\n' ;;
     0) r 2; n=$R; r 4; m=$R; int_expr 1
        case $m in 0) OUT+="    t$n = \"alpha\";"$'\n' ;; 1) OUT+="    t$n = \"\";"$'\n' ;;
                   2) OUT+="    t$n = t$((1-n));"$'\n' ;; 3) OUT+="    t$n = pick($E);"$'\n' ;; esac
@@ -166,7 +168,11 @@ program() {
   local i
   RANDOM=$1; LOOP=0
   OUT='#use std.io
-struct S { Int f0; Int f1; }
+struct S { Int f0; Int f1;
+    process up(self, Int k) -> Int { self.f0 += k; g1 ^= self.f1; return self.f0; }
+    process text(self) -> String { return "<${self.f0}, ${self.f1}>"; }
+    process next(self, S o) -> S { S r = self; r.f1 = o.up(r.f0); return r; }
+}
 global Int g0 = 3;
 global Int g1 = -7;
 process mix(Int a, Int b) -> Int { g0 += 1; return (a ^ (b << 1)) - g0; }
@@ -213,7 +219,7 @@ ov() {
 oe() {
   local d=$1 x
   if [ $d -le 0 ]; then ov; return; fi
-  r 25
+  r 30
   case $R in
     0|1|2) oe $((d-1)); x=$E; oe $((d-1)); E="($x + $E)" ;;
     3|4) oe $((d-1)); x=$E; oe $((d-1)); E="($x - $E)" ;;
@@ -237,6 +243,11 @@ oe() {
     22) E="(b * 8 + c)" ;;
     23) oe $((d-1)); x=$E; ov; E="($x << ($E & 15))" ;;
     24) E="addp(q.p)" ;;
+    25) E="p.tot()" ;;
+    26) oe $((d-1)); x=$E; ov; E="P.at($x, $E).tot()" ;;
+    27) oe $((d-1)); E="q.p.plus(p).plus(gp).up($E)" ;;
+    28) oe $((d-1)); E="big.at($E).up(3)" ;;
+    29) ov; E="gp.up($E)" ;;
   esac
 }
 oc() {
@@ -257,7 +268,7 @@ fe() {
 }
 os() {
   local d=$1 pad=$2 n x k
-  r 37
+  r 41
   case $R in
     0|1|2) r 4; n=$R; oe 2; k=(a b c d); OUT+="$pad${k[$n]} = $E;"$'\n' ;;
     3) oe 1; OUT+="${pad}ga += $E;"$'\n' ;;
@@ -307,6 +318,13 @@ os() {
         else OUT+="$pad    case Blue:"$'\n'; os $((d-1)) "$pad        "; oe 1; OUT+="$pad    case Green: gh = hue($E); a += gh;"$'\n'; fi
         OUT+="$pad}"$'\n'
       fi ;;
+    37) oe 1; x=$E; r 5
+        case $R in 0) n=p ;; 1) n=q.p ;; 2) n=gp ;; 3) n=big.p ;; 4) n="big.at(a)" ;; esac
+        OUT+="$pad$n.mv($x);"$'\n' ;;
+    38) oe 1; x=$E; ov; OUT+="${pad}p = q.p.plus(P.at($x, $E)); q.p.swap(); q.p = p.self_or(gp, b);"$'\n' ;;
+    39) oe 1; x=$E; r 2; case $R in 0) n=q.p ;; 1) n=gp ;; esac
+        OUT+="${pad}{ Ptr[P] w = &$n; w.mv($x); w.a++; w.b -= w.up(1); d += w.a * 3 + $n.b; *w = w.plus(p); }"$'\n' ;;
+    40) oe 1; OUT+="${pad}{ P[3] ps; ps[1].mv($E); ps[b & 1].swap(); ps[2] = ps[1].plus(ps[0]); c += ps[2].tot(); }"$'\n' ;;
     36) oe 1; x=$E; ov
         OUT+="${pad}{ Hue h = hue($x); hues[1] = gh; gh = h; io.println(h, \"\${hues[1]}\" + gh, h == Hue.Blue, word($E)); Int n = h; c += n + word_no(word(n)); }"$'\n' ;;
     *)
@@ -348,9 +366,19 @@ opt_program() {
   local n i calls=
   RANDOM=$1; LOOP=0; I=()
   OUT='#use std.io
-struct P { Int a; Int b; }
+struct P { Int a; Int b;
+    process at(Int a, Int b) -> P { P r; r.a = a; r.b = b; return r; }
+    process tot(self) -> Int { return self.a * 5 - self.b; }
+    process up(self, Int k) -> Int { self.a += k; return self.a ^ self.b; }
+    process mv(self, Int k) { self.a += k; self.b = self.up(1) + FIVE; }
+    process swap(self) { P t = self; self.a = t.b; self.b = t.a; }
+    process plus(self, P o) -> P { o.a += self.a; o.b -= self.b; return o; }
+    process self_or(self, P o, Int k) -> P { if ((k & 1) == 1) { return o; } return self; }
+}
 struct Q { P p; Float f; Int[3] l; }
-struct B { Int[20] big; P p; }
+struct B { Int[20] big; P p;
+    process at(self, Int k) -> Ptr[P] { self.big[k & 15] += 1; return &self.p; }
+}
 enum Hue { Red, Green = 4, Blue }
 const Int FIVE = 5;
 global Hue gh = Hue.Green;

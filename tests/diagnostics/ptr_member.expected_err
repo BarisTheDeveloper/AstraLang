@@ -1,1 +1,1 @@
-use (*p).name
+field access needs a struct value

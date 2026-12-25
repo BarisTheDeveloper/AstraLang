@@ -1,0 +1,6 @@
+error[E0117]: duplicate struct or field name
+  --> tests/diagnostics/method_like_field.ast:3:13
+   |
+ 3 |     process a(self) { }
+   |             ^ a field with this name already exists
+error: could not compile 'tests/diagnostics/method_like_field.ast' due to 1 previous error

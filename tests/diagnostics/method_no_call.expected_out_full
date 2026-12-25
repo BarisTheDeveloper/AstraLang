@@ -1,0 +1,6 @@
+error[E0112]: no such field or value
+  --> tests/diagnostics/method_no_call.ast:16:11
+   |
+ 16 |     n = p.sum;
+   |           ^^^ this is a method: it needs '()' behind it
+error: could not compile 'tests/diagnostics/method_no_call.ast' due to 1 previous error

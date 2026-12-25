@@ -210,6 +210,9 @@
                               ; and it may be a copy of an array
 %define FL_FOUND        65536 ; the same: its values have been looked at
 %define FL_ENUM         131072 ; N_STRUCT: an enum; its N_FIELDs have the number in NA_D
+%define FL_METHOD       262144 ; N_FN: declared in a struct. N_CALL: made from `a.f(b)`, its
+                               ; first argument, the address of a, has been checked
+%define FL_SELF         524288 ; N_FN: its first parameter is `self`
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0

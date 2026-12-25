@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/struct_only_methods.ast:2:1
+   |
+ 2 | process main() { }
+   | ^^^^^^^ a struct needs at least one field
+error: could not compile 'tests/diagnostics/struct_only_methods.ast' due to 1 previous error

@@ -37,7 +37,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
 `global`, `process` functions (max 16 params), if/while/for/break/continue,
 `for each`, enums, `switch`, full operator set, `io.print/println/eprint/eprintln`, structs (value copy,
-nesting, globals), fixed-size inline arrays (multi-dim, of structs, in structs,
+nesting, globals, methods), fixed-size inline arrays (multi-dim, of structs, in structs,
 bounds checked), `Ptr[T]`/`null`/`&`/`*`/`new`/`delete`
 (`docs/POINTER_DESIGN.md`). `docs/LANGUAGE_SPEC.md` describes the accepted
 language.
@@ -55,7 +55,7 @@ See `docs/STAGE7_*.md`. `tools/run_ir_tests.sh` runs every executable fixture
 through it (also `--no-opt`, `--ast`); `tools/diff_test.sh` compares the
 backends on random programs; `tools/bench.sh` benchmarks.
 
-Not implemented: heap arrays, classes, methods, generics, `AnyType`
+Not implemented: heap arrays, classes, generics, `AnyType`
 runtime info, async, exceptions, cross-block optimisation, inlining.
 
 Verify before you touch anything:

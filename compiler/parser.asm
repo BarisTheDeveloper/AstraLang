@@ -28,6 +28,10 @@ ps_ntok:    dq 0
 ps_i:       dq 0
 ps_prog:    dq 0
 ps_errs:    dq 0
+ps_owner:   dq 0                    ; the name token of the struct a method belongs to
+ps_methods: dq 0                    ; the methods of the struct just read, for parse_program
+ps_mlast:   dq 0
+ps_method:  dd 0                    ; in a method with `self`
 ps_err_at:  dq 0                    ; the token of the last error
 ps_err_more: dd 0                   ; and how many more there were
 ps_panic:   dd 0
@@ -69,6 +73,8 @@ t_expected_int: db "expected an integer", 0
 t_enum_end: db "expected ',' or '}'", 0
 t_expected_colon: db "expected ':'", 0
 t_expected_case: db "expected 'case', 'default' or '}'", 0
+t_self_first:   db "only the first parameter of a method can be 'self'", 0
+t_vis_field:    db "in a struct only a method can have a visibility modifier", 0
 t_inside_fn:    db "a function, struct or enum cannot stand inside a function; is a '}' missing?", 0
 t_no_if:        db "there is no 'if' in front of this 'else'", 0
 t_no_switch:    db "a case can only stand in a switch", 0
@@ -753,6 +759,8 @@ parse_type_at:
         mov     ecx, TT_RBRACKET
         lea     rdx, [rel t_expected_rbracket]
         call    ps_expect
+        test    eax, eax
+        jz      .bad
         mov     eax, [rbp-28]
         cmp     eax, 8
         jae     .suffix_bad
@@ -911,6 +919,16 @@ parse_program:
         xor     ecx, ecx
         call    mod_select
 .loop:
+        ; the methods of a struct follow it as functions
+        mov     rax, [ps_methods]
+        test    rax, rax
+        jz      .decl
+        mov     rcx, [rax+NA_NEXT]
+        mov     [ps_methods], rcx
+        mov     qword [rax+NA_NEXT], 0
+        mov     qword [rbp-40], -1
+        jmp     .have_node
+.decl:
         call    ps_type
         cmp     eax, TT_EOF
         je      .module_done
@@ -919,6 +937,7 @@ parse_program:
         call    parse_decl
         test    rax, rax
         jz      .no_node
+.have_node:
         mov     [rbp-64], rax
         mov     rcx, rax
         call    mod_mangle_decl
@@ -1273,6 +1292,64 @@ parse_struct:
         je      .fields_done
         cmp     eax, TT_EOF
         je      .fields_done
+        mov     dword [rbp-92], 0            ; a method: its visibility
+.visibility:
+        call    ps_type
+        mov     ecx, FL_PUB
+        cmp     eax, TT_PUB
+        je      .modifier
+        mov     ecx, FL_PRIV
+        cmp     eax, TT_PRIV
+        je      .modifier
+        mov     ecx, FL_PROT
+        cmp     eax, TT_PROT
+        je      .modifier
+        cmp     eax, TT_PROCESS
+        je      .method
+        cmp     dword [rbp-92], 0
+        je      .field
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_vis_field]
+        call    ps_err
+        call    ps_type
+        cmp     eax, TT_RBRACE
+        je      .fields_done
+        cmp     eax, TT_EOF
+        je      .fields_done
+        jmp     .field
+.modifier:
+        cmp     dword [rbp-92], 0
+        jne     .second
+        mov     [rbp-92], ecx
+.modifier_read:
+        call    ps_adv
+        jmp     .visibility
+.second:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_two_vis]
+        call    ps_err
+        jmp     .modifier_read
+.method:
+        mov     rcx, [rbp-32]
+        mov     [ps_owner], rcx
+        call    parse_fn
+        mov     qword [ps_owner], 0
+        test    rax, rax
+        jz      .field_loop
+        ; nobody else can have a value of a private struct
+        mov     ecx, [rbp-92]
+        cmp     ecx, FL_PUB
+        jne     .method_vis
+        and     ecx, [ps_vis]
+.method_vis:
+        or      ecx, FL_METHOD
+        or      [rax+NA_FLAGS], ecx
+        lea     rcx, [ps_methods]
+        lea     rdx, [ps_mlast]
+        mov     r8, rax
+        call    append_node
+        jmp     .field_loop
+.field:
         call    parse_type_at
         mov     [rbp-40], eax                ; field type
         call    ps_cur
@@ -1498,8 +1575,43 @@ parse_fn:
         mov     [rcx+NA_A], rdx
         mov     edx, [rax+TK_LEN]
         mov     [rcx+NA_LEN], edx
+        cmp     qword [ps_owner], 0
+        je      .named
+        ; a method is the function `Point.move`
+        mov     r12, rax
+        mov     rcx, [ps_owner]
+        mov     ecx, [rcx+TK_LEN]
+        lea     ecx, [rcx+rdx+8]
+        call    arena_alloc
+        mov     rcx, [rbp-32]
+        mov     [rcx+NA_A], rax
+        mov     r8, rax
+        mov     r9, [ps_owner]
+        mov     rdx, [r9+TK_PTR]
+        mov     r9d, [r9+TK_LEN]
+        call    .copy
+        mov     byte [r8], '.'
+        inc     r8
+        mov     rdx, [r12+TK_PTR]
+        mov     r9d, [r12+TK_LEN]
+        call    .copy
+        sub     r8, [rcx+NA_A]
+        mov     [rcx+NA_LEN], r8d
+.named:
         call    ps_adv
         jmp     .params
+; (r8 = where to, rdx = from, r9d = length) -> r8 behind it
+.copy:
+        test    r9d, r9d
+        jz      .copied
+        mov     al, [rdx]
+        mov     [r8], al
+        inc     rdx
+        inc     r8
+        dec     r9d
+        jmp     .copy
+.copied:
+        ret
 .noname:
         mov     ecx, E_SYNTAX
         lea     rdx, [rel t_expected_name]
@@ -1539,12 +1651,60 @@ parse_fn:
         ; parameters
         xor     r12, r12                  ; head
         xor     r13, r13                  ; tail
+        cmp     qword [ps_owner], 0
+        je      .ploop
+        call    ps_at_self
+        test    eax, eax
+        jz      .ploop
+        ; `self`: a pointer to the struct
+        mov     ecx, N_VARDECL
+        call    ast_new
+        mov     r12, rax
+        mov     r13, rax
+        call    ps_cur
+        mov     [r12+NA_A], rax
+        mov     rdx, [rax+TK_PTR]
+        mov     [r12+NA_B], rdx
+        mov     edx, [rax+TK_LEN]
+        mov     [r12+NA_LEN], edx
+        mov     dword [r12+NA_FLAGS], FL_PARAM
+        mov     rax, [ps_i]
+        mov     [rbp-80], rax
+        mov     rax, [ps_owner]           ; read its name as a type
+        sub     rax, [ps_tok]
+        xor     edx, edx
+        mov     ecx, TK_SIZE
+        div     rcx
+        mov     [ps_i], rax
+        call    parse_base_type
+        mov     ecx, eax
+        call    ty_ptr
+        mov     [r12+NA_TTYPE], eax
+        mov     rax, [rbp-80]
+        mov     [ps_i], rax
+        mov     dword [ps_method], 1
+        mov     rax, [rbp-32]
+        or      dword [rax+NA_FLAGS], FL_SELF
+        call    ps_adv
+        mov     ecx, TT_COMMA
+        call    ps_accept
+        jmp     .ploop
+.pself:
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_self_first]
+        call    ps_err
+        call    ps_adv
+        mov     ecx, TT_COMMA
+        call    ps_accept
 .ploop:
         call    ps_type
         cmp     eax, TT_RPAREN
         je      .pdone
         cmp     eax, TT_EOF
         je      .pdone
+        call    ps_at_self
+        test    eax, eax
+        jnz     .pself
         call    parse_type_at
         mov     [rbp-40], eax             ; param type
         call    ps_cur
@@ -1614,6 +1774,8 @@ parse_fn:
         ; `process __name(...) -> T;` -- the runtime supplies the function
         cmp     eax, TT_SEMI
         jne     .nobody_err
+        cmp     qword [ps_owner], 0
+        jne     .nobody_err
         mov     rax, [rbp-32]
         mov     rcx, [rax+NA_A]
         cmp     dword [rax+NA_LEN], 3
@@ -1635,10 +1797,43 @@ parse_fn:
         call    ps_sync
         xor     eax, eax
 .out:
+        mov     dword [ps_method], 0
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         mov     r13, [rbp-24]
         leave
+        ret
+
+; ps_is_self(rcx = token) -> eax = 1 when it is `self`
+ps_is_self:
+        xor     eax, eax
+        cmp     dword [rcx+TK_TYPE], TT_IDENT
+        jne     .r
+        cmp     dword [rcx+TK_LEN], 4
+        jne     .r
+        mov     rcx, [rcx+TK_PTR]
+        cmp     dword [rcx], 'self'
+        sete    al
+.r:
+        ret
+
+; ps_at_self() -> eax = 1 at `self` with a ',' or ')' behind it
+ps_at_self:
+        sub     rsp, 40
+        call    ps_cur
+        mov     [rsp+32], rax
+        mov     rcx, rax
+        call    ps_is_self
+        test    eax, eax
+        jz      .r
+        mov     rcx, [rsp+32]
+        cmp     dword [rcx+TK_SIZE+TK_TYPE], TT_COMMA
+        je      .r
+        cmp     dword [rcx+TK_SIZE+TK_TYPE], TT_RPAREN
+        je      .r
+        xor     eax, eax
+.r:
+        add     rsp, 40
         ret
 
 ; ---------------------------------------------------------------------------
@@ -3239,6 +3434,18 @@ parse_primary:
         mov     [rax+NA_B], rdx
         mov     edx, [rcx+TK_LEN]
         mov     [rax+NA_LEN], edx
+        cmp     dword [ps_method], 0
+        je      .ident_read
+        call    ps_is_self
+        test    eax, eax
+        jz      .ident_read
+        ; in a method `self` is the struct; what is passed is its address
+        mov     ecx, N_DEREF
+        call    ast_new
+        mov     rcx, [rbp-16]
+        mov     [rax+NA_A], rcx
+        mov     [rbp-16], rax
+.ident_read:
         call    ps_adv
         jmp     .ret
 .paren:

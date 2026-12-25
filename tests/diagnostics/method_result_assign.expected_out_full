@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_result_assign.ast:16:13
+   |
+ 16 |     p.sum() = 3;
+   |             ^ left side of assignment is not assignable
+error[E0100]: syntax error
+  --> tests/diagnostics/method_result_assign.ast:17:5
+   |
+ 17 |     io.println(p.sum(), n);
+   |     ^^ expected ';'
+error: could not compile 'tests/diagnostics/method_result_assign.ast' due to 2 previous errors

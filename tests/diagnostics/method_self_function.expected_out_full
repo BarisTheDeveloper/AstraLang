@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_self_function.ast:1:11
+   |
+ 1 | process f(self) { }
+   |           ^^^^ only the first parameter of a method can be 'self'
+error: could not compile 'tests/diagnostics/method_self_function.ast' due to 1 previous error

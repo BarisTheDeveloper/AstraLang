@@ -1,0 +1,6 @@
+error[E0103]: undefined function
+  --> tests/diagnostics/method_without_self.ast:16:11
+   |
+ 16 |     p = p.make(1);
+   |           ^^^^ a method without 'self' is called on the struct, not on a value
+error: could not compile 'tests/diagnostics/method_without_self.ast' due to 1 previous error

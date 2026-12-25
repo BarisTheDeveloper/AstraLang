@@ -1,0 +1,17 @@
+struct Point {
+    Int x; Int y;  // both
+    pub process move(self, Int dx) {
+        self.x += dx;
+    }
+    // makes one
+
+    process make(Int x) -> Point { Point p; p.x = x; return p; }
+    process sum(self) -> Int { return self.x + self.y; }
+    Ptr[Point] next;
+}
+process main() {
+    Point p = Point.make(1);
+    p.move(1); p.next.next.move(-1);
+    (*p.next).move(2);
+    io.println(p.sum(), Point.make(2).sum() * 2);
+}

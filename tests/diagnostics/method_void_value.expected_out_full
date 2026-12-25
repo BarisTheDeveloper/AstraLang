@@ -1,0 +1,6 @@
+error[E0101]: type mismatch
+  --> tests/diagnostics/method_void_value.ast:16:9
+   |
+ 16 |     n = p.move(1);
+   |         ^^^^^^  expected Int, found Void
+error: could not compile 'tests/diagnostics/method_void_value.ast' due to 1 previous error

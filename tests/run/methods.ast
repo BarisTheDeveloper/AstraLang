@@ -1,0 +1,164 @@
+// methods: `self`, static ones, chains, pointers, parts of other structs
+enum Color { Red, Green }
+
+struct Point {
+    Int x;
+    Int y;
+
+    process make(Int x, Int y) -> Point {
+        Point p;
+        p.x = x;
+        p.y = y;
+        return p;
+    }
+
+    process move(self, Int dx, Int dy) {
+        self.x += dx;
+        self.y += dy;
+    }
+    process sum(self) -> Int { return self.x + self.y; }
+    process plus(self, Point other) -> Point {
+        Point r = self;
+        r.move(other.x, other.y);
+        return r;
+    }
+    process times(self, Int k) -> Point { return Point.make(self.x * k, self.y * k); }
+    process show(self) -> String { return "(${self.x}, ${self.y})"; }
+    process both(self) -> Int[2] { return [self.x, self.y]; }
+    process reset(self,) { self = Point.make(0, 0); }
+    process at(self) -> Ptr[Point] { return &self; }
+    process same(self, Ptr[Point] other) -> Bool { return &self == other; }
+    process half(self, Float f) -> Float { return f / 2; }
+}
+
+struct Line {
+    process len(self) -> Int { return self.a.sum() + self.rest[0].sum() + self.rest[1].sum(); }
+    Point a;
+    process shift(self, Int n) {
+        self.a.move(n, n);
+        for (Int i = 0; i < 2; i++) { self.rest[i].move(n, 0); }
+    }
+    Point[2] rest;
+    Ptr[Point] far;
+}
+
+// a method may use what is declared later and be called like a function
+process show() -> String { return "function"; }
+struct Lamp {
+    Color color;
+    process show(self) -> String {
+        switch (self.color) {
+            case Red: return "red " + show();
+            case Green: return "green " + self.size();
+        }
+    }
+    process size(self) -> Int { return LAMPS.count(self); }
+}
+struct Lamps {
+    Int n;
+    process count(self, Lamp l) -> Int {
+        if (l.color == Color.Green) { self.n++; }
+        return self.n;
+    }
+}
+global Lamps LAMPS;
+global Point ORIGIN;
+
+struct Node {
+    Int value;
+    Ptr[Node] next;
+    process last(self) -> Ptr[Node] {
+        Ptr[Node] n = &self;
+        while (n.next != null) { n = n.next; }
+        return n;
+    }
+    process add(self, Int value) {
+        Ptr[Node] n = new Node;
+        n.value = value;
+        self.last().next = n;
+    }
+    process sum(self) -> Int {
+        Int total = 0;
+        for (Ptr[Node] n = &self; n != null; n = n.next) { total += n.value; }
+        return total;
+    }
+    process depth(self) -> Int {
+        if (self.next == null) { return 1; }
+        return 1 + self.next.depth();
+    }
+}
+
+process moved(Point p) -> Point {
+    p.move(1, 1);
+    return p;
+}
+
+process main() {
+    Point p = Point.make(1, 2);
+    p.move(10, 20);
+    io.println(p.x, p.y, p.sum(), p.show());
+
+    // a dot goes through a pointer
+    Ptr[Point] q = new Point;
+    q.move(3, 4);
+    q.x += 5;
+    q.y++;
+    io.println(q.x, q.y, q.show(), "${q.sum()}");
+    (*q).move(1, 1);
+    Ptr[Ptr[Point]] qq = &q;
+    (*qq).move(1, 1);
+    (**qq).x = 50;
+    io.println((&p).show(), q.show());
+
+    // results
+    io.println(p.plus(*q).times(2).show(), Point.make(7, 8).sum(), p.times(0).x);
+    Point.make(1, 1).move(2, 3);
+    p.at().at().move(1, 1);
+    p.at().x++;
+    io.println(p.show(), p.same(&p), p.same(q), p.half(3));
+    io.println(moved(p).show(), p.show());
+
+    // parts
+    Line l;
+    Ptr[Line] lp = &l;
+    l.shift(1);
+    lp.shift(2);
+    lp.rest[1].move(5, 5);
+    lp.a.y = 100;
+    lp.far = &p;
+    lp.far.move(1, 1);
+    io.println(l.len(), lp.rest[1].show(), l.far.sum() == p.sum());
+    Point[3] ps;
+    Int i = 0;
+    ps[i++].move(1, 1);
+    ps[i].move(i, i);
+    io.println(i, ps[0].show(), ps[1].show(), ps[2].show());
+    for each (e in ps) { e.move(9, 9); }
+    io.println(ps[2].show());
+    Int[2] two = p.both();
+    two = q.both();
+    io.println(two[0], two[1], p.both()[1]);
+
+    ORIGIN.move(1, 2);
+    ORIGIN.at().move(1, 2);
+    io.println(ORIGIN.show());
+    p.reset();
+    io.println(p.show());
+
+    Lamp lamp;
+    io.println(lamp.show());
+    lamp.color = Color.Green;
+    io.println(lamp.show(), lamp.show(), LAMPS.n);
+
+    Node list;
+    list.value = 1;
+    for (Int k = 2; k <= 5; k++) { list.add(k); }
+    io.println(list.sum(), list.depth(), list.last().value, list.next.next.value);
+
+    // the names are free elsewhere
+    Int self = 3;
+    Point move = p;
+    move.move(self, self);
+    io.println(self, move.show());
+    delete q;
+}

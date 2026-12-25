@@ -1,0 +1,9 @@
+struct P {
+    Int x;
+    process show(self) -> Int { return self.x; }
+}
+process main() {
+    Ptr[P] p;
+    io.println("before");
+    io.println(p.show());
+}

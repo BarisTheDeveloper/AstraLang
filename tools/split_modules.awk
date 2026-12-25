@@ -74,6 +74,7 @@ END {
     where[main] = 0; delete used
     for (k = 0; k <= m; k++) {
         body = ""
+        for (i = 1; i <= n; i++) if (where[i] == k && text[i] ~ /^struct/) gsub(/\n    process /, "\n    pub process ", text[i])
         for (i = 1; i <= n; i++) if (where[i] == k) body = body (i == main ? "" : "pub ") qualified(text[i], k) "\n"
         head = chunks ? lib : "#use std.io\n"; nu = 0
         for (j = 1; j <= m; j++) if ((k, j) in used) u[nu++] = j

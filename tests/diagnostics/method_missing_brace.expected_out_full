@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_missing_brace.ast:6:1
+   |
+ 6 | 
+   | ^ expected '}'
+error: could not compile 'tests/diagnostics/method_missing_brace.ast' due to 1 previous error

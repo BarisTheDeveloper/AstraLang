@@ -1,0 +1,6 @@
+error[E0102]: undefined variable
+  --> tests/modules/diag/mod_method_no_struct.ast:3:5
+   |
+ 3 |     shape.Bax.make(1);
+   |     ^^^^^^^^^ module 'shape' has no variable 'Bax'
+error: could not compile 'tests/modules/diag/mod_method_no_struct.ast' due to 1 previous error

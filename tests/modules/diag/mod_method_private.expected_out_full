@@ -1,0 +1,6 @@
+error[E0128]: private declaration
+  --> tests/modules/diag/mod_method_private.ast:4:7
+   |
+ 4 |     b.grow();
+   |       ^^^^ 'Box.grow' is declared without 'pub' at tests/modules/diag/../lib/shape.ast:16
+error: could not compile 'tests/modules/diag/mod_method_private.ast' due to 1 previous error

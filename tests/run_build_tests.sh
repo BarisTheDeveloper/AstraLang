@@ -204,6 +204,20 @@ r build p; t output_renamed 0 "Nothing to compile" "renamed.exe"
 r build p --no-cache; t no_cache 0 "Cache not used" "Compiling 5 modules"; no no_cache_not_fresh "Up to date"
 project q; r build q --no-cache; is no_cache_fills_nothing "$(ls q/build/cache/obj q/build/cache/state | grep -c '\.')" 0
 
+# the body of a method concerns only its module; how it is called, those that import it
+project p
+printf 'pub struct Box {\n    Int n;\n    pub process add(self, Int k) {\n        for (Int i = 0; i < k; i++) { self.n += 1; }\n    }\n    process hidden(self) { }\n}\npub process add() { }\n' > p/src/leaf.ast
+printf '#use "leaf.ast"\npub process text(Int n) -> Int {\n    leaf.Box b;\n    b.add(n);\n    return b.n;\n}\n' > p/src/mid.ast
+r build p; t methods 0; r run p; t methods_run 0 "20"
+sed -i 's/+= 1;/+= 2;/' p/src/leaf.ast
+r build p; t method_body 0; compiled method_body_only_its_module 4+1; same method_body_same p; r run p; t method_body_run 0 "40"
+sed -i 's/self, Int k/self, Int k, Int more/' p/src/leaf.ast
+r build p; t method_parameter 1 "p\\src\\mid.ast:4" "wrong number of arguments"
+sed -i 's/b.add(n)/b.add(n, 1)/' p/src/mid.ast
+r build p; t method_parameter_fixed 0; compiled method_parameter_and_all_above 2+3; same method_parameter_same p
+sed -i 's/pub process add(self/process add(self/' p/src/leaf.ast
+r build p; t method_private 1 "p\\src\\mid.ast:4" "private declaration"
+
 # the same project from another folder, and moved
 project p; r build p
 (cd p && "$A" build > "$W/out" 2>&1); rc=$?; t from_inside 0 "Up to date"

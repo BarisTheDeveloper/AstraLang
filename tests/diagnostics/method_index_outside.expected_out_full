@@ -1,0 +1,6 @@
+error[E0114]: invalid index expression
+  --> tests/diagnostics/method_index_outside.ast:17:5
+   |
+ 17 |     ps[2].move(1);
+   |     ^ index out of bounds
+error: could not compile 'tests/diagnostics/method_index_outside.ast' due to 1 previous error

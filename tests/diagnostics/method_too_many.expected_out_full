@@ -1,0 +1,6 @@
+error[E0200]: unsupported: too many parameters
+  --> tests/diagnostics/method_too_many.ast:3:13
+   |
+ 3 |     process f(self, Int p0, Int p1, Int p2, Int p3, Int p4, Int p5, Int p6, Int p7, Int p8, Int p9, Int p10, Int p11, Int p12, Int p13, Int p14, Int p15) { }
+   |             ^ a function has at most 16 parameters
+error: could not compile 'tests/diagnostics/method_too_many.ast' due to 1 previous error

@@ -1,0 +1,6 @@
+error[E0103]: undefined function
+  --> tests/diagnostics/method_of_enum.ast:2:28
+   |
+ 2 | process main() { Color.Red.show(); }
+   |                            ^^^^ only a struct has methods
+error: could not compile 'tests/diagnostics/method_of_enum.ast' due to 1 previous error

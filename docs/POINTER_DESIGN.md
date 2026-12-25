@@ -35,7 +35,7 @@ delete q;
 ```
 
 `&` and `*` are prefix operators; postfix binds tighter, so `*p.x` means
-`*(p.x)` and a field through a pointer is `(*p).x`. `null`, `new` and `delete`
+`*(p.x)`. A field through a pointer is `(*p).x`, or `p.x` since stage 15. `null`, `new` and `delete`
 become keywords.
 
 ## Operations

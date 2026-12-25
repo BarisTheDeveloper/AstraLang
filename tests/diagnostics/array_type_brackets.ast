@@ -1,0 +1,2 @@
+process put(Int[2[]] m, Int i) { m[1] = i; }
+process main() { }

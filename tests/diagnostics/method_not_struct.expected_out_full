@@ -1,0 +1,6 @@
+error[E0103]: undefined function
+  --> tests/diagnostics/method_not_struct.ast:16:7
+   |
+ 16 |     n.move(1);
+   |       ^^^^ only a struct has methods
+error: could not compile 'tests/diagnostics/method_not_struct.ast' due to 1 previous error

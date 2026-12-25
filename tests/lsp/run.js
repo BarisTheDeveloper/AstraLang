@@ -1,7 +1,7 @@
 // Tests of the language server (docs/LSP.md), over its real protocol.
 //   node tests/lsp/run.js [--verbose] [name ...]
 // Everything happens in build/lsp_tmp/. Nothing needs a network or another package.
-// In sources `$1` marks a position; the marks are taken out before use.
+// In sources `$1` to `$9` and `$A` to `$F` mark a position; the marks are taken out before use.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -31,7 +31,7 @@ function source(name, marked) {
   let text = '';
   let rest = marked;
   let m;
-  while ((m = /\$(\d)/.exec(rest))) {
+  while ((m = /\$([\dA-F])/.exec(rest))) {
     text += rest.slice(0, m.index);
     const lines = text.split('\n');
     at[m[1]] = { line: lines.length - 1, character: lines[lines.length - 1].length };
@@ -486,6 +486,110 @@ process main() {
     ok(`enums/top_${t}`, codes(d)[0] === 'E0100', d);
     if (f.at[1]) { same('enums/new_name', labels((await c.request('textDocument/completion', doc(f, 1))) || { items: [] }), []); }
     ok(`enums/top_outline_${t}`, Array.isArray(await c.request('textDocument/documentSymbol', { textDocument: { uri: f.uri } })));
+  }
+});
+
+// ----------------------------------------------------------------- methods ---
+tests.methods = async () => session([W], async (c) => {
+  source('methods/shape.ast', `pub struct Box {
+    Int size;
+    pub process make(Int size) -> Box { Box b; b.size = size; return b; }
+    pub process show(self) -> String { return "[\${self.size}]"; }
+    process secret(self) { }
+}
+pub process area(Box b) -> Int { return b.size; }
+`);
+  const s = source('methods/main.ast', `#use "shape.ast"
+// A place.
+struct $1Point {
+    Int x;
+    Int y;
+    // Goes there.
+    process $2move(self, Int dx, Int dy) {
+        self.$3x += dx;
+        $4self.y += dy;
+    }
+    process make(Int x) -> Point { Point p; p.x = x; return p; }
+    process at(self) -> Ptr[Point] { return &self; }
+    $5process sum(self) -> Int { return self.x + self.y; }
+}
+struct Line { Point a; Point[2] ends; Ptr[Point] far; }
+process main() {
+    Point p = Point.$6make(1);
+    p.$7move(1, $82);
+    Ptr[Point] q = &p;
+    q.$9move(3, 4);
+    Line l;
+    l.ends[1].$Amove(1, 1);
+    p.at().$Bat().move(1, 1);
+    shape.Box b = shape.Box.$Cmake(1);
+    io.println(b.$Dshow(), p.sum(), q.x);
+    $Eio.println(l.a.$Fx);
+}
+`);
+  c.open(s.file);
+  same('methods/no_problems', codes(await c.diagnosed(s.file, () => true)), []);
+  const hover = async (n) => (await c.request('textDocument/hover', doc(s, n))).contents.value;
+  const list = async (n) => labels(await c.request('textDocument/completion', doc(s, n)));
+  const h = [await hover(1), await hover(7), await hover(4), await hover('D')];
+  ok('methods/hover_struct', h[0].includes('A place.') && h[0].includes('process move(self, Int dx, Int dy) { ... }') && !h[0].includes('+='), h[0]);
+  ok('methods/hover', h[1].includes('process move(self, Int dx, Int dy)') && h[1].includes('Goes there.') && h[1].includes('method of Point'), h[1]);
+  ok('methods/hover_self', h[2].includes('Point self') && !h[2].includes('Ptr'), h[2]);
+  ok('methods/hover_module', h[3].includes('pub process show(self) -> String') && h[3].includes('method of Box'), h[3]);
+  for (const n of [2, 7, 9, 'A']) same(`methods/definition_${n}`, (await c.request('textDocument/definition', doc(s, n))).range.start.line, 6);
+  same('methods/definition_static', (await c.request('textDocument/definition', doc(s, 6))).range.start.line, 10);
+  same('methods/references', (await c.request('textDocument/references', doc(s, 9, { context: { includeDeclaration: true } }))).length, 5);
+  const members = ['x', 'y', 'move', 'at', 'sum'];
+  for (const n of [3, 7, 9, 'A', 'B', 'F']) same(`methods/members_${n}`, await list(n), members);
+  same('methods/statics', await list(6), ['make']);
+  same('methods/statics_module', await list('C'), ['make']);
+  same('methods/members_module', await list('D'), ['size', 'show']);
+  let l = await list('E');
+  ok('methods/not_functions', l.includes('main') && l.includes('Point') && !l.includes('move') && !l.includes('area2') && !l.some((x) => x.includes('.')), l);
+  l = await list(4);
+  ok('methods/self_offered', l[0] === 'self' || l.includes('self'), l);
+  l = await list(5);
+  ok('methods/in_a_struct', l.includes('process') && l.includes('pub') && l.includes('Int') && !l.includes('struct') && !l.includes('global'), l);
+  const help = await c.request('textDocument/signatureHelp', doc(s, 8));
+  same('methods/signature', [help.signatures[0].label, help.activeParameter], ['process move(self, Int dx, Int dy)', 2]);
+  const o = await c.request('textDocument/documentSymbol', { textDocument: { uri: s.uri } });
+  same('methods/outline', o.map((x) => [x.name, x.kind]), [['shape.ast', 2], ['Point', 23], ['Line', 23], ['main', 12]]);
+  same('methods/outline_children', o[1].children.map((x) => [x.name, x.kind]), [['x', 8], ['y', 8], ['move', 6], ['make', 6], ['at', 6], ['sum', 6]]);
+  same('methods/outline_range', o[1].range.end.line, 13);
+  let r = await c.request('textDocument/rename', doc(s, 9, { newName: 'shift' }));
+  let text = apply(s.text, r.documentChanges[0].edits);
+  ok('methods/rename', text.split('shift(').length === 6 && !text.includes('move'), text);
+  r = await c.request('textDocument/rename', doc(s, 1, { newName: 'Spot' }));
+  text = apply(s.text, r.documentChanges[0].edits);
+  ok('methods/rename_struct', text.includes('Spot.make(1)') && text.includes('Ptr[Spot]') && !text.includes('Point'), text);
+  ok('methods/rename_to_field', !!(await c.ask('textDocument/rename', doc(s, 2, { newName: 'x' }))).error);
+  ok('methods/rename_self', !!(await c.ask('textDocument/rename', doc(s, 4, { newName: 'me' }))).error);
+  // unfinished
+  const all = ['a', 'b', 'f'];
+  const half = [['p.$1', all], ['p.$1;', all], ['p.f$1', all], ['q.$1', all], ['io.println(p.$1', all], ['P.$1', ['g']], ['P.$1;', ['g']], ['Int n = q.$1', all], ['ps[0].$1', all], ['P.g(1).$1', all], ['P.g(1).f().$1', all], ['p.f(', 0], ['p.f(1', 0], ['p.', 0], ['p.f', 0], ['P.g', 0], ['(*q).$1', 0], ['p.f().', 0], ['p.nope(1).x', 0]];
+  for (let i = 0; i < half.length; i++) {
+    const f = source(`methods/half${i}.ast`, `struct P {\n    Int a; Int b;\n    process f(self) -> Ptr[P] { return &self; }\n    process g(Int n) -> P { P p; p.a = n; return p; }\n}\nprocess main() {\n    P p; Ptr[P] q = &p; P[2] ps;\n    ${half[i][0]}\n}\n`);
+    c.open(f.file);
+    const d = await c.diagnosed(f.file, (x) => x.diagnostics.length > 0);
+    ok(`methods/half_${i}`, d.diagnostics.length > 0, d);
+    if (half[i][1]) same(`methods/half_members_${i}`, labels(await c.request('textDocument/completion', doc(f, 1))), half[i][1]);
+  }
+  const inside = ['self.$1', 'self.$1;', 'if (self.$1', 'return self.$1', 'self.f().$1', 'Int n = self.a + self.$1'];
+  for (let i = 0; i < inside.length; i++) {
+    const f = source(`methods/inside${i}.ast`, `struct P {\n    Int a; Int b;\n    process f(self) -> Ptr[P] {\n        ${inside[i]}\n    }\n}\nprocess main() { }\n`);
+    c.open(f.file);
+    await c.diagnosed(f.file, (x) => x.diagnostics.length > 0);
+    same(`methods/inside_members_${i}`, labels(await c.request('textDocument/completion', doc(f, 1))), all);
+  }
+  const f = source('methods/help.ast', 'struct P {\n    Int a;\n    process f(self, Int n, Int m) { }\n    process g(Int n, Int m) { }\n}\nprocess main() {\n    P p;\n    P.g(1, $1\n    p.f(1, $2\n}\n');
+  c.open(f.file);
+  same('methods/help_static', (await c.request('textDocument/signatureHelp', doc(f, 1))).activeParameter, 1);
+  for (const t of ['process', 'process f', 'process f(', 'process f(self', 'process f(self)', 'process f(self) {', 'pub', 'pub Int c;', 'process f(self) { self. }']) {
+    const g = source(`methods/decl${half.length++}.ast`, `struct S {\n    Int a;\n    ${t}\n}\nprocess main() { io.println(1); }\n`);
+    c.open(g.file);
+    const d = await c.diagnosed(g.file, (x) => x.diagnostics.length > 0);
+    ok(`methods/decl_${t}`, codes(d)[0] === 'E0100', d);
+    ok(`methods/decl_outline_${t}`, Array.isArray(await c.request('textDocument/documentSymbol', { textDocument: { uri: g.uri } })));
   }
 });
 

@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/array_type_brackets.ast:1:18
+   |
+ 1 | process put(Int[2[]] m, Int i) { m[1] = i; }
+   |                  ^ expected ']'
+error[E0100]: syntax error
+  --> tests/diagnostics/array_type_brackets.ast:1:44
+   |
+ 1 | process put(Int[2[]] m, Int i) { m[1] = i; }
+   |                                            ^ expected ')'
+error: could not compile 'tests/diagnostics/array_type_brackets.ast' due to 2 previous errors

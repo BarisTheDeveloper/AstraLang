@@ -1,0 +1,27 @@
+// methods of structs of another module
+#use "../lib/shape.ast"
+
+pub struct Box {                    // one of our own, with the same name
+    shape.Box inner;
+    process show(self) -> String { return "mine " + self.inner.show(); }
+    process make() -> Box { Box b; b.inner = shape.Box.make(7); return b; }
+}
+
+process main() {
+    shape.Box b = shape.Box.make(3);
+    b.add(4);
+    io.println(b.show(), b.twice().show(), shape.show(b), count());
+    io.println(Box.make().show());
+
+    Ptr[shape.Box] p = &b;
+    p.add(1);
+    io.println(p.show(), p.size);
+
+    shape.shared.add(2);
+    shared.add(1);
+    io.println(shape.shared.show());
+
+    // a variable called like the module: its methods come first, then the functions
+    shape.Box shape = p.twice();
+    io.println(shape.show(), shape.count());
+}

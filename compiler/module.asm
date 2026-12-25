@@ -33,6 +33,7 @@ extern ty_elem
 extern ty_sid
 extern sm_struct_at
 extern sm_find_struct
+extern sm_has_method
 extern sys_file_exists
 
 global mod_n
@@ -52,6 +53,8 @@ global mod_plain
 global mod_put_type
 global mod_exposed
 global mod_enum
+global mod_type
+global mod_private
 global mod_span
 
 ; ---- one module
@@ -133,6 +136,7 @@ nstructs:       dd 0
 ncand:          dd 0
 ; a qualifier: `math` or, with mq_std, `std.math`; mq_len 0 = none
 mq_std:         dd 0
+any_type:       dd 0                    ; mod_enum: a struct will do as well
 mq_ptr:         dq 0
 mq_len:         dq 0
 std_root:       dq 0
@@ -1804,10 +1808,16 @@ mod_span:
         mov     [rcx+NA_SPAN], r9d
         ret
 
+; mod_type(rcx = N_MEMBER) -> eax = 1: as mod_enum, but a struct will do as well
+mod_type:
+        mov     dword [any_type], 1
+        jmp     mod_enum.look_at
 ; mod_enum(rcx = N_MEMBER) -> eax = 1 when it is a value of an enum, as `Color.Red` or
 ; `paint.Color.Red`: then what is in front of the dot becomes an N_TYPE. A variable of
 ; that name comes first.
 mod_enum:
+        mov     dword [any_type], 0
+.look_at:
         FN      0
         mov     rbx, [rcx+NA_A]         ; in front of the dot
         cmp     dword [rbx+NA_KIND], N_TYPE
@@ -1878,7 +1888,9 @@ mod_enum:
         lea     rcx, [c_name]
         mov     rcx, [rcx+rax*8]
         call    find_struct
-        test    dword [rax+MS_FLAGS], FL_ENUM
+        mov     eax, [rax+MS_FLAGS]
+        and     eax, FL_ENUM
+        or      eax, [any_type]
         lea     rsp, [rsp+40]           ; the flags stay
         ret
 .found:
@@ -2034,7 +2046,11 @@ mod_bind:
         xor     edx, edx
         call    qualifier_of
         test    eax, eax
-        jz      .next
+        jz      .method
+        mov     rcx, rsi                ; a variable of that name with such a method
+        call    sm_has_method
+        test    eax, eax
+        jnz     .variable
         mov     rcx, rsi
         call    to_ident
         mov     eax, [at_span]
@@ -2049,10 +2065,58 @@ mod_bind:
 .args:
         mov     rcx, [rbx+NA_B]
         call    mod_bind
+        jmp     .next
+.variable:
+        mov     eax, [rsi+NA_LINE]
+        cmp     eax, [rbx+NA_LINE]
+        jne     .method
+        mov     eax, [rsi+NA_COL]
+        add     eax, [rsi+NA_SPAN]
+        sub     eax, [rbx+NA_COL]
+        mov     [rbx+NA_SPAN], eax
+.method:
+        mov     rcx, rsi
+        call    mod_type
+        test    eax, eax
+        jnz     .args
+        mov     rcx, [rsi+NA_A]
+        call    mod_bind
+        jmp     .args
 .next:
         mov     rbx, [rbx+NA_NEXT]
         jmp     .node
 .out:
+        RET_FN
+
+; mod_private(rcx = name, rdx = length, r8 = its N_FN, r9 = node to blame) -- a method
+; without `pub` that another module calls
+mod_private:
+        FN      0
+        mov     rbx, r8
+        mov     r12, rcx
+        mov     r13, rdx
+        mov     rsi, r9
+        call    b2_reset
+        TEXT    x_quote
+        mov     rcx, r12
+        mov     rdx, r13
+        call    mod_plain
+        call    k_puts
+        TEXT    x_nopub
+        mov     ebx, [rbx+NA_LINE]
+        mov     ecx, ebx
+        shr     ecx, MOD_SHIFT
+        call    put_file
+        mov     ecx, ':'
+        call    k_putc
+        mov     ecx, ebx
+        call    put_line
+        mov     rcx, [b2_ptr]
+        mov     rdx, [b2_len]
+        call    diag_set_tail
+        mov     rcx, rsi
+        mov     edx, E_PRIVATE
+        call    err_node
         RET_FN
 
 ; mod_exposed(rcx = node to blame, edx = type, r8d = flags of the declaration)

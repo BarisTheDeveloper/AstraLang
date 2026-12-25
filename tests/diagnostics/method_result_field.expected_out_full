@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_result_field.ast:16:19
+   |
+ 16 |     Point.make(1).x = 3;
+   |                   ^ this expression cannot be assigned
+error: could not compile 'tests/diagnostics/method_result_field.ast' due to 1 previous error

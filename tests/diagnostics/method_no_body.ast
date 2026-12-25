@@ -1,0 +1,5 @@
+struct S {
+    Int a;
+    process f(self);
+}
+process main() { }

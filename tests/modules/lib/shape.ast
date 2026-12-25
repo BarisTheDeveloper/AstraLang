@@ -1,0 +1,31 @@
+// structs with methods, for the tests
+pub struct Box {
+    Int size;
+
+    pub process make(Int size) -> Box {
+        Box b;
+        b.size = size;
+        return b;
+    }
+    pub process add(self, Int n) {
+        for (Int i = 0; i < n; i++) { self.grow(); }
+    }
+    pub process show(self) -> String { return "[${self.size}]"; }
+    pub process twice(self) -> Box { return Box.make(self.size * 2); }
+
+    process grow(self) {
+        self.size++;
+        grown++;
+    }
+    process secret() { }
+}
+
+struct Hidden {
+    Int v;
+    pub process f() { }
+}
+
+global Int grown;
+pub global Box shared;
+pub process count() -> Int { return grown; }
+pub process show(Box b) -> String { return "box " + b.show(); }

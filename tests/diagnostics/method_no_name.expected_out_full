@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_no_name.ast:3:13
+   |
+ 3 |     process (self) { }
+   |             ^ expected a function name
+error[E0100]: syntax error
+  --> tests/diagnostics/method_no_name.ast:4:1
+   |
+ 4 | }
+   | ^ expected a function name
+error: could not compile 'tests/diagnostics/method_no_name.ast' due to 2 previous errors

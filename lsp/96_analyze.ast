@@ -159,6 +159,38 @@ process module_at(String path) -> Int {
 process is_made_fn(Int f) -> Bool {
     return is_text_fn(f) || tk_kind(ntk(FNS[f].node) - 1) == K_enum;
 }
+// the methods of struct s are the functions between its braces
+process is_method(Int f) -> Bool { return tk_kind(ntk(FNS[f].node)) == T_IDENT && plain_name(FNS[f].name) != NAMES[tk_val(ntk(FNS[f].node))]; }
+process is_method_of(Int f, Int s) -> Bool {
+    Int t = ntk(FNS[f].node);
+    return !is_made_fn(f) && is_method(f) && t > STRUCTS[s].tok && t < struct_end(s);
+}
+process owner_of(Int f) -> Int {
+    for (Int s = 0; s < NSTRUCTS; s++) { if (!is_enum_struct(s) && is_method_of(f, s)) { return s; } }
+    return -1;
+}
+process has_self(Int f) -> Bool { return (nd(FNS[f].node) & F_SELF) != 0; }
+// the token of the brace that closes struct s
+process struct_end(Int s) -> Int {
+    Int t = STRUCTS[s].tok;
+    Int end = MODS[tk_mod(t)].last;
+    Int depth = 0;
+    while (t < end - 1) {
+        if (tk_kind(t) == T_LBRACE) { depth += 1; }
+        if (tk_kind(t) == T_RBRACE) { depth -= 1; if (depth <= 0) { return t; } }
+        t += 1;
+    }
+    return t;
+}
+// is local v the `self` of a method? Its type is a pointer, but `self` is the struct
+process is_self(Int v) -> Bool {
+    Int t = LV[v].tok;
+    return (LV[v].flags & F_PARAM) != 0 && NAMES[LV[v].name] == "self" && tk_kind(t - 1) == T_LPAREN && is_ptr(LV[v].ty);
+}
+process local_type(Int v) -> Int {
+    if (is_self(v)) { return TYS[LV[v].ty].elem; }
+    return LV[v].ty;
+}
 process is_enum_struct(Int s) -> Bool { return is_enum(STRUCTS[s].ty); }
 // is s a value of an enum?
 process is_value(Int s) -> Bool { return sy_kind(s) == SY_FIELD && is_enum(FIELDS[sy_index(s)].ty) && is_in_enum(sy_index(s)); }
@@ -245,7 +277,10 @@ process index_node(Int n, Int to) {
     } else if (k == N_CALL) {
         Int f = nc(n);
         // what was not checked has no function there
-        if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_made_fn(f)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
+        if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_made_fn(f) && !is_method(f)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
+        index_list(nb(n), to);
+    } else if (k == N_METHOD) {         // one that is not known
+        index_node(na(n), to);
         index_list(nb(n), to);
     } else if (k == N_ARRAY) {
         index_list(nb(n), to);

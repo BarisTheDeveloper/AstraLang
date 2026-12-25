@@ -1,0 +1,11 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/fat_arrow.ast:1:13
+   |
+ 1 | process f() => Int { return 1; }
+   |             ^^ expected '{'
+error[E0100]: syntax error
+  --> tests/diagnostics/fat_arrow.ast:1:32
+   |
+ 1 | process f() => Int { return 1; }
+   |                                ^ expected a function name
+error: could not compile 'tests/diagnostics/fat_arrow.ast' due to 2 previous errors

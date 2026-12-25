@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_no_body.ast:3:20
+   |
+ 3 |     process f(self);
+   |                    ^ expected '{'
+error: could not compile 'tests/diagnostics/method_no_body.ast' due to 1 previous error

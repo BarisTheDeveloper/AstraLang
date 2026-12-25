@@ -157,7 +157,76 @@ process is_local_address(Int n) -> Bool {
 
 global Int CALL_DEPTH = 0;
 
-process check_call(Int n) -> Int {
+// the N_METHOD n becomes a call with the address in front of the arguments
+process check_method(Int n) -> Int {
+    Int recv = na(n);
+    Int tok = nc(n);
+    Int name = tk_val(tok);
+    // from here on the call covers what is in front of the dot, and the name
+    Int span = tk_col(tok) + tk_len(tok) - ncol(n);
+    if (nline(n) == tk_line(tok) && span > 0) { set_pos(n, nline(n), ncol(n), span); }
+    Bool plain = nk(recv) == N_TYPE || (NMODS == 1 && type_in_front(n, true));
+    Int s = -1;
+    Int t = TY_ERR;
+    if (plain) {
+        s = nc(recv);
+        if (s < 0) { return TY_ERR; }
+        if (is_enum(STRUCTS[s].ty)) { err_tok(103, tok, "only a struct has methods"); return TY_ERR; }
+    } else {
+        if (nk(recv) == N_VAR && NAME_LC[na(recv)] == 0 && NAME_GL[na(recv)] == 0) {
+            if (na(recv) != BAD_NAME || NMODS == 1) { err_node(103, recv, "not found in this scope"); }
+            return TY_ERR;
+        }
+        CALL_DEPTH += 1;
+        if (CALL_DEPTH == 65) { err_node(203, n, "calls are nested more than 64 deep"); }
+        t = check_expr(recv);
+        CALL_DEPTH -= 1;
+        if (t == TY_ERR) { return TY_ERR; }
+        s = struct_behind(t);
+        if (s < 0) { err_tok(103, tok, "only a struct has methods"); return TY_ERR; }
+    }
+    Int f = method_fn(s, name);
+    if (f < 0) { err_tok(103, tok, "this struct has no method with that name"); return TY_ERR; }
+    Int decl = FNS[f].node;
+    if (STRUCTS[s].mod != CUR_MOD && (nd(decl) & F_PUB) == 0) {
+        label_name(plain_name(FNS[f].name));
+        __sb_puts(4, " is declared without 'pub' at ");
+        __sb_puts(4, MODS[nline(decl) >> 32].file);
+        __sb_putc(4, 58);
+        __sb_puti(4, nline(decl) & 4294967295);
+        err_tok(128, tok, __sb_str(4));
+        return TY_ERR;
+    }
+    note_method(tok, f);
+    Bool has_self = (nd(decl) & F_SELF) != 0;
+    if (plain && has_self) { err_tok(103, tok, "a method with 'self' is called on a value, not on the struct"); return TY_ERR; }
+    if (!plain && !has_self) { err_tok(103, tok, "a method without 'self' is called on the struct, not on a value"); return TY_ERR; }
+    if (!plain) {
+        Int at = recv;
+        if (is_ptr(t)) {
+        } else if (nk(recv) == N_DEREF) { at = na(recv);
+        } else {
+            if (root_is_const(recv)) { err_tok(104, tok, "a method may change its struct, so it needs a variable"); return TY_ERR; }
+            require_place(recv);
+            Int r = place_root(recv);
+            if (r != 0 && nd(r) == 0) { VARS[nc(r)].addr = 1; }
+            at = node2(N_ADDR, ntk(recv), recv, 0);
+            copy_pos(at, recv);
+            set_ty(at, ty_make(TK_PTR, t, 0));
+        }
+        set_nx(at, nb(n));
+        set_b(n, at);
+        set_d(n, nd(n) + 1);
+    }
+    set_k(n, N_CALL);
+    set_a(n, FNS[f].name);
+    return check_args(n, !plain);
+}
+
+process check_call(Int n) -> Int { return check_args(n, false); }
+
+// the N_CALL n; `done`: its first argument has been checked
+process check_args(Int n, Bool done) -> Int {
     Int name = na(n);
     Int f = -1;
     if (name >= 0) { f = NAME_FN[name] - 1; }
@@ -176,7 +245,7 @@ process check_call(Int n) -> Int {
         Bool known = i < FNS[f].np && i < MAX_PARAMS;
         Int want = TY_ERR;
         if (known) { want = FNS[f].params[i]; }
-        check_as(arg, want);
+        if (!done || i != 0) { check_as(arg, want); }
         require_place(arg);
         if (known) {
             Int c = coerce(arg, want);
@@ -306,7 +375,7 @@ process pointer_binary(Int n, Int lt, Int rt) -> Int {
 process has_effects(Int n) -> Bool {
     if (n == 0) { return false; }
     Int k = nk(n);
-    if (k == N_CALL || k == N_ARRAY || k == N_ASSIGN || k == N_INCDEC) { return true; }
+    if (k == N_CALL || k == N_METHOD || k == N_ARRAY || k == N_ASSIGN || k == N_INCDEC) { return true; }
     if (k == N_FIELD || k == N_ADDR || k == N_DEREF || k == N_UNARY || k == N_ITOF) { return has_effects(na(n)); }
     if (k == N_INDEX || k == N_BINARY) { return has_effects(nb(n)) || has_effects(na(n)); }
     return false;
@@ -635,6 +704,7 @@ process check_expr_in(Int n) -> Int {
         return TY_ERR;
     }
     if (k == N_CALL) { return check_call(n); }
+    if (k == N_METHOD) { return check_method(n); }
     if (k == N_ARRAY) { return check_array(n, TY_ERR); }
     if (k == N_PRINT) {
         Bool good = true;
@@ -701,7 +771,15 @@ process check_expr_in(Int n) -> Int {
         if (nk(na(n)) == N_TYPE || (NMODS == 1 && enum_field(n))) { return enum_value(n); }
         Int bt = check_expr(na(n));
         if (bt == TY_ERR) { return TY_ERR; }
-        if (is_ptr(bt)) { err_node(113, n, "use (*p).name to reach a field through a pointer"); return TY_ERR; }
+        if (is_ptr(bt) && struct_behind(bt) >= 0) {
+            // p.x is (*p).x
+            Int at = node2(N_DEREF, ntk(na(n)), na(n), 0);
+            copy_pos(at, na(n));
+            bt = TYS[bt].elem;
+            set_ty(at, bt);
+            set_a(n, at);
+        }
+        if (bt == TY_NULL) { err_node(122, n, "null is only usable where a pointer is expected"); return TY_ERR; }
         if (TYS[bt].kind != TK_STRUCT) { err_node(113, n, "field access needs a struct value"); return TY_ERR; }
         require_place(na(n));
         Int s = TYS[bt].sid;
@@ -709,7 +787,8 @@ process check_expr_in(Int n) -> Int {
             Int f = STRUCTS[s].first + i;
             if (FIELDS[f].name == nb(n)) { set_c(n, f); return FIELDS[f].ty; }
         }
-        err_node(112, n, "this struct has no such field");
+        if (method_fn(s, nb(n)) >= 0) { err_node(112, n, "this is a method: it needs '()' behind it"); }
+        else { err_node(112, n, "this struct has no such field"); }
         return TY_ERR;
     }
     if (k == N_DEREF) {
@@ -807,7 +886,7 @@ process check_local_decl(Int n) {
         return;
     }
     // the seed reports the initialiser first, then the type (E0300 before E0111)
-    Bool arrinit = ini != 0 && (nd(n) & F_EACH) == 0 && nk(ini) != N_CALL && nk(ini) != N_ARRAY && (ARRUNK[n >> 16][n & 65535] ||
+    Bool arrinit = ini != 0 && (nd(n) & F_EACH) == 0 && nk(ini) != N_CALL && nk(ini) != N_METHOD && nk(ini) != N_ARRAY && (ARRUNK[n >> 16][n & 65535] ||
                    (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY));
     if (arrinit) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
     if (ty != TY_UNK && bad_type(ty, n)) { ty = TY_ERR; }
@@ -1389,6 +1468,9 @@ process depth_walk(Int n, Int depth) {
     else if (k == N_BINARY || k == N_INDEX || k == N_ASSIGN || k == N_WHILE) {
         depth_walk(nb(n), d);
         depth_walk(na(n), d);
+    } else if (k == N_METHOD) {
+        if (nk(na(n)) != N_VAR) { depth_walk(na(n), d); }
+        depth_list(nb(n), d);
     } else if (k == N_IF) {
         depth_walk(nc(n), d);
         depth_walk(nb(n), d);

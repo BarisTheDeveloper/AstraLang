@@ -1,5 +1,6 @@
 struct P { Int x; }
 process main() {
     Ptr[P] p;
-    Int x = p.x;
+    Ptr[Ptr[P]] q = &p;
+    Int x = q.x;
 }

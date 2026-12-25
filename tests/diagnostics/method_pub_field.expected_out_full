@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_pub_field.ast:3:9
+   |
+ 3 |     pub Int b;
+   |         ^^^ in a struct only a method can have a visibility modifier
+error: could not compile 'tests/diagnostics/method_pub_field.ast' due to 1 previous error

@@ -32,6 +32,8 @@ const Int N_ITOF = 30;
 const Int N_ARRAY = 31;                 // [a, b]: the values in b, as the arguments of a call
 const Int N_TYPE = 32;                  // an enum in front of a dot; c: its entry in STRUCTS or -1
 const Int N_SWITCH = 33;                // a: the value, b: the cases; check_switch() makes ifs of it
+const Int N_METHOD = 35;                // a.f(b): the value or N_TYPE a, the arguments b, the name's token c;
+                                        // check_method() makes an N_CALL of it
 const Int N_CASE = 34;                  // a: its values, b: the block, d: 1 for `default`
 
 const Int F_CONST = 1;
@@ -48,6 +50,8 @@ const Int F_LET = 256;                  // N_VARDECL: the type comes from the va
 const Int F_EACH = 512;                 // N_VARDECL: made by `for each`; names in its value are
                                         // bound, and it may be a copy of an array
 const Int F_FOUND = 1024;               // the same: its values have been looked at
+
+const Int F_SELF = 2048;                // N_FN: its first parameter is `self`
 
 // k: node kind; a b c d: operands; nx: next in a list; tk: token (location);
 // ty: type; fl: flags
@@ -417,6 +421,8 @@ process parse_primary() -> Int {
     if (k == T_IDENT) {
         adv();
         Int name = tk_val(t);
+        // in a method `self` is the struct; what is passed is its address
+        if (IN_METHOD && NAMES[name] == "self") { return node2(N_DEREF, t, node2(N_VAR, t, name, 0), 0); }
         Int qual = qualifier_at(t);
         if (qual >= Q_STD && NAMES[qual - Q_STD] == "io") {
             // std.io.println is the same thing as io.println
@@ -507,20 +513,30 @@ process parse_postfix() -> Int {
     while (e != 0) {
         Int t = PPOS;
         if (cur() == T_LPAREN) {
-            // only a name can be called: reported by sema at the base
             adv();
+            Int head = 0;
+            Int tail = 0;
+            Int args = 0;
             while (cur() != T_RPAREN && cur() != T_EOF) {
-                if (parse_expr() == 0) { break; }
+                Int arg = parse_expr();
+                if (arg == 0) { break; }
+                if (head == 0) { head = arg; } else { set_nx(tail, arg); }
+                tail = arg;
+                args += 1;
                 if (!accept(T_COMMA)) { break; }
             }
             expect(T_RPAREN, "expected ')'");
             Int base = e;
-            // `x.f(...)` reads as an unknown function, anything else as not callable
-            Int callee = -1;
-            if (nk(e) == N_FIELD && nk(na(e)) == N_VAR) { callee = -2; }
             while (nk(base) == N_FIELD) { base = na(base); }
-            e = node2(N_CALL, t, callee, 0);
-            copy_pos(e, base);
+            // only a name can be called: reported by sema at the base
+            Int call = node2(N_CALL, t, -1, 0);
+            if (nk(e) == N_FIELD) {
+                call = node2(N_METHOD, t, na(e), head);
+                set_c(call, ntk(e));
+                set_d(call, args);
+            }
+            copy_pos(call, base);
+            e = call;
         } else if (accept(T_DOT)) {
             if (cur() != T_IDENT) {
                 perr(100, "expected an identifier");
@@ -1119,6 +1135,21 @@ process enum_text_fn(Int t, Int s) {
     top_add(n);
 }
 
+// a method with its visibility: `pub process move(self, Int dx) { ... }`; -1: a field
+process parse_method(Int s, Int t, Int vis) -> Int {
+    Int mine = 0;
+    while (visibility_of(cur()) != 0) {
+        if (mine != 0) { perr(100, "a declaration takes only one visibility modifier"); }
+        else { mine = visibility_of(cur()); }
+        adv();
+    }
+    if (cur() != K_process) { perr(100, "in a struct only a method can have a visibility modifier"); return -1; }
+    Int n = parse_fn(t, STRUCTS[s].ty);
+    // nobody else can have a value of a private struct
+    if (n != 0 && (mine != F_PUB || (vis & F_PUB) != 0)) { set_d(n, nd(n) | mine); }
+    return n;
+}
+
 process parse_struct(Int vis) {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return; }
@@ -1130,7 +1161,17 @@ process parse_struct(Int vis) {
     Int first = NFIELDS;
     if (again) { first = NSPARE; }
     Int count = 0;
+    Int methods = 0;
+    Int last = 0;
     while (cur() != T_RBRACE && cur() != T_EOF) {
+        if (cur() == K_process || visibility_of(cur()) != 0) {
+            Int m = parse_method(s, t, vis);
+            if (m > 0) {
+                if (methods == 0) { methods = m; } else { set_nx(last, m); }
+                last = m;
+            }
+            if (m >= 0 || cur() == T_EOF || cur() == T_RBRACE) { continue; }
+        }
         Int ty = parse_type();
         if (cur() != T_IDENT) {
             perr(100, "expected an identifier");
@@ -1170,14 +1211,31 @@ process parse_struct(Int vis) {
         STRUCTS[s].first = first;
         STRUCTS[s].count = count;
         STRUCTS[s].vis = vis;
+        for (Int m = methods; m != 0; m = last) {
+            for (Int i = first; i < first + count; i++) {
+                if (FIELDS[i].name == tk_val(ntk(m))) { note_dup(ntk(m), true); break; }
+            }
+            last = nx(m);
+            set_nx(m, 0);
+            top_add(m);
+        }
     }
 }
 
-process parse_fn() -> Int {
+global Bool IN_METHOD = false;          // one with `self`
+
+// owner: the token with the name of the struct it is a method of, and its type; or 0
+process at_self() -> Bool {
+    return cur() == T_IDENT && NAMES[tk_val(PPOS)] == "self" && (peek1() == T_COMMA || peek1() == T_RPAREN);
+}
+
+process parse_fn(Int owner, Int owner_ty) -> Int {
     adv();
     if (cur() != T_IDENT) { perr(100, "expected a function name"); sync(); return 0; }
     Int t = adv();
-    Int n = node2(N_FN, t, mangle(tk_val(t)), 0);
+    Int called = tk_val(t);
+    if (owner != 0) { called = method_name(NAMES[tk_val(owner)], called); }
+    Int n = node2(N_FN, t, mangle(called), 0);
     if (cur() == K_type) {
         perr(300, "generic parameters are not implemented yet (planned: stage 3)");
         adv();
@@ -1188,7 +1246,24 @@ process parse_fn() -> Int {
     expect(T_LPAREN, "expected '('");
     Int head = 0;
     Int tail = 0;
+    if (owner != 0 && at_self()) {
+        Int pt = adv();
+        head = node2(N_VARDECL, pt, tk_val(pt), 0);
+        note_type_name(STRUCTS[TYS[owner_ty].sid].name);
+        set_ty(head, ty_make(TK_PTR, owner_ty, 0));
+        set_d(head, F_PARAM);
+        tail = head;
+        IN_METHOD = true;
+        set_d(n, F_SELF);
+        accept(T_COMMA);
+    }
     while (cur() != T_RPAREN && cur() != T_EOF) {
+        if (at_self()) {
+            perr(100, "only the first parameter of a method can be 'self'");
+            adv();
+            accept(T_COMMA);
+            continue;
+        }
         Int ty = parse_type();
         if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); break; }
         Int pt = adv();
@@ -1204,7 +1279,7 @@ process parse_fn() -> Int {
     set_ty(n, TY_VOID);
     if (accept(T_ARROW)) { set_ty(n, parse_type()); }
     String name = NAMES[tk_val(t)];
-    if (cur() == T_SEMI && __len(name) >= 3 && __at(name, 0) == 95 && __at(name, 1) == 95) {
+    if (owner == 0 && cur() == T_SEMI && __len(name) >= 3 && __at(name, 0) == 95 && __at(name, 1) == 95) {
         set_d(n, F_EXTERN);
         set_c(n, node2(N_BLOCK, PPOS, 0, 0));
         adv();
@@ -1213,11 +1288,13 @@ process parse_fn() -> Int {
     if (cur() != T_LBRACE) {
         perr(100, "expected '{'");
         sync();
+        IN_METHOD = false;
         if (!RECOVER) { return 0; }
         set_c(n, node2(N_BLOCK, PPOS, 0, 0));       // what is there of it can be called
         return n;
     }
     set_c(n, parse_block());
+    IN_METHOD = false;
     note_end(n, PPOS);
     return n;
 }
@@ -1289,7 +1366,7 @@ process parse_module() {
             } else { perr(100, "expected an identifier"); sync(); }
         } else if (k == K_process || k == K_test) {
             if (k == K_test) { adv(); }
-            Int n = parse_fn();
+            Int n = parse_fn(0, 0);
             if (n != 0) { set_d(n, nd(n) | vis); }
             top_add(n);
         } else if (k == K_struct) {

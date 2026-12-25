@@ -1,0 +1,2 @@
+process f() => Int { return 1; }
+process main() { f(); }

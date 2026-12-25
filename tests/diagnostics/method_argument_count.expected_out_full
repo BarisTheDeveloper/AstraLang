@@ -1,0 +1,6 @@
+error[E0109]: wrong number of arguments
+  --> tests/diagnostics/method_argument_count.ast:16:5
+   |
+ 16 |     p.move(1, 2);
+   |     ^^^^^^ argument count does not match the declaration
+error: could not compile 'tests/diagnostics/method_argument_count.ast' due to 1 previous error

@@ -1,0 +1,29 @@
+// Methods: `self` is the value in front of the dot.
+struct Account {
+    String owner;
+    Int balance;
+
+    process open(String owner) -> Account {
+        Account a;
+        a.owner = owner;
+        return a;
+    }
+
+    process deposit(self, Int amount) { self.balance += amount; }
+
+    process withdraw(self, Int amount) -> Bool {
+        if (amount > self.balance) { return false; }
+        self.balance -= amount;
+        return true;
+    }
+
+    process show(self) -> String { return "${self.owner} has ${self.balance}"; }
+}
+
+process main() {
+    Account a = Account.open("Ada");
+    a.deposit(100);
+    if (!a.withdraw(500)) { io.println("not enough"); }
+    a.withdraw(30);
+    io.println(a.show());
+}

@@ -470,23 +470,41 @@ process set_resolved(Int n, Int name) {
     else { set_a(n, name); }
 }
 
-// does the current module see an enum called so?
-process names_enum(Int name, Int qual) -> Bool {
+// the name of a method, as one of a function: `Point.move`
+process method_name(String owner, Int name) -> Int { return intern(cat2(cat2(owner, "."), NAMES[name])); }
+
+// the function that is method `name` of struct s, or -1
+process method_fn(Int s, Int name) -> Int {
+    Int f = mangled_in(method_name(plain_name(STRUCTS[s].name), name), STRUCTS[s].mod);
+    if (f < 0) { return -1; }
+    return NAME_FN[f] - 1;
+}
+
+// the struct that a value of type t is or points to, or -1
+process struct_behind(Int t) -> Int {
+    if (t > 0 && is_ptr(t)) { t = TYS[t].elem; }
+    if (t <= 0 || TYS[t].kind != TK_STRUCT) { return -1; }
+    return TYS[t].sid;
+}
+
+// does the current module see an enum called so? With `any` a struct will do as well
+process names_type(Int name, Int qual, Bool any) -> Bool {
     if (qual < 0) {
         Int own = mangled_in(name, CUR_MOD);
-        if (is_declared(KD_TYPE, own)) { return is_enum(STRUCTS[struct_of_name(own)].ty); }
+        if (is_declared(KD_TYPE, own)) { return any || is_enum(STRUCTS[struct_of_name(own)].ty); }
     }
     for (Int i = MODS[CUR_MOD].imports; i != 0; i = IMPS[i].next) {
         if (!import_matches(i, qual)) { continue; }
         Int s = struct_of_name(mangled_in(name, IMPS[i].mod));
-        if (s >= 0 && is_enum(STRUCTS[s].ty)) { return true; }
+        if (s >= 0 && (any || is_enum(STRUCTS[s].ty))) { return true; }
     }
     return false;
 }
 
 // Is the N_FIELD n a value of an enum, as `Color.Red` or `paint.Color.Red`? Then what is
 // in front of the dot becomes an N_TYPE. A variable of that name comes first.
-process enum_field(Int n) -> Bool {
+process enum_field(Int n) -> Bool { return type_in_front(n, false); }
+process type_in_front(Int n, Bool any) -> Bool {
     Int base = na(n);
     if (nk(base) == N_TYPE) { return true; }
     Int qual = -1;
@@ -496,7 +514,7 @@ process enum_field(Int n) -> Bool {
         if (qual < 0) { return false; }
         name = nb(base);
     } else if (nk(base) != N_VAR || is_hidden(name)) { return false; }
-    if (!names_enum(name, qual)) { return false; }
+    if (!names_type(name, qual, any)) { return false; }
     if (nk(base) == N_FIELD) {
         Int first = na(base);
         if (nk(first) == N_FIELD) { first = na(first); }
@@ -509,6 +527,22 @@ process enum_field(Int n) -> Bool {
         set_c(base, struct_of_name(name));
         note_type(ntk(base), nc(base));
     }
+    return true;
+}
+
+// `m.f()` where m is a module and a variable as well: a call of the method when the
+// variable has one called so. The N_CALL n becomes an N_METHOD then.
+process on_variable(Int n) -> Bool {
+    Int name = nc(n) - 1;
+    if (name >= Q_STD || !is_hidden(name)) { return false; }
+    Int s = -1;
+    if (NAME_LC[name] != 0) { s = struct_behind(VARS[NAME_LC[name] - 1].ty); }
+    else { s = struct_behind(GLOBALS[NAME_GL[mangled_in(name, CUR_MOD)] - 1].ty); }
+    if (s < 0 || method_fn(s, na(n)) < 0) { return false; }
+    Int t = ntk(n);
+    set_k(n, N_METHOD);
+    set_a(n, node2(N_VAR, t, name, 0));
+    set_c(n, t + 2);
     return true;
 }
 
@@ -528,10 +562,14 @@ process bind_name(Int n) {
             set_resolved(n, resolve_name(KD_VAR, ref(na(n), -1), loc(nline(n), ncol(n), nsp(n))));
         }
     } else if (k == N_CALL) {
+        if (nc(n) > 0 && on_variable(n)) { bind_name(n); return; }
         if (na(n) >= 0) {
             set_resolved(n, resolve_name(KD_FN, ref(na(n), nc(n) - 1), loc(nline(n), ncol(n), nsp(n))));
             bind_names(nb(n));
         }
+    } else if (k == N_METHOD) {
+        if (!type_in_front(n, true)) { bind_names(na(n)); }
+        bind_names(nb(n));
     } else if (k == N_ARRAY) {
         bind_names(nb(n));
     } else if (k == N_FIELD) {

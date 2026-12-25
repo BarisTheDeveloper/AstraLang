@@ -54,6 +54,7 @@ const Int T_PIPEEQ = 50;
 const Int T_CARETEQ = 51;
 const Int T_SHLEQ = 52;
 const Int T_SHREQ = 53;
+const Int T_FATARROW = 54;            // `=>`, not used by the language
 // keywords: 100 + the name id, in the order of kw_name
 const Int KW = 100;
 const Int K_process = 100;
@@ -363,6 +364,7 @@ process punct(Int a, Int b, Int c) -> Int {
     if (a == 43 && b == 43) { return T_INC; }
     if (a == 45 && b == 45) { return T_DEC; }
     if (a == 45 && b == 62) { return T_ARROW; }
+    if (a == 61 && b == 62) { return T_FATARROW; }
     PLEN = 1;
     if (a == 40) { return T_LPAREN; }
     if (a == 41) { return T_RPAREN; }

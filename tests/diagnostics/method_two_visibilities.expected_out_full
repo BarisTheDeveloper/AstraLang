@@ -1,0 +1,6 @@
+error[E0100]: syntax error
+  --> tests/diagnostics/method_two_visibilities.ast:3:9
+   |
+ 3 |     pub priv process f(self) { }
+   |         ^^^^ a declaration takes only one visibility modifier
+error: could not compile 'tests/diagnostics/method_two_visibilities.ast' due to 1 previous error

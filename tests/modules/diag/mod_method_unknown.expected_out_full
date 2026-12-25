@@ -1,0 +1,6 @@
+error[E0103]: undefined function
+  --> tests/modules/diag/mod_method_unknown.ast:3:26
+   |
+ 3 |     io.println(shape.Box.nothing());
+   |                          ^^^^^^^ this struct has no method with that name
+error: could not compile 'tests/modules/diag/mod_method_unknown.ast' due to 1 previous error

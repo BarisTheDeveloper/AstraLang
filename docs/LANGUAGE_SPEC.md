@@ -113,6 +113,50 @@ Fields may be primitives, other structs or arrays. A struct cannot contain
 itself (`E0118`). Structs are passed to and returned from functions by value
 (section 4). They cannot be printed or compared.
 
+### Methods
+
+```astra
+struct Point {
+    Int x;
+    Int y;
+
+    process make(Int x, Int y) -> Point {       // without `self`: Point.make(1, 2)
+        Point p;
+        p.x = x;
+        p.y = y;
+        return p;
+    }
+    process move(self, Int dx) { self.x += dx; }
+    process show(self) -> String { return "(${self.x}, ${self.y})"; }
+}
+
+Point p = Point.make(1, 2);
+p.move(10);
+io.println(p.show());                           // (11, 2)
+```
+
+* A function between the braces of a struct is a method of it. They may stand before,
+  behind and between the fields; a struct needs at least one field.
+* With **`self`** as its first parameter, written without a type, it is called on a value:
+  `p.move(10)`. In it `self` is that value itself, not a copy: `self.x += dx;` changes `p`,
+  `self = other;` replaces it, and `&self` is its address. Fields and other methods are
+  reached only through `self`.
+* Without `self` it is called on the struct: `Point.make(1, 2)`, for one of another module
+  `geo.Point.make(1, 2)`.
+* What is in front of the dot may be anything of that struct type: a variable, a field, an
+  element, `*q`, the result of a call (`p.plus(q).show()`; a method that changes it changes a
+  value nobody sees), or a pointer to one: `q.move(1)` is `(*q).move(1)`, and stops the program
+  when `q` is null. It is evaluated once, before the arguments. A constant has no methods
+  with `self` (`E0104`), because they could change it.
+* `pub`, `priv` and `prot` may stand in front of `process`. Only a method with `pub` can be
+  called from another module, and only if the struct is `pub` too (`E0128`). Fields have no
+  visibility of their own.
+* A method cannot have the name of a field (`E0117`) or of another method of its struct
+  (`E0105`). Other structs and functions can have methods and functions of that name.
+* `self` is an ordinary name everywhere else. It counts as one of the 16 parameters.
+* A method that is missing, or is called in the wrong one of the two ways, is `E0103`.
+* There is no inheritance, and a method cannot be used as a value.
+
 ## 3b. Fixed-size arrays
 
 ```astra
@@ -157,7 +201,7 @@ process main() -> Void {
     Ptr[Int] p = &x;          // address of a variable, field or element
     *p = 2;                   // x is now 2
     Ptr[Node] n = new Node;   // zeroed: value 0, next null
-    (*n).value = *p;          // field access through a pointer
+    n.value = *p;             // a field through a pointer: (*n).value
     delete n;
 }
 ```
@@ -166,6 +210,7 @@ process main() -> Void {
   `AnyType`. Pointee types match exactly; `null` converts to any `Ptr[T]`.
 * Pointers support `=`, `==`, `!=`, `===`, `!==` and being passed to and
   returned from functions. No arithmetic, ordering, indexing or printing.
+* A dot goes through one pointer: `n.next.value` is `(*(*n).next).value`.
 * `&` takes a variable, field, element or `*p`; not a temporary or anything
   rooted in a `const`. `return &local` and `global = &local` are rejected.
 * Dereferencing null stops the program: `astra: null pointer dereference`.
@@ -494,8 +539,8 @@ declarations that need it; the order of imports has no effect.
 * **A name written alone** is a local variable, else a declaration of the same
   file, else a public one of a directly imported module. If two imports have it,
   using it is `E0130`; importing both is not an error.
-* In `x.y` a variable `x` comes before a module `x`. In a call `x.f(...)` it is
-  always the module: there are no methods.
+* In `x.y` a variable `x` comes before a module `x`. In a call `x.f(...)` it does if it
+  is of a struct that has a method `f`; else `x` is the module.
 * **Visibility.** Only `pub` declarations can be used from another file; any
   other use is `E0128`, which says where the declaration is. A `pub` declaration of
   an imported file may not use a struct that is not `pub` (`E0128`).
@@ -620,4 +665,4 @@ blocks, macros, `async`/`await`, `unsafe`, `asm`
 blocks, function type declarations, operator overloading.
 
 Also absent, and documented separately in `ROADMAP.md`: heap arrays, pointer arithmetic, references,
-closures/lambdas, exceptions and threads. The standard library is described in `STDLIB.md`.
+closures/lambdas, inheritance, exceptions and threads. The standard library is described in `STDLIB.md`.

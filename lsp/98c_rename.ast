@@ -273,7 +273,8 @@ process fixed(Int s) -> String {
     String name = symbol_name(s);
     if (std_name(m)) { return cat2(name, " belongs to the standard library"); }
     if (MODS[m].pkg != 0) { return cat3(name, " belongs to the package ", cat2(PKGS[MODS[m].pkg].name, "; rename it in the project of that package")); }
-    if (sy_kind(s) == SY_FN && name == "main") { return "a program starts with main"; }
+    if (sy_kind(s) == SY_LOCAL && is_self(sy_index(s))) { return "'self' is part of the language"; }
+    if (sy_kind(s) == SY_FN && name == "main" && !is_method(sy_index(s))) { return "a program starts with main"; }
     if (string.starts_with(name, "__")) { return cat2(name, " is a function of the runtime"); }
     return "";
 }

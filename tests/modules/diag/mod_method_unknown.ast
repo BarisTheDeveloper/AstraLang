@@ -1,0 +1,4 @@
+#use "../lib/shape.ast"
+process main() {
+    io.println(shape.Box.nothing());
+}
