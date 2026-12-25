@@ -34,6 +34,7 @@ process is_pure(Int op) -> Bool {
 // can an instruction whose value nobody reads go? A check that can fail stays.
 process removable(Int i) -> Bool {
     Int op = iop(i);
+    if (overflows(i)) { return false; }
     if (is_pure(op) || op == OP_RESULT || op == OP_PARAMP) { return true; }
     if (op == OP_INDEX || op == OP_LDIND || op == OP_DIV || op == OP_MOD || op == OP_SHL || op == OP_SHR) { return !can_trap(i); }
     return false;
@@ -58,9 +59,15 @@ process fold(Int op, Int a, Int b) -> Int {
     if (!foldable_type(operand_type(a)) || !foldable_type(operand_type(b))) { return 0; }
     Int x = const_value(a);
     Int y = const_value(b);
-    if (op == OP_ADD) { return const_int(x + y); }
-    if (op == OP_SUB) { return const_int(x - y); }
-    if (op == OP_MUL) { return const_int(x * y); }
+    // so is what does not fit
+    if (op == OP_ADD) { Int s = __wadd(x, y); if (((x ^ s) & (y ^ s)) < 0) { return 0; } return const_int(s); }
+    if (op == OP_SUB) { Int s = __wsub(x, y); if (((x ^ y) & (x ^ s)) < 0) { return 0; } return const_int(s); }
+    if (op == OP_MUL) {
+        Int p = __wmul(x, y);
+        if (x == -1 && y == p && y < 0) { return 0; }
+        if (x != 0 && x != -1 && p / x != y) { return 0; }
+        return const_int(p);
+    }
     if (op == OP_AND) { return const_int(x & y); }
     if (op == OP_OR) { return const_int(x | y); }
     if (op == OP_XOR) { return const_int(x ^ y); }
@@ -369,6 +376,7 @@ process optimize_fn() {
     if (NLOOPS > 0) {
         if (reduce_strength()) { rebuild(); propagate(1); }
         if (skip_entry_tests()) { rebuild(); }
+        if (guard_loops()) { rebuild(); }
         if (move_invariants()) { rebuild(); propagate(1); }
     }
     sweep_uses();

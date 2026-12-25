@@ -166,6 +166,9 @@ process two(String op, String a, String b) {
     out("    "); out(op); out(" "); out(a); out(", "); line(b);
 }
 
+global Bool FITS = true;            // the arithmetic being emitted needs no check for overflow
+process check_fits() { if (!FITS) { line("    jo astra_overflow"); } }
+
 process fast_arith(Int op, Int a, Int b) {
     Bool swaps = op != OP_SUB;
     if (swaps && !(in_reg(a, DREG) && okind(b) != OK_CONST) && (okind(a) == OK_CONST || in_reg(b, "rax") || in_reg(b, DREG))) {
@@ -186,8 +189,8 @@ process fast_arith(Int op, Int a, Int b) {
     if (kb == SK_IMM) { x = CVAL[oidx(b)]; }
     if (where(a) == SK_REG && SREG != to) {
         String ra = SREG;
-        // one instruction for a sum in another register
-        if ((op == OP_ADD || op == OP_SUB) && kb == SK_IMM && x != -2147483647) {
+        // one instruction for a sum in another register (it sets no flags)
+        if (FITS && (op == OP_ADD || op == OP_SUB) && kb == SK_IMM && x != -2147483647) {
             if (op == OP_SUB) { x = -x; }
             out("    lea "); out(to); out(", ["); out(ra);
             if (x >= 0) { out("+"); }
@@ -195,24 +198,32 @@ process fast_arith(Int op, Int a, Int b) {
             finish(to);
             return;
         }
-        if (op == OP_ADD && kb == SK_REG) {
+        if (FITS && op == OP_ADD && kb == SK_REG) {
             where(b);
             out("    lea "); out(to); out(", ["); out(ra); out("+"); out(SREG); line("]");
             finish(to);
             return;
         }
-        if (op == OP_MUL && (x == 3 || x == 5 || x == 9)) {
+        if (FITS && op == OP_MUL && (x == 3 || x == 5 || x == 9)) {
             out("    lea "); out(to); out(", ["); out(ra); out("+"); out(ra); num_line("*", x - 1, "]");
             finish(to);
             return;
         }
     }
-    if (kb == SK_IMM && op == OP_MUL && power_of_two(x) == 0) {
+    if (kb == SK_IMM && op == OP_MUL && x == 2) {
+        bring(to, a);
+        two("add", to, to);
+        check_fits();
+        finish(to);
+        return;
+    }
+    if (kb == SK_IMM && op == OP_MUL && (!FITS || power_of_two(x) == 0)) {
         Bool loaded = where(a) == SK_WIDE || where(a) == SK_IMM;
         if (loaded) { load(to, a); }
         out("    imul "); out(to); out(", ");
         if (loaded) { out(to); } else { put(a); }
         num_line(", ", x, "");
+        check_fits();
         finish(to);
         return;
     }
@@ -234,6 +245,7 @@ process fast_arith(Int op, Int a, Int b) {
     if (kb == SK_WIDE) { out("rcx"); }
     else { put(b); }
     line("");
+    check_fits();
     finish(to);
 }
 
@@ -241,6 +253,7 @@ process fast_arith(Int op, Int a, Int b) {
 process bring_apart(String to, Int a, String op, String r) {
     bring(to, a);
     two(op, to, r);
+    check_fits();
     finish(to);
 }
 
@@ -260,20 +273,20 @@ process find_magic(Int d) {
     if (r2 == d) { q2 += 1; r2 = 0; }
     Int nc = most - r2;
     Int q1 = 1;                             // 2^63 / nc
-    Int r1 = (1 << 63) - nc;
+    Int r1 = __wsub(1 << 63, nc);           // all of it modulo 2^64
     Int p = 63;
     while (true) {
         p += 1;
-        q1 = q1 * 2;
-        r1 = r1 * 2;
-        if (!below(r1, nc)) { q1 += 1; r1 -= nc; }
-        q2 = q2 * 2;
-        r2 = r2 * 2;
-        if (r2 >= d) { q2 += 1; r2 -= d; }
+        q1 = q1 << 1;
+        r1 = r1 << 1;
+        if (!below(r1, nc)) { q1 += 1; r1 = __wsub(r1, nc); }
+        q2 = q2 << 1;
+        r2 = r2 << 1;
+        if (!below(r2, d)) { q2 = __wadd(q2, 1); r2 = __wsub(r2, d); }
         Int delta = d - r2;
         if (!(q1 < delta || (q1 == delta && r1 == 0))) { break; }
     }
-    MAGIC_M = q2 + 1;
+    MAGIC_M = __wadd(q2, 1);
     MAGIC_S = p - 64;
 }
 
@@ -349,6 +362,7 @@ process fast_slow_arith(Int op, Int a, Int b) {
         line("    cmp rcx, -1");
         jump_to("    jne", general);
         line("    neg rax");
+        if (op == OP_DIV) { line("    jo astra_overflow"); }        // the minimum / -1; its % is 0
         line("    xor edx, edx");
         jump_to("    jmp", done);
         label_def(general);
@@ -643,6 +657,7 @@ process emit_fast(Int b, Int at) {
             else { float_op("divsd", bb, CUR_RAX); }
             is_float = true;
         } else if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_AND || op == OP_OR || op == OP_XOR) {
+            FITS = !overflows(i);
             fast_arith(op, a, bb);
         } else if (op == OP_DIV || op == OP_MOD || op == OP_SHL || op == OP_SHR) {
             fast_slow_arith(op, a, bb);

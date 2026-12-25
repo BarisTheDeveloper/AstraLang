@@ -6,7 +6,7 @@ process fib(Int n) -> F {
     F p = fib(n - 1);
     F r;
     r.a = p.b;
-    r.b = p.a + p.b;
+    r.b = p.a + p.b & 1048575;          // fib(500) would not fit in an Int
     r.depth = p.depth + 1;
     return r;
 }

@@ -72,7 +72,7 @@ t_head:
         db "extern astra_print_bool", 10, "extern astra_print_char", 10
         db "extern astra_print_float", 10, "extern astra_print_nl", 10
         db "extern astra_str_eq", 10, "extern astra_set_target", 10
-        db "extern astra_div_zero", 10, "extern astra_shift_range", 10
+        db "extern astra_overflow", 10, "extern astra_div_zero", 10, "extern astra_shift_range", 10
         db "extern astra_dead", 10, "extern astra_shadow", 10, "extern astra_halloc", 10
         db "extern astra_hfree", 10, "extern astra_chkstk", 10
         db "extern astra_bounds_fail", 10, 10
@@ -167,6 +167,7 @@ jcc_not:    dq t_je, t_jne, t_jge, t_jg
 t_add2:     db "    add ", 2, ", ", 3, 10, 0
 t_sub2:     db "    sub ", 2, ", ", 3, 10, 0
 t_mul2:     db "    imul ", 2, ", ", 3, 10, 0
+t_jo:       db "    jo astra_overflow", 10, 0
 t_and2:     db "    and ", 2, ", ", 3, 10, 0
 t_or2:      db "    or ", 2, ", ", 3, 10, 0
 t_xor2:     db "    xor ", 2, ", ", 3, 10, 0
@@ -1290,6 +1291,7 @@ gen:
         mov     r8, B
         mov     rcx, L2
         call    out_fmt
+        call    .overflow
         jmp     .done
 .arith_rax:
         cmp     T, TY_FLOAT
@@ -1336,6 +1338,11 @@ gen:
         mov     L3, rax
         ; divisor checks: zero traps, -1 negates (idiv would fault on MIN)
         OUT     t_idiv_a, L1, L1, L2
+        OUT     t_neg
+        cmp     OPC, IROP_DIV           ; the minimum / -1; its % is 0
+        jne     .neg_fits
+        OUT     t_jo
+.neg_fits:
         OUT     t_idiv_b, L3
         OUT     t_idiv2, L2, L3
 .div_result:
@@ -1346,7 +1353,22 @@ gen:
 .emit_int:
         mov     rcx, rdx
         call    out_fmt
+        call    .overflow
         jmp     .store
+.overflow:                              ; after add, sub, mul: did it fit?
+        mov     eax, OPC
+        cmp     eax, IROP_ADD
+        jb      .no_overflow
+        cmp     eax, IROP_MUL
+        ja      .no_overflow
+        mov     rax, IP
+        test    dword [rax+IRI_FLAGS], IRIF_EXACT
+        jnz     .no_overflow
+        sub     rsp, 40
+        OUT     t_jo
+        add     rsp, 40
+.no_overflow:
+        ret
 .farith:
         ; work in the destination when it is an xmm register that B is not in,
         ; else in xmm0; B goes through xmm1 when SSE cannot read it where it is
@@ -1843,7 +1865,8 @@ section .rdata
 t_idiv_a:   db "    test rcx, rcx", 10, "    jnz .t", 1, 10
             db "    call astra_div_zero", 10, ".t", 1, ":", 10
             db "    cmp rcx, -1", 10, "    jne .t", 1, 10, 0
-t_idiv_b:   db "    neg rax", 10, "    xor edx, edx", 10, "    jmp .t", 1, 10, 0
+t_neg:      db "    neg rax", 10, 0
+t_idiv_b:   db "    xor edx, edx", 10, "    jmp .t", 1, 10, 0
 t_index_a:  db "    cmp rcx, ", 1, 10, "    jb .t", 1, 10
             db "    call astra_bounds_fail", 10, ".t", 1, ":", 10, 0
 t_index_b:  db "    imul rcx, rcx, ", 1, 10, "    add rax, rcx", 10, 0

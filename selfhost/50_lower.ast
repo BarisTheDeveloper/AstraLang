@@ -114,6 +114,18 @@ process emit2(Int op, Int ty, Int a, Int b) -> Int {
     return operand(OK_VALUE, i);
 }
 
+// the add, sub or mul of Int that was just made: its result fits, or wraps on purpose
+process fits_int(Int v) -> Int {
+    IR[oidx(v) >> 16][oidx(v) & 65535].nargs = 1;
+    return v;
+}
+process known_fit(Int i) -> Bool { return (inargs(i) & 1) != 0; }
+
+// must instruction i stop the program when its result does not fit?
+process overflows(Int i) -> Bool {
+    return iop(i) >= OP_ADD && iop(i) <= OP_MUL && ity(i) == TY_INT && !known_fit(i);
+}
+
 process new_block() -> Int {
     if (NBLOCK >= 65536) { fatal_node("function too large (capacity 65536 basic blocks)"); }
     BFIRST[NBLOCK] = NINST;
@@ -510,7 +522,7 @@ process lower_incdec(Int n) -> Int {
     v = emit2(step, ty, v, one);
     if (place != 0) { store_place(place, v); }
     else { emit2(OP_STIND, TY_VOID, addr, v); }
-    if ((nd(n) & F_POSTFIX) != 0) { v = emit2(back, ty, v, one); }
+    if ((nd(n) & F_POSTFIX) != 0) { v = fits_int(emit2(back, ty, v, one)); }
     return v;
 }
 
@@ -551,6 +563,12 @@ process lower_call(Int n) -> Int {
         a = nx(a);
     }
     for (Int i = 0; i < count; i++) { vals[i] = release(vals[i]); }
+    if (FNS[f].ext != 0 && count == 2) {
+        String name = NAMES[FNS[f].name];
+        if (name == "__wadd") { return fits_int(emit2(OP_ADD, TY_INT, vals[0], vals[1])); }
+        if (name == "__wsub") { return fits_int(emit2(OP_SUB, TY_INT, vals[0], vals[1])); }
+        if (name == "__wmul") { return fits_int(emit2(OP_MUL, TY_INT, vals[0], vals[1])); }
+    }
     if (inline_now(f)) { return lower_inline(f, vals, count); }
     Int ret = FNS[f].ret;
     Int out = 0;

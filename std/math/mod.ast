@@ -1,5 +1,8 @@
-// std.math: numbers. Int functions wrap on overflow as Int arithmetic does;
-// Float functions follow IEEE-754 (a NaN in gives a NaN out, never a stop).
+// std.math: numbers. Int functions stop the program on overflow as Int arithmetic
+// does, except the wrapping_ ones; Float functions follow IEEE-754 (a NaN in gives a NaN out, never a stop).
+process __wadd(Int a, Int b) -> Int;
+process __wsub(Int a, Int b) -> Int;
+process __wmul(Int a, Int b) -> Int;
 process __trunc(Float x) -> Int;
 process __sqrt(Float x) -> Float;
 
@@ -13,7 +16,7 @@ const Float WHOLE = 4503599627370496.0;
 
 // ---- Int
 
-// MIN_INT has no positive counterpart: abs(MIN_INT) is MIN_INT
+// MIN_INT has no positive counterpart: abs(MIN_INT) stops the program
 pub process abs(Int x) -> Int {
     if (x < 0) { return -x; }
     return x;
@@ -41,7 +44,7 @@ pub process sign(Int x) -> Int {
     return 0;
 }
 
-// The greatest common divisor, never negative (but gcd(MIN_INT, 0) wraps).
+// The greatest common divisor, never negative (gcd(MIN_INT, 0) stops: it does not fit).
 pub process gcd(Int a, Int b) -> Int {
     while (b != 0) {
         Int rest = a % b;
@@ -51,7 +54,7 @@ pub process gcd(Int a, Int b) -> Int {
     return abs(a);
 }
 
-// base to the power exponent; wraps on overflow. A negative exponent is the
+// base to the power exponent; stops the program on overflow. A negative exponent is the
 // division 1 / base^n: 0, except for the bases 1 and -1 (and 0, which divides
 // by zero and stops the program).
 pub process pow(Int base, Int exponent) -> Int {
@@ -67,11 +70,17 @@ pub process pow(Int base, Int exponent) -> Int {
     Int result = 1;
     while (exponent > 0) {
         if ((exponent & 1) == 1) { result *= base; }
-        base *= base;
         exponent = exponent >> 1;
+        if (exponent > 0) { base *= base; }
     }
     return result;
 }
+
+// Sums, differences and products modulo 2^64, for hashes and random numbers: what does
+// not fit wraps around, so wrapping_add(MAX_INT, 1) is MIN_INT.
+pub process wrapping_add(Int a, Int b) -> Int { return __wadd(a, b); }
+pub process wrapping_sub(Int a, Int b) -> Int { return __wsub(a, b); }
+pub process wrapping_mul(Int a, Int b) -> Int { return __wmul(a, b); }
 
 // ---- Float: the same names with an f, because one name has one type
 

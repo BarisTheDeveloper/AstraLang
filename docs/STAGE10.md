@@ -212,9 +212,13 @@ Dominators (`compute_dominators`) are used by the loop passes.
   dereference, a shift by an unknown count) is moved only from the loop header,
   before anything the program could observe. The entry test is part of the
   loop, so a loop that runs zero times still executes what its header held, and
-  only that. Traps keep their order.
+  only that. Traps keep their order. Where a product or a pointer check could leave the
+  first block of the body, `guard_loops` puts a copy of the test in front of the loop; the
+  body then is the header and certain to run.
 * Induction variables: one store per iteration, constant step, known start;
-  their range follows from the loop test. It must not be able to overflow.
+  their range follows from the loop test. It must not be able to overflow. Sums and
+  products that fit for that reason lose their overflow check (`drop_checks`,
+  `iv_step_fits`); only such products become additions.
   With it: bounds checks that cannot fail are dropped, the entry test is
   dropped when the first iteration is certain, products with a constant become
   additions. A masked index (`a[i & 15]`) needs no check anywhere.

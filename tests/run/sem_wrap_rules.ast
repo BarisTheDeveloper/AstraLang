@@ -1,27 +1,25 @@
 #use std.io
+// Int arithmetic next to its limits, all of which fits (what does not: runtime/overflow_*)
 process main() {
     Int mx = 9223372036854775807; Int mn = -9223372036854775808; Int m1 = -1; Int two = 2;
-    io.println(mx + 1);
-    io.println(mn - 1);
-    io.println(-mn);
-    io.println(mx * mx);
-    io.println(mn * m1);
-    io.println(mx * two);
-    io.println(mn * two);
-    io.println(mn / m1);
+    io.println(mx + mn);
+    io.println(mn - mn);
+    io.println(-(mn + 1));
+    io.println(mx * m1);
+    io.println(mn / two * two);
+    io.println(mn * 1);
+    io.println(mn / 1);
     io.println(mn % m1);
-    Int a = mx; a++; io.println(a);
-    a = mn; a--; io.println(a);
-    a = mx; ++a; io.println(a);
-    a = mn; --a; io.println(a);
-    a = mx; a += 1; io.println(a);
-    a = mn; a -= 1; io.println(a);
-    a = mx; a *= 2; io.println(a);
-    a = mn; a *= m1; io.println(a);
-    a = mn; a /= m1; io.println(a);
-    a = mx; a += mx; io.println(a);
-    a = mn; a += mn; io.println(a);
-    io.println(mx + 1 < 0);
-    io.println(- -9223372036854775808);
+    Int a = mx - 1; a++; io.println(a);
+    a = mn + 1; a--; io.println(a);
+    a = mx - 1; io.println(a++); io.println(a--); io.println(a);
+    a = mn + 1; --a; io.println(a);
+    a = mx; a += mn; io.println(a);
+    a = mn; a -= mn; io.println(a);
+    a = mx / 2; a *= 2; io.println(a);
+    a = mn / 2; a *= two; io.println(a);
+    a = mx; a /= m1; io.println(a);
+    io.println(mx - 1 < mx);
     io.println(-(-9223372036854775807));
+    io.println(-9223372036854775808);
 }

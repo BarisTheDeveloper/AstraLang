@@ -190,7 +190,7 @@ process ex_of(Int i) -> Int { return EXOF[i >> 16][i & 65535]; }
 process number_constants() {
     for (Int h = 0; h < 1024; h++) { CHASH[h] = -1; }
     for (Int c = 0; c < NCONST; c++) {
-        Int h = (CVAL[c] * 31 + CTYPE[c]) & 1023;
+        Int h = (CVAL[c] & 1048575) * 31 + CTYPE[c] & 1023;
         Int k = CHASH[h];
         while (k != -1 && (CVAL[k] != CVAL[c] || CTYPE[k] != CTYPE[c])) { k = CCHAIN[k]; }
         if (k == -1) {

@@ -1,0 +1,5 @@
+#use std.math
+process main() {
+    io.println(math.gcd(math.MIN_INT, 6));
+    io.println(math.gcd(math.MIN_INT, 0));
+}

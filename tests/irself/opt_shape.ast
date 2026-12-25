@@ -13,7 +13,7 @@ process branches(Int n) -> Int {
 }
 process constants(Int x) -> Int {
     Int y = 111;            // overwritten: never stored
-    y = x * 16;             // a shift
+    y = (x & 1023) * 16;    // a shift: the product fits
     return y + 5;           // an immediate
 }
 process main() -> Int {

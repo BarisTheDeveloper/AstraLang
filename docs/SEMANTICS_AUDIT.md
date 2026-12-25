@@ -25,8 +25,8 @@ today. If folding is ever added it must reuse the rules below.
 
 | Area | Rule |
 |---|---|
-| `+ - *`, unary `-`, `++`, `--`, compound forms | **Two's-complement wrapping**, defined and CPU independent. `-min == min`, `max + 1 == min`. Not checked, because checking needs `jo` after every operation. |
-| `/` and `%` | Truncating division, `%` takes the sign of the dividend. Divisor 0 is a runtime panic (exit 101). `min / -1 == min` (the wrapped result) and `min % -1 == 0`, never a hardware fault. |
+| `+ - *`, unary `-`, `++`, `--`, compound forms | A result that does not fit is a runtime panic: `astra: integer overflow`, exit 101 (since 2026-12-25; before that it wrapped). `std.math` has `wrapping_add`, `wrapping_sub`, `wrapping_mul`. |
+| `/` and `%` | Truncating division, `%` takes the sign of the dividend. Divisor 0 is a runtime panic (exit 101). `min / -1` overflows, `min % -1 == 0`, never a hardware fault. |
 | `<<` and `>>` (and `<<=` `>>=`) | Valid counts are 0..63. A literal count outside the range is a compile-time error. A variable count outside the range is a runtime panic `astra: shift count out of range`, exit 101. The result is never produced by hardware count masking. `>>` is an **arithmetic** shift. |
 | Escapes in string and char literals | `\n \t \r \0 \\ \" \'`. Any other escape is a compile-time error. A `\` always consumes the following byte when the end of a literal is searched. |
 | `-0.0` | Printed as `-0.0`. |
@@ -39,11 +39,11 @@ today. If folding is ever added it must reuse the rules below.
 |---|---|---|
 | Literals `-9223372036854775808`, `9223372036854775807` | accepted | Correctly implemented |
 | Literal `9223372036854775808` and larger | `E0203` | Safely rejected |
-| `-min`, `- -9223372036854775808` | min (wraps) | Correctly implemented |
-| `max + 1`, `min - 1`, `max * 2`, `max * max`, `min * -1` | min, max, -2, 1, min | Correctly implemented |
-| `++ -- += -= *=` at the limits | wrap | Correctly implemented |
+| `-min`, `- -9223372036854775808` | `astra: integer overflow`, exit 101 | Safely rejected |
+| `max + 1`, `min - 1`, `max * 2`, `max * max`, `min * -1` | `astra: integer overflow`, exit 101 | Safely rejected |
+| `++ -- += -= *= /=` past the limits | `astra: integer overflow`, exit 101 | Safely rejected |
 | `-7 % 3`, `7 % -3`, `-7 / 2`, `7 / -2` | -1, 1, -3, -3 | Correctly implemented |
-| `min / -1`, `min % -1` | min, 0, no fault (codegen special-cases -1) | Correctly implemented |
+| `min / -1`, `min % -1` | `astra: integer overflow`; 0 (codegen special-cases -1) | Correctly implemented |
 | `/ 0`, `% 0`, `/= 0` | `astra: division by zero`, exit 101 | Safely rejected |
 | `1 << 0`, `1 << 63` | 1, min | Correctly implemented |
 | `1 << 64`, `1 << 65`, `1 >> 64`, `1 <<= 64` | 1, 2, 1, 1 (hardware masking) | Safely rejected (was SM); fixed in `1cf3931`: literal count `E0125`, otherwise a runtime panic |
@@ -52,7 +52,7 @@ today. If folding is ever added it must reuse the rules below.
 | `~0`, `~min` | -1, max | Correctly implemented |
 | `%=` | syntax error `E0100` | Safely rejected |
 | Mixed `Int`/`Float` binary operators and comparisons | accepted, `Int` widens (`1 == 1.0` is true) | Correctly implemented |
-| Local `const` initialiser | an ordinary run-time expression, wraps like any other | Correctly implemented |
+| Local `const` initialiser | an ordinary run-time expression, checked like any other | Correctly implemented |
 
 ## Float
 
@@ -90,7 +90,7 @@ today. If folding is ever added it must reuse the rules below.
 | Case | Observed | Class |
 |---|---|---|
 | Literal index out of range (`a[4]`, `a[-1]`) | `E0114` at compile time | Safely rejected |
-| Variable index `-1`, `== length`, `INT_MAX`, `INT_MIN`, index from overflowing arithmetic | `astra: index out of bounds`, exit 101 | Correctly implemented |
+| Variable index `-1`, `== length`, `INT_MAX`, `INT_MIN` | `astra: index out of bounds`, exit 101 | Correctly implemented |
 | Constant expression index (`a[2+2]`) | run-time check, not compile-time | Correctly implemented |
 | Multi-dimensional, global, `a[i]++`, `a[i] += 1` | checked | Correctly implemented |
 | Null dereference (read and write), `delete null` | exit 101 / ok | Safely rejected |
@@ -127,7 +127,6 @@ current list is in `ARCHITECTURE_REVIEW_STAGE3_9.md`.
 | Item | Class |
 |---|---|
 | Pointers to a variable whose block has ended | Unsupported by current architecture (accepted and run, not detected) |
-| Integer overflow wraps | Known and permitted (the defined rule) |
 | Unknown `--flags` ignored | Known and permitted |
 | The same file name in different directories writes the same `build\<name>.exe` | Known and permitted |
 | Non-ASCII file names (ANSI Win32 APIs) | Correctly implemented since Stage 15 (a manifest makes them UTF-8) |

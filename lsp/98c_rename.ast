@@ -59,7 +59,7 @@ process meaning() -> Int {
         Int s = sym_of(t);
         Int d = s;
         if (s != 0 && !is_module(s) && sy_kind(s) != SY_PRINT) { d = sy_kind(s) << 40 | decl_token(s); }
-        h = (h ^ d) * 1099511 & 281474976710655;
+        h = __wmul(h ^ d, 1099511) & 281474976710655;
     }
     return h ^ NTOK;
 }

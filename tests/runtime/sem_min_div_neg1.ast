@@ -2,6 +2,6 @@
 process main() {
     Int mn = -9223372036854775808;
     Int n = -1;
-    io.println(mn / n);
     io.println(mn % n);
+    io.println(mn / n);
 }

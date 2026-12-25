@@ -1,0 +1,33 @@
+// what does not run does not stop the program, also when a loop could compute it once
+process product(Int a, Int b, Int n) -> Int {
+    Int sum = 0;
+    for (Int i = 0; i < n; i++) {
+        if (a < 1000) { sum += a * b; }
+    }
+    return sum;
+}
+process pick(Bool big, Int x) -> Int {
+    if (big) { return x + 1; }
+    return x;
+}
+process main() {
+    Int max = 9223372036854775807;
+    io.println(product(max, max, 0));
+    io.println(product(max, max, 10));
+    io.println(product(999, 2, 10));
+    io.println(pick(false, max));
+    // counters next to the limits
+    Int count = 0;
+    for (Int i = max - 3; i < max; i++) { count++; }
+    for (Int i = -max; i > -max - 1; i--) { count++; }
+    Int i = max;
+    while (i > max - 5) { i -= 1; count++; }
+    io.println(count, i == max - 5);
+    // the product after the last one would not fit; nobody asks for it
+    Int last = 0;
+    for (Int k = 0; k < 10; k++) { last = k * 1024819115206086200; }
+    io.println(last);
+    Int[8] v;
+    for (Int k = 0; k < 8; k++) { v[7 - k] = k * 3 - 1; }
+    io.println(v[0], v[7]);
+}

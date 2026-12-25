@@ -1,0 +1,17 @@
+#use std.math
+process main() {
+    Int max = math.MAX_INT;
+    Int min = math.MIN_INT;
+    io.println(math.wrapping_add(max, 1) == min, math.wrapping_add(min, -1) == max);
+    io.println(math.wrapping_sub(min, 1) == max, math.wrapping_sub(0, min) == min);
+    io.println(math.wrapping_mul(max, max), math.wrapping_mul(max, 2), math.wrapping_mul(min, 2));
+    io.println(math.wrapping_mul(min, -1) == min);
+    io.println(math.wrapping_add(2, 3), math.wrapping_sub(2, 3), math.wrapping_mul(-2, 3));
+    // a hash and a series of random numbers
+    Int h = 1469598103934665603;
+    for (Int i = 0; i < 1000; i++) { h = math.wrapping_mul(h ^ i & 255, 1099511628211); }
+    io.println(h);
+    Int x = 42;
+    for (Int i = 0; i < 1000; i++) { x = math.wrapping_add(math.wrapping_mul(x, 6364136223846793005), 1442695040888963407); }
+    io.println(x);
+}

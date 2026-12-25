@@ -36,6 +36,10 @@ global astra_str_eq
 global astra_panic
 global astra_set_target
 global astra_div_zero
+global astra_overflow
+global astra_fn___wadd
+global astra_fn___wsub
+global astra_fn___wmul
 global astra_shift_range
 global astra_bounds_fail
 global astra_null_deref
@@ -76,6 +80,7 @@ rt_minus:     db "-"
 rt_e:         db "e"
 rt_panic:     db "astra: runtime panic", 10
 rt_divzero:   db "astra: division by zero", 10, 0
+rt_overflow:  db "astra: integer overflow", 10, 0
 rt_shiftrange: db "astra: shift count out of range", 10, 0
 rt_bounds:    db "astra: index out of bounds", 10, 0
 hs_nul:       db "NUL", 0
@@ -619,6 +624,17 @@ astra_shift_range:
         sub     rsp, 48
         mov     qword [rt_target], 2
         lea     rsi, [rel rt_shiftrange]
+        jmp     rt_fatal
+
+; generated code comes here with `jo`, not with a call
+astra_overflow:
+        and     rsp, -16
+        sub     rsp, 8
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     qword [rt_target], 2
+        lea     rsi, [rel rt_overflow]
         jmp     rt_fatal
 
 astra_div_zero:
@@ -3471,6 +3487,19 @@ astra_fn___trunc:                       ; (Float) -> Int toward zero; min when i
 
 astra_fn___sqrt:                        ; (Float) -> Float
         sqrtsd  xmm0, xmm0
+        ret
+
+; arithmetic without a check for overflow (std.math.wrapping_add ...)
+astra_fn___wadd:                        ; (Int, Int) -> Int
+        lea     rax, [rcx+rdx]
+        ret
+astra_fn___wsub:
+        mov     rax, rcx
+        sub     rax, rdx
+        ret
+astra_fn___wmul:
+        mov     rax, rcx
+        imul    rax, rdx
         ret
 
 astra_fn___chr:                         ; (Int) -> Char, the low byte

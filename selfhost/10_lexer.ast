@@ -147,7 +147,7 @@ global Int[65536] HTAB;             // name id + 1
 process intern(String s) -> Int {
     Int h = 1469598103;
     Int n = __len(s);
-    for (Int i = 0; i < n; i++) { h = (h ^ __at(s, i)) * 1099511 & 281474976710655; }
+    for (Int i = 0; i < n; i++) { h = __wmul(h ^ __at(s, i), 1099511) & 281474976710655; }
     Int slot = (h ^ (h >> 16)) & 65535;
     while (HTAB[slot] != 0) {
         if (NAMES[HTAB[slot] - 1] == s) { return HTAB[slot] - 1; }
@@ -316,7 +316,7 @@ process lex_number() {
         else if (v == 922337203685477580 && d >= 8) {
             if (d == 8) { top = true; } else { over = true; }
         }
-        v = v * 10 + d;
+        v = __wadd(__wmul(v, 10), d);
         bump();
     }
     Int kind = T_INT;

@@ -112,8 +112,8 @@ process hash_start() {
     HASH_B = 7046029254386353131;
 }
 process hash_byte(Int c) {
-    HASH_A = (HASH_A ^ c) * 1099511628211;
-    HASH_B = (HASH_B + c + 1) * 6364136223846793005;
+    HASH_A = __wmul(HASH_A ^ c, 1099511628211);
+    HASH_B = __wmul(__wadd(HASH_B, c + 1), 6364136223846793005);
     HASH_B = HASH_B ^ (HASH_B >> 29);
 }
 process hash_bytes(String s, Int from, Int n) {
@@ -121,8 +121,8 @@ process hash_bytes(String s, Int from, Int n) {
     Int b = HASH_B;
     for (Int i = from; i < from + n; i++) {
         Int c = __at(s, i);
-        a = (a ^ c) * 1099511628211;
-        b = (b + c + 1) * 6364136223846793005;
+        a = __wmul(a ^ c, 1099511628211);
+        b = __wmul(__wadd(b, c + 1), 6364136223846793005);
         b = b ^ (b >> 29);
     }
     HASH_A = a;

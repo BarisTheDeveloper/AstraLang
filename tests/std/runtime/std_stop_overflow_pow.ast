@@ -1,0 +1,5 @@
+#use std.math
+process main() {
+    io.println(math.pow(-2, 63));
+    io.println(math.pow(2, 63));
+}

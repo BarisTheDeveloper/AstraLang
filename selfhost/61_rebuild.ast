@@ -25,6 +25,7 @@ const Int ACT_SAVE = 2;
 const Int ACT_SAME = 3;             // the value is that of operand a
 const Int ACT_MOVE = 4;             // keep it, and read it from local ACT_T from here on
 const Int ACT_BUMP = 5;             // a store of an induction variable: step its products too
+const Int ACT_GUARD = 6;            // a jump to loop header ACT_T: make its test here instead
 global Int[1024] SRTEMP;            // products of induction variables (64_loops.ast)
 global Int[1024] SRSTEP;
 global Int[1024] SRNEXT;
@@ -160,6 +161,11 @@ process rb_inst(Int i) {
         RMAP[i >> 16][i & 65535] = load_local(ACT_T[i >> 16][i & 65535]);
         return;
     }
+    if (what == ACT_GUARD) {
+        Int h = ACT_T[i >> 16][i & 65535];
+        for (Int k = OBF[h]; k <= old_last(h); k++) { rb_inst(k); }
+        return;
+    }
     if (what == ACT_SAME) { RMAP[i >> 16][i & 65535] = rb_op(x.a); return; }
     if (SR_ANY && rb_split(i)) { return; }
     Int n = emit_inst(x.op, x.ty);
@@ -176,7 +182,7 @@ process rb_inst(Int i) {
     if (what == ACT_BUMP) {
         for (Int k = ACT_T[i >> 16][i & 65535]; k != -1; k = SRNEXT[k]) {
             Int t = SRTEMP[k];
-            store_place(operand(OK_LOCAL, t), emit2(OP_ADD, TY_INT, load_local(t), const_int(SRSTEP[k])));
+            store_place(operand(OK_LOCAL, t), fits_int(emit2(OP_ADD, TY_INT, load_local(t), const_int(SRSTEP[k]))));
         }
     }
 }

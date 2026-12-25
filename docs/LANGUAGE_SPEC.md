@@ -173,9 +173,8 @@ xs[0] = 7;
 * An index must be an `Int` (`E0114`). A literal index outside the array,
   negated literals included, is a compile-time error (`E0114`). Any other bad
   index, including a constant expression such as `a[2+2]` on a 4-element array,
-  stops the program with `astra: index out of bounds` and exit code 101. Index
-  arithmetic wraps first and the wrapped value is checked. Each dimension of a
-  multi-dimensional array is checked.
+  stops the program with `astra: index out of bounds` and exit code 101. Each
+  dimension of a multi-dimensional array is checked.
 * Arrays are values, like structs: `Int[3] b = a;` and `a = b;` copy all of
   them, and functions take and return them by value (section 4). An assignment
   is also a value: in `a = b = f()` both get the result. There is no comparison
@@ -497,11 +496,13 @@ Precedence, lowest to highest:
 * Integer division or modulo by zero is a **runtime panic**: the program writes
   `astra: division by zero` to stderr and exits with code 101. It never executes
   the instruction that would trap.
-* `Int` `+ - *`, unary `-`, `++`, `--` and the compound forms are
-  **two's-complement wrapping**: `9223372036854775807 + 1` is
-  `-9223372036854775808`, and negating `-9223372036854775808` gives itself. No
-  overflow check exists. `min / -1` is `min` and `min % -1` is `0`, with no
-  hardware fault.
+* An `Int` goes from `-9223372036854775808` to `9223372036854775807`. When the result of
+  `+ - * /`, unary `-`, `++`, `--` or a compound form does not fit, the program stops with
+  `astra: integer overflow`, exit 101. It does so whether or not the result is used, and
+  only when the operation is reached: `9223372036854775807 + 1` compiles.
+  `-9223372036854775808 % -1` is 0. Where numbers are to wrap around, in hashes and random
+  numbers, use `math.wrapping_add`, `wrapping_sub` and `wrapping_mul`. Shifts and `& | ^ ~`
+  work on the 64 bits and never overflow.
 * **Shifts** (`<<`, `>>`, `<<=`, `>>=`) take counts 0..63. A literal count
   (also a negated literal) outside that range is `E0125`; any other count
   outside it stops the program with `astra: shift count out of range`, exit 101.

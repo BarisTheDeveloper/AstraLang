@@ -1,10 +1,10 @@
 process main() {
     Int a = 1; Int b = 7; Int c = 3; Int s = 0;
     for (Int i = 0; i < 60000000; i++) {
-        a = a * 31 + i;
+        a = a * 31 + i & 1099511627775;
         b = (b ^ a) + (c << 3);
         c = (c + b % 1000) & 4095;
-        s += a - b + c / 3;
+        s = s + a - b + c / 3 & 1152921504606846975;
     }
     io.println(s);
 }

@@ -123,10 +123,10 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Memory is freed by itself when nothing uses it any more; `delete` is optional, and using
   an object after it stops the program. `docs/ABI_HARDENING.md` classifies the known
   limitations.
-* Integer overflow wraps (defined). A shift count outside 0..63 is an error at
+* Integer overflow stops the program (`math.wrapping_add` and the like wrap). A shift count outside 0..63 is an error at
   compile time (literal) or a runtime panic.
 * Float printing is 6 fractional digits, not shortest round-trip.
-* Runtime failures (division by zero, index out of bounds, null dereference, use after `delete`, bad `delete`, out of memory, stack overflow) print to stderr and exit
+* Runtime failures (integer overflow, division by zero, index out of bounds, null dereference, use after `delete`, bad `delete`, out of memory, stack overflow) print to stderr and exit
   with code 101. There is no unwinding.
 * A second compiler, written in Astra (`selfhost/`), is built by the NASM one
   and then builds itself to identical output (`bash tools/bootstrap.sh`). It

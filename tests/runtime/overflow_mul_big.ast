@@ -1,0 +1,7 @@
+process main() {
+    Int max = 9223372036854775807;
+    Int min = -9223372036854775808;
+    io.println(3037000499 * 3037000499);
+    Int x = 3037000500;
+    io.println(x * x);
+}

@@ -1169,7 +1169,7 @@ process parse_enum(Int vis) {
             NFIELDS += 1;
         }
         count += 1;
-        next += 1;
+        next = __wadd(next, 1);
         if (!accept(T_COMMA)) { break; }
     }
     expect(T_RBRACE, "expected ',' or '}'");

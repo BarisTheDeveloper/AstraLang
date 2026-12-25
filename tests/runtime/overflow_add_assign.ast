@@ -1,0 +1,12 @@
+struct Pair { Int a; Int b; }
+
+process main() {
+    Int max = 9223372036854775807;
+    Int min = -9223372036854775808;
+    Pair p;
+    p.b = max;
+    p.b += 0;
+    io.println(p.b);
+    p.b += p.a + 1;
+    io.println(p.b);
+}

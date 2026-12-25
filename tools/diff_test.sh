@@ -30,6 +30,9 @@ W="$ROOT/build/difftest"
 mkdir -p "$W"; rm -rf "$W"/w[0-9]* "$W"/fail_* "$W"/result_*
 
 r() { R=$((RANDOM % $1)); }
+# Int arithmetic that overflows ends a program. In two programs of three Q keeps what is
+# multiplied, shifted and stored small, so that most of them run to their end.
+Q=" % 1000003"
 
 # int_expr DEPTH -> E. Divisors are never zero, shift counts stay in range and
 # array indexes in bounds, so a program fails only if a backend is wrong.
@@ -51,18 +54,18 @@ int_expr() {
   case $R in
     0) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a + $E)" ;;
     1) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a - $E)" ;;
-    2) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a * $E)" ;;
+    2) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a$Q * ($E$Q))" ;;
     3) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a / ($E % 7 + 8))" ;;
     4) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a % ($E % 9 + 10))" ;;
     5) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a & $E)" ;;
     6) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a | $E)" ;;
     7) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="($a ^ $E)" ;;
-    8) int_expr $((d-1)); a=$E; r 64; E="($a << $R)" ;;
+    8) int_expr $((d-1)); a=$E; if [ -n "$Q" ]; then r 40; else r 64; fi; E="($a$Q << $R)" ;;
     9) int_expr $((d-1)); a=$E; r 64; E="($a >> $R)" ;;
     10) int_expr $((d-1)); E="(0 - $E)" ;;
     11) int_expr $((d-1)); a=$E; int_expr $((d-1)); E="mix($a, $E)" ;;
     12) int_expr $((d-1)); E="arr[($E % 4 + 4) % 4]" ;;
-    13) int_expr 0; a=$E; int_expr $((d-1)); E="($a + $E * $a)" ;;
+    13) int_expr 0; a=$E; int_expr $((d-1)); E="($a + $E$Q * ($a$Q))" ;;
   esac
 }
 bool_expr() {
@@ -95,10 +98,10 @@ stmt() {
   local d=$1 pad=$2 n
   r 12
   case $R in
-    0|1|2) r 6; n=$R; int_expr 3; OUT+="${pad}v$n = $E;"$'\n' ;;
-    3) r 2; n=$R; int_expr 2; OUT+="${pad}g$n += $E;"$'\n' ;;
-    4) r 4; n=$R; int_expr 2; OUT+="${pad}arr[$n] = $E;"$'\n' ;;
-    5) r 2; n=$R; int_expr 2; OUT+="${pad}s.f$n = $E;"$'\n' ;;
+    0|1|2) r 6; n=$R; int_expr 3; OUT+="${pad}v$n = $E$Q;"$'\n' ;;
+    3) r 2; n=$R; int_expr 2; OUT+="${pad}g$n += $E$Q;"$'\n' ;;
+    4) r 4; n=$R; int_expr 2; OUT+="${pad}arr[$n] = $E$Q;"$'\n' ;;
+    5) r 2; n=$R; int_expr 2; OUT+="${pad}s.f$n = $E$Q;"$'\n' ;;
     6) r 3; n=$R; float_expr 2; OUT+="${pad}x$n = $E;"$'\n' ;;
     7) if [ $d -gt 0 ]; then
          bool_expr 2; OUT+="${pad}if ($E) {"$'\n'; stmt $((d-1)) "$pad    "; stmt $((d-1)) "$pad    "
@@ -139,9 +142,9 @@ ext_stmt() {
        if [ $R = 0 ]; then n="&&"; else n="||"; fi
        OUT+="    { Bool c = (tick($a)) $n (tick($E)); io.println(c); io.println(g0); }"$'\n' ;;
     9) int_expr 2; OUT+="    { T a; a.in = s; a.list[1] = $E; T b = a; b.in.f0 += 1; b.list[1] -= 1; io.println(a.in.f0 - b.in.f0); io.println(a.list[1] - b.list[1]); Ptr[T] q = new T; *q = b; (*q).in = bump(b.in, 1); io.println((*q).in.f1); io.println(b.in.f1); delete q; }"$'\n' ;;
-    10) int_expr 1; m=$E; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do m="($m * 3 - (v1 + $n))"; done; OUT+="    io.println($m);"$'\n' ;;
+    10) int_expr 1; m=$E; m="($m$Q)"; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do m="($m * 3 - (v1 + $n))"; done; OUT+="    io.println($m);"$'\n' ;;
     # shapes the optimizer rewrites: immediates and identities ...
-    12) r 6; n=$R; int_expr 2; m=$E
+    12) r 6; n=$R; int_expr 2; m=$E$Q
         local k
         for k in "+ 0" "- 0" "* 1" "* 0" "* 8" "* 7" "/ 1" "% 1" "/ 7" "% 7" "| 0" "& 0" "^ 0" "<< 3" ">> 3" "+ 2147483647" "- 2147483647" "* 1073741824"; do
             OUT+="    io.println(($m) $k);"$'\n'; done
@@ -166,7 +169,7 @@ ext_trap() {
 }
 program() {
   local i
-  RANDOM=$1; LOOP=0
+  RANDOM=$1; LOOP=0; Q=" % 1000003"; [ $(($1 % 3)) = 0 ] && Q=
   OUT='#use std.io
 struct S { Int f0; Int f1;
     process up(self, Int k) -> Int { self.f0 += k; g1 ^= self.f1; return self.f0; }
@@ -195,13 +198,14 @@ process main() {
   if [ -n "$EXT" ]; then
     OUT+='
 struct T { S in; Int[3] list; }
-process rec(Int n, Int acc) -> Int { if (n <= 0) { return acc; } return rec(n - 1, acc * 31 + n) ^ n; }
+process rec(Int n, Int acc) -> Int { if (n <= 0) { return acc; } return rec(n - 1, (acc * 31 + n)MASK) ^ n; }
 process tick(Bool b) -> Bool { g0 += 1000; io.eprintln(g0); return b; }
 process pick(Int k) -> String { if (k % 2 == 0) { return "even"; } return "odd"; }
 process bump(S s, Int k) -> S { s.f0 += k; s.f1 ^= s.f0; return s; }
 process poke(Ptr[Int] p, Int k) { *p = *p + k; }
 process total(Int[4] a) -> Int { Int t = 0; for (Int i = 0; i < 4; i++) { t = t * 31 + a[i]; } return t; }
 process twist(Int[4] a, Int k) -> Int[4] { Int[4] b; for (Int i = 0; i < 4; i++) { b[i] = a[3 - i] + k; a[i] = 0; } return b; }'
+    OUT="${OUT/MASK/$Q}"
   fi
 }
 
@@ -223,13 +227,13 @@ oe() {
   case $R in
     0|1|2) oe $((d-1)); x=$E; oe $((d-1)); E="($x + $E)" ;;
     3|4) oe $((d-1)); x=$E; oe $((d-1)); E="($x - $E)" ;;
-    5) oe $((d-1)); x=$E; oe $((d-1)); E="($x * $E)" ;;
+    5) oe $((d-1)); x=$E; oe $((d-1)); E="($x$Q * ($E$Q))" ;;
     6) ov; x=$E; r 12; E="($x * $((R + 1)))" ;;
     7) oe $((d-1)); x=$E; r 30; E="($x / $((R + 1)))" ;;
     8) oe $((d-1)); x=$E; r 30; E="($x % $((R + 1)))" ;;
     9) oe $((d-1)); x=$E; oe $((d-1)); E="($x ^ $E)" ;;
     10) oe $((d-1)); x=$E; r 10; E="(($x >> $R) & 1023)" ;;
-    11) oe $((d-1)); E="sq($E)" ;;
+    11) oe $((d-1)); E="sq($E$Q)" ;;
     12) oe $((d-1)); x=$E; ov; E="low($x, $E)" ;;
     13) oe $((d-1)); E="side($E)" ;;
     14) oe $((d-1)); E="l[$E & 7]" ;;
@@ -241,7 +245,7 @@ oe() {
     20) E="$SAME" ;;
     21) E="ptr(z)" ;;
     22) E="(b * 8 + c)" ;;
-    23) oe $((d-1)); x=$E; ov; E="($x << ($E & 15))" ;;
+    23) oe $((d-1)); x=$E; ov; E="($x$Q << ($E & 15))" ;;
     24) E="addp(q.p)" ;;
     25) E="p.tot()" ;;
     26) oe $((d-1)); x=$E; ov; E="P.at($x, $E).tot()" ;;
@@ -270,16 +274,16 @@ os() {
   local d=$1 pad=$2 n x k
   r 41
   case $R in
-    0|1|2) r 4; n=$R; oe 2; k=(a b c d); OUT+="$pad${k[$n]} = $E;"$'\n' ;;
-    3) oe 1; OUT+="${pad}ga += $E;"$'\n' ;;
-    4) oe 1; x=$E; oe 2; OUT+="${pad}l[$x & 7] = $E;"$'\n' ;;
-    5) oe 1; x=$E; oe 1; OUT+="${pad}gl[$x & 7] += $E;"$'\n' ;;
-    6) oe 2; OUT+="${pad}p.a = $E;"$'\n' ;;
-    7) oe 1; OUT+="${pad}p = mkp(p.b, $E);"$'\n' ;;
+    0|1|2) r 4; n=$R; oe 2; k=(a b c d); OUT+="$pad${k[$n]} = $E$Q;"$'\n' ;;
+    3) oe 1; OUT+="${pad}ga += $E$Q;"$'\n' ;;
+    4) oe 1; x=$E; oe 2; OUT+="${pad}l[$x & 7] = $E$Q;"$'\n' ;;
+    5) oe 1; x=$E; oe 1; OUT+="${pad}gl[$x & 7] += $E$Q;"$'\n' ;;
+    6) oe 2; OUT+="${pad}p.a = $E$Q;"$'\n' ;;
+    7) oe 1; OUT+="${pad}p = mkp(p.b, $E$Q);"$'\n' ;;
     8) OUT+="${pad}q.p = p; p.a += 1;"$'\n' ;;
     9) OUT+="${pad}{ P t = p; p = q.p; q.p = t; }"$'\n' ;;
-    10) oe 1; OUT+="${pad}*z = $E;"$'\n' ;;
-    11) oe 1; OUT+="${pad}upd(&p, $E);"$'\n' ;;
+    10) oe 1; OUT+="${pad}*z = $E$Q;"$'\n' ;;
+    11) oe 1; OUT+="${pad}upd(&p, $E$Q);"$'\n' ;;
     12) r 5; case $R in 0) E="&c" ;; 1) E="&l[2]" ;; 2) E="&gp.b" ;; 3) E="&ga" ;; 4) E="&p.b" ;; esac; OUT+="${pad}z = $E;"$'\n' ;;
     13) oe 1; OUT+="${pad}big = grow(big, $E);"$'\n' ;;
     14) OUT+="${pad}{ B k = big; k.big[5] += 1; big.big[6] = k.big[5]; gp = k.p; }"$'\n' ;;
@@ -347,7 +351,7 @@ os() {
         I+=("$n")
         r 8
         case $R in
-          0) OUT+="$pad    l[$n & 7] = l[$n & 7] * 3 + b * d;"$'\n' ;;
+          0) OUT+="$pad    l[$n & 7] = (l[$n & 7] * 3 + b$Q * (d$Q))$Q;"$'\n' ;;
           1) case $x in *"< "[0-8]";"*|*"= 7;"*) OUT+="$pad    c += l[$n]; gl[$n] = b * 5 + $n;"$'\n' ;; esac ;;
           2) OUT+="$pad    d += gl[($n + 1) & 7] / ((b & 3) + 1) + 12 * $n;"$'\n' ;;
           3) OUT+="$pad    if ((d & 3) != 0) { d += a / (d & 3); }"$'\n' ;;
@@ -364,7 +368,7 @@ os() {
 }
 opt_program() {
   local n i calls=
-  RANDOM=$1; LOOP=0; I=()
+  RANDOM=$1; LOOP=0; I=(); Q=" % 1000003"; [ $(($1 % 3)) = 0 ] && Q=
   OUT='#use std.io
 struct P { Int a; Int b;
     process at(Int a, Int b) -> P { P r; r.a = a; r.b = b; return r; }

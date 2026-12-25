@@ -1,0 +1,5 @@
+#use std.math
+process main() {
+    io.println(math.abs(-math.MAX_INT));
+    io.println(math.abs(math.MIN_INT));
+}

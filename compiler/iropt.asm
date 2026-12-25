@@ -1210,10 +1210,13 @@ simplify:
         je      .f_mod
         jmp     .none
 .f_add: add     rax, rcx
+        jo      .none                   ; it stops the program when it runs
         jmp     .f_int
 .f_sub: sub     rax, rcx
+        jo      .none
         jmp     .f_int
 .f_mul: imul    rax, rcx
+        jo      .none
         jmp     .f_int
 .f_and: and     rax, rcx
         jmp     .f_int
@@ -1237,6 +1240,7 @@ simplify:
         cmp     rcx, -1
         jne     .f_idiv
         neg     rax
+        jo      .none
         jmp     .f_int
 .f_idiv:
         cqo
@@ -1396,11 +1400,11 @@ removable:
         add     rdx, rax
         mov     eax, [rdx+IRI_OP]
         cmp     eax, IROP_ADD
-        je      .yes
+        je      .sum
         cmp     eax, IROP_SUB
-        je      .yes
+        je      .sum
         cmp     eax, IROP_MUL
-        je      .yes
+        je      .sum
         cmp     eax, IROP_CMPEQ
         je      .yes
         cmp     eax, IROP_CMPLT
@@ -1425,7 +1429,12 @@ removable:
         je      .yes
         cmp     eax, IROP_DIV
         jne     .no
-        cmp     dword [rdx+IRI_TYPE], TY_FLOAT  ; a Float division cannot trap
+        jmp     .float
+.sum:
+        test    dword [rdx+IRI_FLAGS], IRIF_EXACT
+        jnz     .yes
+.float:
+        cmp     dword [rdx+IRI_TYPE], TY_FLOAT  ; Float arithmetic cannot trap
         je      .yes
 .no:
         xor     eax, eax

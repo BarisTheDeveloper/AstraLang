@@ -23,6 +23,7 @@ process __sb_reset(Int h);
 process __sb_puts(Int h, String s);
 process __sb_str(Int h) -> String;
 
+process __wmul(Int a, Int b) -> Int;                    // without the check for overflow
 process __mem_new[T](Int words) -> Ptr[T];             // 8 bytes each, all 0
 process __mem_at[T](Ptr[T] p, Int words) -> Ptr[T];
 
@@ -649,7 +650,7 @@ pub process int_map_free(Ptr[IntMap] map) {
 process hash(String key) -> Int {
     Int h = 1469598103934665603;
     Int n = __len(key);
-    for (Int i = 0; i < n; i++) { h = (h ^ __at(key, i)) * 1099511628211; }
+    for (Int i = 0; i < n; i++) { h = __wmul(h ^ __at(key, i), 1099511628211); }
     return (h ^ (h >> 29)) & 9223372036854775807;
 }
 

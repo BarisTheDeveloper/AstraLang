@@ -21,7 +21,7 @@ bits 64
 %include "ir.inc"
 %include "irlower.inc"
 
-extern ir_const_new, ir_const_str, ir_local_new, ir_inst_new, ir_operand, ir_patch
+extern ir_const_new, ir_const_str, ir_local_new, ir_inst_new, ir_exact, ir_operand, ir_patch
 extern ir_line, ir_col, ir_funcs
 extern irl_fail, irl_build_fail, vmap, find_item
 extern new_block, emit_br, emit_cbr
@@ -940,6 +940,12 @@ lower_unop:
         mov     r8, U_NODE
         mov     r9, U_C
         INST2   U_A
+        mov     rcx, U_NODE             ; the literal -9223372036854775808
+        mov     rcx, [rcx+NA_A]
+        cmp     dword [rcx+NA_KIND], N_INTLIT
+        jne     .negated
+        call    ir_exact
+.negated:
         leave
         ret
 .negf:
@@ -1348,6 +1354,7 @@ lower_incdec:
         mov     r8, I_NODE
         mov     r9, I_VAL
         INST2   I_ONE
+        call    ir_exact                ; back to where it was: that fits
 .done:
         leave
         ret

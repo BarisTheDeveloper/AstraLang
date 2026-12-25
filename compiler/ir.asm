@@ -15,7 +15,7 @@ global ir_funcs, ir_globals, ir_consts, ir_locals, ir_blocks, ir_insts, ir_opnds
 global ir_nfuncs, ir_nglobals, ir_nconsts, ir_nlocals, ir_nblocks, ir_ninsts
 global ir_nopnds, ir_status, ir_line, ir_col
 global ir_reset, ir_func_new, ir_func_param, ir_global_new, ir_const_new
-global ir_body_begin, ir_local_new, ir_block_new, ir_inst_new, ir_operand, ir_patch
+global ir_body_begin, ir_local_new, ir_block_new, ir_inst_new, ir_exact, ir_operand, ir_patch
 global ir_global_init, ir_const_str
 global ir_cap_consts, ir_cap_fnlocals, ir_cap_blocks
 
@@ -306,6 +306,14 @@ ir_block_new:
         FAIL    IRE_BUILD
 .full:
         FAIL    IRE_LIMIT_BLOCKS
+
+; ir_exact() -- the newest instruction, an add, sub or mul, cannot overflow. Keeps rax.
+ir_exact:
+        mov     edx, [ir_cur_ins]
+        shl     rdx, 5
+        lea     rcx, [ir_insts]
+        or      dword [rcx+rdx+IRI_FLAGS], IRIF_EXACT
+        ret
 
 ; ir_inst_new(ecx = opcode, edx = result type) -> eax = module index
 ir_inst_new:

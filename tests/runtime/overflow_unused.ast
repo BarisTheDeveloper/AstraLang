@@ -1,0 +1,7 @@
+process main() {
+    Int max = 9223372036854775807;
+    Int min = -9223372036854775808;
+    // nobody reads the sum
+    Int x = max + max;
+    io.println("not reached");
+}

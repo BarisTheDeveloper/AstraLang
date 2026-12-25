@@ -95,18 +95,21 @@ Lengths and positions count bytes. Case, spaces and order know ASCII only.
 
 ## std.math
 
-Constants: `PI`, `E` (`Float`), `MAX_INT`, `MIN_INT`. `Int` functions wrap on
-overflow like `Int` arithmetic; `Float` functions follow IEEE-754 and never stop.
+Constants: `PI`, `E` (`Float`), `MAX_INT`, `MIN_INT`. `Int` functions stop the
+program on overflow like `Int` arithmetic, except the `wrapping_` ones; `Float` functions follow IEEE-754 and never stop.
 
 | Function | |
 |---|---|
-| `abs(Int x) -> Int` | `abs(MIN_INT)` is `MIN_INT` |
+| `abs(Int x) -> Int` | **stops** for `MIN_INT`: the result does not fit |
 | `min(Int a, Int b) -> Int` |  |
 | `max(Int a, Int b) -> Int` |  |
 | `clamp(Int x, Int low, Int high) -> Int` | `low` when the range is empty |
 | `sign(Int x) -> Int` | -1, 0 or 1 |
-| `gcd(Int a, Int b) -> Int` | never negative, except that `MIN_INT` wraps |
-| `pow(Int base, Int exponent) -> Int` | wraps on overflow; a negative exponent gives 0, or 1 / -1 for the bases 1 and -1, and **stops** (division by zero) for base 0 |
+| `gcd(Int a, Int b) -> Int` | never negative; **stops** when the result does not fit (`gcd(MIN_INT, 0)`) |
+| `pow(Int base, Int exponent) -> Int` | **stops** on overflow; a negative exponent gives 0, or 1 / -1 for the bases 1 and -1, and **stops** (division by zero) for base 0 |
+| `wrapping_add(Int a, Int b) -> Int` | `a + b` modulo 2^64: what does not fit wraps around, for hashes and random numbers |
+| `wrapping_sub(Int a, Int b) -> Int` | `a - b` in the same way |
+| `wrapping_mul(Int a, Int b) -> Int` | `a * b` in the same way |
 | `absf(Float x) -> Float` |  |
 | `minf(Float a, Float b) -> Float` | NaN when either is |
 | `maxf(Float a, Float b) -> Float` | NaN when either is |
@@ -450,7 +453,7 @@ written in Astra, without the checks that the modules add.
 | `std.math` | `__trunc`, `__sqrt` |
 | `std.convert` | `__len`, `__at`, `__fmt_float`, `__trunc`, `__chr`, `__ord`, `__sb_*` |
 | `std.memory` | `__mem_new`, `__mem_at`, `__mem_new_s`, `__mem_at_s`, `__exit` |
-| `std.collections` | `__len`, `__at`, `__sub`, `__sb_*`, `__exit`, `__mem_new[T]`, `__mem_at[T]`, `__words[T]`; else memory through `std.memory` |
+| `std.collections` | `__len`, `__at`, `__sub`, `__sb_*`, `__exit`, `__mem_new[T]`, `__mem_at[T]`, `__words[T]`, `__wmul`; else memory through `std.memory` |
 | `std.fs` | `__ok`, `__read`, `__write`, `__exists`, `__is_dir`, `__remove`, `__mkdir`, `__rmdir`, `__open`, `__fread`, `__fwrite`, `__close`, `__len`, `__at`, `__sub`, `__sb_*` |
 | `std.sys` | `__run`, `__run_to`, `__prog_*`, `__argc`, `__argv`, `__self`, `__exit`, `__my_id`, `__cpus`, `__cwd`, `__chdir`, `__getenv`, `__setenv`, `__sleep`, `__ticks`, `__ok`, `__read`, `__remove`, `__len`, `__at`, `__sub`, `__sb_*` |
 

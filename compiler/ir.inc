@@ -59,6 +59,8 @@
 %define IRI_NOPND       12
 %define IRI_LINE        16
 %define IRI_COL         20
+%define IRI_FLAGS       24
+%define IRIF_EXACT      1           ; add, sub, mul of Int that cannot overflow: no check
 
 %define IRO_SIZE        8
 %define IRO_KIND        0

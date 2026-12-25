@@ -26,6 +26,9 @@ process __sleep(Int milliseconds);
 process __mkdir(String path) -> Bool;
 process __run(String cmd) -> Int;
 process __exit(Int code);
+process __wadd(Int a, Int b) -> Int;            // without the check for overflow
+process __wsub(Int a, Int b) -> Int;
+process __wmul(Int a, Int b) -> Int;
 process __self() -> String;
 process __canon(String path) -> String;
 process __is_dir(String path) -> Bool;

@@ -1,6 +1,6 @@
 #use std.io
 
-// Division by -1 must not trap (INT64_MIN / -1 is the classic overflow case).
+// Division by -1 (the minimum / -1 does not fit: runtime/overflow_div).
 process main() -> Void {
     Int a = 10;
     Int b = -1;
@@ -8,6 +8,6 @@ process main() -> Void {
     io.println(a % b);
 
     Int m = 0 - 9223372036854775807 - 1;
-    io.println(m / b);
+    io.println((m + 1) / b);
     io.println(m % b);
 }

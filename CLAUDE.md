@@ -269,7 +269,10 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 * Stack overflow (64 MiB stack) prints `astra: stack overflow` and exits 101.
   Deep recursion is otherwise unchecked: a one-parameter function worked
   100000 deep and overflowed at 1000000.
-* Integer overflow wraps, by definition.
+* Every `add`, `sub`, `imul` and `neg` of an `Int` is followed by `jo astra_overflow` unless
+  the result is known to fit (`IRIF_EXACT` in the seed, `overflows()` in
+  `selfhost/50_lower.ast`). Code of our own that wants to wrap uses `__wadd`, `__wsub`,
+  `__wmul`, which the self-hosted compiler makes one instruction of.
   Known limitations are classified in `docs/ABI_HARDENING.md`.
 * Same-named sources share `build\<name>.exe`; `build` refuses while the
   first source exists (`build\<name>.owner`). Unknown `--flags` on `build`,

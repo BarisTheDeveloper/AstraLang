@@ -51,6 +51,7 @@ section .bss
 strtab:     resb 32*STR_CAP
 globs:      resq 1024
 cg_breaklab:    resq 256
+cg_rest:    resd 1                      ; 1: emit_divseq is for %
 cg_continuelab: resq 256
 
 section .rdata
@@ -64,7 +65,7 @@ hdr2:       db "global astra_main", 10
             db "extern astra_print_nl", 10
             db "extern astra_str_eq", 10
             db "extern astra_set_target", 10
-            db "extern astra_div_zero", 10
+            db "extern astra_div_zero", 10, "extern astra_overflow", 10
             db "extern astra_shift_range", 10
             db "extern astra_dead", 10, "extern astra_shadow", 10
             db "extern astra_halloc", 10
@@ -140,6 +141,7 @@ t_ld_x3_t:  db "    movsd xmm3, [rbp-", 0
 t_add:      db "    add rax, rcx", 10, 0
 t_sub:      db "    sub rax, rcx", 10, 0
 t_imul:     db "    imul rax, rcx", 10, 0
+t_jo:       db "    jo astra_overflow", 10, 0
 t_cqo:      db "    cqo", 10, "    idiv rcx", 10, 0
 t_mod:      db "    mov rax, rdx", 10, 0
 t_and:      db "    and rax, rcx", 10, 0
@@ -1382,6 +1384,12 @@ cg_expr:
         je      .u_negf
         lea     rcx, [rel t_neg]
         call    E
+        mov     r12, [rbp-32]
+        mov     rax, [r12+NA_A]
+        cmp     dword [rax+NA_KIND], N_INTLIT   ; -9223372036854775808 fits
+        je      .done
+        lea     rcx, [rel t_jo]
+        call    E
         jmp     .done
 .u_negf:
         lea     rcx, [rel t_negf]
@@ -1460,13 +1468,16 @@ cg_expr:
 .as_add:
         lea     rcx, [rel t_add]
         call    E
-        jmp     .as_store
+        jmp     .as_check
 .as_sub:
         lea     rcx, [rel t_sub]
         call    E
-        jmp     .as_store
+        jmp     .as_check
 .as_mul:
         lea     rcx, [rel t_imul]
+        call    E
+.as_check:
+        lea     rcx, [rel t_jo]
         call    E
         jmp     .as_store
 .as_div:
@@ -1596,6 +1607,8 @@ cg_expr:
         jne     .inc_emit
         lea     rcx, [rel t_dec]
 .inc_emit:
+        call    E
+        lea     rcx, [rel t_jo]
         call    E
         mov     rcx, [r12+NA_A]
         call    store_to
@@ -2014,7 +2027,8 @@ t_jz_lbl:    db "    jz .L", 0
 t_je_lbl:    db "    je .L", 0
 t_jmp_lbl:   db "    jmp .L", 0
 t_do_idiv:   db "    cqo", 10, "    idiv rcx", 10, 0
-t_negdiv:    db "    neg rax", 10, "    xor edx, edx", 10, 0
+t_negdiv:    db "    neg rax", 10, 0
+t_no_rest:   db "    xor edx, edx", 10, 0
 t_call_dz:   db "    call astra_div_zero", 10, 0
 t_cmp_63:    db "    cmp rcx, 63", 10, 0
 t_jbe_lbl:   db "    jbe .L", 0
@@ -2157,6 +2171,13 @@ emit_divseq:
         call    emit_lab
         lea     rcx, [rel t_negdiv]
         call    E
+        cmp     dword [cg_rest], 0      ; the minimum / -1; its % is 0
+        jne     .fits
+        lea     rcx, [rel t_jo]
+        call    E
+.fits:
+        lea     rcx, [rel t_no_rest]
+        call    E
         lea     rcx, [rel t_jmp_lbl]
         mov     edx, [rbp-24]
         call    emit_jl
@@ -2185,17 +2206,20 @@ int_op:
         jne     .n_add
         lea     rcx, [rel t_add]
         call    E
-        jmp     .out
+        jmp     .check
 .n_add:
         cmp     edx, TT_MINUS
         jne     .n_sub
         lea     rcx, [rel t_sub]
         call    E
-        jmp     .out
+        jmp     .check
 .n_sub:
         cmp     edx, TT_STAR
         jne     .n_mul
         lea     rcx, [rel t_imul]
+        call    E
+.check:
+        lea     rcx, [rel t_jo]
         call    E
         jmp     .out
 .n_mul:
@@ -2206,7 +2230,9 @@ int_op:
 .n_div:
         cmp     edx, TT_PERCENT
         jne     .n_mod
+        mov     dword [cg_rest], 1
         call    emit_divseq
+        mov     dword [cg_rest], 0
         lea     rcx, [rel t_mod]
         call    E
         jmp     .out

@@ -78,7 +78,7 @@ exit code 101. No undefined behaviour follows.
   may hold the address of a local (`E0120`; conservative, `LIFETIME_ANALYSIS.md`).
   It also rejects some safe programs (marks are per variable and never
   cleared).
-* Integer division or modulo by zero, array index out of bounds, null
+* Integer overflow, division or modulo by zero, array index out of bounds, null
   dereference, use after `delete`, double delete, invalid delete (stack, global, interior or
   never-allocated address), out of memory, stack overflow: message on stderr,
   exit 101.
@@ -91,8 +91,6 @@ exit code 101. No undefined behaviour follows.
 
 The program is accepted and runs; the result may be wrong or undefined.
 
-* **Integer overflow wraps** (the defined rule): `+ - *`, negation and the
-  compound forms; `min / -1 == min`, `min % -1 == 0`.
 * **Dangling pointers to locals** whose block has ended are not detected. A
   block that took an address keeps its slots, so the pointer does not alias
   another variable, but reading it still returns whatever the dead block left.

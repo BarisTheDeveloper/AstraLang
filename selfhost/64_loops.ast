@@ -101,6 +101,7 @@ process inv_of(Int v) -> Int {      // the same for an operand
 process can_trap(Int i) -> Bool {
     Int op = iop(i);
     if (op == OP_INDEX) { return !idx_safe(i) && const_index(i) < 0; }
+    if (overflows(i)) { return true; }
     if (op == OP_NONNULL || op == OP_NEW || op == OP_DELETE || op == OP_CALL) { return true; }
     if (op == OP_LDIND || op == OP_STIND) { return okind(ia(i)) != OK_LOCAL && okind(ia(i)) != OK_GLOBAL && !safe_pointer(ia(i)); }
     if (op == OP_COPY) { return !place_like(ia(i)) || !place_like(ib(i)); }
@@ -231,6 +232,58 @@ process move_invariants() -> Bool {
     return NHOIST > 0;
 }
 
+// A loop that tests at its top may run no round at all, so what can trap in its body
+// must not be moved in front of it. Where that is worth it, the test is made once more by
+// the blocks that lead to the loop: they go straight to the body, or past the loop. The
+// body then is the header, and certain to run.
+process guard_gains(Int body) -> Bool {
+    for (Int i = BFIRST[body]; i < BFIRST[body] + BCOUNT[body]; i++) {
+        INV[i >> 16][i & 65535] = 0;
+        Int op = iop(i);
+        if (op == OP_NOP) { continue; }
+        Int c = invariant(i, true);
+        INV[i >> 16][i & 65535] = c;
+        if (can_trap(i)) { return c > 2; }          // the least hoist_use() takes
+        if (op == OP_PRINT) { return false; }
+    }
+    return false;
+}
+
+process guard_loops() -> Bool {
+    Bool any = false;
+    find_roots();
+    find_loops();
+    for (Int k = 0; k < NLOOPS; k++) {
+        Int h = LHEADER[k];
+        loop_blocks(h);
+        Int last = BFIRST[h] + BCOUNT[h] - 1;
+        if (iop(last) != OP_CBR || BCOUNT[h] > 8 || in_loop(ia(last)) == in_loop(ib(last))) { continue; }
+        Bool fine = true;
+        for (Int i = BFIRST[h]; i < last; i++) {
+            Int op = iop(i);
+            if (op != OP_NOP && op != OP_LOAD && op != OP_CMPLT && op != OP_CMPLE && op != OP_CMPEQ) { fine = false; }
+        }
+        Int body = ib(last);
+        if (in_loop(ia(last))) { body = ia(last); }
+        if (body == h) { continue; }
+        // every way into the loop has to be a plain jump
+        for (Int e = PHEAD[h]; e != -1; e = pred_next(e)) {
+            Int p = pred_block(e);
+            if (!in_loop(p) && succ2(p) >= 0) { fine = false; }
+        }
+        if (!fine) { continue; }
+        loop_effects();
+        if (!guard_gains(body)) { continue; }
+        for (Int e = PHEAD[h]; e != -1; e = pred_next(e)) {
+            Int p = pred_block(e);
+            if (in_loop(p)) { continue; }
+            set_act(BFIRST[p] + BCOUNT[p] - 1, ACT_GUARD, h);
+            any = true;
+        }
+    }
+    return any;
+}
+
 // ------------------------------------------------- induction variables -------
 // A basic induction variable of a loop is a scalar with one store in it, i = i +
 // c, in a block that belongs to no inner loop and goes straight back to the
@@ -238,7 +291,7 @@ process move_invariants() -> Bool {
 // range between the test and the step is known, and that is enough to
 //     * drop the bounds checks of indexes built from it,
 //     * replace i * c by a sum stepped along with i (strength reduction).
-struct Iv { Int l; Int loop; Int step; Int store; Int block; Int inside; Int lo; Int hi; Int after; }
+struct Iv { Int l; Int loop; Int step; Int store; Int sum; Int block; Int inside; Int lo; Int hi; Int after; }
 global Iv[512] IVS;
 global Int NIVS = 0;
 const Int IV_FAR = 1099511627776;   // 2^40: no bound
@@ -293,12 +346,13 @@ process find_ivs() {
                 Int step = 0;
                 if (iop(u) == OP_ADD && is_load_of(ia(u), l) && int_const(ib(u))) { step = CVAL[oidx(ib(u))]; }
                 else if (iop(u) == OP_ADD && is_load_of(ib(u), l) && int_const(ia(u))) { step = CVAL[oidx(ia(u))]; }
-                else if (iop(u) == OP_SUB && is_load_of(ia(u), l) && int_const(ib(u))) { step = -CVAL[oidx(ib(u))]; }
+                else if (iop(u) == OP_SUB && is_load_of(ia(u), l) && int_const(ib(u))) { step = __wsub(0, CVAL[oidx(ib(u))]); }
                 if (step == 0 || far(step) || NIVS >= 512) { continue; }
                 IVS[NIVS].l = l;
                 IVS[NIVS].loop = k;
                 IVS[NIVS].step = step;
                 IVS[NIVS].store = i;
+                IVS[NIVS].sum = u;
                 IVS[NIVS].block = s;
                 IVS[NIVS].lo = -IV_FAR;
                 IVS[NIVS].hi = IV_FAR;
@@ -324,6 +378,24 @@ process loop_count_stores() {
     }
 }
 
+// After a test like i < n the sum i + 1 fits, whatever n is; with a constant in the test
+// every step does that is not huge. c is the comparison, yes: the body is entered when it
+// holds.
+process iv_step_fits(Int v, Int c, Bool yes, Int body) {
+    if (!dominates(body, IVS[v].block)) { return; }
+    Int l = IVS[v].l;
+    Int step = IVS[v].step;
+    Int limit = 0;
+    Bool below = yes;                   // i is below the limit, or not above it
+    if (is_load_of(ia(c), l)) { limit = ib(c); }
+    else if (is_load_of(ib(c), l)) { limit = ia(c); below = !yes; }
+    else { return; }
+    if (below != (step > 0)) { return; }
+    if (int_const(limit) && !far(CVAL[oidx(limit)]) || yes && (step == 1 || step == -1)) {
+        fits_int(operand(OK_VALUE, IVS[v].sum));
+    }
+}
+
 process iv_bounds(Int v, Int h) {
     Int last = BFIRST[h] + BCOUNT[h] - 1;
     if (iop(last) != OP_CBR || okind(iargs(last)) != OK_VALUE || IVS[v].block == h) { return; }
@@ -338,6 +410,7 @@ process iv_bounds(Int v, Int h) {
     Int hi = IV_FAR;
     Int l = IVS[v].l;
     if (iop(c) != OP_CMPLT) { return; }
+    iv_step_fits(v, c, yes, body);
     if (is_load_of(ia(c), l) && int_const(ib(c))) {
         Int k = CVAL[oidx(ib(c))];
         if (far(k)) { return; }
@@ -435,9 +508,10 @@ process range_of(Int v, Int depth) -> Bool {
     return range_set(lo >> RLO, hi >> RLO);
 }
 
-// mark the indexes that cannot fail (nargs, bit 0)
+// mark the indexes that cannot fail and the sums that always fit (nargs, bit 0)
 process drop_checks() {
     for (Int i = 0; i < NINST; i++) {
+        if (overflows(i) && range_of(operand(OK_VALUE, i), 0)) { fits_int(operand(OK_VALUE, i)); }
         if (iop(i) != OP_INDEX || idx_safe(i)) { continue; }
         if (!range_of(ib(i), 0)) { continue; }
         if (RLO < 0 || RHI >= TYS[idx_array(i)].len) { continue; }
@@ -457,19 +531,19 @@ process reduce_strength() -> Bool {
         for (Int j = 0; j < NLIN; j++) {
             Int b = LIN[j];
             for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
-                if (iop(i) != OP_MUL || ity(i) != TY_INT || act(i) != 0) { continue; }
+                if (iop(i) != OP_MUL || ity(i) != TY_INT || act(i) != 0 || overflows(i)) { continue; }
                 if (!is_load_of(ia(i), l) || !int_const(ib(i))) { continue; }
                 Int c = CVAL[oidx(ib(i))];
                 if (c == 0 || c == 1 || c == -1 || power_of_two(c) != 0) { continue; }
                 // both the load and the product on one side of the step
                 if (b == IVS[k].block && oidx(ia(i)) < IVS[k].store && i > IVS[k].store) { continue; }
                 Int r = first;
-                while (r != -1 && SRSTEP[r] != IVS[k].step * c) { r = SRNEXT[r]; }
+                while (r != -1 && SRSTEP[r] != __wmul(IVS[k].step, c)) { r = SRNEXT[r]; }
                 if (r == -1) {
                     if (n >= 1024 || NHOIST >= 8000) { continue; }
                     r = n;
                     n += 1;
-                    SRSTEP[r] = IVS[k].step * c;
+                    SRSTEP[r] = __wmul(IVS[k].step, c);
                     SRTEMP[r] = hoist(i, h);
                     SRNEXT[r] = first;
                     first = r;

@@ -309,7 +309,9 @@ process arith(Int i, Int op, Int ty) {
     if (op == OP_ADD) { line("    add rax, rcx"); }
     else if (op == OP_SUB) { line("    sub rax, rcx"); }
     else if (op == OP_MUL) { line("    imul rax, rcx"); }
-    else if (op == OP_AND) { line("    and rax, rcx"); }
+    if (overflows(i)) { line("    jo astra_overflow"); }
+    if (op <= OP_MUL) { return; }
+    if (op == OP_AND) { line("    and rax, rcx"); }
     else if (op == OP_OR) { line("    or rax, rcx"); }
     else if (op == OP_XOR) { line("    xor rax, rcx"); }
     else if (op == OP_SHL || op == OP_SHR) {
@@ -332,6 +334,7 @@ process arith(Int i, Int op, Int ty) {
         line("    cmp rcx, -1");
         jump_to("    jne", general);
         line("    neg rax");
+        if (op == OP_DIV) { line("    jo astra_overflow"); }        // the minimum / -1; its % is 0
         line("    xor edx, edx");
         jump_to("    jmp", done);
         label_def(general);
@@ -913,6 +916,7 @@ process emit_header() {
     line("extern astra_str_eq");
     line("extern astra_set_target");
     line("extern astra_div_zero");
+    line("extern astra_overflow");
     line("extern astra_shift_range");
     line("extern astra_dead");
     line("extern astra_shadow");

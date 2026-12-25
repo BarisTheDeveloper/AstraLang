@@ -21,7 +21,7 @@ global Int TEXT_ARENA = 5;          // A_TEXT or A_TEXT2
 process path_hash(String s) -> Int {
     Int h = 1469598103;
     Int n = __len(s);
-    for (Int i = 0; i < n; i++) { h = (h ^ __at(s, i)) * 1099511 & 281474976710655; }
+    for (Int i = 0; i < n; i++) { h = __wmul(h ^ __at(s, i), 1099511) & 281474976710655; }
     return h;
 }
 
