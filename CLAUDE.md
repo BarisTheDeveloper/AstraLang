@@ -31,7 +31,7 @@ source.ast -> lexer -> parser -> AST -> sema -> NASM text -> nasm.exe -> link.ex
 | | |
 |---|---|
 | Branch | `stage3-wip` |
-| Tests | **5850/5850** expected (over an hour; needs Node.js; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies on all threads in about 6 minutes, with `2` behind it on two) |
+| Tests | **5929/5929** expected (about 25 minutes; needs Node.js; `SKIP_SELF=1` leaves out the self-hosted part; `bash tools/run_tests_parallel.sh` runs the same tests in parallel copies on all threads in about 6 minutes, with `2` behind it on two) |
 | Phase | Stage 3.9 — architecture review done (`docs/ARCHITECTURE_REVIEW_STAGE3_9.md`); `E0120` lifetime analysis with documented limits; aggregate params/returns, pointers, `new`/`delete` done. Stages 4 and 5: typed IR, validator and lowering of the whole accepted language, **not integrated** (`docs/STAGE4_PROGRESS.md`, `docs/STAGE5_PROGRESS.md`) |
 
 Working: Int/Float/Bool/Char/String/Void, typed declarations, `const`,
@@ -61,7 +61,7 @@ runtime info, async, exceptions, cross-block optimisation, inlining.
 Verify before you touch anything:
 
 ```bash
-bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 5850/5850
+bash tools/build_compiler.sh && bash tests/run_tests.sh   # expect 5929/5929
 ```
 
 The build script used to skip the link step under Git Bash and report a stale
@@ -69,11 +69,10 @@ The build script used to skip the link step under Git Bash and report a stale
 
 ## What is left
 
-Nothing is queued. Open candidates, in no order: heap arrays and `p[i]`, the
-known defects below.
+Stage 15, the everyday conveniences: the list, the order and what is done are in
+`docs/STAGE15.md`. Another candidate: the known defects below.
 
-**Out of scope until explicitly asked:** classes, generics, package manager, async,
-exceptions, `AnyType` runtime type info.
+**Out of scope until explicitly asked:** classes, async, exceptions, `AnyType` runtime type info.
 
 **Stage 8 (done)**: `selfhost/` is a second compiler written in Astra, built by
 the seed and then by itself (`bash tools/bootstrap.sh`, stage2 == stage3). The

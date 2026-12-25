@@ -53,7 +53,7 @@ Working today:
   `module.name` (`docs/LANGUAGE_SPEC.md`, section 8)
 * a **standard library** in Astra: `std.io`, `std.string`, `std.math`,
   `std.convert`, `std.memory`, `std.collections`, `std.fs`, `std.sys` (`docs/STDLIB.md`)
-* about 5850 automated tests (`bash tests/run_tests.sh`)
+* about 5900 automated tests (`bash tests/run_tests.sh`)
 
 Not implemented: heap arrays, pointer arithmetic, classes, methods, enums,
 generics, `AnyType`, namespaces, macros, `switch`, async, threads,
