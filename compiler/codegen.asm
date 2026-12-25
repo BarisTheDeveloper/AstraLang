@@ -2546,7 +2546,7 @@ cg_stmt:
 .ret:
         mov     r12, [rcx+NA_A]
         test    r12, r12
-        jz      .ret_jump
+        jz      .ret_void
         mov     rcx, r12
         call    cg_expr
         mov     r12, [rbp-32]
@@ -2577,6 +2577,10 @@ cg_stmt:
         test    dword [rax+NA_FLAGS], FL_TOFLOAT
         jz      .ret_jump
         lea     rcx, [rel t_cvtsi]
+        call    E
+        jmp     .ret_jump
+.ret_void:
+        lea     rcx, [rel t_epi_zero]     ; the exit code, if this is main
         call    E
 .ret_jump:
         call    jmp_ret
