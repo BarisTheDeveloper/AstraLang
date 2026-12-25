@@ -2533,7 +2533,39 @@ parse_primary:
         je      .null
         cmp     eax, TT_NEW
         je      .new
+        cmp     eax, TT_LBRACKET
+        je      .array
         jmp     .bad
+; `[a, b, c]`, a comma behind the last value is fine
+.array:
+        mov     ecx, N_ARRAY
+        call    ast_new
+        mov     [rbp-16], rax
+        mov     qword [rbp-24], 0         ; head
+        mov     qword [rbp-32], 0         ; tail
+.array_value:
+        call    ps_adv
+        call    parse_expr
+        mov     r8, rax
+        lea     rcx, [rbp-24]
+        lea     rdx, [rbp-32]
+        call    append_node
+        call    ps_type
+        cmp     eax, TT_COMMA
+        jne     .array_end
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_RBRACKET
+        jne     .array_value
+        call    ps_adv
+.array_end:
+        mov     ecx, TT_RBRACKET
+        lea     rdx, [rel t_expected_rbracket]
+        call    ps_expect
+        mov     rcx, [rbp-16]
+        mov     rax, [rbp-24]
+        mov     [rcx+NA_B], rax
+        jmp     .ret
 ; `new T`: NA_C = T, NA_TTYPE = Ptr[T]. T takes no `[N]` suffix.
 .new:
         mov     ecx, N_NEW

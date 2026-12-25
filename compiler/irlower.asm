@@ -21,7 +21,7 @@ bits 64
 extern ir_funcs
 extern ir_reset, ir_func_new, ir_func_param, ir_body_begin, ir_block_new
 extern ir_global_new, ir_global_init, ir_const_new, ir_const_str, ir_verify
-extern ir_status, ir_patch, ir_opnds, ir_nopnds, ir_line, ir_col
+extern ir_nconsts, ir_status, ir_patch, ir_opnds, ir_nopnds, ir_line, ir_col
 extern ty_limit
 
 extern lower_expr, lower_value, lower_call, lower_place
@@ -831,9 +831,64 @@ declare_global:
         mov     rcx, [rax+NA_C]
         test    rcx, rcx
         jz      .done                   ; zero
+        cmp     dword [rcx+NA_KIND], N_NULL
+        je      .done
+        cmp     dword [rcx+NA_KIND], N_ARRAY
+        je      .array
+        mov     edx, [rax+NA_TTYPE]
+        call    literal_const
+        jmp     .set
+.array:                                 ; the first of as many constants as it has values
+        mov     eax, [ir_nconsts]
+        mov     [rbp-24], eax
+        call    array_consts
+        mov     eax, [rbp-24]
+.set:
+        mov     edx, eax
+        mov     ecx, [rbp-16]
+        call    ir_global_init
+        BUILT
+.done:
+        leave
+        ret
+
+; array_consts(rcx = N_ARRAY of literals)
+array_consts:
+        PROLOG  48
+        mov     rax, [rcx+NA_B]
+        mov     edx, [rcx+NA_TTYPE]
+        mov     [rbp-16], edx
+.value:
+        mov     [rbp-8], rax
+        test    rax, rax
+        jz      .done
+        mov     rcx, rax
+        cmp     dword [rcx+NA_KIND], N_ARRAY
+        jne     .single
+        call    array_consts
+        jmp     .next
+.single:
+        mov     ecx, [rbp-16]
+        call    ty_elem
+        mov     edx, eax
+        mov     rcx, [rbp-8]
+        call    literal_const
+.next:
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_NEXT]
+        jmp     .value
+.done:
+        leave
+        ret
+
+; literal_const(rcx = literal, edx = type) -> eax = constant
+literal_const:
+        PROLOG  48
+        mov     [rbp-8], rcx
+        mov     [rbp-16], edx
         mov     eax, [rcx+NA_KIND]
         cmp     eax, N_NULL
-        je      .done
+        je      .null
         cmp     eax, N_STRLIT
         je      .string
         cmp     eax, N_INTLIT
@@ -850,19 +905,17 @@ declare_global:
         mov     rcx, [rcx+NA_A]
         call    ir_const_str
         BUILT
-        jmp     .set
+        leave
+        ret
+.null:
+        xor     edx, edx
+        jmp     .const
 .bits:
         mov     rdx, [rcx+NA_A]
-        mov     rax, [rbp-8]
-        mov     ecx, [rax+NA_TTYPE]
+.const:
+        mov     ecx, [rbp-16]
         call    ir_const_new
         BUILT
-.set:
-        mov     edx, eax
-        mov     ecx, [rbp-16]
-        call    ir_global_init
-        BUILT
-.done:
         leave
         ret
 

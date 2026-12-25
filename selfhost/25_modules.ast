@@ -490,6 +490,8 @@ process bind_name(Int n) {
             set_resolved(n, resolve_name(KD_FN, ref(na(n), nc(n) - 1), loc(nline(n), ncol(n), nsp(n))));
             bind_names(nb(n));
         }
+    } else if (k == N_ARRAY) {
+        bind_names(nb(n));
     } else if (k == N_FIELD) {
         Int q = qualifier_of(na(n));
         if (q < 0) { bind_names(na(n)); return; }
@@ -524,6 +526,10 @@ process check_exposed(Int ty, Int vis, Loc at) {
 global Bool[2048] NEEDED;
 global Bool[1024] VAR_NEEDED;
 global Bool[32768] STR_NEEDED;      // by first literal with that text
+process need_texts(Int ini) {
+    if (nk(ini) == N_STR) { STR_NEEDED[STRID[na(ini)]] = true; }
+    if (nk(ini) == N_ARRAY) { for (Int v = nb(ini); v != 0; v = nx(v)) { need_texts(v); } }
+}
 process find_needed() {
     Int[2048] queue;
     Int n = 0;
@@ -548,6 +554,6 @@ process find_needed() {
     for (Int g = 0; g < NGLOBALS; g++) {
         Int ini = GLOBALS[g].ini;
         if (nline(GLOBALS[g].node) >> 32 == 0) { VAR_NEEDED[g] = true; }
-        if (VAR_NEEDED[g] && ini != 0 && nk(ini) == N_STR) { STR_NEEDED[STRID[na(ini)]] = true; }
+        if (VAR_NEEDED[g] && ini != 0) { need_texts(ini); }
     }
 }

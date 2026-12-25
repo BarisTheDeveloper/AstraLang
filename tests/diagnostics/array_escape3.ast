@@ -1,0 +1,9 @@
+global Ptr[Int] g;
+process f() {
+    let x = 1;
+    let a = [null, null, null, null, null, &x];
+    g = a[5];
+}
+process main() {
+    f();
+}

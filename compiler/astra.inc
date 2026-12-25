@@ -162,6 +162,7 @@
 %define N_NEW           31
 %define N_DELETE        32
 %define N_NULL          33
+%define N_ARRAY         34  ; [a, b]: the values in NA_B, as the arguments of a call
 
 ; node record (80 bytes)
 %define NA_KIND         0

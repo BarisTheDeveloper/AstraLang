@@ -1,0 +1,6 @@
+#use "../lib/tables.ast"
+process main() {
+    io.println(tables.PRIMES[1], tables.NAMES[1], tables.last(tables.PRIMES));
+    let row = [tables.PRIMES[2], tables.pair(3)[1], tables.last([1, 2, 3, 4])];
+    io.println(row[0], row[1], row[2]);
+}

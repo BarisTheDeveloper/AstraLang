@@ -231,6 +231,8 @@ process index_node(Int n, Int to) {
         // what was not checked has no function there
         if (f >= 0 && f < NFNS && FNS[f].name == na(n) && !is_text_fn(f)) { set_sym(callee_token(ntk(n)), sy(SY_FN, f)); }
         index_list(nb(n), to);
+    } else if (k == N_ARRAY) {
+        index_list(nb(n), to);
     } else if (k == N_PRINT) {
         Int t = ntk(n) + 2;
         if (tk_kind(t + 1) == T_DOT) { t += 2; }

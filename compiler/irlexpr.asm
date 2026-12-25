@@ -366,6 +366,8 @@ splits:
         je      .one
         cmp     eax, N_CALL
         je      .call
+        cmp     eax, N_ARRAY
+        je      .call
         xor     eax, eax
         jmp     .done
 .binop:
@@ -543,9 +545,15 @@ lower_place:
         mov     rcx, P_NODE
         cmp     dword [rcx+NA_KIND], N_CALL
         je      .call
+        cmp     dword [rcx+NA_KIND], N_ARRAY
+        je      .array
         cmp     dword [rcx+NA_KIND], N_ASSIGN
         jne     .unsupported
         call    lower_assign
+        leave
+        ret
+.array:
+        call    lower_array
         leave
         ret
 .call:
@@ -652,6 +660,8 @@ lower_expr:
         je      .unop
         cmp     eax, N_CALL
         je      .call
+        cmp     eax, N_ARRAY
+        je      .element
         cmp     eax, N_ASSIGN
         je      .assign
         cmp     eax, N_INCDEC
@@ -1340,6 +1350,95 @@ lower_incdec:
         INST2   I_ONE
 .done:
         leave
+        ret
+
+; lower_array(rcx = N_ARRAY) -> rax = the address of a temporary with the values
+lower_array:
+        PROLOG  112
+%define Y_NODE  qword [rbp-8]
+%define Y_TMP   dword [rbp-16]
+%define Y_TYPE  dword [rbp-24]          ; of a value
+%define Y_CUR   qword [rbp-32]
+%define Y_VAL   qword [rbp-40]
+%define Y_ADDR  qword [rbp-48]
+%define Y_I     qword [rbp-56]
+%define Y_AGG   dword [rbp-64]
+%define Y_IDX   qword [rbp-72]
+        mov     Y_NODE, rcx
+        mov     rax, [rcx+NA_B]
+        mov     Y_CUR, rax
+        mov     Y_I, 0
+        mov     ecx, [rcx+NA_TTYPE]
+        call    ty_elem
+        mov     Y_TYPE, eax
+        mov     ecx, eax
+        call    type_is_agg
+        mov     Y_AGG, eax
+        mov     rcx, Y_NODE
+        mov     ecx, [rcx+NA_TTYPE]
+        call    new_local
+        mov     Y_TMP, eax
+.value:
+        mov     rcx, Y_CUR
+        test    rcx, rcx
+        jz      .done
+        cmp     Y_AGG, 0
+        jne     .place
+        mov     edx, Y_TYPE
+        call    lower_value
+        jmp     .have
+.place:
+        call    lower_place
+.have:
+        mov     Y_VAL, rax
+        call    .address
+        mov     Y_ADDR, rax
+        mov     rcx, Y_I
+        call    const_int
+        mov     Y_IDX, rax
+        mov     ecx, Y_TYPE
+        call    pointer_to
+        mov     edx, eax
+        mov     ecx, IROP_INDEX
+        mov     r8, Y_CUR
+        mov     r9, Y_ADDR
+        INST2   Y_IDX
+        mov     Y_ADDR, rax
+        cmp     Y_AGG, 0
+        jne     .copy
+        mov     ecx, IROP_STIND
+        mov     edx, TY_VOID
+        mov     r8, Y_CUR
+        call    emit
+        mov     rcx, Y_ADDR
+        call    emit_value
+        mov     rcx, Y_VAL
+        call    emit_value
+        jmp     .next
+.copy:
+        mov     rcx, rax
+        mov     rdx, Y_VAL
+        mov     r8, Y_CUR
+        call    emit_copy
+.next:
+        inc     Y_I
+        mov     rax, Y_CUR
+        mov     rax, [rax+NA_NEXT]
+        mov     Y_CUR, rax
+        jmp     .value
+.done:
+        call    .address
+        leave
+        ret
+.address:
+        sub     rsp, 40
+        mov     ecx, IRK_LOCAL
+        mov     edx, Y_TMP
+        mov     rax, Y_NODE
+        mov     r8d, [rax+NA_TTYPE]
+        mov     r9, rax
+        call    addr_of
+        add     rsp, 40
         ret
 
 ; lower_call(rcx = N_CALL) -> rax = the result (the address of a temporary for

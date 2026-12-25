@@ -1,0 +1,45 @@
+// [a, b, c]: a whole array, wherever a value of its type may stand
+struct P { String name; Int n; }
+const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+global Float[3] weights = [1, -2.5, 3];
+global names = ["one", "two", "one"];
+const Int[2][3] GRID = [[1, 2, 3], [-4, 5, -9223372036854775808]];
+global one = [7];
+global Ptr[Int][2] none = [null, null];
+global flags = [true, false];
+global Char[2] letters = ['a', 'b'];
+global zeros = [0, 0, 0];
+process sum(Int[4] v) -> Int { Int s = 0; for (let i = 0; i < 4; i++) { s += v[i]; } return s; }
+process corner(Int x) -> Int[2] { return [x, x * x]; }
+process loud(Int x) -> Int { io.print(x, ""); return x; }
+process mean(Float[2] v) -> Float { return (v[0] + v[1]) / 2; }
+process main() {
+    Int[3] a = [1, 2, 3];
+    let b = [a[2], a[1], a[0]];
+    io.println(b[0], b[1], b[2]);
+    a = [a[1], a[2], a[0]];
+    io.println(a[0], a[1], a[2]);
+    let f = [1, 2.5]; io.println(f[0], f[1]);
+    Float[2] g = [1, 2]; io.println(g[0], g[1]);
+    io.println(sum([1, 2, 3, 4]), mean([1, 4]), corner(9)[1]);
+    let order = [loud(3), loud(1), loud(2)]; io.println(order[0] + order[1] * order[2]);
+    let m = [[1, 2], corner(5), [loud(6), 7]]; io.println(m[0][1], m[1][1], m[2][0]);
+    let s = ["x", "y" + 1, "${a[0]}"]; io.println(s[0], s[1], s[2]);
+    P p; p.name = "Ada"; p.n = 36; io.println(p.name, p.n);
+    let ps = [p, p]; ps[1].n = 1; io.println(ps[1].name, ps[0].n);
+    let x = 5; let y = 6;
+    let ptrs = [null, &x, &y]; *ptrs[1] = 50; io.println(x, ptrs[0] == null, *ptrs[2]);
+    io.println([10, 20, 30][a[0] - 1]);
+    for (let i = 0; i < 3; i++) { let sq = [i, i * i, i]; io.println(sq[1]); }
+    let total = 0; for (let i = 0; i < 12; i++) { total += DAYS[i]; } io.println(total);
+    io.println(weights[0], weights[1], weights[2], names[1] + names[2]);
+    io.println(GRID[0][2], GRID[1][0], GRID[1][2], one[0], none[1] == null);
+    io.println(flags[0], flags[1], letters[1], zeros[2]);
+    weights = [0.5, 1, 2]; names[0] = "new"; zeros[1] = 4;
+    io.println(weights[0], weights[2], names[0], names[2], zeros[1]);
+    let trailing = [
+        1,
+        2,
+    ];
+    io.println(trailing[1]);
+}

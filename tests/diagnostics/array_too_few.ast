@@ -1,0 +1,3 @@
+process main() {
+    Int[3] a = [1, 2]; io.println(a[0]);
+}

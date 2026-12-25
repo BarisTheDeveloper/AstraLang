@@ -81,14 +81,15 @@ global Int counter = 0;           // static storage
   for good. It stands wherever a type may: locally, in `for (let i = 0; ...)`, at the top
   level. Behind `const` and `global` the word may be left out: `const LIMIT = 10;`,
   `global count = 0;`. A value is needed (`E0100`); it cannot be `null` (`E0122`), for a
-  global it is a literal, and an array still comes from a function call only (`E0300`).
+  global it is a literal, and an array comes from a function call or a list of values
+  only (`E0300`).
   `let` is no keyword, so a variable may be called `let`; a struct cannot be used under
   that name.
 * A declaration without an initialiser zero-initialises the storage.
 * `const` is enforced by the type checker (`E0104`).
 * `global` allocates static storage, as does any top-level declaration. The
-  initialiser must be a literal, optionally negated. Struct and array globals
-  take no initialiser.
+  initialiser must be a literal, optionally negated, or a list of
+  literals (section 3b). A struct global takes no initialiser.
 * At most one visibility modifier (`pub`, `priv`, `prot`) may precede a global,
   constant, function or struct. `pub` lets modules that import this one use the
   declaration; without it, or with `priv` or `prot`, only this file can
@@ -131,8 +132,18 @@ xs[0] = 7;
   arithmetic wraps first and the wrapped value is checked. Each dimension of a
   multi-dimensional array is checked.
 * Arrays are passed to and returned from functions by value (section 4). An
-  array can be initialised or assigned from a function call, but not from
-  another array: `a = b` is `E0119`. No array literals or comparison.
+  array can be initialised or assigned from a function call or a list of
+  values, but not from another array: `a = b` is `E0119`. No comparison.
+* **`[a, b, c]`** is an array of these values. It may stand wherever a value of
+  its type may: `Int[3] a = [1, 2, 3];`, `let m = [[1, 2], [3, 4]];`, `f([1, 2])`,
+  `return [x, y];`, `[10, 20, 30][i]`. A comma behind the last value is allowed;
+  an empty list is not (`E0100`), and 65536 values are the most (`E0203`).
+  The number of values is the length: `Int[3] a = [1, 2];` is `E0101`. The element
+  type is the one wanted (`Float[2] f = [1, 2];`); where none is, that of the
+  first value, `Float` if there are also Ints, a pointer if there are also nulls.
+  Values are evaluated from left to right, all of them before the array is stored,
+  so `a = [a[1], a[0]];` swaps. In a global every value is a literal, and the
+  table is in the executable: `const DAYS = [31, 28, 31];`.
   An array inside a struct is copied with the struct.
 
 ## 3c. Pointers and heap

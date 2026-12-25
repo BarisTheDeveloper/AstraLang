@@ -1,0 +1,4 @@
+global Int[3] a = [1, 2];
+process main() {
+    io.println(1);
+}

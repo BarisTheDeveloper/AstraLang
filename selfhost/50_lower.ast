@@ -225,6 +225,7 @@ process splits(Int n) -> Bool {
     if (k == N_UNARY || k == N_FIELD || k == N_DEREF || k == N_ADDR || k == N_INCDEC || k == N_ITOF) {
         return splits(na(n));
     }
+    if (k == N_ARRAY) { return splits_list(nb(n)); }
     if (k == N_CALL) { return inline_kind(nc(n)) == INL_BRANCHY || splits_calls(nc(n), 0) || splits_list(nb(n)); }
     return false;
 }
@@ -237,10 +238,10 @@ process splits_calls(Int f, Int depth) -> Bool {
 process calls_split(Int n, Int depth) -> Bool {
     if (n == 0) { return false; }
     Int k = nk(n);
-    if (k == N_BLOCK || k == N_CALL) {
+    if (k == N_BLOCK || k == N_CALL || k == N_ARRAY) {
         if (k == N_CALL && splits_calls(nc(n), depth + 1)) { return true; }
         Int c = na(n);
-        if (k == N_CALL) { c = nb(n); }
+        if (k != N_BLOCK) { c = nb(n); }
         while (c != 0) {
             if (calls_split(c, depth)) { return true; }
             c = nx(c);
@@ -295,6 +296,7 @@ process lower_place(Int n) -> Int {
         return emit1(OP_NONNULL, ty_make(TK_PTR, nty(n), 0), p);
     }
     if (k == N_CALL) { return lower_call(n); }
+    if (k == N_ARRAY) { return lower_array(n); }
     if (k == N_ASSIGN) { return lower_assign(n); }
     fatal("internal: expression has no address");
     return 0;
@@ -341,6 +343,7 @@ process lower_expr(Int n) -> Int {
     if (k == N_ADDR) { return lower_place(na(n)); }
     if (k == N_NEW) { return operand(OK_VALUE, emit_inst(OP_NEW, nty(n))); }
     if (k == N_CALL) { return lower_call(n); }
+    if (k == N_ARRAY) { return lower_array(n); }
     if (k == N_PRINT) { lower_print(n); return 0; }
     if (k == N_ASSIGN) { return lower_assign(n); }
     if (k == N_INCDEC) { return lower_incdec(n); }
@@ -512,6 +515,22 @@ process lower_incdec(Int n) -> Int {
 }
 
 // arguments left to right; an aggregate argument is copied when evaluated
+// `[a, b]`: the values go to a temporary one after the other; returns its address
+process lower_array(Int n) -> Int {
+    Int ty = nty(n);
+    Int el = TYS[ty].elem;
+    Int to = operand(OK_LOCAL, new_local(ty));
+    Int i = 0;
+    for (Int v = nb(n); v != 0; v = nx(v)) {
+        Int val = 0;
+        if (is_agg(el)) { val = lower_place(v); } else { val = lower_expr(v); }
+        Int at = emit2(OP_INDEX, ty_make(TK_PTR, el, 0), addr_of(to, ty), const_int(i));
+        if (is_agg(el)) { emit_copy(at, val); } else { emit2(OP_STIND, TY_VOID, at, val); }
+        i += 1;
+    }
+    return addr_of(to, ty);
+}
+
 process lower_call(Int n) -> Int {
     Int f = nc(n);
     Int[4] vals;

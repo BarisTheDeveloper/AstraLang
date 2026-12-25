@@ -1789,6 +1789,8 @@ mod_bind:
         je      .ident
         cmp     eax, N_CALL
         je      .call
+        cmp     eax, N_ARRAY
+        je      .args
         cmp     eax, N_MEMBER
         je      .member
         cmp     eax, N_BINOP

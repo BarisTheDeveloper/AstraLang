@@ -170,13 +170,17 @@ process check_call(Int n) -> Int {
     Int arg = nb(n);
     while (arg != 0) {
         Int after = nx(arg);
-        check_expr(arg);
-        require_place(arg);
-        if (f >= 0 && i < FNS[f].np && i < 4) {
-            Int want = FNS[f].p0;
+        Bool known = i < FNS[f].np && i < 4;
+        Int want = TY_ERR;
+        if (known) {
+            want = FNS[f].p0;
             if (i == 1) { want = FNS[f].p1; }
             if (i == 2) { want = FNS[f].p2; }
             if (i == 3) { want = FNS[f].p3; }
+        }
+        check_as(arg, want);
+        require_place(arg);
+        if (known) {
             Int c = coerce(arg, want);
             if (c != arg) {
                 if (prev == 0) { set_b(n, c); } else { set_nx(prev, c); }
@@ -304,7 +308,7 @@ process pointer_binary(Int n, Int lt, Int rt) -> Int {
 process has_effects(Int n) -> Bool {
     if (n == 0) { return false; }
     Int k = nk(n);
-    if (k == N_CALL || k == N_ASSIGN || k == N_INCDEC) { return true; }
+    if (k == N_CALL || k == N_ARRAY || k == N_ASSIGN || k == N_INCDEC) { return true; }
     if (k == N_FIELD || k == N_ADDR || k == N_DEREF || k == N_UNARY || k == N_ITOF) { return has_effects(na(n)); }
     if (k == N_INDEX || k == N_BINARY) { return has_effects(nb(n)) || has_effects(na(n)); }
     return false;
@@ -452,7 +456,7 @@ process check_assign(Int n) -> Int {
     Int target = na(n);
     // a target that is already wrong is not also "not assignable"
     Bool ok = check_expr(target) != TY_ERR && check_target(target);
-    check_expr(nb(n));
+    check_as(nb(n), nty(target));
     Int tt = nty(target);
     Int vt = nty(nb(n));
     if (!ok || tt == TY_ERR || vt == TY_ERR) { return TY_ERR; }
@@ -478,8 +482,8 @@ process check_assign(Int n) -> Int {
         return nty(nb(n));
     }
     if (!converts(vt, tt)) { mismatch(nb(n), tt, vt); return TY_ERR; }
-    if (TYS[tt].kind == TK_ARRAY && (op != T_ASSIGN || nk(nb(n)) != N_CALL)) {
-        err_node(119, n, "a whole array can only be assigned from a function call");
+    if (TYS[tt].kind == TK_ARRAY && (op != T_ASSIGN || (nk(nb(n)) != N_CALL && nk(nb(n)) != N_ARRAY))) {
+        err_node(119, n, "a whole array can only be assigned from a function call or a list of values");
         return TY_ERR;
     }
     Int base = compound_base(op);
@@ -494,6 +498,60 @@ process check_assign(Int n) -> Int {
 }
 
 // check an expression, set and return its type
+// check n where a value of type `want` belongs. Only `[a, b]` looks at that; whether
+// it fits is for the caller
+process check_as(Int n, Int want) -> Int {
+    if (nk(n) != N_ARRAY) { return check_expr(n); }
+    Int t = check_array(n, want);
+    set_ty(n, t);
+    return t;
+}
+
+// `[a, b]`: the element type is the one wanted, else that of the values: that of the
+// first, Float if there are Ints and Floats, a pointer if there are pointers and nulls
+process check_array(Int n, Int want) -> Int {
+    Int el = TY_ERR;
+    Bool known = want > 0 && TYS[want].kind == TK_ARRAY;
+    if (known) { el = TYS[want].elem; }
+    Int target = el;
+    Int count = 0;
+    Bool wrong = false;
+    for (Int v = nb(n); v != 0; v = nx(v)) {
+        count += 1;
+        Int t = check_as(v, target);
+        if (t == TY_ERR) { wrong = true; continue; }
+        if (known) { continue; }
+        if (el == TY_ERR || (el == TY_INT && t == TY_FLOAT) || (el == TY_NULL && is_ptr(t))) { el = t; }
+    }
+    if (el == TY_ERR) { return TY_ERR; }
+    if (el == TY_NULL) { err_node(122, nb(n), "null is only usable where a pointer is expected"); return TY_ERR; }
+    if (el == TY_VOID) { err_node(121, nb(n), "Void is not a value type"); return TY_ERR; }
+    Int prev = 0;
+    Int v = nb(n);
+    while (v != 0) {
+        Int after = nx(v);
+        if (nty(v) != TY_ERR) {
+            if (!converts(nty(v), el)) { mismatch(v, el, nty(v)); wrong = true; }
+            else {
+                require_place(v);
+                Int c = coerce(v, el);
+                if (c != v) {
+                    if (prev == 0) { set_b(n, c); } else { set_nx(prev, c); }
+                    v = c;
+                }
+            }
+        }
+        prev = v;
+        v = after;
+    }
+    if (wrong) { return TY_ERR; }
+    if (count > 65536) { err_node(203, n, "more than 65536 values in a list"); return TY_ERR; }
+    Int t = ty_make(TK_ARRAY, el, count);
+    if (ty_layout(t) > MAX_TYPE_BYTES) { err_node(203, n, "a type cannot be larger than 16 MiB"); return TY_ERR; }
+    frame_add(slot_bytes(t), n);
+    return t;
+}
+
 process check_expr(Int n) -> Int {
     Int t = check_expr_in(n);
     set_ty(n, t);
@@ -529,6 +587,7 @@ process check_expr_in(Int n) -> Int {
         return TY_ERR;
     }
     if (k == N_CALL) { return check_call(n); }
+    if (k == N_ARRAY) { return check_array(n, TY_ERR); }
     if (k == N_PRINT) {
         Bool good = true;
         for (Int a = na(n); a != 0; a = nx(a)) {
@@ -674,7 +733,7 @@ process check_local_decl(Int n) {
         if (ty == TY_NULL) { err_node(122, ini, "null is only usable where a pointer is expected"); ty = TY_ERR; }
         if (ty == TY_VOID) { err_node(121, n, "Void is not a value type"); ty = TY_ERR; }
         if (is_agg(ty)) {
-            if (TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL) { err_node(300, n, "an array can only be initialised from a function call"); }
+            if (TYS[ty].kind == TK_ARRAY && nk(ini) != N_CALL && nk(ini) != N_ARRAY) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
             else { require_place(ini); }
         }
         set_ty(n, ty);
@@ -686,15 +745,15 @@ process check_local_decl(Int n) {
         return;
     }
     // the seed reports the initialiser first, then the type (E0300 before E0111)
-    Bool arrinit = ini != 0 && nk(ini) != N_CALL && (ARRUNK[n >> 16][n & 65535] ||
+    Bool arrinit = ini != 0 && nk(ini) != N_CALL && nk(ini) != N_ARRAY && (ARRUNK[n >> 16][n & 65535] ||
                    (ty != TY_ERR && ty != TY_UNK && TYS[ty].kind == TK_ARRAY));
-    if (arrinit) { err_node(300, n, "an array can only be initialised from a function call"); }
+    if (arrinit) { err_node(300, n, "an array can only be initialised from a function call or a list of values"); }
     if (ty != TY_UNK && bad_type(ty, n)) { ty = TY_ERR; }
     if (ini != 0) {
         if (arrinit) {
         } else {
             bind_names(ini);
-            check_expr(ini);
+            check_as(ini, ty);
             if (ty != TY_ERR && ty != TY_UNK && nty(ini) != TY_ERR) {
                 if (!converts(nty(ini), ty)) { mismatch(ini, ty, nty(ini)); }
                 else {
@@ -764,7 +823,7 @@ process check_simple(Int n, Int k) {
             return;
         }
         bind_names(e);
-        check_expr(e);
+        check_as(e, CUR_RET);
         if (nty(e) == TY_ERR) { return; }
         if (CUR_RET == TY_VOID) { err_node(108, e, "returned value does not match the declared return type"); return; }
         if (nty(e) == TY_ERR || CUR_RET == TY_ERR) { return; }
@@ -899,8 +958,41 @@ process declare_fn(Int n) {
 
 // a global initialiser is a literal, possibly negated; it is folded to the
 // literal node holding the final value
+// does the array hold nothing but literals? `-1` becomes one
+process only_literals(Int n) -> Bool {
+    Int prev = 0;
+    for (Int v = nb(n); v != 0; v = nx(v)) {
+        Int lit = v;
+        Bool negate = nk(v) == N_UNARY && nc(v) == T_MINUS;
+        if (negate) { lit = na(v); }
+        Int k = nk(lit);
+        if (k == N_ARRAY && !negate) { if (!only_literals(v)) { return false; } }
+        else if (k != N_INT && k != N_FLOAT && (negate || (k != N_STR && k != N_CHAR && k != N_BOOL && k != N_NULL))) {
+            err_node(300, v, "a global initialiser must be a literal");
+            return false;
+        }
+        if (negate) {
+            if (k == N_INT) { set_a(lit, -na(lit)); } else { set_d(lit, 1); }
+            copy_pos(lit, v);
+            set_nx(lit, nx(v));
+            if (prev == 0) { set_b(n, lit); } else { set_nx(prev, lit); }
+            v = lit;
+        }
+        prev = v;
+    }
+    return true;
+}
+
 process global_init(Int g, Int e) -> Int {
     Int ty = GLOBALS[g].ty;
+    if (nk(e) == N_ARRAY) {
+        Int n = GLOBALS[g].node;
+        if ((nd(n) & F_LET) != 0) { return e; }         // it gave the type
+        if (ty == TY_ERR || nty(n) == TY_VOID || !only_literals(e)) { return 0; }
+        if (check_as(e, ty) == TY_ERR) { return 0; }
+        if (!converts(nty(e), ty)) { mismatch(n, ty, nty(e)); return 0; }
+        return e;
+    }
     Bool negate = false;
     Int lit = e;
     if (nk(e) == N_UNARY && nc(e) == T_MINUS) { negate = true; lit = na(e); }
@@ -925,6 +1017,10 @@ process global_init(Int g, Int e) -> Int {
 // what `let` makes of the initialiser e of global n
 process literal_type(Int n, Int e) -> Int {
     if (nk(e) == N_NULL) { err_node(122, e, "null is only usable where a pointer is expected"); return TY_ERR; }
+    if (nk(e) == N_ARRAY) {
+        if (!only_literals(e)) { return TY_ERR; }
+        return check_as(e, TY_ERR);
+    }
     Bool negate = nk(e) == N_UNARY && nc(e) == T_MINUS;
     if (negate) { e = na(e); }
     Int k = nk(e);
@@ -972,7 +1068,7 @@ process depth_walk(Int n, Int depth) {
     Int k = nk(n);
     Int d = depth + 1;
     if (k == N_BLOCK) { depth_list(na(n), d); }
-    else if (k == N_CALL) { depth_list(nb(n), d); }
+    else if (k == N_CALL || k == N_ARRAY) { depth_list(nb(n), d); }
     else if (k == N_FN) { depth_walk(nc(n), d); }
     else if (k == N_VARDECL) { depth_walk(nb(n), d); }
     else if (k == N_RETURN || k == N_EXPR || k == N_DELETE || k == N_UNARY || k == N_INCDEC
@@ -1010,7 +1106,7 @@ process require_place(Int n) {
     Int r = n;
     while (nk(r) == N_INDEX || nk(r) == N_FIELD) { r = na(r); }
     Int k = nk(r);
-    if (k == N_VAR || k == N_CALL || k == N_DEREF) { return; }
+    if (k == N_VAR || k == N_CALL || k == N_ARRAY || k == N_DEREF) { return; }
     err_node(202, r, "a struct or array value must be read from a variable or field");
 }
 

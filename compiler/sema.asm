@@ -274,8 +274,9 @@ t_agg_temp:     db "a struct or array value must be read from a variable or fiel
 t_op_type:      db "this operator is not defined for this type", 0
 t_glob_lit:     db "a global initialiser must be a literal", 0
 t_glob_struct:  db "global struct initialisers are not supported yet", 0
-t_arr_init:     db "an array can only be initialised from a function call", 0
-t_arr_assign:   db "a whole array can only be assigned from a function call", 0
+t_many_values:  db "more than 65536 values in a list", 0
+t_arr_init:     db "an array can only be initialised from a function call or a list of values", 0
+t_arr_assign:   db "a whole array can only be assigned from a function call or a list of values", 0
 t_not_array:    db "indexing needs an array", 0
 t_index_type:   db "the index must be an Int", 0
 t_index_range:  db "index out of bounds", 0
@@ -2104,6 +2105,8 @@ sm_has_effects:
         mov     eax, [rcx+NA_KIND]
         cmp     eax, N_CALL
         je      .yes
+        cmp     eax, N_ARRAY
+        je      .yes
         cmp     eax, N_ASSIGN
         je      .yes
         cmp     eax, N_INCDEC
@@ -2162,6 +2165,8 @@ sm_snapshot_block:
         call    sm_place_root
         cmp     dword [rax+NA_KIND], N_CALL
         je      .done
+        cmp     dword [rax+NA_KIND], N_ARRAY
+        je      .done
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_B]
         mov     ecx, [rcx+NA_TTYPE]
@@ -2198,6 +2203,8 @@ sm_require_place:
         cmp     dword [rcx+NA_KIND], N_IDENT
         je      .done
         cmp     dword [rcx+NA_KIND], N_CALL
+        je      .done
+        cmp     dword [rcx+NA_KIND], N_ARRAY
         je      .done
         cmp     dword [rcx+NA_KIND], N_DEREF
         je      .done
@@ -2260,6 +2267,8 @@ sm_check_global:
         ; the type of the literal
         mov     rbx, [r12+NA_C]
         mov     eax, [rbx+NA_KIND]
+        cmp     eax, N_ARRAY
+        je      .let_array
         cmp     eax, N_UNOP
         jne     .let_lit
         cmp     dword [rbx+NA_OP], TT_MINUS
@@ -2292,6 +2301,14 @@ sm_check_global:
         mov     edx, E_NULL
         call    err_node
         jmp     .done
+.let_array:
+        mov     rcx, rbx
+        xor     edx, edx
+        call    sm_global_array
+        mov     [r12+NA_TTYPE], eax
+        cmp     eax, TY_ERROR
+        je      .done
+        jmp     .has_type
 .let_type:
         mov     eax, [rbx+NA_TTYPE]
         mov     [r12+NA_TTYPE], eax
@@ -2327,6 +2344,8 @@ sm_check_global:
         mov     rbx, [r12+NA_C]
         test    rbx, rbx
         jz      .done
+        cmp     dword [rbx+NA_KIND], N_ARRAY
+        je      .array
         mov     ecx, [r12+NA_TTYPE]
         call    sm_is_agg
         test    eax, eax
@@ -2358,6 +2377,20 @@ sm_check_global:
         cmp     eax, N_NULL
         je      .typed
         jmp     .not_lit
+.array:
+        test    dword [r12+NA_FLAGS], FL_LET
+        jnz     .done                         ; it gave the type
+        mov     rcx, rbx
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_global_array
+        cmp     eax, TY_ERROR
+        je      .done
+        mov     ecx, [r12+NA_TTYPE]
+        mov     edx, eax
+        call    types_assignable
+        test    eax, eax
+        jz      .mismatch
+        jmp     .done
 .typed:
         mov     ecx, [r12+NA_TTYPE]
         mov     edx, [rbx+NA_TTYPE]
@@ -2425,6 +2458,133 @@ sm_check_global:
         mov     rbx, [rbp-8]
         mov     r12, [rbp-16]
         leave
+        ret
+
+; ---------------------------------------------------------------------------
+; sm_global_array(rcx = N_ARRAY, edx = wanted type or 0) -> eax = its type, TY_ERROR
+;   when reported. Every value in it becomes a literal with its final bits.
+; ---------------------------------------------------------------------------
+sm_global_array:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
+        mov     [rbp-12], edx
+        call    sm_literals
+        test    eax, eax
+        jz      .bad
+        mov     rcx, [rbp-8]
+        mov     edx, [rbp-12]
+        call    sm_array
+        mov     [rbp-12], eax
+        cmp     eax, TY_ERROR
+        je      .bad
+        mov     rcx, [rbp-8]
+        call    sm_widen_literals
+        mov     eax, [rbp-12]
+        leave
+        ret
+.bad:
+        mov     eax, TY_ERROR
+        leave
+        ret
+
+; sm_literals(rcx = N_ARRAY) -> eax = 1 if it holds nothing but literals, else reported.
+; `-1` becomes one literal
+sm_literals:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rbx
+        mov     rbx, [rcx+NA_B]
+.value:
+        test    rbx, rbx
+        jz      .all
+        mov     eax, [rbx+NA_KIND]
+        cmp     eax, N_ARRAY
+        je      .array
+        cmp     eax, N_UNOP
+        je      .minus
+        cmp     eax, N_INTLIT
+        je      .next
+        cmp     eax, N_FLOATLIT
+        je      .next
+        cmp     eax, N_BOOLLIT
+        je      .next
+        cmp     eax, N_CHARLIT
+        je      .next
+        cmp     eax, N_STRLIT
+        je      .next
+        cmp     eax, N_NULL
+        je      .next
+.bad:
+        lea     rcx, [rel t_glob_lit]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_UNIMPL
+        call    err_node
+        xor     eax, eax
+        jmp     .out
+.array:
+        mov     rcx, rbx
+        call    sm_literals
+        test    eax, eax
+        jz      .out
+        jmp     .next
+.minus:
+        cmp     dword [rbx+NA_OP], TT_MINUS
+        jne     .bad
+        mov     rcx, [rbx+NA_A]
+        mov     rax, [rcx+NA_A]
+        mov     edx, [rcx+NA_KIND]
+        cmp     edx, N_INTLIT
+        jne     .minus_float
+        neg     rax
+        jmp     .fold
+.minus_float:
+        cmp     edx, N_FLOATLIT
+        jne     .bad
+        btc     rax, 63
+.fold:
+        mov     [rbx+NA_KIND], edx
+        mov     [rbx+NA_A], rax
+.next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .value
+.all:
+        mov     eax, 1
+.out:
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; sm_widen_literals(rcx = checked N_ARRAY) -- an Int among Floats becomes one
+sm_widen_literals:
+        push    rbx
+        sub     rsp, 32
+        mov     rbx, [rcx+NA_B]
+.value:
+        test    rbx, rbx
+        jz      .done
+        cmp     dword [rbx+NA_KIND], N_ARRAY
+        jne     .single
+        mov     rcx, rbx
+        call    sm_widen_literals
+        jmp     .next
+.single:
+        test    dword [rbx+NA_FLAGS], FL_TOFLOAT
+        jz      .next
+        cvtsi2sd xmm0, qword [rbx+NA_A]
+        movq    [rbx+NA_A], xmm0
+        mov     dword [rbx+NA_KIND], N_FLOATLIT
+        mov     dword [rbx+NA_TTYPE], TY_FLOAT
+        and     dword [rbx+NA_FLAGS], ~FL_TOFLOAT
+.next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .value
+.done:
+        add     rsp, 32
+        pop     rbx
         ret
 
 ; ---------------------------------------------------------------------------
@@ -2911,7 +3071,8 @@ check_stmt:
         mov     rcx, r12
         call    mod_bind
         mov     rcx, r12
-        call    check_expr
+        mov     edx, [rbp-32]
+        call    sm_check_as
         mov     [rbp-40], eax
         cmp     dword [rbp-40], TY_ERROR
         je      .done
@@ -3198,8 +3359,10 @@ check_vardecl:
         call    ty_kind
         cmp     eax, TY_ARRAY
         jne     .has_init
-        mov     rcx, [r12+NA_C]           ; only a call result initialises an array
+        mov     rcx, [r12+NA_C]           ; a call result or `[a, b]` initialises an array
         cmp     dword [rcx+NA_KIND], N_CALL
+        je      .has_init
+        cmp     dword [rcx+NA_KIND], N_ARRAY
         je      .has_init
         lea     rcx, [rel t_arr_init]
         call    tail_str
@@ -3231,6 +3394,8 @@ check_vardecl:
         cmp     eax, TY_ARRAY
         jne     .let_place
         cmp     dword [rcx+NA_KIND], N_CALL
+        je      .let_place
+        cmp     dword [rcx+NA_KIND], N_ARRAY
         je      .let_place
         lea     rcx, [rel t_arr_init]
         call    tail_str
@@ -3266,7 +3431,8 @@ check_vardecl:
         mov     rcx, [r12+NA_C]
         call    mod_bind
         mov     rcx, [r12+NA_C]
-        call    check_expr
+        mov     edx, [r12+NA_TTYPE]
+        call    sm_check_as
         mov     [rbp-32], eax
         mov     ecx, [r12+NA_TTYPE]
         mov     edx, [rbp-32]
@@ -3465,6 +3631,187 @@ numeric_result:
         ret
 
 ; ---------------------------------------------------------------------------
+; sm_check_as(rcx = node, edx = the type wanted there) -> eax = type
+;   Only `[a, b]` looks at what is wanted; whether it fits is for the caller.
+; ---------------------------------------------------------------------------
+sm_check_as:
+        cmp     dword [rcx+NA_KIND], N_ARRAY
+        jne     check_expr
+        jmp     sm_array
+
+; ---------------------------------------------------------------------------
+; sm_array(rcx = N_ARRAY, edx = wanted type or 0) -> eax = T[n]
+;   T is the element type wanted, else the type of the values: that of the first,
+;   Float if there are Ints and Floats, a pointer if there are pointers and nulls.
+;   NA_SLOT is where the backend puts the values together.
+; ---------------------------------------------------------------------------
+sm_array:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 80
+        mov     [rbp-8], rbx
+        mov     [rbp-16], rcx
+        mov     [rbp-20], edx
+        mov     dword [rbp-24], 0         ; T, 0 as long as it is not known
+        mov     dword [rbp-28], 0         ; values
+        mov     dword [rbp-32], 0         ; one of them is wrong
+        test    edx, edx
+        jz      .values
+        mov     ecx, edx
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .values
+        mov     ecx, [rbp-20]
+        call    ty_elem
+        mov     [rbp-24], eax
+.values:
+        mov     eax, [rbp-24]
+        mov     [rbp-36], eax             ; wanted
+        mov     rax, [rbp-16]
+        mov     rbx, [rax+NA_B]
+.value:
+        test    rbx, rbx
+        jz      .typed
+        inc     dword [rbp-28]
+        mov     rcx, rbx
+        mov     edx, [rbp-36]
+        call    sm_check_as
+        cmp     eax, TY_ERROR
+        jne     .value_ok
+        mov     [rbx+NA_TTYPE], eax       ; reported: it takes no part below
+        mov     dword [rbp-32], 1
+        jmp     .value_next
+.value_ok:
+        cmp     dword [rbp-36], 0
+        jne     .value_next
+        mov     ecx, [rbp-24]
+        test    ecx, ecx
+        jz      .takes
+        cmp     ecx, TY_INT
+        jne     .maybe_null
+        cmp     eax, TY_FLOAT
+        je      .takes
+.maybe_null:
+        cmp     ecx, TY_NULL
+        jne     .value_next
+        mov     [rbp-40], eax
+        mov     ecx, eax
+        call    ty_kind
+        cmp     eax, TY_PTR
+        jne     .value_next
+        mov     eax, [rbp-40]
+.takes:
+        mov     [rbp-24], eax
+.value_next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .value
+.typed:
+        mov     eax, [rbp-24]
+        test    eax, eax
+        jz      .bad
+        mov     rcx, [rbp-16]
+        mov     rcx, [rcx+NA_B]
+        cmp     eax, TY_NULL
+        je      .null
+        cmp     eax, TY_VOID
+        je      .void
+        ; ---- does every value fit?
+        mov     rax, [rbp-16]
+        mov     rbx, [rax+NA_B]
+.fit:
+        test    rbx, rbx
+        jz      .fitted
+        mov     edx, [rbx+NA_TTYPE]
+        cmp     edx, TY_ERROR
+        je      .fit_next
+        mov     ecx, [rbp-24]
+        call    types_assignable
+        test    eax, eax
+        jz      .mismatch
+        mov     ecx, [rbx+NA_TTYPE]
+        call    sm_is_agg
+        test    eax, eax
+        jnz     .fit_place
+        cmp     dword [rbx+NA_TTYPE], TY_INT
+        jne     .fit_next
+        cmp     dword [rbp-24], TY_FLOAT
+        jne     .fit_next
+        or      dword [rbx+NA_FLAGS], FL_TOFLOAT
+        jmp     .fit_next
+.fit_place:
+        mov     rcx, rbx
+        call    sm_require_place
+        jmp     .fit_next
+.mismatch:
+        mov     dword [rbp-32], 1
+        mov     ecx, [rbp-24]
+        mov     edx, [rbx+NA_TTYPE]
+        call    tail_type
+        mov     ecx, [rbp-24]
+        mov     edx, [rbx+NA_TTYPE]
+        mov     r8d, E_TYPE
+        call    sm_mismatch_code
+        mov     edx, eax
+        mov     rcx, rbx
+        call    err_node
+.fit_next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .fit
+.fitted:
+        cmp     dword [rbp-32], 0
+        jne     .bad
+        cmp     dword [rbp-28], 65536
+        ja      .long
+        mov     ecx, [rbp-24]
+        mov     edx, [rbp-28]
+        call    ty_array
+        mov     [rbp-24], eax
+        cmp     eax, TY_ERROR
+        je      .bad
+        mov     ecx, eax
+        call    ty_too_big
+        test    eax, eax
+        jnz     .big
+        mov     ecx, [rbp-24]
+        call    ty_size
+        call    sm_slot_bytes
+        mov     rcx, [rbp-16]
+        mov     [rcx+NA_SLOT], eax
+        call    sm_check_frame
+        mov     eax, [rbp-24]
+        jmp     .out
+.null:
+        mov     [rbp-48], rcx
+        lea     rcx, [rel t_null_use]
+        call    tail_str
+        mov     rcx, [rbp-48]
+        mov     edx, E_NULL
+        call    err_node
+        jmp     .bad
+.void:
+        mov     edx, eax
+        call    sm_check_value_type
+        jmp     .bad
+.long:
+        lea     rcx, [rel t_many_values]
+        jmp     .limit
+.big:
+        lea     rcx, [rel t_type_big]
+.limit:
+        call    tail_str
+        mov     rcx, [rbp-16]
+        mov     edx, E_LIMIT
+        call    err_node
+.bad:
+        mov     eax, TY_ERROR
+.out:
+        mov     rcx, [rbp-16]
+        mov     [rcx+NA_TTYPE], eax
+        mov     rbx, [rbp-8]
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; check_expr(rcx = node) -> eax = type
 ; ---------------------------------------------------------------------------
 check_expr:
@@ -3512,8 +3859,15 @@ check_expr:
         je      .lit_null
         cmp     eax, N_NEW
         je      .new
+        cmp     eax, N_ARRAY
+        je      .array
         mov     ecx, eax
         call    dg_ice_node
+.array:
+        mov     rcx, [rbp-32]
+        xor     edx, edx
+        call    sm_array
+        jmp     .fin
 .new:
         mov     rcx, [rbp-32]
         call    sm_new
@@ -3961,7 +4315,8 @@ check_expr:
         mov     rcx, [r12+NA_A]
         call    sm_check_writable
         mov     rcx, [r12+NA_B]
-        call    check_expr
+        mov     edx, [rbp-40]
+        call    sm_check_as
         mov     [rbp-48], eax
         cmp     dword [rbp-40], TY_ERROR
         je      .as_err
@@ -4053,11 +4408,13 @@ check_expr:
         call    ty_kind
         cmp     eax, TY_ARRAY
         jne     .as_not_array
-        ; only `target = call()` assigns a whole array
+        ; only `target = call()` or `target = [a, b]` assigns a whole array
         cmp     dword [r12+NA_OP], TT_ASSIGN
         jne     .as_arr_bad
         mov     rax, [r12+NA_B]
         cmp     dword [rax+NA_KIND], N_CALL
+        je      .as_not_array
+        cmp     dword [rax+NA_KIND], N_ARRAY
         je      .as_not_array
 .as_arr_bad:
         lea     rcx, [rel t_arr_assign]
@@ -4198,8 +4555,16 @@ check_expr:
 .argc:
         test    rbx, rbx
         jz      .argc_done
+        xor     edx, edx                  ; the type wanted
+        mov     rax, [r12+NA_E]
+        cmp     r13d, [rax+F_NPARAM]
+        jae     .argc_check
+        cmp     r13d, 4
+        jae     .argc_check
+        mov     edx, [rax+F_PTYPES+r13*4]
+.argc_check:
         mov     rcx, rbx
-        call    check_expr
+        call    sm_check_as
         mov     [rbp-40], eax
         mov     rdx, [r12+NA_E]
         cmp     r13d, [rdx+F_NPARAM]
@@ -5177,6 +5542,8 @@ sm_taint_of:
         je      .deref
         cmp     eax, N_CALL
         je      .call
+        cmp     eax, N_ARRAY
+        je      .call_all
         jmp     .no                       ; new, null
 .addr:
         cmp     dword [rcx+NA_TTYPE], TY_UNKNOWN
@@ -5355,6 +5722,8 @@ sm_taint_walk:
         je      .list_a
         cmp     eax, N_CALL
         je      .callnode
+        cmp     eax, N_ARRAY
+        je      .list_b
         cmp     eax, N_VARDECL
         je      .vardecl
         cmp     eax, N_RETURN
@@ -5896,6 +6265,8 @@ sm_alias_roots:
         je      .assign
         cmp     eax, N_CALL
         je      .call
+        cmp     eax, N_ARRAY
+        je      .array
         cmp     eax, N_IDENT
         jne     .done                     ; `new`, null
         test    dword [rcx+NA_FLAGS], FL_GLOBAL
@@ -5925,6 +6296,20 @@ sm_alias_roots:
         mov     rcx, [rbp-8]
         mov     rcx, [rcx+NA_B]
         jmp     .strip
+.array:
+        mov     rax, [rcx+NA_B]
+        mov     [rbp-8], rax
+.value:
+        mov     rcx, [rbp-8]
+        test    rcx, rcx
+        jz      .done
+        mov     edx, [rbp-16]
+        call    sm_alias_roots
+        mov     [rbp-16], eax
+        mov     rax, [rbp-8]
+        mov     rax, [rax+NA_NEXT]
+        mov     [rbp-8], rax
+        jmp     .value
 .call:
         mov     dword [rbp-20], 15        ; no record: any argument
         mov     rax, [rcx+NA_E]
@@ -6376,6 +6761,8 @@ sm_depth_walk:
         cmp     eax, N_BLOCK
         je      .list_a
         cmp     eax, N_CALL
+        je      .list_b
+        cmp     eax, N_ARRAY
         je      .list_b
         cmp     eax, N_FN
         je      .only_c
@@ -6933,6 +7320,8 @@ check_lvalue:
         call    sm_place_root
         cmp     dword [rax+NA_KIND], N_CALL
         je      .not_place
+        cmp     dword [rax+NA_KIND], N_ARRAY
+        je      .not_place
         mov     eax, ebx
         jmp     .out
 .deref:
@@ -6957,6 +7346,8 @@ check_lvalue:
         cmp     eax, N_CHARLIT
         je      .not_place
         cmp     eax, N_CALL
+        je      .not_place
+        cmp     eax, N_ARRAY
         je      .not_place
         cmp     eax, N_ASSIGN
         je      .not_place

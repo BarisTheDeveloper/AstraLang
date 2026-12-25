@@ -29,6 +29,7 @@ const Int N_BOOL = 27;
 const Int N_NULL = 28;
 const Int N_VAR = 29;
 const Int N_ITOF = 30;
+const Int N_ARRAY = 31;                 // [a, b]: the values in b, as the arguments of a call
 
 const Int F_CONST = 1;
 const Int F_GLOBAL = 2;
@@ -452,6 +453,21 @@ process parse_primary() -> Int {
         Int e = parse_expr();
         expect(T_RPAREN, "expected ')'");
         return e;
+    }
+    if (k == T_LBRACK) {
+        Int head = 0;
+        Int tail = 0;
+        while (true) {
+            adv();
+            Int e = parse_expr();
+            if (e == 0) { break; }
+            if (head == 0) { head = e; } else { set_nx(tail, e); }
+            tail = e;
+            if (cur() != T_COMMA) { break; }
+            if (peek1() == T_RBRACK) { adv(); break; }      // a comma behind the last value
+        }
+        expect(T_RBRACK, "expected ']'");
+        return node2(N_ARRAY, t, 0, head);
     }
     perr(100, "expected an expression");
     return node(N_NULL, t);

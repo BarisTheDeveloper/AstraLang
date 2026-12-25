@@ -319,6 +319,25 @@ process main() {
   same('let/references', (await c.request('textDocument/references', doc(s, 1, { context: { includeDeclaration: true } }))).length, 2);
 });
 
+// ----------------------------------------------------------- lists of values ---
+tests.arrays = async () => session([W], async (c) => {
+  const s = source('arrays/main.ast', `struct P { Int left; }
+const DAYS = [31, 28];
+process add(Int[2] v, Int n) -> Int { return v[0] + n; }
+process main() {
+    P p;
+    let $1all = [p, p];
+    io.println(add([p.$2left, 2], $3DAYS[0]), all[1].left);
+}
+`);
+  c.open(s.file);
+  const hover = async (n) => JSON.stringify(await c.request('textDocument/hover', doc(s, n)));
+  ok('arrays/hover', (await hover(1)).includes('P[2] all') && (await hover(2)).includes('Int left') && (await hover(3)).includes('DAYS = [31, 28]'), [await hover(1), await hover(2), await hover(3)]);
+  same('arrays/members', labels(await c.request('textDocument/completion', doc(s, 2))), ['left']);
+  same('arrays/signature', (await c.request('textDocument/signatureHelp', doc(s, 3))).activeParameter, 1);
+  same('arrays/references', (await c.request('textDocument/references', doc(s, 2, { context: { includeDeclaration: true } }))).length, 3);
+});
+
 // ------------------------------------------------------------- joining text ---
 tests.text_join = async () => session([W], async (c) => {
   const s = source('join/main.ast', `process main() {

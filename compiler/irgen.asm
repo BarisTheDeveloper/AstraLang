@@ -2210,7 +2210,12 @@ data:
         cmp     ecx, -1
         je      .zero
         mov     [rbp-16], rcx           ; constant
+        mov     ecx, [rax+IRG_TYPE]
+        call    ty_size
+        shr     eax, 3
+        mov     [rbp-24], rax           ; values
         OUT     t_global, [rbp-8]
+.gvalue:
         mov     rcx, [rbp-16]
         shl     rcx, 4
         lea     rdx, [ir_consts]
@@ -2218,11 +2223,15 @@ data:
         cmp     dword [rcx+IRC_TYPE], TY_STRING
         je      .gstr
         mov     rax, [rcx+IRC_VALUE]
-        mov     [rbp-16], rax
-        OUT     t_gint, [rbp-16]
-        jmp     .global_next
+        mov     [rbp-32], rax
+        OUT     t_gint, [rbp-32]
+        jmp     .gvalue_next
 .gstr:
         OUT     t_gstr, [rbp-16]
+.gvalue_next:
+        inc     qword [rbp-16]
+        dec     qword [rbp-24]
+        jnz     .gvalue
         jmp     .global_next
 .zero:
         OUT     t_bss

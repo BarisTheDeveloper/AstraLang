@@ -141,7 +141,8 @@ process spaced(Int a, Int b, Bool unary) -> Bool {
     if (k == IT_COMMENT || n == IT_COMMENT) { return true; }
     if (n == T_SEMI || n == T_COMMA || n == T_RPAREN || n == T_RBRACK || n == T_DOT) { return false; }
     if (k == T_LPAREN || k == T_LBRACK || k == T_DOT || k == T_HASH || k == T_TILDE || k == T_BANG) { return false; }
-    if (n == T_LBRACK) { return is_operator(k) && !unary; }
+    // an index stands close, a list of values does not
+    if (n == T_LBRACK) { return (is_operator(k) && !unary) || k == T_COMMA || k == K_return; }
     if (k == T_COMMA || k == T_SEMI) { return true; }
     if (k == T_LBRACE || n == T_LBRACE || k == T_RBRACE || n == T_RBRACE) { return true; }
     if (unary) {

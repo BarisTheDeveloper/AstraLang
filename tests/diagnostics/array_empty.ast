@@ -1,0 +1,3 @@
+process main() {
+    let a = []; io.println(1);
+}

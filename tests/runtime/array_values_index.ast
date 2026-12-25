@@ -1,0 +1,5 @@
+process at(Int i) -> Int { return [1, 2, 3][i]; }
+process main() {
+    io.println(at(2));
+    io.println(at(3));
+}

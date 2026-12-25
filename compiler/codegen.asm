@@ -381,13 +381,15 @@ cg_addr:
         je      .deref
         cmp     eax, N_CALL
         je      .result
+        cmp     eax, N_ARRAY
+        je      .result
         mov     ecx, eax
         call    dg_ice_node
 .no_node:
         xor     ecx, ecx
         call    dg_ice_node
 .result:
-        ;   a struct-valued call leaves the address of its temporary in rax
+        ;   a struct-valued call or `[a, b]` leaves the address of its temporary in rax
         mov     rcx, [rbp-16]
         call    cg_expr
         mov     rax, [rbp-16]
@@ -847,11 +849,89 @@ cg_expr:
         je      .zero
         cmp     eax, N_NEW
         je      .new
+        cmp     eax, N_ARRAY
+        je      .array
         mov     ecx, eax
         call    dg_ice_node
 .no_node:
         xor     ecx, ecx
         call    dg_ice_node
+; ---- [a, b]: the values go to its block one after the other, whose address is the value
+.array:
+        mov     r12, [rbp-32]
+        mov     eax, [r12+NA_SLOT]
+        mov     [rbp-88], eax             ; where the next value goes
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_elem
+        mov     [rbp-92], eax
+        mov     ecx, eax
+        call    ty_size
+        mov     [rbp-96], eax
+        mov     rbx, [r12+NA_B]
+.arr_value:
+        test    rbx, rbx
+        jz      .arr_done
+        mov     rcx, rbx
+        call    cg_expr
+        mov     ecx, [rbp-92]
+        call    ty_kind
+        cmp     eax, TY_STRUCT
+        je      .arr_copy
+        cmp     eax, TY_ARRAY
+        je      .arr_copy
+        cmp     eax, TY_FLOAT
+        je      .arr_float
+        lea     rcx, [rel t_st_i]
+        call    E
+        mov     ecx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_st_end]
+        call    E
+        jmp     .arr_next
+.arr_float:
+        test    dword [rbx+NA_FLAGS], FL_TOFLOAT
+        jz      .arr_store_f
+        lea     rcx, [rel t_cvtsi]
+        call    E
+.arr_store_f:
+        lea     rcx, [rel t_st_f]
+        call    E
+        mov     ecx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_st_end_f]
+        call    E
+        jmp     .arr_next
+.arr_copy:
+        lea     rcx, [rel t_mov_rsi]
+        call    E
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     ecx, [rbp-88]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        lea     rcx, [rel t_mov_rdi]
+        call    E
+        lea     rcx, [rel t_mov_ecx]
+        call    E
+        mov     ecx, [rbp-96]
+        call    EI
+        call    EN
+        lea     rcx, [rel t_rep]
+        call    E
+.arr_next:
+        mov     eax, [rbp-96]
+        sub     [rbp-88], eax
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .arr_value
+.arr_done:
+        lea     rcx, [rel t_lea_local]
+        call    E
+        mov     ecx, [r12+NA_SLOT]
+        call    EI
+        lea     rcx, [rel t_ld_end]
+        call    E
+        jmp     .done
 ; ---- new T: a zeroed heap block; the runtime never returns null -------------
 .new:
         mov     rcx, [rbp-32]
@@ -2944,7 +3024,13 @@ emit_globals:
         mov     eax, [r12+NA_FLAGS]
         test    eax, FL_GLOBAL
         jz      .gnext
-        ; an aggregate global is zeroed: it goes to .bss
+        ; an aggregate global without values is zeroed: it goes to .bss
+        mov     rax, [r12+NA_C]
+        test    rax, rax
+        jz      .gplain
+        cmp     dword [rax+NA_KIND], N_ARRAY
+        je      .glabel
+.gplain:
         mov     ecx, [r12+NA_TTYPE]
         call    ty_size
         cmp     eax, 8
@@ -2969,14 +3055,72 @@ emit_globals:
         ; value -- a scalar keeps its dq so an initialiser survives; an
         ; aggregate reserves its real byte size, otherwise field 2+ of a
         ; multi-word struct would overwrite the next .data object.
+        mov     rcx, [r12+NA_C]
+        test    rcx, rcx
+        jz      .gsize
+        cmp     dword [rcx+NA_KIND], N_ARRAY
+        jne     .gsize
+        call    emit_values
+        jmp     .gnext
+.gsize:
         mov     eax, [r12+NA_TTYPE]
         mov     ecx, eax
         call    ty_size
         cmp     eax, 8
         jg      .gsized
+        mov     rcx, [r12+NA_C]
+        call    emit_literal
+        jmp     .gnext
+.gsized:
+        mov     [rbp-40], eax
+        lea     rcx, [rel t_resb]
+        call    F_STR
+        mov     ecx, [rbp-40]
+        call    F_INT
+        lea     rcx, [rel t_resb_tail]
+        call    F_STR
+        call    F_NL
+.gnext:
+        mov     r12, [r12+NA_NEXT]
+        jmp     .gloop
+.done:
+        mov     rbx, [rbp-8]
+        mov     r12, [rbp-16]
+        leave
+        ret
+
+; emit_values(rcx = N_ARRAY of literals) -- one after the other
+emit_values:
+        push    rbx
+        sub     rsp, 32
+        mov     rbx, [rcx+NA_B]
+.value:
+        test    rbx, rbx
+        jz      .done
+        mov     rcx, rbx
+        cmp     dword [rbx+NA_KIND], N_ARRAY
+        jne     .single
+        call    emit_values
+        jmp     .next
+.single:
+        call    emit_literal
+.next:
+        mov     rbx, [rbx+NA_NEXT]
+        jmp     .value
+.done:
+        add     rsp, 32
+        pop     rbx
+        ret
+
+; emit_literal(rcx = literal, or 0 for zero) -- its eight bytes
+emit_literal:
+        push    rbp
+        mov     rbp, rsp
+        sub     rsp, 48
+        mov     [rbp-8], rcx
         lea     rcx, [rel t_dq]
         call    F_STR
-        mov     rcx, [r12+NA_C]
+        mov     rcx, [rbp-8]
         test    rcx, rcx
         jz      .gzero
         mov     eax, [rcx+NA_KIND]
@@ -3011,23 +3155,8 @@ emit_globals:
 .gzero:
         xor     ecx, ecx
         call    F_INT
-        jmp     .gend
-.gsized:
-        mov     [rbp-40], eax
-        lea     rcx, [rel t_resb]
-        call    F_STR
-        mov     ecx, [rbp-40]
-        call    F_INT
-        lea     rcx, [rel t_resb_tail]
-        call    F_STR
 .gend:
         call    F_NL
-.gnext:
-        mov     r12, [r12+NA_NEXT]
-        jmp     .gloop
-.done:
-        mov     rbx, [rbp-8]
-        mov     r12, [rbp-16]
         leave
         ret
 

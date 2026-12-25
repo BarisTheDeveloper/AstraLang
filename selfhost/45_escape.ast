@@ -93,6 +93,11 @@ process taint_of(Int n) -> Int {
         if (nk(p) == N_ADDR) { p = na(p); }
         return taint_of(p);
     }
+    if (k == N_ARRAY) {
+        Int all = 0;
+        for (Int a = nb(n); a != 0; a = nx(a)) { all |= taint_of(a); }
+        return all;
+    }
     if (k == N_CALL) {
         if (nc(n) < 0) {
             // no function record: the value may carry whatever an argument does
@@ -161,6 +166,9 @@ process alias_roots(Int n, Int v) -> Int {
         else if (k == N_ASSIGN) {
             v = alias_roots(na(n), v);
             n = nb(n);
+        } else if (k == N_ARRAY) {
+            for (Int a = nb(n); a != 0; a = nx(a)) { v = alias_roots(a, v); }
+            return v;
         } else if (k == N_CALL) {
             Int sum = 15;               // no function record: any of the first four
             if (nc(n) >= 0) { sum = FN_SUM2[nc(n)]; }
@@ -337,6 +345,7 @@ process taint_walk(Int n) {
     if (n == 0) { return; }
     Int k = nk(n);
     if (k == N_BLOCK) { taint_list(na(n)); return; }
+    if (k == N_ARRAY) { taint_list(nb(n)); return; }
     if (k == N_CALL) {
         taint_list(nb(n));
         if (nc(n) >= 0) { taint_call(n); }

@@ -874,6 +874,44 @@ process number_strings() {
     }
 }
 
+// the value of a literal of type ty, as eight bytes for `dq`
+process literal_out(Int ini, Int ty) {
+    if (nk(ini) == N_ITOF) { ini = na(ini); }
+    if (nk(ini) == N_STR) {
+        out("astra_s");
+        out_i(str_no(na(ini)));
+    } else if (nk(ini) == N_FLOAT || (ty == TY_FLOAT && nk(ini) == N_INT)) {
+        out("__float64__(");
+        if (nk(ini) == N_INT) {
+            out_i(na(ini));
+            out(".0");
+        } else {
+            if (nd(ini) == 1) { out("-"); }
+            out(token_text(ntk(ini)));
+        }
+        out(")");
+    } else if (nk(ini) == N_NULL) {
+        out("0");
+    } else {
+        out_i(na(ini));
+    }
+}
+
+// the values of an array, 16 a line; `at` of them came before
+process array_out(Int n, Int at) -> Int {
+    for (Int v = nb(n); v != 0; v = nx(v)) {
+        if (nk(v) == N_ARRAY) { at = array_out(v, at); continue; }
+        if (at % 16 != 0) { out(", "); }
+        else {
+            if (at != 0) { line(""); }
+            out("    dq ");
+        }
+        literal_out(v, TYS[nty(n)].elem);
+        at += 1;
+    }
+    return at;
+}
+
 process emit_data() {
     line("\nsection .data");
     line("align 8");
@@ -883,21 +921,12 @@ process emit_data() {
         line(":");
         Int ini = GLOBALS[g].ini;
         Int ty = GLOBALS[g].ty;
-        if (nk(ini) == N_STR) {
-            num_line("    dq astra_s", str_no(na(ini)), "");
-        } else if (nk(ini) == N_FLOAT || (ty == TY_FLOAT && nk(ini) == N_INT)) {
-            out("    dq __float64__(");
-            if (nk(ini) == N_INT) {
-                out_i(na(ini));
-                out(".0");
-            } else {
-                if (nd(ini) == 1) { out("-"); }
-                out(token_text(ntk(ini)));
-            }
-            line(")");
-        } else {
-            num_line("    dq ", na(ini), "");
+        if (nk(ini) == N_ARRAY) { array_out(ini, 0); }
+        else {
+            out("    dq ");
+            literal_out(ini, ty);
         }
+        line("");
     }
     // zeroed globals take no room in the executable
     line("\nsection .bss");

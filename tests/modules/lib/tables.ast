@@ -1,0 +1,5 @@
+// arrays of values, read from another module
+pub const PRIMES = [2, 3, 5, 7];
+pub global NAMES = ["two", "three"];
+pub process last(Int[4] v) -> Int { return v[3]; }
+pub process pair(Int a) -> Int[2] { return [a, PRIMES[a]]; }

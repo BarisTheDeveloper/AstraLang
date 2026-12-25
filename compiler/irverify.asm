@@ -103,6 +103,54 @@ ir_error_name:
 %endmacro
 
 ; ---------------------------------------------------------------------------
+; check_init(rcx = global with a value) -> eax = 0 fine, 1 no such constant, 2 wrong type
+;   An array has one constant for each value, one after the other.
+; ---------------------------------------------------------------------------
+check_init:
+        ENTER_FN
+        mov     eax, [rcx+IRG_INIT]
+        mov     [rbp-8], rax            ; constant
+        mov     ecx, [rcx+IRG_TYPE]
+        mov     [rbp-16], ecx
+        call    ty_size
+        shr     eax, 3
+        mov     [rbp-24], eax           ; values
+.elem:
+        mov     ecx, [rbp-16]
+        call    ty_kind
+        cmp     eax, TY_ARRAY
+        jne     .const
+        mov     ecx, [rbp-16]
+        call    ty_elem
+        mov     [rbp-16], eax
+        jmp     .elem
+.const:
+        mov     rax, [rbp-8]
+        cmp     eax, [ir_nconsts]
+        jae     .range
+        shl     rax, 4
+        lea     rcx, [ir_consts]
+        mov     ecx, [rcx+rax+IRC_TYPE]
+        mov     edx, [rbp-16]
+        call    ty_eq
+        test    eax, eax
+        jz      .type
+        inc     qword [rbp-8]
+        dec     dword [rbp-24]
+        jg      .const
+        xor     eax, eax
+        leave
+        ret
+.range:
+        mov     eax, 1
+        leave
+        ret
+.type:
+        mov     eax, 2
+        leave
+        ret
+
+; ---------------------------------------------------------------------------
 ; type_class(ecx = type id) -> eax = 0 invalid, 1 Void, 2 scalar, 3 aggregate
 ; ---------------------------------------------------------------------------
 type_class:
@@ -281,15 +329,11 @@ ir_verify:
         mov     eax, [rsi+IRG_INIT]
         cmp     eax, -1
         je      .init_next
-        cmp     eax, [ir_nconsts]
-        jae     .range
-        shl     rax, 4
-        lea     rcx, [ir_consts]
-        mov     ecx, [rcx+rax+IRC_TYPE]
-        mov     edx, [rsi+IRG_TYPE]
-        call    ty_eq
-        test    eax, eax
-        jz      .type
+        mov     rcx, rsi
+        call    check_init
+        cmp     eax, 1
+        je      .range
+        ja      .type
 .init_next:
         inc     ebx
         jmp     .init

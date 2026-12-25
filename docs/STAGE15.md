@@ -9,7 +9,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | 1b | `"Hello ${name}"`: values inside text | done |
 | 2 | `io.println(a, b)`: several values | done |
 | 3 | `let x = 5;`: the type comes from the value | done |
-| 4 | array literals: `Int[3] a = [1, 2, 3];` | open |
+| 4 | array literals: `Int[3] a = [1, 2, 3];` | done |
 | 5 | more than 4 parameters | open |
 | 6 | `for each` | open |
 | 7 | enums and `switch` | open |
@@ -48,6 +48,14 @@ The parser marks the declaration (`FL_LET`, `F_LET`); the type checker checks th
 first and takes its type, for a global that of the literal, before anything else asks for
 it. Nothing behind the type checker knows of it. Without a type behind `const` and `global`
 is the same thing: a name directly in front of `=`.
+
+## 4. `[a, b, c]`
+
+One new node (`N_ARRAY`) with its values where a call has its arguments, so most passes
+treat it as they treat a call: it has a block of its own in the frame, which dies with the
+statement, and its value is the address of that block. `sm_check_as`, `check_as` hand the
+type wanted down to it; nothing else looks at that. For a global the values are folded to
+literals and written into `.data`, in the IR of the seed as constants that follow each other.
 
 ## Outside
 

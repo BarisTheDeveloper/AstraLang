@@ -1,0 +1,3 @@
+process main() {
+    let p = &[1, 2]; io.println(*p);
+}

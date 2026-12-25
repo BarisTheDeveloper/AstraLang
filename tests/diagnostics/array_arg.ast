@@ -1,0 +1,4 @@
+process f(Int[2] a) -> Int { return a[0]; }
+process main() {
+    io.println(f([1, 2, 3]));
+}

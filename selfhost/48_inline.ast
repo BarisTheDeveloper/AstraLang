@@ -52,6 +52,10 @@ process ins_node(Int n) -> Int {
         if (nc(n) == INS_F) { INS_SELF = true; }
         return 2 + ins_list(nb(n));
     }
+    if (k == N_ARRAY) {
+        INS_BYTES += TYS[nty(n)].size;
+        return 1 + 2 * ins_list(nb(n));
+    }
     if (k == N_BINARY) {
         if (nc(n) == T_ANDAND || nc(n) == T_OROR) { INS_FORK = true; }
         return 1 + ins_node(na(n)) + ins_node(nb(n));
