@@ -1096,8 +1096,9 @@ hs_cstr:
         leave
         ret
 
-; split the command line: spaces separate, double quotes group, a backslash
-; before a quote makes it literal
+; split the command line as Windows programs do: spaces separate, double quotes group;
+; of backslashes in front of a quote two mean one, and one left over makes the quote
+; literal. Elsewhere a backslash is a backslash.
 hs_parse:
         push    rbp
         mov     rbp, rsp
@@ -1138,9 +1139,32 @@ hs_parse:
 .notsep:
         cmp     al, '\'
         jne     .noesc
-        cmp     byte [rsi+1], '"'
-        jne     .take
-        inc     rsi
+        mov     rcx, rsi
+.slashes:
+        inc     rcx
+        cmp     byte [rcx], '\'
+        je      .slashes
+        mov     rdx, rcx
+        sub     rdx, rsi
+        mov     rsi, rcx
+        xor     r8d, r8d                ; is the quote literal?
+        cmp     byte [rcx], '"'
+        jne     .put
+        mov     r8d, edx
+        and     r8d, 1
+        shr     rdx, 1
+.put:
+        test    rdx, rdx
+        jz      .put_all
+        dec     rdx
+        cmp     r12d, 4000
+        jae     .put
+        mov     byte [rdi+r12], '\'
+        inc     r12d
+        jmp     .put
+.put_all:
+        test    r8d, r8d
+        jz      .char
         mov     al, '"'
         jmp     .take
 .noesc:
