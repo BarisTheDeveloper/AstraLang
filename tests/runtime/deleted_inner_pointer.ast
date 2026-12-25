@@ -1,0 +1,10 @@
+struct Big { Int[200] v; Int last; }
+// a pointer into the middle of an object ends with it
+process main() {
+    Ptr[Big] p = new Big;
+    Ptr[Int] q = &(*p).last;
+    *q = 5;
+    io.println((*p).last);
+    delete p;
+    io.println(*q);
+}

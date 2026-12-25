@@ -1,0 +1,9 @@
+struct Pair { Int a; Int[20] b; }
+process main() {
+    Ptr[Pair] p = new Pair;
+    Pair v = *p;
+    io.println(v.b[19]);
+    delete p;
+    v = *p;
+    io.println(v.a);
+}

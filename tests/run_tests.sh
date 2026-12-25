@@ -1109,6 +1109,39 @@ mkdir "$FD/my app/lib/part.ast"                 # a folder is not a module
 fcli build "my app/main.ast"; fwant 1 "cannot read 'my app/lib/part.ast'" || ok=1
 verdict import_changed_then_missing $ok
 
+# the heap: a limit of its own, which only counts what is still in use, and collections
+# at every allocation, which must change nothing
+fresh heap_max
+cat > "$FD/h.ast" <<'END'
+struct Node { Int[100] pad; Ptr[Node] next; String name; }
+global Ptr[Node] all;
+process main() {
+    for (Int i = 0; i < 200000; i++) {          // 160 MB of objects
+        Ptr[Node] n = new Node;
+        n.name = "node ${i}";
+        if (KEEP) { n.next = all; all = n; }
+    }
+    io.println("end");
+}
+END
+for keep in true false; do
+  sed "s/KEEP/$keep/" "$FD/h.ast" > "$FD/$keep.ast"; ok=0
+  fcli build $keep.ast; fwant 0 || ok=1
+  FOUT="$(cd "$FD" && ASTRA_HEAP_MAX=32 timeout 120 build/$keep.exe 2>&1)"; FRC=$?
+  if $keep; then fwant 101 "astra: out of memory" || ok=1; else fwant 0 end || ok=1; fi
+  FOUT="$(cd "$FD" && timeout 120 build/$keep.exe 2>&1)"; FRC=$?; fwant 0 end || ok=1
+  verdict heap_max_$keep $ok
+done
+cp -r std "$FD/std"
+for f in run/heap_unreachable run/heap_texts std/std_collections std/std_queue_map std/std_string; do
+  sed 's/200000/3000/; s/i < 100;/i < 3;/; s/i < 100000/i < 3000/' "tests/$f.ast" > "$FD/e.ast"; ok=0
+  fcli build e.ast; fwant 0 || ok=1
+  a="$(cd "$FD" && timeout 120 build/e.exe 2>&1)" || ok=1
+  b="$(cd "$FD" && ASTRA_HEAP_EVERY=1 timeout 120 build/e.exe 2>&1)" || ok=1
+  [ -n "$a" ] && [ "$a" = "$b" ] || ok=1
+  verdict "heap_every_${f##*/}" $ok
+done
+
 # unknown --flags are ignored with a warning on stderr
 fresh enc_flags
 printf 'process main() -> Void { io.println("f"); }\n' > "$FD/e.ast"

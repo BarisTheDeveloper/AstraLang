@@ -3,8 +3,8 @@
 // the count and stops the program (exit 101) when one is outside.
 //
 // The owner releases the block. A Block is copied like any struct, and both
-// copies mean the same memory: release it once, through one of them, and use no
-// other copy afterwards. Nothing checks that, as nothing checks `delete`.
+// copies mean the same memory: release it once, through one of them. Using another copy
+// afterwards stops the program, as after `delete`.
 process __mem_new(Int count) -> Ptr[Int];
 process __mem_at(Ptr[Int] p, Int i) -> Ptr[Int];
 process __mem_new_s(Int count) -> Ptr[String];
@@ -118,7 +118,7 @@ pub process alloc_strings(Int count) -> StringBlock {
     return b;
 }
 
-// frees the block; the text of a String is never freed
+// frees the block; the texts in it go when nothing else uses them
 pub process release_strings(Ptr[StringBlock] b) {
     Ptr[String] start = (*b).start;
     (*b).start = null;

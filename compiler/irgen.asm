@@ -73,7 +73,7 @@ t_head:
         db "extern astra_print_float", 10, "extern astra_print_nl", 10
         db "extern astra_str_eq", 10, "extern astra_set_target", 10
         db "extern astra_div_zero", 10, "extern astra_shift_range", 10
-        db "extern astra_null_deref", 10, "extern astra_halloc", 10
+        db "extern astra_dead", 10, "extern astra_shadow", 10, "extern astra_halloc", 10
         db "extern astra_hfree", 10, "extern astra_chkstk", 10
         db "extern astra_bounds_fail", 10, 10
         db "section .rdata", 10
@@ -215,8 +215,10 @@ t_field:    db "    add rax, ", 1, 10, 0
 t_index:    db "    cmp rcx, ", 1, 10, "    jb .t", 1, 10
             db "    call astra_bounds_fail", 10, ".t", 1, ":", 10
             db "    imul rcx, rcx, ", 1, 10, "    add rax, rcx", 10, 0
-t_nonnull:  db "    test rax, rax", 10, "    jnz .t", 1, 10
-            db "    call astra_null_deref", 10, ".t", 1, ":", 10, 0
+t_nonnull:  db "    mov rcx, rax", 10, "    shr rcx, 4", 10
+            db "    add rcx, [rel astra_shadow]", 10
+            db "    cmp byte [rcx], 0", 10, "    jg .t", 1, 10
+            db "    call astra_dead", 10, ".t", 1, ":", 10, 0
 t_ldind:    db "    mov rax, [rax]", 10, 0
 t_stind:    db "    mov [rax], rcx", 10, 0
 t_copy:     db "    mov ecx, ", 1, 10, "    rep movsb", 10, 0

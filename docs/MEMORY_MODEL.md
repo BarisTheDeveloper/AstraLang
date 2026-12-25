@@ -1,8 +1,9 @@
 # Memory Model
 
-Astra uses manual memory management. **Garbage collection is not part of the
-runtime and is not planned as a mandatory mechanism.** Allocation is explicit:
-`new` and `delete`. There are no ownership rules and it is not memory safe.
+Memory comes from `new` and from the functions that make texts. It is freed when nothing
+points to it any more, by a collector in the runtime (`runtime/heap.asm`). `delete` is
+allowed and never needed: it ends an object now, and says so if the object is used after
+that. There are no ownership rules.
 
 ## What exists now
 
@@ -30,41 +31,44 @@ String literals live in `.rdata`; printing uses a static buffer.
 
 ### Heap
 
-`new T` allocates one **zeroed** (`HeapAlloc` with `HEAP_ZERO_MEMORY`),
-16-byte aligned object from the process heap; `delete` frees it with
-`HeapFree`. The runtime keeps a side hash table (address, requested size) of
-every block, so `delete` never reads through the pointer it is given.
+`new T` makes one **zeroed**, 16-byte aligned object.
 
 | Event | Result |
 |---|---|
-| `new T` over the cap, or allocation fails | `astra: out of memory`, exit 101 (never returns null) |
+| nothing points to an object or a text any more | its memory is used again, at the next collection |
+| no memory is left even after a collection | `astra: out of memory`, exit 101 (`new` never returns null) |
 | `delete null` | does nothing |
-| `delete` of a live block's start | frees it |
-| `delete` of a block already deleted | `astra: double delete`, exit 101 |
-| `delete` of a stack/global address, an interior address at a non-zero offset (a later field or element) or any address the heap never returned | `astra: invalid delete`, exit 101 |
-| `delete` of the address of a first field or element (offset 0) | frees the whole block: it is the block's start |
-| other copies of the pointer after `delete` | unchanged: same address, not null, dangling |
-| reading or writing through a pointer after `delete` | **not detected**; the memory is the process heap's again (a probe printed a garbage value) |
+| `delete` of an object | it ends; every other pointer to it, or into it, is stale |
+| `delete` of an object already deleted | `astra: double delete`, exit 101 |
+| `delete` of a stack or global address, of a later field or element, of anything `new` never returned | `astra: invalid delete`, exit 101 |
+| `delete` of the address of a first field or element (offset 0) | ends the whole object: it is its start |
+| reading or writing through a stale pointer | `astra: use after delete`, exit 101 |
 | null dereference | `astra: null pointer dereference`, exit 101 |
 
-* **The rule:** `delete` takes any pointer whose value is the start address of
-  a live block. Its static type is not considered, so `&(*p).firstField` (also
-  nested, or element 0 of a leading array) deletes all of `*p`. The runtime
-  records no types and cannot tell these apart.
-* The 1 GiB cap counts the **requested bytes of live blocks** only. `HeapAlloc`
-  overhead and the table itself are extra, so many tiny objects use more than
-  1 GiB of address space.
-* The table keeps deleted addresses so a second delete can be named a
-  double delete. At a table rebuild, if more than 32768 deleted entries have
-  accumulated, all of them are dropped; a late double delete of such an
-  address is then `astra: invalid delete` (still fatal). A million
-  `new`/`delete` pairs run in bounded table space (`heap_churn_million`);
-  200000 live blocks work (`heap_live_200k`).
-* If the heap hands out a freed address again, the table treats the address as
-  the new block, so a stale pointer to the old block is indistinguishable from
-  a pointer to the new one (from reading `rt_hfind`/`astra_halloc`; not tested).
-  That includes deleting through the stale pointer.
-* Leaks are not detected. The runtime is single-threaded.
+* **Room.** The heap has 1 TB of addresses and takes memory from Windows as it needs it,
+  so the end is that of the computer (memory and page file). `ASTRA_HEAP_MAX=512` in the
+  environment of a program stops it at 512 MiB, with `astra: out of memory`.
+* **Pages.** The heap is divided into pages of 64 KiB. A page holds objects of one of 36
+  sizes from 16 bytes to 32 KiB; what is larger has pages of its own, and gives them back
+  to Windows from 1 MiB on.
+* **The shadow.** For each 16 bytes of the address space there is one byte, at
+  `astra_shadow + address/16`: above 0 when they may be used, 0 for null and for the inside
+  of what was deleted, 0xFF for the start of a deleted object. Every `*p`, `p.x` and method
+  call on a pointer looks there first: four instructions that do not jump. Windows
+  provides only those parts of the shadow that are looked at.
+* **A stale pointer is always found**, as an object that was deleted is not used again while
+  anything points to it. So `q = new T` never gets the address that an old `p` still has.
+* **Collections.** The first comes after 4 MiB have been given out, the next ones after as
+  much as was still in use the last time, at least 4 MiB: the work stays in proportion to
+  what a program allocates. The collector takes every word on the stack, in the registers, in global
+  variables and in reached objects for a possible pointer, also into the middle of an
+  object. An `Int` that looks like an address can therefore keep an object longer than
+  needed; it never frees one too early. Texts are not searched, they hold no pointers.
+* **What it does not see**: a pointer that is hidden, for example written to a file and read
+  back, or kept only by a function of Windows.
+* `ASTRA_HEAP_EVERY=1` makes a program collect at every allocation. It is there for tests:
+  it finds what a change to a compiler or the runtime would let the collector miss.
+* The runtime is single-threaded, and the program stands still during a collection.
 * All runtime errors go to stderr and exit with code 101; there is no
   unwinding.
 
@@ -101,8 +105,9 @@ literal value. Globals are addressed with RIP-relative operands.
 * Assigning a primitive or pointer copies 8 bytes; a `String` copies the
   pointer. Assigning a struct copies all its bytes.
 * `Int` -> `Float` is the only numeric conversion (`cvtsi2sd`).
-* `new`/`delete` are one runtime call with an average O(1) table operation.
-  Each dereference costs one null test.
+* `new` and `delete` are one runtime call each. Each dereference costs one look at the
+  shadow, unless the compiler knows that the same pointer was looked at before and nothing
+  can have been deleted since.
 
 ## What does not exist
 

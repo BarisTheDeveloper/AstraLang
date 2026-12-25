@@ -1,0 +1,12 @@
+struct Node { Int value; Ptr[Node] next; }
+process drop(Ptr[Node] n) { delete (*n).next; }
+// the object goes in another function, through another pointer
+process main() {
+    Ptr[Node] a = new Node;
+    (*a).next = new Node;
+    Ptr[Node] b = (*a).next;
+    (*b).value = 3;
+    io.println((*b).value);
+    drop(a);
+    io.println((*b).value);
+}

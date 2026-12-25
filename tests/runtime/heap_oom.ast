@@ -1,12 +1,18 @@
 struct Huge { Int[65536] a; Int[65536] b; }
+process __mem_new(Int count) -> Ptr[Int];
 
 process main() {
-    // each Huge is exactly 1 MiB, so the 1 GiB cap holds 1024 of them
+    // 4 GiB in all, 1 MiB at a time: what nothing points to is used again
     Int count = 0;
-    while (true) {
+    while (count < 4096) {
         Ptr[Huge] h = new Huge;
-        (*h).b[65535] = count;
+        if ((*h).b[65535] != 0) { io.println("not zero"); }
+        (*h).b[65535] = count + 1;
         count++;
-        if (count % 256 == 0) { io.println(count); }
+        if (count % 1024 == 0) { io.println(count); }
     }
+    // more than any computer has
+    Ptr[Int] p = __mem_new(1 << 50);
+    *p = 1;
+    io.println("not reached");
 }

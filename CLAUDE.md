@@ -191,6 +191,8 @@ lsp/                    language server and formatter, in Astra, on the front en
 editors/vscode/         the VS Code extension: plain JavaScript, no packages
 std/<name>/mod.ast      the standard library, in Astra; every function is in docs/STDLIB.md
 runtime/runtime.asm     freestanding runtime: printing, str_eq, alloc, panic
+runtime/heap.asm        the heap of a program: `new`, `delete`, texts, the collector, and the
+                        shadow in which generated code looks before it uses a pointer
 runtime/unicode.asm     writing UTF-8 to a console, and the manifest that makes the A functions
                         of Windows take UTF-8; part of the runtime and of the seed
 tests/run_tests.sh      runner (see below)
@@ -245,10 +247,16 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
   `uc_path` (`runtime/unicode.asm`); the Microsoft linker cannot open them, so it works in
   a short folder then (`mid_exe` in the seed, `WORK_DIR`/`short_dir`). The current folder
   itself cannot be longer.
+* The collector (`runtime/heap.asm`) finds pointers on the stack, in registers, in the
+  sections of global variables and in objects, nowhere else: a runtime function that keeps
+  the only pointer to a String or an object in memory of its own loses it. After a change to
+  the runtime or a code generator run fixtures with `ASTRA_HEAP_EVERY=1`. A checked pointer
+  is good only until the next call or `delete` (`may_delete` in `selfhost/63_cse.ast`,
+  `d_stamp` in `compiler/iropt.asm`).
 * `E0120` is conservative: it rejects some safe code (marks are per variable and
   never cleared, aliases are grouped and never split, a value read through a
   parameter carries its mark) and does not detect use of a pointer after its
-  block ends or use after `delete`. See `docs/LIFETIME_ANALYSIS.md`.
+  block ends. See `docs/LIFETIME_ANALYSIS.md`.
 * Call blocks (aggregate copies and results) are released at the end of their
   statement, so only the call sites of one statement add up against the 32 MiB
   frame limit.
@@ -261,8 +269,7 @@ docs/                   spec, architecture, memory model, roadmap, stage logs
 * Stack overflow (64 MiB stack) prints `astra: stack overflow` and exits 101.
   Deep recursion is otherwise unchecked: a one-parameter function worked
   100000 deep and overflowed at 1000000.
-* Not memory safe, and documented as such: use after `delete`, stale pointers,
-  integer overflow (wraps, by definition).
+* Integer overflow wraps, by definition.
   Known limitations are classified in `docs/ABI_HARDENING.md`.
 * Same-named sources share `build\<name>.exe`; `build` refuses while the
   first source exists (`build\<name>.owner`). Unknown `--flags` on `build`,

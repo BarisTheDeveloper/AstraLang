@@ -1,0 +1,11 @@
+struct Node { Int value; }
+process maybe(Ptr[Node] n, Int i) { if (i == 3) { delete n; } }
+// the check of a pointer that does not change stays in a loop that deletes
+process main() {
+    Ptr[Node] n = new Node;
+    for (Int i = 0; i < 10; i++) {
+        (*n).value += i;
+        io.println((*n).value);
+        maybe(n, i);
+    }
+}

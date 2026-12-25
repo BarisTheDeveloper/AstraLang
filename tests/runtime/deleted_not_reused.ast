@@ -1,0 +1,17 @@
+struct Node { Int value; Int[5] more; }
+// what is made after a delete never takes the place that an old pointer still points to
+process main() {
+    Ptr[Node] old = new Node;
+    (*old).value = 1;
+    delete old;
+    Int sum = 0;
+    for (Int i = 0; i < 300000; i++) {
+        Ptr[Node] n = new Node;
+        sum += (*n).value;
+        (*n).value = i;
+        if (n == old) { io.println("reused"); }
+        if (i % 2 == 0) { delete n; }
+    }
+    io.println(sum);
+    io.println((*old).value);
+}

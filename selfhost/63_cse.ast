@@ -148,6 +148,14 @@ process writes_root(Int i) -> Int {
     return WR_NONE;
 }
 
+process may_delete(Int i) -> Bool { return iop(i) == OP_CALL || iop(i) == OP_DELETE; }
+
+// does instruction i, which writes w, change what the dependency `on` is about?
+process dep_changes(Int i, Int w, Int on) -> Bool {
+    if (on == DEP_ALIVE) { return may_delete(i); }
+    return write_changes(i, w, on - DEP_MEM);
+}
+
 process write_changes(Int i, Int w, Int r) -> Bool {
     if (w == WR_NONE) { return false; }
     if (w == WR_CALL) { return !hidden_local(r) || ib(i) == r; }
@@ -162,6 +170,7 @@ process write_changes(Int i, Int w, Int r) -> Bool {
 const Int EX_MAX = 8192;
 const Int EX_DEPS = 5;
 const Int DEP_MEM = 1099511627776;  // 2^40: a memory root, else a local
+const Int DEP_ALIVE = 2199023255552;        // no object is deleted: what a checked pointer needs
 struct Expr { Int op; Int ty; Int a; Int b; Int args; Int nargs; Int chain; Int deps; Int at; Int val; Int killed; Int cand; }
 global Expr[8192] EX;
 global Int NEX = 0;
@@ -256,6 +265,7 @@ process ex_find(Int op, Int ty, Expr k) -> Int {
         if (okind(k.a) == OK_LOCAL && !TAKEN[oidx(k.a)]) { ok = ok && add_dep(e, oidx(k.a)); }
         else { ok = ok && add_dep(e, DEP_MEM + k.a); }
     }
+    if (op == OP_NONNULL) { ok = ok && add_dep(e, DEP_ALIVE); }
     if (!ok) { EX[e].killed = IV_NONE; EX[e].op = -1; return -1; }      // too much to follow
     EX[e].chain = EXHASH[h];
     EXHASH[h] = e;
@@ -269,7 +279,7 @@ process ex_kill_memory(Int i) {
     Int w = writes_root(i);
     if (w == WR_NONE) { return; }
     for (Int d = MDEPS; d != -1; d = DEPS[d].along) {
-        if (write_changes(i, w, DEPS[d].on - DEP_MEM)) { EX[DEPS[d].of].killed = i; }
+        if (dep_changes(i, w, DEPS[d].on)) { EX[DEPS[d].of].killed = i; }
     }
 }
 
@@ -342,6 +352,12 @@ process number_block(Int b, Bool global_too) {
         if (op == OP_ADDR || op == OP_FIELD || op == OP_INDEX || op == OP_NONNULL) { ROOT[i >> 16][i & 65535] = root_of(ia(i)); }
         if (ex_op(i)) {
             if (i - first >= 65536) { continue; }       // past what resolve() can redirect
+            if (op == OP_NONNULL && root_of(ia(i)) != 0) {      // in a variable: neither null nor deleted
+                ALIASV[i - first] = ia(i);
+                IR[i >> 16][i & 65535].op = OP_NOP;
+                OPT_CHANGES += 1;
+                continue;
+            }
             Int e = ex_number(i);
             if (e < 0) { continue; }
             EXOF[i >> 16][i & 65535] = e;
@@ -487,7 +503,7 @@ process late_kills(Int b, Int w) {
         Int r = writes_root(i);
         if (r == WR_NONE) { continue; }
         for (Int d = MDEPS; d != -1; d = DEPS[d].along) {
-            if (write_changes(i, r, DEPS[d].on - DEP_MEM)) { late_kill(DEPS[d].of, b, w); }
+            if (dep_changes(i, r, DEPS[d].on)) { late_kill(DEPS[d].of, b, w); }
         }
     }
 }

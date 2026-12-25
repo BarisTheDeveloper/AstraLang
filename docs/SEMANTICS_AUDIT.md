@@ -97,7 +97,7 @@ today. If folding is ever added it must reuse the rules below.
 | Double delete, delete of `&local` | exit 101 | Safely rejected |
 | Pointer equality (`&x == &x`, `&a[0] == &a[1]`, `p == null`) | correct | Correctly implemented |
 | `null == null`, pointer vs Int, `Ptr[Int]` vs `Ptr[Float]` | `E0122`, `E0115` | Safely rejected |
-| Use after `delete` | not detected | Unsupported by current architecture |
+| Use after `delete` | exit 101 (since 2026-12-25) | Safely rejected |
 
 ## Compiler capacity and CLI
 
@@ -126,7 +126,7 @@ current list is in `ARCHITECTURE_REVIEW_STAGE3_9.md`.
 
 | Item | Class |
 |---|---|
-| Use after `delete`, stale and dangling pointers | Unsupported by current architecture (accepted and run, not detected) |
+| Pointers to a variable whose block has ended | Unsupported by current architecture (accepted and run, not detected) |
 | Integer overflow wraps | Known and permitted (the defined rule) |
 | Unknown `--flags` ignored | Known and permitted |
 | The same file name in different directories writes the same `build\<name>.exe` | Known and permitted |

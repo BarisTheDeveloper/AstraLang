@@ -1,0 +1,31 @@
+struct Node { Int[30] pad; Ptr[Node] next; String name; }
+global Ptr[Node] kept;
+
+process ring() -> Ptr[Node] {              // two that point to each other
+    Ptr[Node] a = new Node;
+    a.next = new Node;
+    a.next.next = a;
+    return a;
+}
+
+// Most objects are never deleted and go by themselves; those that can still be
+// reached stay as they are, with their texts.
+process main() {
+    for (Int i = 0; i < 200000; i++) {
+        Ptr[Node] n = ring();
+        n.pad[29] = i;
+        n.name = "node ${i}";
+        if (i % 1000 == 0) { n.next = kept; kept = n; }
+    }
+    Int count = 0;
+    Int wrong = 0;
+    Int sum = 0;
+    Ptr[Node] p = kept;
+    while (p != null) {
+        count++;
+        sum += p.pad[29];
+        if (p.name != "node ${p.pad[29]}") { wrong++; }
+        p = p.next;
+    }
+    io.println(count, sum, wrong);
+}

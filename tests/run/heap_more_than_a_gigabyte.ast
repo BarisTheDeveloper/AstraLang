@@ -1,0 +1,14 @@
+process __mem_new(Int count) -> Ptr[Int];
+process __mem_at(Ptr[Int] p, Int i) -> Ptr[Int];
+
+// one block of 1.2 GB; only what is used takes memory
+process main() {
+    Int count = 150000000;
+    Ptr[Int] p = __mem_new(count);
+    *p = 1;
+    *__mem_at(p, count - 1) = 2;
+    io.println(*p, *__mem_at(p, count / 2), *__mem_at(p, count - 1));
+    delete p;
+    Ptr[Int] q = __mem_new(10);
+    io.println(*q);
+}

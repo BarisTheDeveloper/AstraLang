@@ -120,12 +120,13 @@ Details and troubleshooting: `docs/BUILDING.md`.
 * Frames are sized per function (up to 32 MiB of locals, 64 MiB of stack).
   Running out of stack prints `astra: stack overflow` and exits 101.
   See `docs/COMPILER_ARCHITECTURE.md` and `docs/ABI_HARDENING.md`.
-* Astra is **not memory safe**: use after `delete` and dangling pointers are
-  not detected. `docs/ABI_HARDENING.md` classifies the known limitations.
+* Memory is freed by itself when nothing uses it any more; `delete` is optional, and using
+  an object after it stops the program. `docs/ABI_HARDENING.md` classifies the known
+  limitations.
 * Integer overflow wraps (defined). A shift count outside 0..63 is an error at
   compile time (literal) or a runtime panic.
 * Float printing is 6 fractional digits, not shortest round-trip.
-* Runtime failures (division by zero, index out of bounds, null dereference, bad `delete`, out of memory, stack overflow) print to stderr and exit
+* Runtime failures (division by zero, index out of bounds, null dereference, use after `delete`, bad `delete`, out of memory, stack overflow) print to stderr and exit
   with code 101. There is no unwinding.
 * A second compiler, written in Astra (`selfhost/`), is built by the NASM one
   and then builds itself to identical output (`bash tools/bootstrap.sh`). It

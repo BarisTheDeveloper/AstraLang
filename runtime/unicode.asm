@@ -196,9 +196,10 @@ uc_write:
 %define UC_PATH_MAX 98304               ; 32767 characters of three bytes
 %define UC_PATH_OLD 240                 ; characters of a full path that is short enough
 
-section .bss
+section .rtbuf bss align=16             ; large, and never with pointers in them
 alignb 16
 uc_paths:       resb 2*(UC_PATH_MAX+16)
+section .bss
 uc_path_turn:   resd 1
 uc_path_in:     resw 32768              ; the A function for the full path stops at 259 too
 uc_path_full:   resw 32768

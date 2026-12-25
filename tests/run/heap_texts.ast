@@ -1,0 +1,14 @@
+// 2 GB of text in all, one after the other; the memory of the old ones is used again
+process twice(String s, Int times) -> String {
+    for (Int i = 0; i < times; i++) { s = "${s}${s}"; }
+    return s;
+}
+process main() {
+    String kept = "first ${1 + 1}";
+    String big = "";
+    for (Int i = 0; i < 100; i++) { big = twice("0123456789", 20); }
+    String[100] some;
+    for (Int i = 0; i < 100000; i++) { some[i % 100] = "text ${i}"; }
+    io.println(kept, some[0], some[99]);
+    io.println(big == twice("0123456789", 20));
+}

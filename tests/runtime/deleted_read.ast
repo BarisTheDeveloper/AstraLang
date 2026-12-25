@@ -1,0 +1,7 @@
+process main() {
+    Ptr[Int] p = new Int;
+    *p = 7;
+    io.println(*p);
+    delete p;
+    io.println(*p);
+}

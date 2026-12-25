@@ -1,0 +1,11 @@
+struct Counter {
+    Int n;
+    process up(self) { self.n += 1; }
+}
+process main() {
+    Ptr[Counter] c = new Counter;
+    c.up();
+    io.println((*c).n);
+    delete c;
+    c.up();
+}

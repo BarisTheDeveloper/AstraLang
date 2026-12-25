@@ -1,0 +1,6 @@
+global Ptr[Int] g;
+process main() {
+    g = new Int;
+    delete g;
+    *g += 1;
+}

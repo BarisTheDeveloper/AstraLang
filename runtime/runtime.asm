@@ -38,8 +38,6 @@ global astra_set_target
 global astra_div_zero
 global astra_shift_range
 global astra_bounds_fail
-global astra_halloc
-global astra_hfree
 global astra_null_deref
 global astra_chkstk
 
@@ -52,8 +50,6 @@ global astra_chkstk
 %define HS_NARENA   8                   ; a power of two
 %define HS_NCATCH   4
 %define HS_ARENA_BLOCK 0x100000
-%define HEAP_CAP      0x40000000          ; live bytes: 1 GiB
-%define HEAP_DEAD_MAX 32768               ; freed addresses kept over a rehash
 
 extern GetStdHandle
 extern WriteFile
@@ -102,13 +98,6 @@ rt_stderr:    resq 1
 rt_target:    resq 1                    ; 1 = stdout, 2 = stderr
 rt_itoa_buf:  resb 32
 rt_guarantee: resd 1
-; Heap table: open addressing, linear probing, 16-byte slots
-;   +0 address (0 = empty)   +8 size in bytes, or -1 once deleted
-rt_htab:      resq 1
-rt_hcap:      resq 1                    ; slots, a power of two
-rt_hused:     resq 1                    ; non-empty slots (live + deleted)
-rt_hlive:     resq 1                    ; live blocks
-rt_hbytes:    resq 1                    ; live bytes, at most HEAP_CAP
 
 section .text
 
@@ -135,6 +124,7 @@ astra_entry:
         and     rsp, -16
         sub     rsp, 32
         call    astra_rt_init
+        call    hp_init
         lea     rcx, [rel rt_guarantee]   ; reserve stack for the overflow handler
         mov     dword [rcx], 32768
         call    SetThreadStackGuarantee
@@ -148,8 +138,8 @@ astra_entry:
 ; ---------------------------------------------------------------------------
 ; astra_veh(rcx = EXCEPTION_POINTERS*) -- vectored exception handler.
 ; EXCEPTION_STACK_OVERFLOW: message on stderr, exit 101, using almost no
-; stack (two direct kernel32 calls).  Anything else: continue the search, so
-; access violations behave exactly as before.
+; stack (two direct kernel32 calls).  A first look at a part of the shadow of the
+; heap: hp_fault provides it.  Anything else: continue the search.
 ; ---------------------------------------------------------------------------
 astra_veh:
         mov     rax, [rcx]                ; EXCEPTION_RECORD*
@@ -165,13 +155,22 @@ astra_veh:
         mov     ecx, 101
         call    ExitProcess
 .other:
-        cmp     qword [hs_catch], 0       ; a wrong address while __catch waits is an
-        je      .search                   ; error like the others
         cmp     dword [rax], 0xC0000005
         jne     .search
+        sub     rsp, 40
+        mov     [rsp+32], rcx
+        mov     rcx, [rax+40]             ; the address
+        call    hp_fault
+        mov     rcx, [rsp+32]
+        add     rsp, 40
+        test    eax, eax
+        jnz     .again
+        cmp     qword [hs_catch], 0       ; a wrong address while __catch waits is an
+        je      .search                   ; error like the others
         mov     rdx, [rcx+8]              ; CONTEXT*
         lea     rax, [rel .landing]
         mov     [rdx+0xF8], rax           ; Rip
+.again:
         mov     eax, -1                   ; EXCEPTION_CONTINUE_EXECUTION
         ret
 .landing:
@@ -655,84 +654,7 @@ astra_panic:
         mov     ecx, 101
         jmp     hs_leave
 
-; ===========================================================================
-;  Heap behind `new` / `delete` (docs/POINTER_DESIGN.md)
-;
-;  Every block is recorded by address in rt_htab, so astra_hfree never reads
-;  through the pointer it is given.  Single-threaded.
-; ===========================================================================
-
-; ---------------------------------------------------------------------------
-; astra_halloc(rcx = size in bytes) -> rax = zeroed, 16-byte aligned block.
-; Never returns null: over the cap, or if the block or the table cannot be
-; allocated, it prints "astra: out of memory" and exits 101.
-; ---------------------------------------------------------------------------
-astra_halloc:
-        push    rbp
-        mov     rbp, rsp
-        sub     rsp, 48
-        mov     [rbp-8], rcx
-        mov     rax, HEAP_CAP
-        sub     rax, [rt_hbytes]
-        cmp     rcx, rax                  ; unsigned: huge sizes fail too
-        ja      rt_heap_oom
-        call    rt_hreserve               ; first, so failure leaks nothing
-        mov     rcx, [rbp-8]
-        call    rt_zalloc
-        test    rax, rax
-        jz      rt_heap_oom
-        mov     rcx, rax
-        call    rt_hfind                  ; rax = slot, rcx kept
-        cmp     qword [rax], 0
-        jne     .known                    ; address of a deleted block, reused
-        inc     qword [rt_hused]
-.known:
-        mov     [rax], rcx
-        mov     rdx, [rbp-8]
-        mov     [rax+8], rdx
-        add     [rt_hbytes], rdx
-        inc     qword [rt_hlive]
-        mov     rax, rcx
-        leave
-        ret
-
-; ---------------------------------------------------------------------------
-; astra_hfree(rcx = pointer).  Null does nothing.  A deleted block whose
-; address is not yet reused: "astra: double delete".  Anything else not
-; returned by astra_halloc: "astra: invalid delete".  Both exit 101.
-; ---------------------------------------------------------------------------
-astra_hfree:
-        push    rbp
-        mov     rbp, rsp
-        sub     rsp, 48
-        test    rcx, rcx
-        jz      .done
-        cmp     qword [rt_hcap], 0
-        je      .invalid
-        mov     [rbp-8], rcx
-        call    rt_hfind
-        cmp     qword [rax], 0
-        je      .invalid
-        mov     rdx, [rax+8]
-        cmp     rdx, -1
-        je      .double
-        mov     qword [rax+8], -1
-        sub     [rt_hbytes], rdx
-        dec     qword [rt_hlive]
-        call    GetProcessHeap
-        mov     rcx, rax
-        xor     edx, edx
-        mov     r8, [rbp-8]
-        call    HeapFree
-.done:
-        leave
-        ret
-.invalid:
-        lea     rsi, [rel rt_ifree]
-        jmp     rt_die
-.double:
-        lea     rsi, [rel rt_dfree]
-        jmp     rt_die
+%include "heap.asm"
 
 ; ---------------------------------------------------------------------------
 ; astra_null_deref() -- never returns.
@@ -768,130 +690,13 @@ rt_zalloc:
         leave
         ret
 
-; rt_hfind(rcx = address, nonzero) -> rax = its slot, else the empty slot
-; where it belongs.  Needs rt_hcap > 0.  Leaf; clobbers rax, rdx, r8, r9.
-rt_hfind:
-        mov     rax, rcx
-        shr     rax, 4
-        mov     rdx, 0x9E3779B97F4A7C15
-        imul    rax, rdx
-        shr     rax, 32
-        mov     r8, [rt_hcap]
-        dec     r8
-        mov     r9, [rt_htab]
-.probe:
-        and     rax, r8
-        mov     rdx, rax
-        shl     rdx, 4
-        add     rdx, r9
-        cmp     [rdx], rcx
-        je      .found
-        cmp     qword [rdx], 0
-        je      .found
-        inc     rax
-        jmp     .probe
-.found:
-        mov     rax, rdx
-        ret
-
-; rt_hreserve() -- make room for one more entry, keeping load <= 1/2.
-; A rebuild keeps deleted addresses (for "double delete") while there are at
-; most HEAP_DEAD_MAX of them and drops them all otherwise, so churn cannot
-; grow the table without bound.  Fatal if the new table cannot be allocated.
-rt_hreserve:
-        mov     rax, [rt_hused]
-        inc     rax
-        add     rax, rax
-        cmp     rax, [rt_hcap]
-        ja      .grow
-        ret
-.grow:
-        push    rbp
-        mov     rbp, rsp
-        push    rbx
-        push    rsi
-        push    rdi
-        push    r12
-        push    r13
-        push    r14                       ; even count keeps rsp aligned
-        sub     rsp, 32
-        xor     r13d, r13d                ; r13 = 1: keep deleted entries
-        mov     rax, [rt_hused]
-        mov     rdx, rax
-        sub     rdx, [rt_hlive]           ; deleted entries
-        cmp     rdx, HEAP_DEAD_MAX
-        ja      .count
-        mov     r13d, 1
-        jmp     .counted
-.count:
-        mov     rax, [rt_hlive]
-.counted:
-        inc     rax
-        shl     rax, 2                    ; load <= 1/4 after the rebuild
-        mov     ebx, 64
-.size:
-        cmp     rbx, rax
-        jae     .sized
-        add     rbx, rbx
-        jmp     .size
-.sized:
-        mov     rcx, rbx
-        shl     rcx, 4
-        call    rt_zalloc
-        test    rax, rax
-        jz      rt_heap_oom
-        mov     rsi, [rt_htab]            ; old table (0 the first time)
-        mov     r12, [rt_hcap]
-        mov     [rt_htab], rax
-        mov     [rt_hcap], rbx
-        mov     qword [rt_hused], 0
-        mov     rdi, rsi
-.copy:
-        test    r12, r12
-        jz      .copied
-        mov     rcx, [rdi]
-        test    rcx, rcx
-        jz      .next
-        cmp     qword [rdi+8], -1
-        jne     .move
-        test    r13d, r13d
-        jz      .next
-.move:
-        call    rt_hfind
-        mov     [rax], rcx
-        mov     rdx, [rdi+8]
-        mov     [rax+8], rdx
-        inc     qword [rt_hused]
-.next:
-        add     rdi, 16
-        dec     r12
-        jmp     .copy
-.copied:
-        test    rsi, rsi
-        jz      .out
-        call    GetProcessHeap
-        mov     rcx, rax
-        xor     edx, edx
-        mov     r8, rsi
-        call    HeapFree
-.out:
-        add     rsp, 32
-        pop     r14
-        pop     r13
-        pop     r12
-        pop     rdi
-        pop     rsi
-        pop     rbx
-        pop     rbp
-        ret
-
 ; ===========================================================================
 ;  Host services for programs that declare them as
 ;      extern process __name(...) -> T;
 ;  They follow the generated code's calling convention (rcx rdx r8 r9, result
 ;  in rax) and keep rbx, rsi, rdi, r12-r15. A String is a pointer to
 ;  { length: 8 bytes, bytes... }; null reads as "". Strings made here are
-;  never freed: the programs that need them end soon after.
+;  freed by hp_collect (heap.asm) when nothing points to them any more.
 ; ===========================================================================
 extern GetCommandLineA
 extern CreateFileA
@@ -1043,14 +848,18 @@ hs_in_pos:      resd 1                  ; buffered standard input
 hs_in_len:      resd 1
 hs_in_buf:      resb HS_INBUF
 hs_in_half:     resd 1
+hs_in_wide:     resw HS_INBUF / 3
+
+section .rtbuf bss align=16             ; large, and never with pointers in them
 hs_long:        resb UC_PATH_MAX        ; a path from Windows
 hs_wide:        resw UC_PATH_MAX/3 + 1
-hs_in_wide:     resw HS_INBUF / 3
 
 section .text
 
 ; hs_new(rcx = length) -> rax = a String of that length, bytes zero
 hs_new:
+        mov     edx, HS_TEXT
+.any:
         cmp     qword [hs_arena], 0
         jne     hs_arena_new
         push    rbp
@@ -1058,13 +867,16 @@ hs_new:
         sub     rsp, 48
         mov     [rbp-8], rcx
         add     rcx, 9                  ; a NUL follows, for the Win32 calls
-        call    rt_zalloc
-        test    rax, rax
-        jz      rt_heap_oom
+        call    hp_new
         mov     rcx, [rbp-8]
         mov     [rax], rcx
+        mov     byte [rax+rcx+8], 0
         leave
         ret
+; the same for a caller that writes every byte: they need not be 0 before
+hs_new_full:
+        mov     edx, HS_TEXT | HN_FULL
+        jmp     hs_new.any
 
 ; hs_make(rcx = bytes, rdx = length) -> rax = String copy
 hs_make:
@@ -1074,10 +886,12 @@ hs_make:
         mov     [rbp-8], rcx
         mov     [rbp-16], rdx
         mov     rcx, rdx
-        call    hs_new
+        call    hs_new_full
         mov     r8, [rbp-8]
         mov     rdx, [rbp-16]
         xor     ecx, ecx
+        cmp     rdx, 64
+        jae     .many
 .copy:
         cmp     rcx, rdx
         jae     .done
@@ -1085,6 +899,15 @@ hs_make:
         mov     [rax+rcx+8], r9b
         inc     rcx
         jmp     .copy
+.many:
+        push    rsi
+        push    rdi
+        mov     rsi, r8
+        lea     rdi, [rax+8]
+        mov     rcx, rdx
+        rep movsb
+        pop     rdi
+        pop     rsi
 .done:
         leave
         ret
@@ -3240,7 +3063,7 @@ astra_fn___concat:                      ; (a, b) -> String
         add     rax, [rdx]
 .b:
         mov     rcx, rax
-        call    hs_new
+        call    hs_new_full
         lea     r8, [rax+8]
         mov     rcx, [rbp-8]
         call    .copy
@@ -3253,6 +3076,8 @@ astra_fn___concat:                      ; (a, b) -> String
         jz      .copied
         mov     r9, [rcx]
 .next:
+        cmp     r9, 64
+        jae     .many
         test    r9, r9
         jz      .copied
         mov     dl, [rcx+8]
@@ -3261,6 +3086,16 @@ astra_fn___concat:                      ; (a, b) -> String
         inc     r8
         dec     r9
         jmp     .next
+.many:
+        push    rsi
+        push    rdi
+        lea     rsi, [rcx+8]
+        mov     rdi, r8
+        mov     rcx, r9
+        rep movsb
+        mov     r8, rdi
+        pop     rdi
+        pop     rsi
 .copied:
         ret
 
@@ -3280,7 +3115,7 @@ astra_fn___spaced:                      ; (a, b) -> a, a space, b: for io.printl
         add     rax, [rdx]
 .b:
         mov     rcx, rax
-        call    hs_new
+        call    hs_new_full
         lea     r8, [rax+8]
         mov     rcx, [rbp-8]
         call    astra_fn___concat.copy
@@ -3646,7 +3481,7 @@ astra_fn___ord:                         ; (Char) -> Int
 ; blocks of 8-byte elements, for std.memory. `delete` frees them.
 astra_fn___mem_new:                     ; (elements) -> Ptr[Int], zeroed
 astra_fn___mem_new_s:                   ; (elements) -> Ptr[String]
-        mov     rax, HEAP_CAP/8
+        mov     rax, HP_SPAN/8
         cmp     rcx, rax
         jbe     .fits
         mov     rcx, rax                ; too many, or negative: out of memory

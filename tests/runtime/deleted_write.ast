@@ -1,0 +1,8 @@
+struct Pair { Int a; Int b; }
+process main() {
+    Ptr[Pair] p = new Pair;
+    delete p;
+    io.println("deleted");
+    (*p).b = 1;
+    io.println("not reached");
+}

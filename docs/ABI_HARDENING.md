@@ -54,7 +54,7 @@ Register rules, the `r10` convention and alignment: `FUNCTION_ABI.md`
 | Variables per function (`MAX_VARS`) | 8192 | `E0201` | `limit_locals_8193`, `frame_too_many_vars` |
 | Compiler working memory (arena) | 128 MiB; between 60,000 and 65,000 `a = a + 1;` statements | `error[E0203] ... 128 MB working memory`, no source line, exit 1 | `generated limit tests` (`stmts_*`) |
 | Program stack | 64 MiB (`/STACK:67108864`) | `astra: stack overflow`, exit 101 | `stack_overflow_*` |
-| Live heap bytes | 1 GiB of requested size (table and `HeapAlloc` overhead not counted) | `astra: out of memory`, exit 101 | `heap_oom` |
+| Heap | the memory and page file of the computer, at most 1 TB; or `ASTRA_HEAP_MAX` MiB | `astra: out of memory`, exit 101 | `heap_oom`, `heap_more_than_a_gigabyte`, `cli` (`heap_max_*`) |
 | Compiler command line given to `cmd.exe /c` (`sys_runbuf`) | 8190 bytes | `error: toolchain command line too long` (tested at the boundary in Stage 3.7) | `cli reliability` |
 | Command-line arguments after the program name | 64 | `error: too many arguments (max 64)`, exit 2 | `cli` (`args_*`) |
 | Output base name / source path | 200 bytes before `.ast` / that of Windows, 32767 characters | exit 2; `build` and `run` also require `<name>.ast` | `cli` (`name_*`, `path_1000`), `tests/build/long_paths.ast` |
@@ -79,7 +79,7 @@ exit code 101. No undefined behaviour follows.
   It also rejects some safe programs (marks are per variable and never
   cleared).
 * Integer division or modulo by zero, array index out of bounds, null
-  dereference, double delete, invalid delete (stack, global, interior or
+  dereference, use after `delete`, double delete, invalid delete (stack, global, interior or
   never-allocated address), out of memory, stack overflow: message on stderr,
   exit 101.
 * Over-long literals, nesting, tables (section 2).
@@ -93,20 +93,11 @@ The program is accepted and runs; the result may be wrong or undefined.
 
 * **Integer overflow wraps** (the defined rule): `+ - *`, negation and the
   compound forms; `min / -1 == min`, `min % -1 == 0`.
-* **Use after `delete` is not detected.** A probe read a stale value
-  (`2003582255440`) from freed memory and continued.
-* **Stale pointer to a reused heap address** is treated as the new block; a
-  `delete` through it frees the new block silently (from reading the runtime;
-  not tested).
-* **A late double delete may be reported as `invalid delete`** instead of
-  `double delete` once more than 32768 deleted addresses have accumulated
-  (still fatal).
 * **Dangling pointers to locals** whose block has ended are not detected. A
   block that took an address keeps its slots, so the pointer does not alias
   another variable, but reading it still returns whatever the dead block left.
 * **`rsi` and `rdi` are not preserved** by generated code (`rep movsb`); a
   generated function must not be used as a Win64 callback.
-* **Leaks** are not detected.
 * Sources of the same name share `build\<name>.exe`; a second one is refused
   while the first exists. Unknown `--flags` on `build`, `run`, `check` only
   warn.
@@ -123,20 +114,13 @@ The program is accepted and runs; the result may be wrong or undefined.
 ### 3.4 Impossible to detect with the current architecture
 
 These need information the compiler and runtime do not keep. They are not
-planned work; they are the reason Astra cannot be called memory safe.
+planned work; they are the reason Astra is not completely memory safe.
 
-* **Use after free through any pointer.** Pointers are raw 8-byte addresses
-  with no generation or tag, and `HeapFree` returns the memory to the process
-  heap.
-* **Distinguishing a stale pointer from a pointer to a new block at the same
-  address.** The side table is keyed by address only.
 * **Out-of-bounds through a pointer.** `&a[i]` yields a plain address; the
   bounds of `a` are not carried with it.
 * **Precise lifetime of local addresses.** `E0120` is flow-insensitive and per
   variable; deciding whether a pointer outlives its block exactly needs a
   flow-sensitive points-to analysis over an IR, and there is no IR.
-* **Leak detection and double-free detection across table forgetting** without
-  keeping every freed address forever (unbounded table).
 
 Non-ASCII file names are supported since Windows 10 1903 (`runtime/unicode.asm`,
 `BUILDING.md`); full paths may have more than 259 characters.

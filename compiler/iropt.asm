@@ -93,6 +93,7 @@ w_blk:      resd 1
 w_opnd:     resd 1
 w_first:    resd 1                      ; first instruction written for this function
 c_stamp:    resq 1                      ; chain stamp for local knowledge
+d_stamp:    resq 1                      ; changes where an object may be deleted
 g_stamp:    resq 1                      ; global knowledge, also bumped by calls
 v_i:        resd 1
 v_blk:      resd 1
@@ -800,7 +801,9 @@ vp_inst:
         cmp     eax, IROP_CBR
         je      .cbr
         cmp     eax, IROP_CALL
-        je      .clobber
+        je      .deletes
+        cmp     eax, IROP_DELETE
+        je      .deletes
         cmp     eax, IROP_STIND
         je      .clobber
         cmp     eax, IROP_COPY
@@ -813,6 +816,8 @@ vp_inst:
         jae     .out                    ; ldind, stind
         jmp     .pure
 
+.deletes:                               ; an object may be gone: what was checked is not now
+        inc     qword [d_stamp]
 .clobber:                               ; memory may change: globals are unknown
         inc     qword [g_stamp]
         jmp     .out
@@ -1322,6 +1327,10 @@ cse:
         jb      .k2
         mov     rax, [r8+IRO_SIZE]
 .k2:
+        cmp     r10d, IROP_NONNULL
+        jne     .k2_set
+        mov     rax, [d_stamp]
+.k2_set:
         mov     [rsp+16], rax
         ; hash
         mov     rax, [rsp+0]

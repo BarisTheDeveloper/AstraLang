@@ -229,6 +229,15 @@ process new_label() -> Int {
 process label_def(Int l) { num_line(".t", l, ":"); }
 process jump_to(String op, Int l) { out(op); num_line(" .t", l, ""); }
 
+// what the pointer in the register shows into: above 0 (jg) unless it is null or
+// deleted (runtime/heap.asm). rcx is changed, and is what astra_dead takes
+process check_alive(String reg) {
+    out("    mov rcx, "); line(reg);
+    line("    shr rcx, 4");
+    line("    add rcx, [rel astra_shadow]");
+    line("    cmp byte [rcx], 0");
+}
+
 // the next instruction that is still there, or -1
 process next_inst(Int i, Int end) -> Int {
     for (Int j = i + 1; j < end; j++) {
@@ -646,9 +655,9 @@ process emit_body(Int b) {
         } else if (op == OP_NONNULL) {
             load("rax", a);
             Int ok = new_label();
-            line("    test rax, rax");
-            jump_to("    jnz", ok);
-            line("    call astra_null_deref");
+            check_alive("rax");
+            jump_to("    jg", ok);
+            line("    call astra_dead");
             label_def(ok);
             result(i, -1);
         } else if (op == OP_LDIND) {
@@ -905,7 +914,8 @@ process emit_header() {
     line("extern astra_set_target");
     line("extern astra_div_zero");
     line("extern astra_shift_range");
-    line("extern astra_null_deref");
+    line("extern astra_dead");
+    line("extern astra_shadow");
     line("extern astra_halloc");
     line("extern astra_hfree");
     line("extern astra_chkstk");

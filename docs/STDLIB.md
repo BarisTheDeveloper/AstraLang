@@ -38,12 +38,12 @@ folders above it. Every function below has a test in `tests/std/`, and
 * **Ownership.** What `alloc`, `..._new`, `split` and `open_...` return belongs
   to the caller, who ends it with `release`, `..._free` or `close`. Such a struct
   can be copied like any other, but the copies share the memory: end it through
-  one of them and use no copy afterwards. As with `delete`, nothing checks that
+  one of them and use no copy afterwards: that stops the program, as after `delete`
   (files are the exception, see `std.fs`).
 * **Fields** of `Block`, `IntList` and the others can be read (`list.count`).
   The language cannot protect them from being written; doing so is not supported.
-* Strings are bytes. Their text is never freed: the runtime has no garbage
-  collector and `String` has no owner.
+* Strings are bytes. Their memory is freed when nothing uses them any more, like that of
+  every object (`MEMORY_MODEL.md`). `release` frees at once what it is given.
 
 ## std.io
 
@@ -176,13 +176,13 @@ another copy of a block after `release` or `resize`, and of an address from
 | `compare(Block a, Block b) -> Int` | -1, 0 or 1: first difference, then length |
 | `equal(Block a, Block b) -> Bool` |  |
 | `alloc_strings(Int count) -> StringBlock` | all `""` |
-| `release_strings(Ptr[StringBlock] b)` | the block; the text of a `String` is never freed |
+| `release_strings(Ptr[StringBlock] b)` | the block; the texts in it go when nothing else uses them |
 | `get_string(StringBlock b, Int i) -> String` | **stops** outside |
 | `set_string(StringBlock b, Int i, String value)` | **stops** outside |
 | `resize_strings(Ptr[StringBlock] b, Int count)` |  |
 
-Memory comes from the same heap as `new` (1 GiB; beyond it the program stops
-with `astra: out of memory`).
+Memory comes from the same heap as `new`; when the computer has none left, the program stops
+with `astra: out of memory`.
 
 ## std.collections
 

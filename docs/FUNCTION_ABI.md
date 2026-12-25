@@ -216,8 +216,7 @@ locals. Full model: `LIFETIME_ANALYSIS.md`.
 
 It rejects some safe code: marks are never cleared, so
 `h.p = &x; h.p = null; return h;` is an error. Not detected: use of a pointer
-after its block ends, heap aliasing and use after `delete`. This is not memory
-safety.
+after its block ends.
 
 Block scopes release their frame slots at the end, except a block in which the
 address of a local is taken (or that nests one): it keeps its slots, so a stale

@@ -59,12 +59,16 @@ global Int[65536] LSTORED;          // local -> stamp of the loop that stores it
 global Int[256] LWRITES;            // memory roots written in the loop (instructions)
 global Int NLWRITES = 0;            // 257: too many, everything may change
 
+global Bool LDELETES = false;       // something in it may delete an object
+
 process loop_effects() {
     NLWRITES = 0;
+    LDELETES = false;
     for (Int k = 0; k < NLIN; k++) {
         Int b = LIN[k];
         for (Int i = BFIRST[b]; i < BFIRST[b] + BCOUNT[b]; i++) {
             Int op = iop(i);
+            if (may_delete(i)) { LDELETES = true; }
             if (op == OP_STORE && okind(ia(i)) == OK_LOCAL) { LSTORED[oidx(ia(i))] = LSTAMP; }
             if (op == OP_NOP || writes_root(i) == WR_NONE) { continue; }
             if (NLWRITES < 256) { LWRITES[NLWRITES] = i; NLWRITES += 1; }
@@ -153,6 +157,7 @@ process invariant(Int i, Bool always) -> Int {
     Int b = inv_of(ib(i));
     if (a == 0 || b == 0) { return 0; }
     if (op == OP_LDIND && loop_writes(root_of(ia(i)))) { return 0; }
+    if (op == OP_NONNULL && LDELETES) { return 0; }
     if (can_trap(i) && !always) { return 0; }
     return a + b - 1 + op_cost(i);
 }

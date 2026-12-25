@@ -65,32 +65,27 @@ In an assignment the right-hand side is evaluated first, then the target. In
 pointer or a struct.
 
 **Allocation failure is a runtime error**: `astra: out of memory` on stderr,
-exit 101. Live heap data is capped at 1 GiB, so failure is deterministic and
-a runaway program cannot exhaust the machine.
+exit 101. There is no limit but the memory of the computer; `ASTRA_HEAP_MAX` sets one
+(`MEMORY_MODEL.md`).
 
 `delete p;`:
 
 | `p` is | Result |
 |---|---|
 | `null` | nothing happens |
-| the address returned by `new`, still live | freed |
-| already deleted, address not yet reused | `astra: double delete`, exit 101 |
+| the address returned by `new`, not deleted | the object ends |
+| already deleted | `astra: double delete`, exit 101 |
 | a stack, global or garbage address, or an interior one at a non-zero offset | `astra: invalid delete`, exit 101 |
-| the address of a first field or element (offset 0) | frees the whole block |
+| the address of a first field or element (offset 0) | the whole object ends |
 
 `delete` leaves `p` unchanged.
 
 ### Implementation
 
-`HeapAlloc` with `HEAP_ZERO_MEMORY` (kernel32, no CRT). Live blocks are
-recorded in an open-addressing hash table kept by the runtime, keyed by
-address. `delete` looks the pointer up there and never reads memory through it,
-so a bad pointer cannot fault. Cost: average O(1) per `new`/`delete`, a few
-tens of bytes per live block. No per-dereference tracking.
-
-If the table of blocks has collected too many deleted addresses it drops them,
-and a later double delete of one reports `invalid delete` instead. The 1 GiB
-cap counts requested bytes only, not heap or table overhead.
+`runtime/heap.asm`, described in `MEMORY_MODEL.md`: objects of one size share a page, one
+byte for each 16 bytes of memory says whether they may be used, and a collector frees what
+nothing points to. `delete` looks at that byte and never reads memory through its operand,
+so a bad pointer cannot fault. A dereference looks at it too.
 
 ## Limits enforced at compile time
 
@@ -103,17 +98,12 @@ nested more than 64 deep and expressions that need too many temporaries. A decla
 
 This is not memory safety. These are the programmer's responsibility:
 
-* **Use after `delete`.** `*p` checks only for null. It may read old data,
-  another object, or fault.
-* **Address reuse.** After `delete p; q = new T;`, `q` may have `p`'s address:
-  `delete p` then frees `q`, and `p` reads `q`'s data.
-* **Aliases.** Every copy of a pointer dangles after one `delete`.
 * **Dangling stack pointers.** `E0120` rejects a value that may hold a local's
   address when it is returned, stored in a global, stored through a pointer
   into outside memory, or handed to a callee that stores it there
   (`LIFETIME_ANALYSIS.md`). It is conservative, flow-insensitive and per
   variable, so it also rejects some safe code. Not detected: use of a pointer
   after its block ends (the slot stays unshared when the block's address is
-  taken, but the pointer is still stale), and heap aliasing.
+  taken, but the pointer is still stale).
 * **First member.** `delete &(*p).first` is `delete p`.
-* **Leaks** are not detected. The runtime is single-threaded.
+* The runtime is single-threaded.

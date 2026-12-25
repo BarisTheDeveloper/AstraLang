@@ -66,7 +66,7 @@ hdr2:       db "global astra_main", 10
             db "extern astra_set_target", 10
             db "extern astra_div_zero", 10
             db "extern astra_shift_range", 10
-            db "extern astra_null_deref", 10
+            db "extern astra_dead", 10, "extern astra_shadow", 10
             db "extern astra_halloc", 10
             db "extern astra_hfree", 10
             db "extern astra_chkstk", 10
@@ -416,19 +416,19 @@ cg_addr:
         mov     rax, [rbp-16]
         jmp     .done
 .deref:
-        ;   the pointer value is the address; it is null-checked here, before
-        ;   any field or element offset is added to it
+        ;   the pointer value is the address; it is checked here (null, deleted),
+        ;   before any field or element offset is added to it
         mov     rax, [rbp-16]
         mov     rcx, [rax+NA_A]
         call    cg_expr
         call    newlabel
         mov     [rbp-24], ecx
-        lea     rcx, [rel t_test]
+        lea     rcx, [rel t_alive]
         call    E
-        lea     rcx, [rel t_jnz]
+        lea     rcx, [rel t_jg]
         mov     edx, [rbp-24]
         call    emit_jl
-        lea     rcx, [rel t_call_null]
+        lea     rcx, [rel t_call_dead]
         call    E
         mov     ecx, [rbp-24]
         call    emit_lab
@@ -2019,7 +2019,10 @@ t_call_dz:   db "    call astra_div_zero", 10, 0
 t_cmp_63:    db "    cmp rcx, 63", 10, 0
 t_jbe_lbl:   db "    jbe .L", 0
 t_call_sr:   db "    call astra_shift_range", 10, 0
-t_call_null: db "    call astra_null_deref", 10, 0
+t_alive:    db "    mov rcx, rax", 10, "    shr rcx, 4", 10
+            db "    add rcx, [rel astra_shadow]", 10, "    cmp byte [rcx], 0", 10, 0
+t_jg:       db "    jg .L", 0
+t_call_dead: db "    call astra_dead", 10, 0
 t_mov_rcx_imm: db "    mov rcx, ", 0
 t_call_halloc: db "    call astra_halloc", 10, 0
 t_hfree:     db "    mov rcx, rax", 10, "    call astra_hfree", 10, 0

@@ -673,8 +673,8 @@ process emit_fast(Int b, Int at) {
         } else if (op == OP_NONNULL) {
             String r = reg_of(a, "rax");
             NEED_NULL = true;
-            out("    test "); out(r); out(", "); line(r);
-            line("    jz .xnull");
+            check_alive(r);
+            line("    jle .xnull");
             if (uses_of(i) != 0) { finish(r); }
         } else if (op == OP_LDIND) {
             fast_address(a, iargs(i), "rax");
@@ -753,7 +753,7 @@ process fast_store_place(Int a, Int v) {
 
 // where failed checks go; the calls do not return
 process emit_stubs() {
-    stub(NEED_NULL, "null", "astra_null_deref");
+    stub(NEED_NULL, "null", "astra_dead");
     stub(NEED_BOUNDS, "bounds", "astra_bounds_fail");
     stub(NEED_SHIFT, "shift", "astra_shift_range");
     stub(NEED_ZERO, "zero", "astra_div_zero");

@@ -1,0 +1,10 @@
+struct Node { Int a; Int b; }
+// the second look at one pointer in one block is not taken for granted after a delete
+process main() {
+    Ptr[Node] n = new Node;
+    Ptr[Node] m = n;
+    Int x = (*n).a + (*n).b;
+    delete m;
+    x += (*n).b;
+    io.println(x);
+}

@@ -217,9 +217,10 @@ process main() -> Void {
   rooted in a `const`. `return &local` and `global = &local` are rejected.
 * Dereferencing null stops the program: `astra: null pointer dereference`.
 * `new T` takes a primitive, pointer or struct type (no `new T[n]`). It is
-  zeroed and never null; running out (1 GiB of live data) stops the program
-  with `astra: out of memory`.
-* `delete p;` ignores null. A second delete stops with `astra: double delete`,
+  zeroed and never null; running out of memory stops the program with
+  `astra: out of memory`. An object that nothing points to any more is freed by itself.
+* `delete p;` ends the object now; it is never needed. Using it afterwards, through any
+  pointer, stops the program: `astra: use after delete`. It ignores null. A second delete stops with `astra: double delete`,
   a stack, global or non-zero-offset interior address with
   `astra: invalid delete`. The address of a first field or element is the
   block's start and frees the whole block.
@@ -390,7 +391,7 @@ a name it does not provide fails at link time.
 | `__exit(Int code)` | end the program |
 | `__self() -> String` | path of the running executable |
 
-Strings made by these functions are never freed. The standard library uses more
+The memory of Strings that nothing uses any more is freed. The standard library uses more
 of them, listed in `STDLIB.md`, and so does the build system (`__rename`, `__lock`,
 `__unlock`, `__list`, `__run_to`, `__ticks`, `__args_after`, `__getenv`, `__setenv`,
 `__attributes`, `__unprotect`, `__write_limit`, described in
@@ -530,7 +531,7 @@ Precedence, lowest to highest:
   without a `String` stays `E0101`; write `"" + a + b`. `s += x` is `s = s + x` for the
   same types, but finds `s` once: in `names[next()] += "x"` the value comes first, then
   `next()` is called, one time. The
-  strings made this way are never freed, and `s += x` copies all of `s` each time. A
+  memory of texts that nothing uses any more is freed. `s += x` copies all of `s` each time. A
   global's initialiser is still a literal.
 * **Values inside text**: `"Hello ${name}, level ${level + 1}"` is
   `"Hello " + name + ", level " + (level + 1)`. Any expression of a printable type may

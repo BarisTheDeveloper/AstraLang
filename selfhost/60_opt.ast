@@ -132,6 +132,7 @@ process earlier_equal(Int i, Int first) -> Int {
     for (Int j = i - 1; j >= first && j >= i - 64; j--) {
         Int oj = iop(j);
         if (op == OP_LOAD && oj == OP_STORE && ia(j) == ia(i)) { return -1; }
+        if (op == OP_NONNULL && may_delete(j)) { return -1; }   // checked, but not deleted since?
         if (oj == op && ity(j) == ity(i) && ia(j) == ia(i) && ib(j) == ib(i) && iargs(j) == iargs(i) && inargs(j) == inargs(i)) { return j; }
     }
     return -1;
