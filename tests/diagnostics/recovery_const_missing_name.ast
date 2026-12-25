@@ -1,4 +1,4 @@
 process main() {
-    const ore = 111;
+    const Int = 111;
     Int after = 222;
 }
