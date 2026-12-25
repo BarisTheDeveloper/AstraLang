@@ -1,0 +1,4 @@
+global p = null;
+process main() {
+    io.println(1);
+}

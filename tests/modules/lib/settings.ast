@@ -1,0 +1,7 @@
+// declarations without a type, seen from another module
+pub const SIZE = 3;
+pub global level = 1.5;
+pub let title = "none";
+pub struct Item { Int n; }
+pub process item(Int n) -> Item { let i = blank(); i.n = n; return i; }
+process blank() -> Item { Item i; return i; }

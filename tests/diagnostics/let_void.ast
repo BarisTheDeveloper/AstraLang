@@ -1,0 +1,4 @@
+process f() { }
+process main() {
+    let x = f(); io.println(x);
+}

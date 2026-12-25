@@ -33,6 +33,7 @@ ps_vis:     dd 0           ; FL_PUB/FL_PRIV/FL_PROT read before this declaration
 
 section .rdata
 kw_use: db "use", 0
+t_expected_assign: db "expected '='", 0
 t_heap_array: db "heap arrays are not supported; new allocates one value", 0
 t_expected_type: db "expected a type name", 0
 t_expected_ident: db "expected an identifier", 0
@@ -260,6 +261,34 @@ ps_starts_decl:
 .no:
         xor     eax, eax
         leave
+        ret
+
+; ---------------------------------------------------------------------------
+; ps_at_let() -> eax = 1 at `let name`. `let` is no keyword: a variable may have the name
+; ---------------------------------------------------------------------------
+ps_at_let:
+        sub     rsp, 40
+        call    ps_type
+        cmp     eax, TT_IDENT
+        jne     .no
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_IDENT
+        jne     .no
+        call    ps_cur
+        cmp     dword [rax+TK_LEN], 3
+        jne     .no
+        mov     rax, [rax+TK_PTR]
+        cmp     word [rax], 'le'
+        jne     .no
+        cmp     byte [rax+2], 't'
+        jne     .no
+        mov     eax, 1
+        add     rsp, 40
+        ret
+.no:
+        xor     eax, eax
+        add     rsp, 40
         ret
 
 ; ---------------------------------------------------------------------------
@@ -926,6 +955,9 @@ parse_decl:
         je      .toplevel_var
         cmp     eax, TT_ANY_T
         je      .toplevel_var
+        call    ps_at_let
+        test    eax, eax
+        jnz     .toplevel_var
         ; anything else at top level. ps_sync stops in front of a '}': step over
         ; it here, as the caller only does so when no modifier was consumed
         mov     ecx, E_SYNTAX
@@ -1774,8 +1806,27 @@ parse_var_decl2:
         mov     rbp, rsp
         sub     rsp, 128
         mov     [rbp-8], rbx
+        ; `let x = 1`, and behind `const` or `global` also `x = 1`: sema finds the type
+        mov     dword [rbp-40], FL_LET
+        mov     dword [rbp-16], TY_INT
+        call    ps_at_let
+        test    eax, eax
+        jz      .no_let
+        call    ps_adv
+        jmp     .name
+.no_let:
+        call    ps_type
+        cmp     eax, TT_IDENT
+        jne     .typed
+        mov     ecx, 1
+        call    ps_type_n
+        cmp     eax, TT_ASSIGN
+        je      .name
+.typed:
+        mov     dword [rbp-40], 0
         call    parse_type_at
         mov     [rbp-16], eax
+.name:
         call    ps_cur
         cmp     dword [rax+TK_TYPE], TT_IDENT
         jne     .noname
@@ -1791,10 +1842,19 @@ parse_var_decl2:
         mov     [rax+NA_LEN], edx
         mov     edx, [rbp-16]
         mov     [rax+NA_TTYPE], edx
+        mov     edx, [rbp-40]
+        mov     [rax+NA_FLAGS], edx
         call    ps_adv
         call    ps_type
         cmp     eax, TT_ASSIGN
-        jne     .noinit
+        je      .init
+        cmp     dword [rbp-40], 0
+        je      .noinit
+        mov     ecx, E_SYNTAX
+        lea     rdx, [rel t_expected_assign]
+        call    ps_err
+        jmp     .noinit
+.init:
         call    ps_adv
         call    parse_expr
         mov     rcx, [rbp-32]

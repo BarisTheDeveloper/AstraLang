@@ -200,6 +200,7 @@
 %define FL_PUB          2048
 %define FL_PRIV         4096
 %define FL_PROT         8192
+%define FL_LET          16384 ; N_VARDECL: the type comes from the value
 
 ; ---------------------------------------------------------------- types ---
 %define TY_UNKNOWN      0

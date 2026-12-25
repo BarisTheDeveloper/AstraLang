@@ -299,6 +299,26 @@ tests.diagnostics = async () => session([W], async (c) => {
   ok('diagnostics/ring', codes(d)[0] === 'E0129' && d.diagnostics[0].message.includes('r1.ast:1 -> r2.ast:1 -> r1.ast'), d);
 });
 
+// --------------------------------------------------------------------- let ---
+tests.let = async () => session([W], async (c) => {
+  const s = source('let/main.ast', `struct P { Int left; }
+const LIMIT = 3;
+process make() -> P { P p; return p; }
+process main() {
+    let $1count = LIMIT * 2;
+    let $2p = make();
+    p.$3left = $4count;
+    let $5
+}
+`);
+  c.open(s.file);
+  const hover = async (n) => JSON.stringify(await c.request('textDocument/hover', doc(s, n)));
+  ok('let/hover', (await hover(1)).includes('Int count') && (await hover(2)).includes('P p') && (await hover(4)).includes('Int count'), [await hover(1), await hover(2)]);
+  same('let/members', labels(await c.request('textDocument/completion', doc(s, 3))), ['left']);
+  same('let/new_name', labels((await c.request('textDocument/completion', doc(s, 5))) || { items: [] }), []);
+  same('let/references', (await c.request('textDocument/references', doc(s, 1, { context: { includeDeclaration: true } }))).length, 2);
+});
+
 // ------------------------------------------------------------- joining text ---
 tests.text_join = async () => session([W], async (c) => {
   const s = source('join/main.ast', `process main() {

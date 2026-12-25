@@ -1,0 +1,7 @@
+#use "../lib/settings.ast"
+process main() {
+    let it = settings.item(settings.SIZE);
+    settings.level += it.n; settings.title = "t";
+    let level = settings.level;
+    io.println(it.n, level, settings.title);
+}

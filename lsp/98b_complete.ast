@@ -348,6 +348,7 @@ process top_items(Int k) {
     keyword("struct", "a structure");
     keyword("const", "a constant");
     keyword("global", "a global variable");
+    keyword("let", "a variable with the type of its value");
     if (k == K_pub || k == K_priv || k == K_prot) { return; }
     keyword("pub", "other modules can use it");
     keyword("priv", "only this file can use it");
@@ -363,5 +364,6 @@ process statement_items() {
     keyword("break", "leave the loop");
     keyword("continue", "the next round of the loop");
     keyword("const", "a constant");
+    keyword("let", "a variable with the type of its value");
     keyword("delete", "give back what `new` made");
 }

@@ -77,7 +77,13 @@ const Int MAX_PLAYERS = 100;      // may not be reassigned
 global Int counter = 0;           // static storage
 ```
 
-* Explicitly typed declarations are the only form. `let` is **not** a keyword.
+* **`let x = 5;`** gives the variable the type of its value, here `Int`; it has that type
+  for good. It stands wherever a type may: locally, in `for (let i = 0; ...)`, at the top
+  level. Behind `const` and `global` the word may be left out: `const LIMIT = 10;`,
+  `global count = 0;`. A value is needed (`E0100`); it cannot be `null` (`E0122`), for a
+  global it is a literal, and an array still comes from a function call only (`E0300`).
+  `let` is no keyword, so a variable may be called `let`; a struct cannot be used under
+  that name.
 * A declaration without an initialiser zero-initialises the storage.
 * `const` is enforced by the type checker (`E0104`).
 * `global` allocates static storage, as does any top-level declaration. The

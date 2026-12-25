@@ -8,7 +8,7 @@ the same diagnostics, and is tested, documented and pushed on its own.
 | 1 | `+` and `+=` join text with text, numbers, `Bool` and `Char` | done |
 | 1b | `"Hello ${name}"`: values inside text | done |
 | 2 | `io.println(a, b)`: several values | done |
-| 3 | `let x = 5;`: the type comes from the value | open |
+| 3 | `let x = 5;`: the type comes from the value | done |
 | 4 | array literals: `Int[3] a = [1, 2, 3];` | open |
 | 5 | more than 4 parameters | open |
 | 6 | `for each` | open |
@@ -41,6 +41,13 @@ completion, hover and references. `astra fmt` takes the spaces out: `${ a }` is 
 
 The type checker joins the values with `__spaced(a, b)` of the runtime, "a, a space, b", and
 the print functions behind it still have one argument.
+
+## 3. `let`
+
+The parser marks the declaration (`FL_LET`, `F_LET`); the type checker checks the value
+first and takes its type, for a global that of the literal, before anything else asks for
+it. Nothing behind the type checker knows of it. Without a type behind `const` and `global`
+is the same thing: a name directly in front of `=`.
 
 ## Outside
 

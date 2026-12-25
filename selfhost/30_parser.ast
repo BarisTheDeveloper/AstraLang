@@ -40,6 +40,7 @@ const Int F_PARAM = 16;
 const Int F_PUB = 32;
 const Int F_PRIV = 64;
 const Int F_PROT = 128;
+const Int F_LET = 256;                  // N_VARDECL: the type comes from the value
 
 // k: node kind; a b c d: operands; nx: next in a list; tk: token (location);
 // ty: type; fl: flags
@@ -653,6 +654,11 @@ process top_type(Int k) -> Bool {
     return k == K_Int || k == K_Float || k == K_Bool || k == K_String || k == K_Char || k == K_AnyType;
 }
 
+// at `let name`? `let` is no keyword: a variable may have the name
+process at_let() -> Bool {
+    return cur() == T_IDENT && peek1() == T_IDENT && NAMES[tk_val(PPOS)] == "let";
+}
+
 process starts_decl() -> Bool {
     Int k = cur();
     if (top_type(k)) { return true; }
@@ -677,7 +683,11 @@ process starts_decl() -> Bool {
 // Type name [= expr]  (without the ';'); returns an N_VARDECL
 process parse_decl(Int flags) -> Int {
     LAST_ARR_UNK = false;
-    Int ty = parse_type();
+    Int ty = TY_INT;
+    // `let x = 1`, and behind `const` or `global` also `x = 1`: sema finds the type
+    if (at_let()) { adv(); flags = flags | F_LET; }
+    else if (cur() == T_IDENT && peek1() == T_ASSIGN) { flags = flags | F_LET; }
+    else { ty = parse_type(); }
     Bool arrunk = LAST_ARR_UNK;
     if (cur() != T_IDENT) { perr(100, "expected an identifier"); sync(); return 0; }
     Int t = adv();
@@ -689,7 +699,7 @@ process parse_decl(Int flags) -> Int {
         Int e = parse_expr();
         if (e == 0) { return 0; }
         set_b(n, e);
-    }
+    } else if ((flags & F_LET) != 0) { perr(100, "expected '='"); }
     return n;
 }
 
@@ -1060,7 +1070,7 @@ process parse_module() {
         } else if (__len(unimplemented_decl(k)) != 0) {
             perr(300, unimplemented_decl(k));
             skip_decl();
-        } else if (k == K_const || k == K_global || top_type(k)) {
+        } else if (k == K_const || k == K_global || top_type(k) || at_let()) {
             Int flags = F_GLOBAL | vis;
             if (accept(K_const)) { flags = flags | F_CONST; } else { accept(K_global); }
             Int n = parse_decl(flags);

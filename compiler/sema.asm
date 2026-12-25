@@ -2255,6 +2255,47 @@ sm_check_global:
         mov     [rbp-8], rbx
         mov     [rbp-16], r12
         mov     r12, rcx
+        test    dword [r12+NA_FLAGS], FL_LET
+        jz      .has_type
+        ; the type of the literal
+        mov     rbx, [r12+NA_C]
+        mov     eax, [rbx+NA_KIND]
+        cmp     eax, N_UNOP
+        jne     .let_lit
+        cmp     dword [rbx+NA_OP], TT_MINUS
+        jne     .let_bad
+        mov     rbx, [rbx+NA_A]
+        mov     eax, [rbx+NA_KIND]
+        jmp     .let_num
+.let_lit:
+        cmp     eax, N_NULL
+        je      .let_null
+        cmp     eax, N_BOOLLIT
+        je      .let_type
+        cmp     eax, N_CHARLIT
+        je      .let_type
+        cmp     eax, N_STRLIT
+        je      .let_type
+.let_num:
+        cmp     eax, N_INTLIT
+        je      .let_type
+        cmp     eax, N_FLOATLIT
+        je      .let_type
+.let_bad:
+        mov     dword [r12+NA_TTYPE], TY_ERROR
+        jmp     .not_lit
+.let_null:
+        mov     dword [r12+NA_TTYPE], TY_ERROR
+        lea     rcx, [rel t_null_use]
+        call    tail_str
+        mov     rcx, rbx
+        mov     edx, E_NULL
+        call    err_node
+        jmp     .done
+.let_type:
+        mov     eax, [rbx+NA_TTYPE]
+        mov     [r12+NA_TTYPE], eax
+.has_type:
         mov     ecx, [r12+NA_TTYPE]
         call    ty_too_big
         test    eax, eax
@@ -3122,6 +3163,8 @@ check_vardecl:
         mov     rdi, [rbp-40]
         jmp     .done
 .notdup:
+        test    dword [r12+NA_FLAGS], FL_LET
+        jnz     .let
         mov     rcx, r12
         mov     edx, [r12+NA_TTYPE]
         call    sm_check_size
@@ -3163,6 +3206,61 @@ check_vardecl:
         mov     rcx, r12
         mov     edx, E_UNIMPL
         call    err_node
+        jmp     .register
+; the type comes from the value, so the value is checked first and the variable lies
+; behind its call blocks
+.let:
+        mov     rcx, [r12+NA_C]
+        call    mod_bind
+        mov     rcx, [r12+NA_C]
+        call    check_expr
+        mov     [r12+NA_TTYPE], eax
+        cmp     eax, TY_ERROR
+        je      .let_slot
+        cmp     eax, TY_NULL
+        je      .let_null
+        cmp     eax, TY_VOID
+        je      .let_void
+        mov     ecx, eax
+        call    sm_is_agg
+        test    eax, eax
+        jz      .let_slot
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_kind
+        mov     rcx, [r12+NA_C]
+        cmp     eax, TY_ARRAY
+        jne     .let_place
+        cmp     dword [rcx+NA_KIND], N_CALL
+        je      .let_place
+        lea     rcx, [rel t_arr_init]
+        call    tail_str
+        mov     rcx, r12
+        mov     edx, E_UNIMPL
+        call    err_node
+        jmp     .let_slot
+.let_place:
+        call    sm_require_place
+        jmp     .let_slot
+.let_null:
+        lea     rcx, [rel t_null_use]
+        call    tail_str
+        mov     rcx, [r12+NA_C]
+        mov     edx, E_NULL
+        call    err_node
+        mov     dword [r12+NA_TTYPE], TY_ERROR
+        jmp     .let_slot
+.let_void:
+        mov     rcx, r12
+        mov     edx, eax
+        call    sm_check_value_type
+        mov     dword [r12+NA_TTYPE], TY_ERROR
+.let_slot:
+        mov     ecx, [r12+NA_TTYPE]
+        call    ty_size
+        call    sm_slot_bytes
+        mov     [rbp-64], eax
+        mov     rax, [sm_nslot]
+        mov     [rbp-72], rax
         jmp     .register
 .has_init:
         mov     rcx, [r12+NA_C]

@@ -123,6 +123,7 @@ function grammar() {
     ['"a ${b} c";', 'a ', 'string.quoted.double'], ['"a ${b} c";', '${', 'string.quoted.double meta.embedded punctuation.section.embedded.begin'], ['"a ${b} c";', 'b', 'string.quoted.double meta.embedded variable.other'],
     ['"a ${b} c";', ' c', 'string.quoted.double'], ['"${f("x")}"; b;', 'x', 'string.quoted.double meta.embedded string.quoted.double'], ['"${f("x")}"; b;', 'b', 'variable.other'],
     ['"\\${b}"', '\\$', 'string.quoted.double constant.character.escape'], ['"${a\nb;', 'b', 'variable.other'], ['"${a\nb;', 'a', 'string.quoted.double meta.embedded variable.other'],
+    ['let x = 1;', 'let', 'storage.type.let'], ['let x = 1;', 'x', 'variable.other'], ['let = 1;', 'let', 'variable.other'], ['const X = 1;', 'X', 'variable.other'],
     ['processor = 1;', 'processor', 'variable.other'], ['iff = 1;', 'iff', 'variable.other'], ['Integer = 1;', 'Integer', 'variable.other'],
   ];
   for (const [text, word, want] of cases) { const got = scope(text, word); ok(`grammar/${text.replace(/\s+/g, ' ')}/${word}`, got === want, { want, got }); }
@@ -175,7 +176,7 @@ function grammar() {
       else if (c === '"' || c === "'") { want = ['string']; }
       else if (/\d/.test(c)) { want = ['constant']; }
       else if (words.includes(m[0])) { want = ['keyword', 'storage', 'constant', 'support']; }
-      else if (/\w/.test(c)) { want = before === '#' ? ['keyword'] : ['variable', 'entity', 'support']; }
+      else if (/\w/.test(c)) { want = before === '#' ? ['keyword'] : m[0] === 'let' ? ['storage', 'variable'] : ['variable', 'entity', 'support']; }
       else if (c === '.') { want = ['punctuation', 'entity']; }
       else if (/[(){}[\],;#:+\-*/%&|^~!=<>]/.test(c)) { want = ['keyword', 'punctuation']; }
       else { want = ['source']; }                    // no token of the language

@@ -1,0 +1,30 @@
+// let: the type comes from the value; const and global can do without it too
+struct P { String name; Int[2] v; }
+const LIMIT = 10;
+global counter = 0;
+global let ratio = 1.5;
+let letter = 'x';
+const NEG = -9223372036854775808;
+const DOWN = -2.5;
+global names = "none";
+process make(String n) -> P { P p; p.name = n; p.v[1] = 7; return p; }
+process pair(Int a) -> Int[2] { Int[2] r; r[0] = a; r[1] = a * 2; return r; }
+process find(Ptr[P] p) -> Ptr[P] { return p; }
+process main() {
+    let x = 5; let f = 2.5; let ok = true; let c = 'q'; let s = "text";
+    io.println(x + 1, f * 2, !ok, c, s);
+    let p = make("Ada"); let q = p; q.name += "!"; q.v[0] = x;
+    io.println(p.name, p.v[0], p.v[1], q.name, q.v[0], q.v[1]);
+    let a = pair(4); io.println(a[0], a[1]);
+    let mem = new P; (*mem).name = "heap"; let same = find(mem); io.println((*same).name, same == mem); delete mem;
+    let at = &x; *at = 9; io.println(x);
+    const half = x / 2; io.println(half);
+    const let third = x / 3; io.println(third);
+    for (let i = 0; i < 3; i++) { let i2 = i * i; counter += i2; }
+    io.println(counter, LIMIT, ratio, letter, NEG, DOWN, names, "${x}" + 1);
+    ratio = 3; names = "set"; letter = 'y'; io.println(ratio, names, letter);
+    Int let = 3; let += 1; io.println(let); let = 6; io.println(let);
+    { let y = "inner"; io.println(y); }
+    let calls = pair(pair(3)[1])[1]; io.println(calls);
+    let big = 1 + 2.0; io.println(big / 2);
+}

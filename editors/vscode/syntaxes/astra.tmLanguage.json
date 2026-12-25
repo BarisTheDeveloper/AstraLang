@@ -85,6 +85,7 @@
         { "name": "keyword.control.astra", "match": "\\b(?:if|else|while|for|return|break|continue)\\b" },
         { "name": "storage.modifier.visibility.astra", "match": "\\b(?:pub|priv|prot)\\b" },
         { "name": "storage.modifier.astra", "match": "\\b(?:const|global)\\b" },
+        { "name": "storage.type.let.astra", "match": "\\blet\\b(?=\\s+[A-Za-z_])" },
         { "name": "storage.type.function.astra", "match": "\\bprocess\\b" },
         { "name": "storage.type.struct.astra", "match": "\\bstruct\\b" },
         { "name": "keyword.operator.memory.astra", "match": "\\b(?:new|delete)\\b" },
