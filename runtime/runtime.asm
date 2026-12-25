@@ -932,10 +932,11 @@ extern GetEnvironmentVariableA
 extern SetEnvironmentVariableA
 extern SetFileAttributesA
 extern CreateJobObjectA
-extern AssignProcessToJobObject
+extern SetInformationJobObject
+extern InitializeProcThreadAttributeList
+extern UpdateProcThreadAttribute
 extern TerminateJobObject
 extern QueryInformationJobObject
-extern ResumeThread
 extern GetFinalPathNameByHandleA
 extern SetFilePointer
 extern RemoveDirectoryA
@@ -2135,11 +2136,13 @@ astra_fn___remove:                      ; (path) -> Bool: no such file remains
 ; (command line, stdout file, stderr file, milliseconds) -> exit code (0 to
 ; 2^32-1), -1: not started, -2: stopped after that time, -3: stopped because it and
 ; the programs it started wrote more than __write_limit allowed. Standard input is
-; empty. "Stopped" includes the programs it started.
+; empty. "Stopped" includes the programs it started. All of them also end when this
+; program is killed meanwhile: the job is there before the program is, and Windows
+; ends what is in it with the last handle.
 astra_fn___run_to:
         push    rbp
         mov     rbp, rsp
-        sub     rsp, 400
+        sub     rsp, 880
         mov     [rbp-8], rbx
         mov     [rbp-16], rsi
         mov     [rbp-24], rdi
@@ -2178,40 +2181,56 @@ astra_fn___run_to:
         je      .close
         cmp     qword [rbp-64], -1
         je      .close
-        mov     rcx, [rbp-32]
-        call    hs_cstr
-        mov     rdx, rax
-        xor     ecx, ecx
-        xor     r8d, r8d
-        xor     r9d, r9d
-        mov     qword [rsp+32], 1
-        mov     qword [rsp+40], 4       ; CREATE_SUSPENDED
-        mov     qword [rsp+48], 0
-        mov     qword [rsp+56], 0
-        lea     rax, [rbp-160]
-        mov     [rsp+64], rax
-        lea     rax, [rbp-192]          ; PROCESS_INFORMATION
-        mov     [rsp+72], rax
-        call    CreateProcessA
-        test    eax, eax
-        jz      .close
         xor     ecx, ecx
         xor     edx, edx
         call    CreateJobObjectA
         mov     [rbp-232], rax
         test    rax, rax
-        jz      .resume
-        mov     rcx, rax
-        mov     rdx, [rbp-192]
-        call    AssignProcessToJobObject
+        jz      .plain
+        mov     edx, 0x2000             ; JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        call    .limit
         test    eax, eax
-        jnz     .resume
-        mov     rcx, [rbp-232]          ; then only the program itself can be stopped
+        jz      .no_job
+        mov     qword [rbp-488], 144    ; the attribute list, for one attribute
+        lea     rcx, [rbp-640]
+        mov     edx, 1
+        xor     r8d, r8d
+        lea     r9, [rbp-488]
+        call    InitializeProcThreadAttributeList
+        test    eax, eax
+        jz      .no_job
+        lea     rcx, [rbp-640]
+        xor     edx, edx
+        mov     r8d, 0x2000D            ; PROC_THREAD_ATTRIBUTE_JOB_LIST
+        lea     r9, [rbp-232]
+        mov     qword [rsp+32], 8
+        mov     qword [rsp+40], 0
+        mov     qword [rsp+48], 0
+        call    UpdateProcThreadAttribute
+        test    eax, eax
+        jz      .no_job
+        lea     rsi, [rbp-160]          ; STARTUPINFOEXA
+        lea     rdi, [rbp-480]
+        mov     ecx, 13
+        rep     movsq
+        mov     dword [rbp-480], 112
+        lea     rax, [rbp-640]
+        mov     [rbp-376], rax
+        mov     eax, 0x80000            ; EXTENDED_STARTUPINFO_PRESENT
+        lea     rdx, [rbp-480]
+        call    .create
+        test    eax, eax
+        jnz     .wait
+.no_job:                                ; then only the program itself can be stopped
+        mov     rcx, [rbp-232]
         call    CloseHandle
         mov     qword [rbp-232], 0
-.resume:
-        mov     rcx, [rbp-184]
-        call    ResumeThread
+.plain:
+        xor     eax, eax
+        lea     rdx, [rbp-160]
+        call    .create
+        test    eax, eax
+        jz      .close
 .wait:
         mov     rcx, [rbp-192]
         mov     edx, [rbp-56]
@@ -2268,9 +2287,11 @@ astra_fn___run_to:
         call    CloseHandle
         mov     rcx, [rbp-184]
         call    CloseHandle
+        cmp     qword [rbp-232], 0
+        je      .close
+        xor     edx, edx                ; what it left running may go on
+        call    .limit
         mov     rcx, [rbp-232]
-        test    rcx, rcx
-        jz      .close
         call    CloseHandle
 .close:
         mov     rbx, 3
@@ -2289,6 +2310,40 @@ astra_fn___run_to:
         mov     rsi, [rbp-16]
         mov     rdi, [rbp-24]
         leave
+        ret
+.create:                                ; eax = flags, rdx = startup information -> eax
+        sub     rsp, 88
+        mov     [rsp+40], rax
+        mov     [rsp+64], rdx
+        mov     rcx, [rbp-32]
+        call    hs_cstr
+        mov     rdx, rax
+        xor     ecx, ecx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        mov     qword [rsp+32], 1
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        lea     rax, [rbp-192]          ; PROCESS_INFORMATION
+        mov     [rsp+72], rax
+        call    CreateProcessA
+        add     rsp, 88
+        ret
+.limit:                                 ; edx = the only limits of the job -> eax
+        push    rdi
+        sub     rsp, 32
+        lea     rdi, [rbp-784]          ; JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        xor     eax, eax
+        mov     ecx, 18
+        rep     stosq
+        mov     [rbp-784+16], edx
+        mov     rcx, [rbp-232]
+        mov     edx, 9
+        lea     r8, [rbp-784]
+        mov     r9d, 144
+        call    SetInformationJobObject
+        add     rsp, 32
+        pop     rdi
         ret
 .file:                                  ; rcx = String, edx = access, eax = disposition
         sub     rsp, 72
